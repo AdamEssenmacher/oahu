@@ -24,6 +24,7 @@ internal static class MountChecks
         await VerifyMountAsync(activity);
         VerifyScopeClosesLast();
         VerifyDisposableParentClosesFirst();
+        VerifyParentInItsScopeClosesOnce();
         var lastId = await VerifyDistinctMountsAsync(activity);
         VerifyFailuresLeaveNothingRegistered(lastId);
         VerifyFailingFactoryClosesScope();
@@ -153,26 +154,29 @@ internal static class MountChecks
         }
     }
 
-    // A disposable parent that a factory builds is added to its scope last, so disposing its mount disposes it once,
-    // after its own screen closes and before the child mount and the plain resource it added.
+    // A disposable parent that a factory builds keeps its scope and adds a resource after Mount has returned. Disposing
+    // its mount closes its own screen, then disposes the view model once, then the later resource, then the plain
+    // resource and the child mount it added while it was built, newest first.
     private static void VerifyDisposableParentClosesFirst()
     {
         KotlinProbes.Screens.Reset();
         var log = new List<string>();
         OahuMount? child = null;
+        DisposableModel? model = null;
         var parent = OahuScreens.Mount<ISmokeGreeting>(scope =>
         {
             child = scope.Add(OahuScreens.Mount<ISmokeGreeting>(new GreetingModel([], "Child"), new Owned(log, name: "child")));
             scope.Add(new Owned(log, name: "plain"));
-            return new DisposableModel(log, "Parent");
+            return model = new DisposableModel(log, "Parent", scope);
         });
         try
         {
+            model!.Scope!.Add(new Owned(log, name: "later"));
             ExpectLog(log, "subscribe", "while the disposable parent is open");
             parent.Dispose();
-            ExpectLog(log, "subscribe|unsubscribe|view model|plain|child", "after the disposable parent closed");
+            ExpectLog(log, "subscribe|unsubscribe|view model|later|plain|child", "after the disposable parent closed");
             parent.Dispose();
-            ExpectLog(log, "subscribe|unsubscribe|view model|plain|child", "after a second dispose of the disposable parent");
+            ExpectLog(log, "subscribe|unsubscribe|view model|later|plain|child", "after a second dispose of the disposable parent");
             if (child?.State != OahuMountState.Closed)
                 throw new InvalidOperationException($"The disposable parent's close did not close its child: {child?.State}.");
         }
@@ -180,6 +184,46 @@ internal static class MountChecks
         {
             parent.Dispose();
             child?.Dispose();
+            KotlinProbes.Screens.Reset();
+        }
+    }
+
+    // A disposable parent that is in its scope already, because its factory added it or it added itself, is disposed
+    // once, and first: before a resource added after it, while it was built or after Mount returned.
+    private static void VerifyParentInItsScopeClosesOnce()
+    {
+        KotlinProbes.Screens.Reset();
+        var log = new List<string>();
+        DisposableModel? model = null;
+        var parent = OahuScreens.Mount<ISmokeGreeting>(scope => model = scope.Add(new DisposableModel(log, "Parent", scope)));
+        try
+        {
+            model!.Scope!.Add(new Owned(log, name: "later"));
+            parent.Dispose();
+            ExpectLog(log, "subscribe|unsubscribe|view model|later", "after a parent its factory added closed");
+        }
+        finally
+        {
+            parent.Dispose();
+            KotlinProbes.Screens.Reset();
+        }
+
+        log.Clear();
+        parent = OahuScreens.Mount<ISmokeGreeting>(scope =>
+        {
+            model = new DisposableModel(log, "Parent", scope, addSelf: true);
+            scope.Add(new Owned(log, name: "plain"));
+            return model;
+        });
+        try
+        {
+            model!.Scope!.Add(new Owned(log, name: "later"));
+            parent.Dispose();
+            ExpectLog(log, "subscribe|unsubscribe|view model|later|plain", "after a parent that added itself closed");
+        }
+        finally
+        {
+            parent.Dispose();
             KotlinProbes.Screens.Reset();
         }
     }

@@ -39,8 +39,11 @@ They check that a child mount disposed inside its parent's member call is unregi
 Last, they check the overload that takes a factory.
 A null factory and a worker thread throw and the factory does not run.
 A parent the factory builds, which is not `IDisposable`, adds two child mounts and a plain resource to its scope, and disposing its mount closes them after the parent's own teardown, newest first.
-A parent that is `IDisposable` is disposed once as its mount closes, after its screen and before the child mount and the plain resource it added.
+A parent that is `IDisposable`, and adds a resource after `Mount` has returned, is disposed once as its mount closes, after its screen and before that later resource, and then the plain resource and the child mount it added while it was built, newest first.
+A parent that its factory adds to its scope, and one that adds itself, are each disposed once and first, before a resource added after it.
 A factory that throws after adding a child mount and a plain resource leaves with its own exception, the child closed and the resource disposed once; one that returns null throws the host's exception and closes the scope; and a contract with no provider closes the scope after the factory ran, disposing first the `IDisposable` view model the factory returned.
+A parent the factory builds that mounts a child built by a factory of its own, with a grandchild mount and a plain resource in the child's scope, closes its own screen and resource, then the child's screen, then the child's resource and the grandchild.
+If the parent's factory throws after mounting the child, the child closes the same way before the exception leaves, and nothing reaches `OnFailure`.
 What a scope resource throws as the scope closes after the factory failed reaches `OnFailure` on the main thread, and the caller gets the factory's exception.
 Inside a parent's member call, a factory that throws leaves its child mount `Closing`, and the child closes once on a later pass.
 The registry's broken rules end the process, so no check breaks one.

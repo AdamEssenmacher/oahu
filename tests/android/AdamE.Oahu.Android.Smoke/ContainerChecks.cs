@@ -201,8 +201,8 @@ internal static class ContainerChecks
         }
     }
 
-    // A disposable parent that a factory builds is added to its scope last, so disposing the container disposes it once,
-    // after its own screen closes and before the child mount and the plain resource it added.
+    // A disposable parent that a factory builds is disposed first by its scope's close, so disposing the container
+    // disposes it once, after its own screen closes and before the child mount and the plain resource it added.
     private static void VerifyDisposableParentClosesFirst(Context context)
     {
         KotlinProbes.Screens.Reset();
@@ -452,10 +452,23 @@ internal static class ContainerChecks
         }
     }
 
-    // A view model that logs its disposal, which a host adds to its scope when a factory returns it.
-    internal sealed class DisposableModel(List<string> log, string greeting) : ISmokeGreeting, ISmokeMissing, IDisposable
+    // A view model that logs its disposal, which its scope disposes first when a factory returns it. It keeps the scope
+    // it is given, as a view model that adds resources later does, and adds itself to it if asked.
+    internal sealed class DisposableModel : ISmokeGreeting, ISmokeMissing, IDisposable
     {
-        private readonly GreetingModel _model = new(log, greeting);
+        private readonly List<string> _log;
+        private readonly GreetingModel _model;
+
+        public DisposableModel(List<string> log, string greeting, OahuScope? scope = null, bool addSelf = false)
+        {
+            _log = log;
+            _model = new GreetingModel(log, greeting);
+            Scope = scope;
+            if (addSelf)
+                scope!.Add(this);
+        }
+
+        public OahuScope? Scope { get; }
 
         public IOahuState<string> Greeting => _model.Greeting;
 
@@ -463,7 +476,7 @@ internal static class ContainerChecks
 
         public Task Hold(CancellationToken cancellation) => _model.Hold(cancellation);
 
-        public void Dispose() => log.Add("view model");
+        public void Dispose() => _log.Add("view model");
     }
 
     internal sealed class Counter(List<string> log) : ISmokeMismatch, ISmokeThrowing, ISmokeMissing, ISmokeUnconstructed,

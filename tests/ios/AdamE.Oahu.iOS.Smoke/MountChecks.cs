@@ -22,11 +22,13 @@ internal static class MountChecks
         passed &= await HostLoopChecks.Check("Mount with a factory refuses a null factory or a worker and runs nothing", VerifyFactoryArgumentsRunNothingAsync);
         passed &= await HostLoopChecks.Check("a mount's ID draws its screen in the window, and disposing unregisters it and closes in order", VerifyMountAsync);
         passed &= await HostLoopChecks.Check("a parent built with a scope closes its children and resources last, newest first", VerifyScopeClosesLast);
-        passed &= await HostLoopChecks.Check("a disposable parent built with a scope is disposed first in its scope, once", VerifyDisposableParentClosesFirst);
+        passed &= await HostLoopChecks.Check("a disposable parent built with a scope is disposed first in its scope, once, before a resource added later", VerifyDisposableParentClosesFirst);
+        passed &= await HostLoopChecks.Check("a parent that its factory or it added to its scope is disposed once, first", VerifyParentInItsScopeClosesOnce);
         long lastId = 0;
         passed &= await HostLoopChecks.Check("two mounts get distinct IDs that draw their own screens", async () => lastId = await VerifyDistinctMountsAsync());
         passed &= await HostLoopChecks.Check("a mount that fails registers nothing and disposes owned", () => VerifyFailuresLeaveNothingRegistered(lastId));
         passed &= await HostLoopChecks.Check("a factory that throws or returns null closes its scope before the exception leaves", VerifyFailingFactoryClosesScope);
+        passed &= await HostLoopChecks.Check("nested scopes close parent first, also when the parent's factory throws, and report nothing", () => VerifyNestedScopesClose(failures));
         passed &= await HostLoopChecks.Check("a mount that fails after its factory ran closes the scope with its disposable view model", VerifyFailedMountClosesScope);
         passed &= await HostLoopChecks.Check("what owned throws after a failed mount reaches OnFailure", () => VerifyThrowingOwnedIsReported(failures));
         passed &= await HostLoopChecks.Check("what a scope resource throws after a factory failed reaches OnFailure", () => VerifyThrowingScopeResourceIsReported(failures));
@@ -175,26 +177,29 @@ internal static class MountChecks
         }
     }
 
-    // A disposable parent that a factory builds is added to its scope last, so disposing its mount disposes it once,
-    // after its own screen closes and before the child mount and the plain resource it added.
+    // A disposable parent that a factory builds keeps its scope and adds a resource after Mount has returned. Disposing
+    // its mount closes its own screen, then disposes the view model once, then the later resource, then the plain
+    // resource and the child mount it added while it was built, newest first.
     private static void VerifyDisposableParentClosesFirst()
     {
         Screens.Reset();
         var log = new List<string>();
         OahuMount? child = null;
+        DisposableModel? model = null;
         var parent = OahuScreens.Mount<ISmokeGreeting>(scope =>
         {
             child = scope.Add(OahuScreens.Mount<ISmokeGreeting>(new GreetingModel([], "Child"), new Owned(log, name: "child")));
             scope.Add(new Owned(log, name: "plain"));
-            return new DisposableModel(log, "Parent");
+            return model = new DisposableModel(log, "Parent", scope);
         });
         try
         {
+            model!.Scope!.Add(new Owned(log, name: "later"));
             ExpectLog(log, "subscribe", "while the disposable parent is open");
             parent.Dispose();
-            ExpectLog(log, "subscribe|unsubscribe|view model|plain|child", "after the disposable parent closed");
+            ExpectLog(log, "subscribe|unsubscribe|view model|later|plain|child", "after the disposable parent closed");
             parent.Dispose();
-            ExpectLog(log, "subscribe|unsubscribe|view model|plain|child", "after a second dispose of the disposable parent");
+            ExpectLog(log, "subscribe|unsubscribe|view model|later|plain|child", "after a second dispose of the disposable parent");
             if (child?.State != OahuMountState.Closed)
                 throw new InvalidOperationException($"The disposable parent's close did not close its child: {child?.State}.");
         }
@@ -202,6 +207,46 @@ internal static class MountChecks
         {
             parent.Dispose();
             child?.Dispose();
+            Screens.Reset();
+        }
+    }
+
+    // A disposable parent that is in its scope already, because its factory added it or it added itself, is disposed
+    // once, and first: before a resource added after it, while it was built or after Mount returned.
+    private static void VerifyParentInItsScopeClosesOnce()
+    {
+        Screens.Reset();
+        var log = new List<string>();
+        DisposableModel? model = null;
+        var parent = OahuScreens.Mount<ISmokeGreeting>(scope => model = scope.Add(new DisposableModel(log, "Parent", scope)));
+        try
+        {
+            model!.Scope!.Add(new Owned(log, name: "later"));
+            parent.Dispose();
+            ExpectLog(log, "subscribe|unsubscribe|view model|later", "after a parent its factory added closed");
+        }
+        finally
+        {
+            parent.Dispose();
+            Screens.Reset();
+        }
+
+        log.Clear();
+        parent = OahuScreens.Mount<ISmokeGreeting>(scope =>
+        {
+            model = new DisposableModel(log, "Parent", scope, addSelf: true);
+            scope.Add(new Owned(log, name: "plain"));
+            return model;
+        });
+        try
+        {
+            model!.Scope!.Add(new Owned(log, name: "later"));
+            parent.Dispose();
+            ExpectLog(log, "subscribe|unsubscribe|view model|later|plain", "after a parent that added itself closed");
+        }
+        finally
+        {
+            parent.Dispose();
             Screens.Reset();
         }
     }
@@ -334,6 +379,67 @@ internal static class MountChecks
         if (none is not InvalidOperationException || none.Message != "The factory returned no view model.")
             throw new InvalidOperationException("A factory that returned null did not throw the host's exception.", none);
         ExpectLog(nullLog, "plain", "after the factory returned null");
+        Screens.Reset();
+    }
+
+    // A parent built by a factory mounts a child that a factory of its own builds, with a grandchild and a plain resource
+    // in the child's scope. Closing the parent closes its own screen and resource, then the child's screen, then the
+    // child's scope. A parent whose factory throws after mounting the child closes the child the same way before its
+    // exception leaves, and nothing reaches OnFailure.
+    private static void VerifyNestedScopesClose(List<(Exception Failure, bool OnMain)> failures)
+    {
+        var failuresBefore = failures.Count;
+        Screens.Reset();
+        var log = new List<string>();
+        OahuMount? child = null;
+        OahuMount? grandchild = null;
+        void MountChild(OahuScope scope) => child = scope.Add(OahuScreens.Mount<ISmokeGreeting>(inner =>
+        {
+            grandchild = inner.Add(OahuScreens.Mount<ISmokeGreeting>(new GreetingModel([], "Grandchild"), new Owned(log, name: "grandchild")));
+            inner.Add(new Owned(log, name: "child plain"));
+            return new GreetingModel(log, "Child");
+        }));
+
+        var parent = OahuScreens.Mount<ISmokeGreeting>(scope =>
+        {
+            MountChild(scope);
+            scope.Add(new Owned(log, name: "parent plain"));
+            return new GreetingModel(log, "Parent");
+        });
+        try
+        {
+            if (child?.State != OahuMountState.Open || grandchild?.State != OahuMountState.Open)
+                throw new InvalidOperationException("The child and the grandchild are not open while the parent is.");
+            ExpectLog(log, "subscribe|subscribe", "while the parent is open");
+            parent.Dispose();
+            ExpectLog(log, "subscribe|subscribe|unsubscribe|parent plain|unsubscribe|child plain|grandchild", "after the parent closed");
+            if (child.State != OahuMountState.Closed || grandchild.State != OahuMountState.Closed || Screens.CloseCount() != 3)
+                throw new InvalidOperationException($"The parent's close did not close its descendants: {child.State}, {grandchild.State}, {Screens.CloseCount()}.");
+        }
+        finally
+        {
+            parent.Dispose();
+            child?.Dispose();
+            grandchild?.Dispose();
+            Screens.Reset();
+        }
+
+        log.Clear();
+        child = null;
+        grandchild = null;
+        var thrown = new InvalidOperationException("The parent's factory failed on purpose.");
+        var failure = Catch(() => OahuScreens.Mount<ISmokeGreeting>(scope =>
+        {
+            MountChild(scope);
+            throw thrown;
+        }));
+        if (!ReferenceEquals(failure, thrown))
+            throw new InvalidOperationException("The parent's factory's exception did not leave the mount.", failure);
+        ExpectLog(log, "subscribe|unsubscribe|child plain|grandchild", "after the parent's factory threw");
+        if (child?.State != OahuMountState.Closed || grandchild?.State != OahuMountState.Closed || Screens.CloseCount() != 2)
+            throw new InvalidOperationException($"A failed parent did not close its descendants: {child?.State}, {grandchild?.State}, {Screens.CloseCount()}.");
+        if (failures.Count != failuresBefore)
+            throw new InvalidOperationException("Closing nested scopes reached OnFailure: " + failures[^1].Failure);
         Screens.Reset();
     }
 
