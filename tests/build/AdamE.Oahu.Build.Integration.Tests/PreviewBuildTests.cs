@@ -297,4 +297,83 @@ public sealed class PreviewBuildTests : IDisposable
         Assert.True(File.Exists(Path.Combine(_app.Root, "Other", "Swift", "Generated", "CounterViewModelPreviews.swift")));
         Assert.True(File.Exists(Catalog));
     }
+
+    // A capture that takes longer than the timeout is ended, is an error, and leaves no capture to take as current.
+    [Fact]
+    public void A_capture_past_its_timeout_is_ended_and_leaves_no_capture()
+    {
+        WritePreviews(_app.Root);
+
+        var run = _app.Build("-p:OahuPreviewTimeout=1");
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Contains("or was ended after OahuPreviewTimeout, 1 milliseconds: ", run.Output, StringComparison.Ordinal);
+        Assert.False(File.Exists(Capture));
+        Assert.False(Directory.Exists(_app.Swift));
+        _app.Build().Succeeded();
+        Assert.True(File.Exists(Capture));
+    }
+}
+
+/// <summary>
+/// The Kotlin catalogs of an Android build, as in <see cref="GradleModuleBuildTests"/>: the Android platform given and a
+/// stand-in Gradle wrapper. They go to the module's <c>src/debug/kotlin/generated</c>, a folder the generator owns, which
+/// a build without previews empties and an app that never had previews does not get.
+/// </summary>
+public sealed class KotlinPreviewBuildTests : IDisposable
+{
+    private readonly AppBuild _app;
+
+    public KotlinPreviewBuildTests()
+    {
+        _app = new AppBuild(appItems: """
+            <OahuGradleModule Include="Android/Screens" Package="com.example.screens" />
+            <OahuPreviewProject Include="../Previews/Previews.csproj" GlobalPropertiesToRemove="TargetPlatformIdentifier" Condition="'$(NoPreviews)' != 'true'" />
+            """);
+        Directory.CreateDirectory(Module);
+        File.WriteAllText(Path.Combine(Module, "build.gradle.kts"), "plugins { }\n");
+        Directory.CreateDirectory(Path.Combine(_app.Root, "maven"));
+        _ = new GradleStub(Path.Combine(_app.Root, "App", "Android"), Path.Combine(_app.Root, "gradle-stub"));
+        PreviewBuildTests.WritePreviews(_app.Root);
+        _app.Build("-t:Restore").Succeeded();
+    }
+
+    public void Dispose() => _app.Dispose();
+
+    private string Module => Path.Combine(_app.Root, "App", "Android", "Screens");
+
+    private string Previews => Path.Combine(Module, "src", "debug", "kotlin", "generated");
+
+    private string Catalog => Path.Combine(Previews, "com", "example", "screens", "CounterViewModelPreviews.kt");
+
+    private BuildRun Build(params string[] properties) => _app.MSBuild(
+    [
+        "-t:OahuBuildGradleModule", "-p:TargetPlatformIdentifier=android", "-p:SupportedOSPlatformVersion=28",
+        $"-p:OahuAndroidMavenRepository={Path.Combine(_app.Root, "maven")}", "-p:OahuAndroidVersion=1.2.3", "-clp:NoSummary",
+        .. properties,
+    ]);
+
+    [Fact]
+    public void The_catalogs_go_to_the_debug_source_set_and_a_build_without_previews_deletes_them()
+    {
+        var run = Build("-v:n").Succeeded();
+
+        Assert.Contains("kotlinpreviews: 1 written, 0 deleted, 0 unchanged in ", run.Output, StringComparison.Ordinal);
+        Assert.Contains("enum class CounterViewModelPreviews", File.ReadAllText(Catalog), StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(Module, "src", "main", "kotlin", "generated", "com", "example", "screens", "CounterViewModelPreviews.kt")));
+
+        var without = Build("-p:NoPreviews=true", "-v:n").Succeeded();
+
+        Assert.Contains("kotlinpreviews: 0 written, 1 deleted, 0 unchanged in ", without.Output, StringComparison.Ordinal);
+        Assert.False(File.Exists(Catalog));
+    }
+
+    [Fact]
+    public void An_app_that_never_had_previews_gets_no_previews_folder()
+    {
+        var run = Build("-p:NoPreviews=true", "-v:n").Succeeded();
+
+        Assert.DoesNotContain("kotlinpreviews", run.Output, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(Module, "src", "debug")));
+    }
 }
