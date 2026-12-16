@@ -1,4 +1,5 @@
 using AdamE.Oahu;
+using Android.Content.PM;
 using AndroidX.Activity;
 using Android.Graphics;
 using Android.OS;
@@ -19,7 +20,14 @@ namespace GradleModuleApp;
 /// state reached Compose and a tap's call changed it, that the screen's awaitSave returned once the C# save ended and
 /// not before, and that the newer count cancelled the token of the older count's save.
 /// </remarks>
-[Activity(Label = "Gradle module app checks", Name = "com.adamessenmacher.oahu.gradlemoduleapp.ChecksActivity", Exported = true)]
+// The configuration changes are the activity's own, so that none recreates it, before or while the checks run: a new
+// instance would call Initialize again and show a second screen.
+[Activity(Label = "Gradle module app checks", Name = "com.adamessenmacher.oahu.gradlemoduleapp.ChecksActivity", Exported = true,
+    ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.SmallestScreenSize |
+        ConfigChanges.ScreenLayout | ConfigChanges.Density | ConfigChanges.FontScale | ConfigChanges.UiMode |
+        ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden | ConfigChanges.Navigation | ConfigChanges.Touchscreen |
+        ConfigChanges.Locale | ConfigChanges.LayoutDirection | ConfigChanges.Mcc | ConfigChanges.Mnc |
+        ConfigChanges.ColorMode)]
 public sealed class ChecksActivity : ComponentActivity
 {
     internal const string Tag = "GradleModuleApp";

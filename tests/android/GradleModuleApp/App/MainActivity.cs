@@ -1,25 +1,30 @@
-using System.Globalization;
 using AdamE.Oahu;
 using AndroidX.Activity;
 
 namespace GradleModuleApp;
 
 /// <summary>
-/// The app's activity: the counter's screen, over a count kept in a file of the app's. A ComponentActivity, as a
-/// container's Compose view needs a view-tree lifecycle and saved-state owner above it.
+/// The app's activity: the counter's screen, over a count kept in the app's shared preferences. A ComponentActivity, as
+/// a container's Compose view needs a view-tree lifecycle and saved-state owner above it.
 /// </summary>
 [Activity(Label = "Gradle module app", MainLauncher = true)]
 public sealed class MainActivity : ComponentActivity
 {
+    private const string CountKey = "count";
+
     private OahuContainer? _screen;
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
-        var file = Path.Combine(FilesDir!.AbsolutePath, "count");
-        var count = File.Exists(file) && int.TryParse(File.ReadAllText(file), CultureInfo.InvariantCulture, out var saved) ? saved : 0;
-        var viewModel = new CounterViewModel(
-            count, (value, cancellation) => File.WriteAllTextAsync(file, value.ToString(CultureInfo.InvariantCulture), cancellation));
+        var preferences = GetSharedPreferences("counter", FileCreationMode.Private)!;
+        // Apply writes in the order of the calls, replaces the value whole and does not throw for a failed write, so
+        // the save has ended when it returns.
+        var viewModel = new CounterViewModel(preferences.GetInt(CountKey, 0), (value, _) =>
+        {
+            preferences.Edit()!.PutInt(CountKey, value)!.Apply();
+            return Task.CompletedTask;
+        });
         _screen = OahuScreens.CreateContainer<ICounterViewModel>(this, viewModel);
         SetContentView(_screen.View);
     }
