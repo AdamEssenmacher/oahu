@@ -5,6 +5,13 @@ file Array.swift
 file Bool.swift
 file CaseIterable.swift
 file Cases.swift
+file Catalog.swift
+file CatalogPreviews.swift
+file CatalogRow.swift
+file CatalogScreenProvider.swift
+file CatalogShape.swift
+file CatalogSize.swift
+file CatalogSpot.swift
 file Choice.swift
 file Color.swift
 file Conformances.swift
