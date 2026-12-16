@@ -84,6 +84,7 @@ The Kotlin runtime starts alongside the core and iOS work. Its wire tests run on
   The emitter's own output at the [longest names it accepts](../tests/conformance/kotlin/longest-names/README.md) is compiled to loose class files and each class is loaded and used from them, on Linux and on each supported Windows build platform, where the sources are checked out at paths of at least 260 characters: a record, an enum and a union whose source file stems are 200 characters, two union cases whose class files have names of 255 characters, and a model of 186 characters, the longest its screen provider's source file stem allows. The fixture neither writes nor compiles the provider's file at its 200-character stem: `KotlinLongestNamesFixture` checks only the length of its name, and its longest class file, of 221 characters, is under the limit of 255.
 
 - [ ] **17. Android host.** The binding, the port, screen lookup, and showing a container or a mount in a .NET Android app; the build targets for the app's Gradle module; the `AdamE.Oahu.Android` package.
+- [ ] **Awaiting a method in Kotlin.** A `suspend` form `awaitX` of each `Task` method beside the form that returns at once; cancelling its coroutine cancels the token of a method that takes one, and does not end the wait.
 - [ ] **18. Android release gate.** The checks of milestone 13 for Android, and the first preview package of `AdamE.Oahu.Android`.
 
 ## Not scheduled

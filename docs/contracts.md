@@ -375,7 +375,7 @@ A method returns `void` or `Task`.
 - **`void`**: the method's work is over when it returns. So a view model does not implement a `void` method as `async void`. Such a method's work goes on after the call has returned, and an exception it throws after its first `await` is not a failure Oahu sees: it reaches the UI thread unhandled, where it usually ends the app. A method that awaits is declared `Task`. The analyzer reports an `async void` method that a call through a contract's method runs as `OAHU054`. It is reported on the method's name, by the class, struct or interface that declares it, once however many classes inherit it and however many contracts it implements. Where a class takes the method from a base class that does not implement the contract, it is reported on that class's name, once for each such class. Only a method declared in the project being built is examined: one of a referenced assembly or project is not, and its own project reports it where it implements a contract there.
 - **`Task`**: the method may `await`. Its work goes on after the native call has returned, and ends when the `Task` completes.
 
-The screen gets nothing back from either. It calls both the same way, and in generated Swift it can also await a call to a `Task` method, as [Awaiting a call](#awaiting-a-call) says. For the view model, the difference is what reaches the screen before the call returns. Everything a method changes before it returns to its caller reaches the screen before the outermost native call returns, as the [architecture](architecture.md#the-path-of-one-change) says. The one exception is what an event source publishes while it waits to release the occurrences it held for its first observer, as [Holding events for the first observer](#holding-events-for-the-first-observer) says. For an `async` method, what it changes before it returns is everything up to its first `await` of something not already complete, where it returns its `Task`. What it changes after that reaches the screen in later delivery turns, like any change. While the method waits at an `await`, delivery turns run as usual, so the screen can show a state that says the work is under way.
+The screen gets nothing back from either. It calls both the same way, and in generated Swift and Kotlin it can also await a call to a `Task` method, as [Awaiting a call](#awaiting-a-call) says. For the view model, the difference is what reaches the screen before the call returns. Everything a method changes before it returns to its caller reaches the screen before the outermost native call returns, as the [architecture](architecture.md#the-path-of-one-change) says. The one exception is what an event source publishes while it waits to release the occurrences it held for its first observer, as [Holding events for the first observer](#holding-events-for-the-first-observer) says. For an `async` method, what it changes before it returns is everything up to its first `await` of something not already complete, where it returns its `Task`. What it changes after that reaches the screen in later delivery turns, like any change. While the method waits at an `await`, delivery turns run as usual, so the screen can show a state that says the work is under way.
 
 ### What a method takes
 
@@ -398,7 +398,7 @@ Task Search(string text, CancellationToken cancellation);
 
 - **It is not the value parameter.** A method with a token still takes at most one value, and `Search` above takes one.
 - **It is not on the wire.** The screen does not pass it, and the native method has no parameter for it. Oahu passes the token.
-- **Which token it is depends on how the screen calls.** A call that returns at once, as every call from Kotlin and a call without `await` in Swift does, is given the screen's token, which is cancelled when the screen that made the call closes, as [Teardown](architecture.md#other-operations) says. A call awaited in Swift is given a token of its call's own, which is cancelled when the Swift task that awaits the call is cancelled, and when the screen closes, as [Cancelling an awaited call](#cancelling-an-awaited-call) says. Use it to stop work whose result no screen will show.
+- **Which token it is depends on how the screen calls.** A call that returns at once, as a call without `await` in Swift or a call of `x` in Kotlin does, is given the screen's token, which is cancelled when the screen that made the call closes, as [Teardown](architecture.md#other-operations) says. An awaited call is given a token of its own, as [Cancelling an awaited call](#cancelling-an-awaited-call) says. Use it to stop work whose result no screen will show.
 - **It is the last parameter, there is at most one, and it has no default value.** A `void` method takes no token: its work is over when it returns, so there is nothing left to cancel. The analyzer reports `OAHU014` for each of these a method breaks, in one build: more than one token, a token before the value, a token on a `void` method and a token with a default value. `void Save(CancellationToken a, CancellationToken b = default)` has three problems, its two tokens, its `void` return and the default value of `b`. A `CancellationToken?` is not the token, and it is not a contract value either.
 
 ### What is not allowed
@@ -447,23 +447,29 @@ Oahu does not wait for a `Task` method to finish before it runs the next call. T
 
 ### Awaiting a call
 
-In generated Swift, a method that returns `Task` has two forms, and a method that returns `void` has one. The two forms have the method's name and parameter. The one without `async` is the form a `void` method has: it starts the call and returns without waiting for the method's work. What has reached the model when it returns is what [What a method returns](#what-a-method-returns) says reaches the screen: for an outermost call, what the method changes before its first `await` of something not already complete, with the exception for held events given there; a call made from a message callback returns with its changes still queued, as [Threading and re-entrancy](#threading-and-re-entrancy) says. The `async` form starts the call the same way and waits for its end. Kotlin has one form for both kinds of method today.
+In generated Swift and Kotlin, a method that returns `Task` has two forms, and a method that returns `void` has one. The two forms have the method's parameter. In Swift both have the method's name, and the second is `async`. In Kotlin the second is a `suspend` function named `await` and the method's name with its first letter in upper case, so `Refresh` has `refresh()` and `awaitRefresh()`. The first form is the form a `void` method has: it starts the call and returns without waiting for the method's work. What has reached the model when it returns is what [What a method returns](#what-a-method-returns) says reaches the screen: for an outermost call, what the method changes before its first `await` of something not already complete, with the exception for held events given there; a call made from a message callback returns with its changes still queued, as [Threading and re-entrancy](#threading-and-re-entrancy) says. The second form starts the call the same way and waits for its end.
 
 ```swift
 func refresh()
 func refresh() async
 ```
 
-An awaited call returns when this call's `Task` has ended, however it ended, or when the screen closes, even while the method is still at work. It returns no value and does not throw. When it returns because the `Task` ended, the model has what the method changed before then, with the same exception: what an event source holds for its first observer, and what it publishes while it waits to release those occurrences, can arrive after the call returns, as [Holding events for the first observer](#holding-events-for-the-first-observer) says. A call whose work was over when the method returned does not wait, and returns in the same turn of the main actor: so one started inside a delivery, as with `Task.immediate`, returns before that delivery has finished, and what the method changed arrives when the delivery ends, as [The Swift connection](architecture.md#the-swift-connection) says. The outcome is in the streams, as for any call. A failure the view model expects is caught by the view model and published as state. An unexpected one is a [failure](#failures) reported to the host, and the await still returns. So code that acts on success reads, after the await, a state that says the work succeeded. The absence of a problem is not success: the await also returns after an unexpected failure, which published nothing, and when the screen closes during the work. For a view model that publishes the state of its save, and refuses a save while one is running:
+```kotlin
+fun refresh()
+suspend fun awaitRefresh()
+```
+
+An awaited call returns when this call's `Task` has ended, however it ended, or when the screen closes, even while the method is still at work. It returns no value and throws nothing, but for the `CancellationException` of a Kotlin call whose coroutine was cancelled before or while it waits, as [Cancelling an awaited call](#cancelling-an-awaited-call) says. When it returns because the `Task` ended, the model has what the method changed before then, with the same exception: what an event source holds for its first observer, and what it publishes while it waits to release those occurrences, can arrive after the call returns, as [Holding events for the first observer](#holding-events-for-the-first-observer) says. A call whose work was over when the method returned does not wait. In Kotlin it returns without suspending, and the code after it runs at once. A call that waited is let go in a later turn of the main thread, and the coroutine's own dispatcher decides where the code after it runs: on a worker dispatcher it goes on there, and its next call on the model is an off-thread fault. So call the model from a coroutine on the main thread, as `rememberCoroutineScope` and `LaunchedEffect` give; [The Kotlin connection](architecture.md#the-kotlin-connection) says the rest. In Swift it returns in the same turn of the main actor: so one started inside a delivery, as with `Task.immediate`, returns before that delivery has finished, and what the method changed arrives when the delivery ends, as [The Swift connection](architecture.md#the-swift-connection) says. The outcome is in the streams, as for any call. A failure the view model expects is caught by the view model and published as state. An unexpected one is a [failure](#failures) reported to the host, and the await still returns. So code that acts on success reads, after the await, a state that says the work succeeded. The absence of a problem is not success: the await also returns after an unexpected failure, which published nothing, and when the screen closes during the work. For a view model that publishes the state of its save, refuses a save while one is running, and loads what it edits:
 
 ```csharp
 public enum SaveStatus { Editing, Saving, Saved, Refused }
 
 [OahuContract]
-public interface IEditorViewModel
+public interface IEditor
 {
     IOahuState<SaveStatus> Status { get; }
     Task Save();
+    Task Load(CancellationToken cancellation);
 }
 ```
 
@@ -499,6 +505,26 @@ Button("Save") {
 }
 ```
 
+In Compose, the screen launches the call in a coroutine scope that `rememberCoroutineScope` gives:
+
+```kotlin
+@Composable
+fun EditorContent(model: Editor, onDone: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    BasicText(
+        "Save",
+        Modifier.clickable {
+            scope.launch {
+                model.awaitSave()
+                if (model.status == SaveStatus.Saved) onDone()
+            }
+        },
+    )
+}
+```
+
+`BasicText` and `clickable` come from Compose Foundation. A Material `Button(onClick = { scope.launch { … } })` is the same. The scope's coroutines are cancelled when `EditorContent` leaves the composition, which can be before the screen closes: `onDone` then does not run, and `Save`, which takes no token, goes on, as [Cancelling an awaited call](#cancelling-an-awaited-call) says.
+
 Pull to refresh in SwiftUI shows its indicator until the closure returns, so it awaits the call:
 
 ```swift
@@ -509,27 +535,42 @@ List(model.items) { item in
 ```
 
 - **The closure decides, not the line.** In a closure with no `await` among its own statements, a call without `await` is the form without `async` and returns at once, also inside `.refreshable`, `.task` and `Task {}`: `.refreshable { model.refresh() }` hides the indicator as soon as the call has started. An `await` inside a closure nested in it does not count, so `.task { Task { await model.save() }; model.refresh() }` also calls `refresh` without `async`. A closure with an `await` among its own statements is async, and there, as in an `async` function, a call without `await` does not compile: `.task { await Task.yield(); model.refresh() }` is refused. To start a call from async code without waiting for it, name the form without `async` by its function type and call that: `let start: () -> Void = model.refresh` and then `start()`, or for a method that takes a value, `let search: (String) -> Void = model.search`.
-- **Cancelling asks, and does not end the wait.** Cancelling the Swift task, as SwiftUI does when a view with `.task` goes away, cancels the token of a method that takes one, as [Cancelling an awaited call](#cancelling-an-awaited-call) says.
+- **In Kotlin the name decides.** `awaitRefresh()` waits, and `refresh()` returns at once, also inside a coroutine, so `LaunchedEffect(Unit) { model.refresh() }` does not wait for the refresh. Inside a coroutine both compile, and nothing flags the one that does not wait.
+- **Cancelling asks, and does not end the wait.** Cancelling the Swift task or the Kotlin coroutine cancels the token of a method that takes one, as [Cancelling an awaited call](#cancelling-an-awaited-call) says.
 - **Overlap is still the view model's to decide.** Awaiting a call does not stop the screen from making the next one, as [Threading and re-entrancy](#threading-and-re-entrancy) says. A call the view model supersedes, such as a search that a newer search replaces, ends when its own `Task` ends. A view model that wants an earlier call to last until the newest has finished awaits that work itself.
-- **The return is part of the contract.** Changing a method between `void` and `Task` changes the contract, and its [signature and hash](contract-model.md#the-canonical-signature), as it changes the Swift model.
+- **The return is part of the contract.** Changing a method between `void` and `Task` changes the contract, and its [signature and hash](contract-model.md#the-canonical-signature), as it changes the Swift and the Kotlin model.
 
 #### Cancelling an awaited call
 
-A `Task` method that takes a `CancellationToken` is given a different token in each Swift form. Called without `await`, it is given the screen's token, which only the screen's close cancels. Awaited, it is given a token of its call's own, which is cancelled when the Swift task that awaits the call is cancelled, and when the screen closes. SwiftUI cancels the task of `.task` when its view goes away. The cancel reaches C# in a later turn of the main actor, never inside the task's cancel, at most once, and not at all for a call that has completed by then, on a closed screen or after a fault, as [The Swift connection](architecture.md#the-swift-connection) says. A method that takes no token is not affected. Whether to cancel is not part of the contract: the token is not in its [signature](contract-model.md#the-canonical-signature), and the generated Swift is the same for a method with a token and one without.
+A `Task` method that takes a `CancellationToken` is given a different token in each form. Called without `await` in Swift, or as `x` in Kotlin, it is given the screen's token, which only the screen's close cancels. Awaited, with `await` in Swift or as `awaitX` in Kotlin, it is given a token of its call's own, which is cancelled when the Swift task or the Kotlin coroutine that awaits the call is cancelled, and when the screen closes. SwiftUI cancels the task of `.task` when its view goes away. Compose cancels the coroutine of a `LaunchedEffect`, and every coroutine of a scope from `rememberCoroutineScope`, when the composable that holds it leaves the composition. The cancel reaches C# in a later turn of the main actor or of the main thread, never inside the task's or the coroutine's cancel, at most once, and not at all for a call that has completed by then, on a closed screen or after a fault, as [The Swift connection](architecture.md#the-swift-connection) and [The Kotlin connection](architecture.md#the-kotlin-connection) say. A method that takes no token is not affected. Whether to cancel is not part of the contract: the token is not in its [signature](contract-model.md#the-canonical-signature), and the generated Swift and Kotlin are the same for a method with a token and one without.
 
-So where the screen makes the call decides when the work may be cancelled. For a contract with `Task Load(CancellationToken cancellation)` and `Task Save(CancellationToken cancellation)`:
+So where the screen makes the call decides when the work may be cancelled. For `IEditor` above, with a `Save` that takes a token as `Load` does, `Task Save(CancellationToken cancellation)`, which generates the same Swift and Kotlin:
 
-| The work should | Call it | Example |
-| --- | --- | --- |
-| Stop when the view goes away | Awaited, in the view's task | `.task { await model.load() }` |
-| Outlive the view, stop when the screen closes, and not be waited for | Without `await` | `Button("Save") { model.save() }` |
-| Outlive the view, stop when the screen closes, and be waited for | Awaited, in a `Task` of its own | `Button("Save") { Task { await model.save() } }` |
+| The work should | Call it | Swift | Kotlin |
+| --- | --- | --- | --- |
+| Stop when the view goes away, or in Compose the composable leaves the composition | Awaited, in the view's task or effect | `.task { await model.load() }` | `LaunchedEffect(Unit) { model.awaitLoad() }` |
+| Outlive the view, stop when the screen closes, and not be waited for | The form that returns at once | `Button("Save") { model.save() }` | `onClick = { model.save() }` |
+| Outlive the view, stop when the screen closes, and be waited for | Awaited, in a task or a scope that outlives the view | `Button("Save") { Task { await model.save() } }` | `onClick = { scope.launch { model.awaitSave() } }`, with `scope` one the app keeps, on the main thread, as below |
 
-A task that a closure starts with `Task { }` is not cancelled when a view goes away, so its call's token is cancelled only by the close. The mistake to avoid is `.task { await model.save() }` for a `Save` that takes the token: when the view goes away, as when the user navigates back, SwiftUI cancels the task, the save's token is cancelled, and a save that watches its token stops.
+A task that a closure starts with `Task { }` is not cancelled when a view goes away, so its call's token is cancelled only by the close. A coroutine of a scope from `rememberCoroutineScope` is not like that: the scope lasts as long as the composable that remembers it is in the composition, not as long as the screen, and a composition can leave while its screen stays open, as when the app takes an `OahuMount(id)` out of its composition while the mount stays registered. That holds for the screen's own composable too. For work that must outlive the composition, call the form that returns at once. To wait for it as well, launch the call in a scope the app keeps for as long as the work may run, whose dispatcher is the main thread, such as one `MainScope()` gives, as [Awaiting a call](#awaiting-a-call) says of where code after a wait runs. The mistake to avoid is `.task { await model.save() }`, or `awaitSave()` in a `LaunchedEffect` or a remembered scope, for a `Save` that takes the token: when the view goes away, as when the user navigates back, or the composable leaves the composition, SwiftUI cancels the task, or Compose the coroutine, the save's token is cancelled, and a save that watches its token stops.
+
+In Kotlin, for `IEditor`'s `Load`, which takes a token:
+
+```kotlin
+@Composable
+fun EditorDetails(model: Editor, onLoaded: () -> Unit) {
+    LaunchedEffect(Unit) {
+        model.awaitLoad()
+        onLoaded()
+    }
+}
+```
+
+When `EditorDetails` leaves the composition while `Load` is at work, Compose cancels the effect's coroutine and Oahu cancels the load's token. `awaitLoad` then throws, as the first rule below says, so `onLoaded` does not run. Nothing waits for the coroutine on the way out, so leaving the composition is not held up. While the screen stays open, though, the coroutine is not complete, a `finally` around the call does not run, and a `join` of its job does not return, until `Load`'s `Task` has ended. So on an open screen `withTimeout(5_000) { model.awaitLoad() }` does not return after five seconds: the timeout cancels the coroutine and with it the token, and the call still waits for the `Task` to end, or the screen to close, before `withTimeout` throws.
 
 Cancelling asks, and nothing more:
 
-- **It does not end the wait.** The `await` still returns when the method's `Task` ends or the screen closes, as above, and not before.
+- **It does not end the wait.** A call whose task or coroutine is cancelled before or while it waits still waits until the method's `Task` ends or the screen closes, and no longer: one already cancelled when it calls still runs the member, and the cancel follows once the call waits. Then, in Swift, the `await` returns; in Kotlin the call throws the coroutine's `CancellationException`. A Kotlin call whose work was over when the method returned never waits, and returns normally, also in a coroutine already cancelled.
 - **It does not undo what the method did.** What the method changed before it stopped stays, and reaches the screen as any change does.
 - **It matters only to a method that watches its token**, by passing it to the work it awaits or by checking it. A cancellation the method then ends with is not reported, as [Failures](#failures) says.
 - **It does not decide which result wins.** Cancellation is cooperative: a method can finish normally after its token is cancelled. So a view model that starts a newer search must still keep the older one from overwriting the newer one's result, as **Overlap** above says.

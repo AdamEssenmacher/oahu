@@ -70,12 +70,38 @@ class GeneratedScreenProviderTest {
         }
     }
 
+    // The model of the awaited examples in docs/contracts.md, whose screen awaits Load as it is composed: over a preview
+    // port the call returns once the handler has run.
+    @Test
+    fun theProviderOfAModelWithTaskMethodsShowsItsScreen() {
+        var loads = 0
+        val port = OahuPreviewPort().apply {
+            setState(0) { SaveStatusCodec.write(it, SaveStatus.Editing) }
+            onMethod(1) { { loads++ } }
+        }
+        val handle = ui.runOnIdle {
+            val handle = provider("Editor").createScreen(ui.activity, port)
+            ui.activity.setContentView(FrameLayout(ui.activity).apply { addView(handle.view) })
+            handle
+        }
+        ui.onNodeWithText("Save").assertExists()
+        ui.runOnIdle {
+            assertEquals(1, loads)
+            assertEquals(1, port.liveSubscriptions)
+            handle.close()
+            assertEquals(0, port.liveSubscriptions)
+            assertNull(port.reportedFault)
+        }
+    }
+
     // The hash is the first 8 bytes of the SHA-256 of the contract's signature, big-endian, as the exporter has it.
     @Test
     fun theHashIsTheContractsHashAsTheSameBits() {
         for ((contract, signature) in listOf(
             "Welcome" to "oahu 2 contract Welcome\nstream 0 state Greeting: string\nmember 0 method Wave()",
             "Context" to "oahu 2 contract Context\nstream 0 state Shown: int",
+            "Editor" to "oahu 2 contract Editor\nstream 0 state Status: SaveStatus\nmember 0 method Save() task\n" +
+                "member 1 method Load() task\ntype SaveStatus = enum {Editing, Saving, Saved, Refused}",
         )) {
             val digest = MessageDigest.getInstance("SHA-256").digest(signature.toByteArray(Charsets.UTF_8))
             val expected = digest.take(8).fold(0L) { hash, byte -> (hash shl 8) or (byte.toLong() and 0xff) }
