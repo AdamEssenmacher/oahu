@@ -1,4 +1,4 @@
-oahu 2 contract PairViewModel
+oahu 3 contract PairViewModel
 stream 0 state Pair: Pair
 member 0 method Choose(pick: Pick)
 type Pair = record {Left: Left, Right: Right}

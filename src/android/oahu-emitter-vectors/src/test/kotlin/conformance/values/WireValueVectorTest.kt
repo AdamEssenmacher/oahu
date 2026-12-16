@@ -15,6 +15,8 @@ import com.google.gson.JsonPrimitive
 import java.math.BigInteger
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -92,6 +94,7 @@ internal object Values {
         codec("Pair", PairCodec::read, PairCodec::write),
         codec("Sampler", SamplerCodec::read, SamplerCodec::write),
         codec("Swatch", SwatchCodec::read, SwatchCodec::write),
+        codec("Schedule", ScheduleCodec::read, ScheduleCodec::write),
         codec("Priority", PriorityCodec::read, PriorityCodec::write),
         codec("Solo", SoloCodec::read, SoloCodec::write),
         codec("Wide", WideCodec::read, WideCodec::write),
@@ -155,6 +158,8 @@ internal object Values {
             "instant" -> Instant.ofEpochMilli(json.asString.toLong())
             "duration" -> BigInteger(json.asString).multiply(BigInteger.valueOf(100)).divideAndRemainder(BigInteger.TEN.pow(9))
                 .let { (seconds, nanos) -> Duration.ofSeconds(seconds.longValueExact(), nanos.longValueExact()) }
+            "day" -> LocalDate.ofEpochDay(json.asLong)
+            "time" -> LocalTime.ofNanoOfDay(json.asString.toLong() * 100)
             "color" -> json.asJsonObject.let { OahuColor(it["red"].asInt, it["green"].asInt, it["blue"].asInt, it["alpha"].asInt) }
             else -> declared(types.getValue(type), json)
         }
@@ -190,6 +195,8 @@ internal object Values {
             "duration" -> (value as Duration).let {
                 JsonPrimitive(BigInteger.valueOf(it.seconds).multiply(BigInteger.TEN.pow(9)).add(BigInteger.valueOf(it.nano.toLong())).divide(BigInteger.valueOf(100)).toString())
             }
+            "day" -> JsonPrimitive((value as LocalDate).toEpochDay().toInt())
+            "time" -> JsonPrimitive(((value as LocalTime).toNanoOfDay() / 100).toString())
             "color" -> (value as OahuColor).let {
                 JsonObject().apply {
                     addProperty("red", it.red)
@@ -234,8 +241,8 @@ internal object Values {
         if (type.startsWith("list<")) return JsonArray().apply { json.asJsonArray.forEach { add(normal(type.removeSurrounding("list<", ">"), it)) } }
         return when (type) {
             "bool" -> JsonPrimitive(json.asBoolean)
-            "int" -> JsonPrimitive(json.asInt)
-            "long", "instant", "duration" -> JsonPrimitive(json.asString.toLong().toString())
+            "int", "day" -> JsonPrimitive(json.asInt)
+            "long", "instant", "duration", "time" -> JsonPrimitive(json.asString.toLong().toString())
             "double" -> JsonPrimitive(json.asString.lowercase())
             "string" -> JsonPrimitive(text(json))
             "color" -> JsonObject().apply { listOf("red", "green", "blue", "alpha").forEach { addProperty(it, json.asJsonObject[it].asInt) } }
