@@ -12,8 +12,9 @@
         .oahu/OahuRuntime is a package of two links, to OahuRuntime.xcframework and OahuSwiftUI.xcframework in
         $(OahuSwiftRuntimeFolder), with a .gitignore that leaves the folder out of source control.
 
-        OahuBuildSwiftPackage runs after Compile, and archives the package with xcodebuild for the build's runtime
-        identifier alone: the simulator's arm64 or x86_64, or a device's arm64. It makes <Module>.xcframework in the
+        OahuBuildSwiftPackage runs after Compile, and builds the package with xcodebuild for the build's runtime
+        identifier alone: the simulator's arm64 or x86_64, or a device's arm64; with xcodebuild build for Debug, which
+        builds again only what changed, and xcodebuild archive otherwise. It makes <Module>.xcframework in the
         project's intermediate folder, under oahu/swift, whose bundle identifier is $(ApplicationId).<Module> and whose
         versions are the app's. It runs again only when an input changed: a file of the package or of the generated folder,
         an OahuSwiftInput item, a file of the runtime's XCFrameworks, the Xcode in use, these targets, or a setting of
@@ -23,7 +24,7 @@
 
         An app built for several runtime identifiers, as RuntimeIdentifiers asks, is built by the SDK once for each of
         them, in an intermediate folder of its own, and the SDK merges their apps, joining each framework's binaries into
-        one with lipo. So each of those builds archives the package for its own identifier, as a build for one does, and
+        one with lipo. So each of those builds builds the package for its own identifier, as a build for one does, and
         the merged app's framework has the slice of each. They share the generated files, which the outer build writes
         once before them. Which builds build Swift is one rule, by the build's runtime identifier:
 
@@ -34,7 +35,7 @@
               never builds one by one)                                                          generation
 
         The outer build compiles nothing; a target that runs Compile or OahuBuildSwiftPackage in it anyway, as dotnet
-        msbuild -t:Compile does, archives nothing and adds no native reference, as _OahuSwiftBuildHere needs a
+        msbuild -t:Compile does, builds no Swift and adds no native reference, as _OahuSwiftBuildHere needs a
         RuntimeIdentifier.
 
         A build that is not on macOS generates, and then warns that it builds no Swift.
@@ -122,8 +123,8 @@ let package = Package(
     </Target>
 
     <!--
-        The inputs of the archive, and a file of the build's settings and of their paths, rewritten only when it changes.
-        The archive is of everything here, and of nothing else:
+        The inputs of the Swift build, and a file of the build's settings and of their paths, rewritten only when it
+        changes. The Swift build is of everything here, and of nothing else:
         - every file of the package's folder, wherever its targets' sources are, but for what tools write into it
           that no build reads: SwiftPM's, Xcode's and this file's folders, .build, .swiftpm and .oahu; Xcode's
           xcuserdata wherever it is, and Finder's .DS_Store; and, for a package that is the project's folder or the
@@ -169,7 +170,7 @@ let package = Package(
     </Target>
 
     <!--
-        The archive and the XCFramework, when an input changed. The script writes xcodebuild's log beside them, and
+        The Swift build and the XCFramework, when an input changed. The script writes xcodebuild's log beside them, and
         prints each Swift error with its file, line and column, which are the build's errors; then this target gives one
         error that names the log.
     -->
@@ -200,7 +201,7 @@ let package = Package(
         target that runs it later than the SDK reads the app's native references would leave them out of the app, which
         is an error. It checks the runtime identifier first, before it generates, as when it is run alone with
         -t:OahuBuildSwiftPackage; the outer build of an app built for several, which has no RuntimeIdentifier of its
-        own, archives nothing and adds no native reference here, as _OahuSwiftBuildHere is not set.
+        own, builds no Swift and adds no native reference here, as _OahuSwiftBuildHere is not set.
     -->
     <Target Name="OahuBuildSwiftPackage"
             AfterTargets="Compile"

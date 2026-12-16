@@ -1,13 +1,16 @@
 #!/bin/bash
-# Builds the app's Swift package into <module>.xcframework, for AdamE.Oahu.Build.Swift.targets: one xcodebuild archive
-# of the package's dynamic library product for the one destination and architecture given, then an XCFramework of it.
+# Builds the app's Swift package into <module>.xcframework, for AdamE.Oahu.Build.Swift.targets: one xcodebuild run of
+# the package's dynamic library product for the one destination and architecture given, then an XCFramework of it.
+# Debug is xcodebuild build, which builds again only what changed; any other configuration is xcodebuild archive,
+# which builds it all each time, as a release is built.
 #
 # Usage: oahu-swift-build.sh PACKAGE MODULE DESTINATION ARCH CONFIGURATION IOS WORK BUNDLE_ID SHORT_VERSION VERSION
 #
 # Everything goes in WORK: xcodebuild's derived data and package cache, the archive, the log, xcodebuild.log, and the
-# XCFramework, which replaces the one there only once it is made. When the archive fails, it prints each error that
+# XCFramework, which replaces the one there only once it is made. When xcodebuild fails, it prints each error that
 # names a file, once, in the form MSBuild reads as an error with its file, line and column, and xcodebuild's own
-# errors as text; nothing else of the log. The framework's bundle identifier and versions are set from the app's.
+# errors as text; nothing else of the log. The framework's bundle identifier and versions are set from the app's, in
+# the XCFramework's copy, so that what xcodebuild built stays as it wrote it.
 #
 # Errors are not left to set -e: each command that can fail is checked where it runs, and says what failed, so that
 # any failure is a nonzero exit, which the targets make OAHU223.
@@ -26,12 +29,28 @@ fail() {
 }
 
 mkdir -p "$work" || fail "Could not make $work." 2
+# Neither build reads what the other wrote: a build's framework is taken only from where this run's xcodebuild
+# writes it, and an archive left by an earlier run, of another configuration or an older version of this script, is
+# removed.
 rm -rf "$archive" || fail "Could not remove the earlier archive, $archive." 2
 cd "$package" || fail "Could not enter the package's folder, $package." 2
-xcodebuild archive -scheme "$module" -destination "$destination" -configuration "$configuration" \
-    -archivePath "$archive" -derivedDataPath "$work/DerivedData" -clonedSourcePackagesDirPath "$work/SourcePackages" \
-    "ARCHS=$arch" ONLY_ACTIVE_ARCH=NO SKIP_INSTALL=NO CODE_SIGNING_ALLOWED=NO "IPHONEOS_DEPLOYMENT_TARGET=$ios" \
-    > "$log" 2>&1
+settings=(-scheme "$module" -destination "$destination" -configuration "$configuration"
+    -derivedDataPath "$work/DerivedData" -clonedSourcePackagesDirPath "$work/SourcePackages"
+    "ARCHS=$arch" ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO "IPHONEOS_DEPLOYMENT_TARGET=$ios")
+if [[ $configuration == Debug ]]; then
+    platform=iphoneos
+    [[ $destination == *Simulator* ]] && platform=iphonesimulator
+    framework=$work/DerivedData/Build/Products/$configuration-$platform/PackageFrameworks/$module.framework
+    # The build writes the framework's Info.plist again whenever it is missing, so a framework it did not make, as
+    # one an earlier build left when the product is no longer a dynamic library, has none, and is refused below.
+    rm -f "$framework/Info.plist" || fail "Could not remove the earlier build's $framework/Info.plist." 2
+    made="The build made"
+    xcodebuild build "${settings[@]}" > "$log" 2>&1
+else
+    framework=$archive/Products/usr/local/lib/$module.framework
+    made="The archive holds"
+    xcodebuild archive "${settings[@]}" -archivePath "$archive" SKIP_INSTALL=NO > "$log" 2>&1
+fi
 status=$?
 if (( status != 0 )); then
     sed -nE 's/^(\/[^:]+):([0-9]+):([0-9]+): error: (.*)$/\1(\2,\3): error : \4/p' "$log" | awk '!seen[$0]++'
@@ -39,22 +58,9 @@ if (( status != 0 )); then
     exit "$status"
 fi
 
-framework=$archive/Products/usr/local/lib/$module.framework
 if [[ ! -f $framework/Info.plist ]]; then
-    fail "The archive holds no $module.framework: the package needs a dynamic library product named $module." 3
+    fail "$made no $module.framework: the package needs a dynamic library product named $module." 3
 fi
-plutil -replace CFBundleIdentifier -string "$bundle_id" "$framework/Info.plist" ||
-    fail "Could not set the framework's bundle identifier." 4
-if [[ -n $short_version ]]; then
-    plutil -replace CFBundleShortVersionString -string "$short_version" "$framework/Info.plist" ||
-        fail "Could not set the framework's short version." 4
-fi
-if [[ -n $version ]]; then
-    plutil -replace CFBundleVersion -string "$version" "$framework/Info.plist" || fail "Could not set the framework's version." 4
-fi
-# As XML, whose bytes follow from its contents alone: the SDK merges the apps of a build for several runtime
-# identifiers, and refuses a file that differs between them, as two binary property lists of the same contents can.
-plutil -convert xml1 "$framework/Info.plist" || fail "Could not write the framework's Info.plist as XML." 4
 
 staged=$work/staged/$module.xcframework
 rm -rf "$work/staged" || fail "Could not remove the earlier staging folder, $work/staged." 5
@@ -63,6 +69,21 @@ if [[ -d $archive/dSYMs/$module.framework.dSYM ]]; then
     arguments+=(-debug-symbols "$archive/dSYMs/$module.framework.dSYM")
 fi
 xcodebuild -create-xcframework "${arguments[@]}" -output "$staged" >> "$log" 2>&1 || fail "xcodebuild could not make $module.xcframework." 5
+# The one slice's framework, in the XCFramework.
+plists=("$staged"/*/"$module.framework/Info.plist")
+plist=${plists[0]}
+[[ -f $plist ]] || fail "The XCFramework xcodebuild made holds no $module.framework/Info.plist." 5
+plutil -replace CFBundleIdentifier -string "$bundle_id" "$plist" || fail "Could not set the framework's bundle identifier." 4
+if [[ -n $short_version ]]; then
+    plutil -replace CFBundleShortVersionString -string "$short_version" "$plist" ||
+        fail "Could not set the framework's short version." 4
+fi
+if [[ -n $version ]]; then
+    plutil -replace CFBundleVersion -string "$version" "$plist" || fail "Could not set the framework's version." 4
+fi
+# As XML, whose bytes follow from its contents alone: the SDK merges the apps of a build for several runtime
+# identifiers, and refuses a file that differs between them, as two binary property lists of the same contents can.
+plutil -convert xml1 "$plist" || fail "Could not write the framework's Info.plist as XML." 4
 rm -rf "${work:?}/$module.xcframework" || fail "Could not remove the earlier $work/$module.xcframework." 6
 mv "$staged" "$work/$module.xcframework" || fail "Could not move $staged to $work/$module.xcframework." 6
 # The XCFramework is in place: a staging folder left behind is removed by the next run.
