@@ -55,14 +55,28 @@ enum TextDifference {
     }
 
     /// The user's change of `base` into `typed`, made to `model` instead: the change is the one replacement that
-    /// `affixes` finds between `base` and `typed`, and each of its ends is mapped from `base` into `model`. Nil when an
-    /// end lies strictly inside the part where `base` and `model` differ, where no offset of `model` corresponds to it.
+    /// `affixes` finds between `base` and `typed`, and each of its ends is mapped from `base` into `model`. Nil when
+    /// `typed` is to be proposed as it is:
+    /// - `typed` equals `base`: the user changed nothing of the held text, so there is no change to make;
+    /// - an end of the change has no place in `model`: it lies strictly inside the part where `base` and `model`
+    ///   differ, where no offset of `model` corresponds to it; or that part of `base` is empty, as when the model only
+    ///   added text to `base`, and the end is at it, where it cannot be told whether the change goes before or after
+    ///   the text the model added.
+    /// So a key typed at the end of "ab" held over the model's "abc" proposes the field's text "abc", not "abcc"; a
+    /// clear of it proposes "", not "c"; and "5" typed into an empty held text over the model's "$" proposes "5", not
+    /// "5$". A change elsewhere is still made to `model`: "5" at the end of "1234" held over "1,234" proposes "1,2345".
     static func rebase(_ typed: String, from base: String, onto model: String) -> String? {
+        if typed == base { return nil }
         let base = Array(base), typed = Array(typed), model = Array(model)
         let (prefix, suffix) = affixes(base, typed)
         let (same, sameEnd) = affixes(base, model)
+        let differs = same..<(base.count - sameEnd)
         let ends = [prefix, base.count - suffix]
-        if ends.contains(where: { $0 > same && $0 < base.count - sameEnd }) { return nil }
+        let noPlace = { (end: Int) in
+            (end > differs.lowerBound && end < differs.upperBound)
+                || (differs.isEmpty && base != model && end == differs.lowerBound)
+        }
+        if ends.contains(where: noPlace) { return nil }
         let start = map(ends[0], from: base, to: model)
         let end = max(start, map(ends[1], from: base, to: model))
         return String(model[..<start]) + String(typed[prefix..<(typed.count - suffix)]) + String(model[end...])
