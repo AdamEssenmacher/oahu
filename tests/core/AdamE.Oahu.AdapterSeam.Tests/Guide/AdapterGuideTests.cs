@@ -259,6 +259,31 @@ public sealed partial class AdapterGuideTests
         test.Finish();
     }
 
+    [Fact]
+    public void Moving_a_removed_task_or_the_first_one_to_the_top_changes_and_delivers_nothing()
+    {
+        using var test = new OahuTestLoop();
+        var board = new BoardViewModel();
+        var milk = board.Add("Milk");
+        var bread = board.Add("Bread");
+        var batches = new Recording<IReadOnlyList<ListOp<TaskRow>>>();
+        using var subscription = board.Tasks.Subscribe(batches);
+        using var check = OahuKeyedListCheck<TaskRow>.Attach(board.Tasks);
+        test.Run(() => board.Remove(milk));
+        var delivered = batches.Values.Count;
+
+        test.Run(() =>
+        {
+            board.MoveToTop(milk);
+            board.MoveToTop(bread);
+        });
+
+        Assert.Equal(delivered, batches.Values.Count);
+        check.VerifyMatchesItems();
+        Assert.Equal([new TaskRow("t1", "Bread", false)], board.Tasks.Items);
+        test.Finish();
+    }
+
     private static void AssertAllIn(MatchCollection matches, string text)
     {
         var blocks = matches.Select(match => match.Groups[1].Value).ToList();

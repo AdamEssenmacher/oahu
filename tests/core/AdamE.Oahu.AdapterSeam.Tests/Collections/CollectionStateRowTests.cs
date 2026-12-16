@@ -1320,6 +1320,221 @@ public sealed class CollectionStateRowTests
         test.Finish();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_lists_delivery_comes_after_every_row_state_one_change_reaches_however_deep(bool deepFirst)
+    {
+        using var test = new OahuTestLoop();
+        var source = new StateSource<string>("x");
+        var shallow = OahuState.Derive(source, text => new Row("a", text));
+        var first = OahuState.Derive(source, text => text + "!");
+        var second = OahuState.Derive(first, text => text + "!");
+        var deep = OahuState.Derive(second, text => new Row("b", text));
+        var entries = new ObservableCollection<Held>(deepFirst ? [new(deep), new(shallow)] : [new(shallow), new(deep)]);
+        var list = OahuKeyedList.FromCollection(entries, entry => entry.Row);
+        var log = new List<string>();
+        using var shallowRows = shallow.Subscribe(new Recording<Row>("a", log));
+        using var deepRows = deep.Subscribe(new Recording<Row>("b", log));
+        using var rows = list.Subscribe(new Logged("list", log));
+        log.Clear();
+
+        test.Run(() => source.Set("y"));
+
+        var a = new Row("a", "y");
+        var b = new Row("b", "y!!");
+        Assert.Equal(
+            [
+                $"a:{a}",
+                $"b:{b}",
+                deepFirst ? $"list:{new Op.Replace(0, b)}, {new Op.Replace(1, a)}" : $"list:{new Op.Replace(0, a)}, {new Op.Replace(1, b)}",
+            ],
+            log);
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_list_an_earlier_change_queued_keeps_its_place_ahead_of_a_row_state_that_changed_later()
+    {
+        using var test = new OahuTestLoop();
+        var early = new StateSource<string>("x");
+        var late = new StateSource<string>("x");
+        var shallow = OahuState.Derive(early, text => new Row("a", text));
+        var deep = OahuState.Derive(OahuState.Derive(late, text => text + "!"), text => new Row("b", text));
+        var entries = new ObservableCollection<Held>([new(shallow), new(deep)]);
+        var list = OahuKeyedList.FromCollection(entries, entry => entry.Row);
+        var log = new List<string>();
+        using var shallowRows = shallow.Subscribe(new Recording<Row>("a", log));
+        using var deepRows = deep.Subscribe(new Recording<Row>("b", log));
+        using var rows = list.Subscribe(new Logged("list", log));
+        log.Clear();
+
+        test.Run(() =>
+        {
+            early.Set("y");
+            late.Set("y");
+        });
+
+        // The list delivers where the first change put it, with the later row in its batch, ahead of that row's state.
+        var a = new Row("a", "y");
+        var b = new Row("b", "y!");
+        Assert.Equal([$"a:{a}", $"list:{new Op.Replace(0, a)}, {new Op.Replace(1, b)}", $"b:{b}"], log);
+        test.Finish();
+    }
+
+    [Fact]
+    public void An_add_and_a_function_that_throws_in_the_lists_delivery_in_one_run_is_a_fault_and_delivers_no_batch()
+    {
+        using var test = new OahuTestLoop();
+        var a = new Entry("a");
+        var entries = new ObservableCollection<Entry>([a]);
+        var list = OahuKeyedList.FromCollection(entries, entry => entry.Row);
+        var observer = new Recording<Batch>();
+        using var subscription = list.Subscribe(observer);
+        var events = new EventSource<string>();
+        var published = new Recording<string>();
+        using var heard = events.Subscribe(published);
+
+        var fault = Assert.Throws<OahuFaultException>(() => test.Run(() =>
+        {
+            entries.Add(new("b"));
+            a.Fails = true;
+            a.Text.Set("A2");
+            events.Publish("after");
+        }));
+
+        // The loop stops at the fault: neither the list's batch nor the entry queued after it is delivered.
+        Assert.IsType<RefusedException>(fault.InnerException);
+        Assert.Single(observer.Values);
+        Assert.Empty(published.Values);
+        test.Finish();
+    }
+
+    [Fact]
+    public void An_add_whose_read_before_it_threw_is_delivered_in_the_turn_once_the_function_recovers()
+    {
+        using var test = new OahuTestLoop();
+        var a = new Entry("a");
+        var entries = new ObservableCollection<Entry>([a]);
+        var list = OahuKeyedList.FromCollection(entries, entry => entry.Row);
+        var observer = new Recording<Batch>();
+        using var subscription = list.Subscribe(observer);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        // Nothing reads the list: the change that marked a queued the list's delivery, which maps the collection again.
+        test.Run(() =>
+        {
+            a.Text.Set(Entry.ThrowingText);
+            Assert.Throws<RefusedException>(() => entries.Add(new("b")));
+            a.Text.Set("A2");
+        });
+
+        Assert.Contains(new Op.Insert(1, new Row("b", "")), Assert.Single(observer.Values.Skip(1)));
+        VerifyMatches(list, entries, EntryRow, check);
+        test.Finish();
+    }
+
+    [Fact]
+    public void An_add_whose_read_before_it_threw_is_a_fault_in_the_lists_delivery_if_the_function_still_throws()
+    {
+        using var test = new OahuTestLoop();
+        var a = new Entry("a");
+        var entries = new ObservableCollection<Entry>([a]);
+        var list = OahuKeyedList.FromCollection(entries, entry => entry.Row);
+        var observer = new Recording<Batch>();
+        using var subscription = list.Subscribe(observer);
+
+        var fault = Assert.Throws<OahuFaultException>(() => test.Run(() =>
+        {
+            a.Text.Set(Entry.ThrowingText);
+            Assert.Throws<RefusedException>(() => entries.Add(new("b")));
+        }));
+
+        Assert.IsType<RefusedException>(fault.InnerException);
+        Assert.Single(observer.Values);
+        test.Finish();
+    }
+
+    [Fact]
+    public void An_added_item_whose_own_function_threw_is_followed_and_its_change_delivers_it_with_no_read()
+    {
+        using var test = new OahuTestLoop();
+        var entries = new ObservableCollection<Entry>([new("a")]);
+        var list = OahuKeyedList.FromCollection(entries, entry => entry.Row);
+        var observer = new Recording<Batch>();
+        using var subscription = list.Subscribe(observer);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+        var c = new Entry("c", Entry.ThrowingText);
+
+        // The add fails and changes no row, so nothing is delivered.
+        test.Run(() => Assert.Throws<RefusedException>(() => entries.Add(c)));
+        Assert.Single(observer.Values);
+
+        // c is followed after the failure, so its change queues the list, whose delivery maps the collection again.
+        test.Run(() => c.Text.Set("C2"));
+
+        Assert.Equal([[new Op.Insert(1, new Row("c", "C2"))]], observer.Values.Skip(1));
+        VerifyMatches(list, entries, EntryRow, check);
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_read_before_an_event_that_throws_goes_to_the_raiser_and_a_refusal_as_the_items_are_followed_again_is_thrown_by_the_next_read()
+    {
+        using var test = new OahuTestLoop();
+        var a = new Notified("a");
+        var refusal = new InvalidOperationException("refused");
+        var c = new Notified("c") { Refuses = true, Refusal = refusal };
+        var entries = new ObservableCollection<Notified>([a]);
+        var list = OahuKeyedList.FromCollection(entries, entry => entry.Row);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        test.Run(() =>
+        {
+            a.FailsWhenWatched = true;
+            a.Change("A2");
+
+            // The first failure is the one thrown; the refusal as the items are followed again leaves none followed.
+            Assert.IsType<RefusedException>(Record.Exception(() => entries.Add(c)));
+            Assert.Equal((0, 0), (a.Watched, c.Watched));
+
+            a.FailsWhenWatched = false;
+            Assert.Same(refusal, Record.Exception(() => list.Items));
+            c.Refuses = false;
+        });
+
+        Assert.Equal((1, 1), (a.Watched, c.Watched));
+        VerifyMatches(list, entries, NotifiedRow, check);
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_change_whose_new_item_throws_goes_to_the_raiser_and_its_refusal_as_it_is_followed_is_thrown_by_the_next_read()
+    {
+        using var test = new OahuTestLoop();
+        var a = new Notified("a");
+        var refusal = new InvalidOperationException("refused");
+        var x = new Notified("x") { Fails = true, Refuses = true, Refusal = refusal };
+        var entries = new ObservableCollection<Notified>([a, new("b")]);
+        var list = OahuKeyedList.FromCollection(entries, entry => entry.Row);
+        using var check = OahuKeyedListCheck<Row>.Attach(list);
+
+        test.Run(() =>
+        {
+            Assert.IsType<RefusedException>(Record.Exception(() => { entries[1] = x; }));
+            Assert.Equal((0, 0), (a.Watched, x.Watched));
+
+            x.Fails = false;
+            Assert.Same(refusal, Record.Exception(() => list.Items));
+            x.Refuses = false;
+            Assert.Equal([new Row("a", ""), new Row("x", "")], list.Items);
+        });
+
+        VerifyMatches(list, entries, NotifiedRow, check);
+        Assert.Equal((1, 1), (a.Watched, x.Watched));
+        test.Finish();
+    }
+
     private static Row EntryRow(Entry entry) => new(entry.Key.Current, entry.Text.Current + entry.Suffix());
 
     private static Row NotifiedRow(Notified entry) => new(entry.Key, entry.Text);
@@ -1337,7 +1552,7 @@ public sealed class CollectionStateRowTests
             Row = OahuState.Derive(Key, Text, Hidden, (k, t, _) =>
             {
                 Computed++;
-                if (Fails)
+                if (Fails || t == ThrowingText)
                     throw new RefusedException();
                 return new Row(k, t + Suffix());
             });
@@ -1355,6 +1570,9 @@ public sealed class CollectionStateRowTests
         public int Computed { get; private set; }
 
         public bool Fails { get; set; }
+
+        // A text its function throws for.
+        public const string ThrowingText = "throws";
 
         // What the function reads from elsewhere, as the list it is in.
         public string Suffix() => _read is null ? "" : "/" + _read();
@@ -1377,6 +1595,12 @@ public sealed class CollectionStateRowTests
 
         public bool Refuses { get; set; }
 
+        // What it refuses with, if not a RefusedException.
+        public Exception? Refusal { get; init; }
+
+        // Its read throws.
+        public bool Fails { get; set; }
+
         // A text it loads as it is listened to, and tells its listener of then.
         public string? LoadsAs { get; init; }
 
@@ -1387,10 +1611,10 @@ public sealed class CollectionStateRowTests
         public Action? Listening { get; set; }
 
         public IOahuState<Row> Row => field ??= OahuState.FromNotification(
-            () => FailsWhenWatched && Watched > 0 ? throw new RefusedException() : new Row(Key, Text), signal =>
+            () => Fails || (FailsWhenWatched && Watched > 0) ? throw new RefusedException() : new Row(Key, Text), signal =>
         {
             if (Refuses)
-                throw new RefusedException();
+                throw Refusal ?? new RefusedException();
             Listens++;
             _signal = signal;
             Listening?.Invoke();
@@ -1556,6 +1780,26 @@ public sealed class CollectionStateRowTests
             Current = value;
             foreach (var observer in _observers.ToArray())
                 observer.OnNext(value);
+        }
+    }
+
+    // An item that holds the state of its row.
+    public sealed class Held(IOahuState<Row> row)
+    {
+        public IOahuState<Row> Row => row;
+    }
+
+    // Logs each batch it receives as "name:" and its operations.
+    private sealed class Logged(string name, List<string> log) : IObserver<Batch>
+    {
+        public void OnNext(Batch value) => log.Add(name + ":" + string.Join(", ", value));
+
+        public void OnCompleted()
+        {
+        }
+
+        public void OnError(Exception error)
+        {
         }
     }
 

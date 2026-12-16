@@ -276,7 +276,12 @@ public sealed class BoardViewModel
 
     public void Remove(TaskEntry entry) => _entries.Remove(entry);
 
-    public void MoveToTop(TaskEntry entry) => _entries.Move(_entries.IndexOf(entry), 0);
+    public void MoveToTop(TaskEntry entry)
+    {
+        var index = _entries.IndexOf(entry);
+        if (index > 0)
+            _entries.Move(index, 0);
+    }
 }
 ```
 

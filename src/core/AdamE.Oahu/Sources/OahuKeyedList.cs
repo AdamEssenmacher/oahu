@@ -142,10 +142,12 @@ public static class OahuKeyedList
     /// </para>
     /// <para>
     /// <b>The delivery keeps its place in the order.</b> The source's delivery is queued inside the change, behind the
-    /// row state's own delivery and ahead of anything changed or published after it, as a derived state's is. The row
-    /// changes before a turn reach an observer as one batch, which holds what each read brought in, in order: each
-    /// read, the delivery's own included, replaces the rows that changed since the last one and are not equal to what
-    /// they were then. So changes with no read between give one replace with the latest value, and none for a row
+    /// delivery of every row state the change reaches, however deep, and ahead of anything changed or published after
+    /// it, as a derived state's is. A source that is queued already keeps its place, as a derived state does: one an
+    /// earlier change queued delivers where that change put it, which can be ahead of a row state that changed later.
+    /// The row changes before a turn reach an observer as one batch, which holds what each read brought in, in order:
+    /// each read, the delivery's own included, replaces the rows that changed since the last one and are not equal to
+    /// what they were then. So changes with no read between give one replace with the latest value, and none for a row
     /// equal again, while a row changed, read and changed back gives a replace for each read. A row change that comes
     /// before a change of the collection comes before it in the batch. A row whose key changed is removed and
     /// inserted, as for an item of the other overload.
@@ -491,12 +493,14 @@ public static class OahuKeyedList
     // arise: a state that refuses its watch keeps nothing, so the item is let go at once and the refusal thrown, as an
     // add that throws, and releasing a watch never throws, what a state's own code throws then being a fault, so no
     // watch is ever tried again. A watch is told inside a change, where no user code may run: it only marks its item
-    // and claims the source's place in the loop's queue. The marked items are read at a settle: before the source's
-    // rows are read on the loop's thread, replayed or delivered; before the collection's event is acted on, so row
-    // changes and changes of the collection reach the batches in the order they happened; and as a connect or an event
-    // that followed items ends, as an item followed then is marked, its row having been read before its state was
-    // watched, and a state that changed as it was watched told no watcher. A settle is one pass over the items marked
-    // as it starts: one item is mapped again as an item's event maps it, and several in one walk of the mirror, in the
+    // and claims the source's place in the loop's queue. One change claims it once, by the deepest watcher it reaches,
+    // so the source is queued behind every row state the change reaches, however deep. A source queued already keeps
+    // its place, as a derived state does, which can be ahead of a row state that changed later. The marked items are
+    // read at a settle: before the source's rows are read on the loop's thread, replayed or delivered; before the
+    // collection's event is acted on, so row changes and changes of the collection reach the batches in the order they
+    // happened; and as a connect or an event that followed items ends, as an item followed then is marked, its row
+    // having been read before its state was watched, and a state that changed as it was watched told no watcher.
+    // A settle is one pass over the items marked as it starts: one item is mapped again as an item's event maps it, and several in one walk of the mirror, in the
     // mirror's order, read at each of their places, into one batch, or by one resync if the connection is diverged; a
     // diverged connection resyncs at the next settle whether or not an item is marked. An
     // item marked during the pass, as by a read that changes its own state, stays marked for the next settle, so a
@@ -589,6 +593,11 @@ public static class OahuKeyedList
         // In the state form, the items whose row states changed, or that were followed after their rows were read:
         // their rows are read at the next settle. One may be here twice; its mark says whether it is still to read.
         private readonly Queue<Watcher> _stale = new();
+
+        // In the state form, the watcher that claims the source's place in the loop's queue for the change it was last
+        // collected for, and that change's number: the deepest watcher that change reached.
+        private Watcher? _claimer;
+        private long _claimChange;
 
         // In the state form, set while the connection settles or acts on the collection's event: a settle asked for
         // then, as by a row state's function that reads the list, does nothing, and the rows are read as they are.
@@ -755,8 +764,7 @@ public static class OahuKeyedList
                 _busy = true;
                 try
                 {
-                    if (!_disposed)
-                        Refollow([.. _collection]);
+                    RefollowAfterFailure();
                 }
                 finally
                 {
@@ -827,8 +835,7 @@ public static class OahuKeyedList
             }
             catch
             {
-                if (!_disposed)
-                    Refollow([.. _collection]);
+                RefollowAfterFailure();
                 throw;
             }
 
@@ -1149,6 +1156,25 @@ public static class OahuKeyedList
             _mirror = items;
             _commits++;
             _diverged = false;
+        }
+
+        // Follows the items the collection holds, after a failure that is being thrown. In the state form what that
+        // throws is let go, so the failure thrown is the first: only giving or watching an item's state throws here, no
+        // item is followed then, and the next read or change maps the collection again, which throws it again if it stands.
+        // The other form throws it in place of the first, as a handler whose remove threw is not thrown again by the
+        // next mapping.
+        private void RefollowAfterFailure()
+        {
+            if (_disposed)
+                return;
+            try
+            {
+                Refollow([.. _collection]);
+            }
+            catch when (_states is not null)
+            {
+                // Let go: the first failure is thrown.
+            }
         }
 
         // Follows the items, and no others, by difference: an item followed already keeps its handler, and only
@@ -1509,8 +1535,8 @@ public static class OahuKeyedList
         }
 
         // The watch of a followed item's row state, in the state form. Told inside a change, where it runs no user
-        // code: it marks its item and claims the source's place in the loop's queue, behind the state's own delivery;
-        // the item's row is read at the next settle.
+        // code: it marks its item and, if it is the deepest the change reached, claims the source's place in the
+        // loop's queue, behind every row state the change reaches; the item's row is read at the next settle.
         private sealed class Watcher(
             CollectionConnection<TItem, TRow> connection, TItem item, IOahuState<TRow> state, int depth)
             : Follower(null), IOahuStateWatcher
@@ -1547,9 +1573,20 @@ public static class OahuKeyedList
                 _lastChange = change;
                 changed.Add(this);
                 connection.MarkStale(this);
+
+                // The deepest watcher the change reaches claims, and of the deepest the last collected, which the
+                // stable sort puts last: the source is queued behind every row state the change reaches.
+                if (connection._claimChange != change || depth >= connection._claimer!.Depth)
+                {
+                    connection._claimChange = change;
+                    connection._claimer = this;
+                }
             }
 
-            public IOahuLoopEntry? TakeDelivery() => connection._source.ClaimDelivery();
+            // Only the watcher that claims for the change: the others' deliveries would queue the source ahead of a
+            // deeper row state of the same change.
+            public IOahuLoopEntry? TakeDelivery() =>
+                connection._claimer == this ? connection._source.ClaimDelivery() : null;
 
             // A state that is not Oahu's own delivered, as a derived state hears one. Its replay as it is watched marks
             // an item that is marked as it is followed in any case.
