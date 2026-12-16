@@ -43,34 +43,45 @@ public struct OahuTime: Hashable, Comparable, Sendable {
     /// The ticks of 100 nanoseconds since midnight, from 0 to 863,999,999,999.
     public var ticksSinceMidnight: Int64 { ticks }
 
-    /// The reading the zone's clocks show at that instant, or nil when the date is not finite. The zone's offset from
-    /// GMT at that instant is added to it, and a part of a tick is rounded down, towards midnight.
+    /// The reading the zone's clocks show at that instant, or nil when the date is not finite: the exact local reading,
+    /// with a part of a tick rounded down, towards the start of the day. The zone's offset from GMT is the one it has at
+    /// the start of the whole second the date falls in, as for an `OahuDay`.
+    ///
+    /// A `Date` near the present holds steps of about 119 nanoseconds, coarser than a tick, so most ticks of such a
+    /// date's second are not any `Date`'s reading.
     public init?(_ date: Date, in zone: TimeZone) {
         let seconds = date.timeIntervalSinceReferenceDate
         guard seconds.isFinite else { return nil }
-        let offset = zone.secondsFromGMT(for: date)
-        // Beyond 2^46 seconds a Date holds at most 64 parts of a second, so the rest of a day is exact in a Double and
-        // its ticks are whole.
-        guard abs(seconds) < 0x1p46 else {
-            let rest = (seconds.truncatingRemainder(dividingBy: 86_400) + Double(offset) + 172_800)
-                .truncatingRemainder(dividingBy: 86_400)
-            self.init(unchecked: Int64(rest * Double(Self.ticksPerSecond)))
-            return
-        }
-        // The local midnight at or before the date, in seconds since 2001, an integer.
-        let days = OahuDay.daysSince1970(seconds, offset: offset) - OahuDay.referenceDays
-        let midnight = Double(days) * 86_400 - Double(offset)
-        func reading(_ ticks: Int64) -> Double { midnight + Double(ticks) / Double(Self.ticksPerSecond) }
-        let nearest = Int64(((seconds - midnight) * Double(Self.ticksPerSecond)).rounded())
-        // Scaling can round onto a tick from either side. Compare in Date's own representation, as an instant does,
-        // so a decoded time and the instant before it stay distinct. The date is before the next midnight, so this
-        // stays below 864,000,000,000 ticks.
-        self.init(unchecked: seconds < reading(nearest) ? nearest - 1 : nearest)
+        let offset = zone.secondsFromGMT(for: Date(timeIntervalSinceReferenceDate: seconds.rounded(.down)))
+        // Split towards zero, so the fraction is exact and has the date's sign. A floor would round a tiny negative
+        // fraction up to a whole second.
+        let whole = seconds.rounded(.towardZero)
+        let fraction = seconds - whole
+        // Exact for any size, and an integer of seconds within a day either way.
+        let second = Int64(whole.truncatingRemainder(dividingBy: 86_400)) + Int64(offset)
+        let localSecond = (second % 86_400 + 86_400) % 86_400
+        let ticks = localSecond * Self.ticksPerSecond + Self.floorTicks(fraction)
+        let ticksPerDay = Self.range.upperBound + 1
+        self.init(unchecked: (ticks % ticksPerDay + ticksPerDay) % ticksPerDay)
     }
 
-    /// That reading on 2001-01-01 GMT, the day a `Date` counts from.
+    /// The exact product's floor of a fraction of a second, in ticks, between -10^7 and 10^7.
+    static func floorTicks(_ fraction: Double) -> Int64 {
+        let scale = Double(ticksPerSecond)
+        let floor = (fraction * scale).rounded(.down)
+        // Off only when the product rounded up onto an integer: the fused difference is exact in sign.
+        return Int64(floor.addingProduct(-fraction, scale) > 0 ? floor - 1 : floor)
+    }
+
+    /// The reading on 2001-01-01 GMT, the day a `Date` counts from: the earliest `Date` not before the tick. A whole
+    /// second is exact; most other ticks are not a `Date`, and the next `Date` after the tick is used. So
+    /// `OahuTime(time.gmtDate, in: .gmt) == time` for every time of day.
     public var gmtDate: Date {
-        Date(timeIntervalSinceReferenceDate: Double(ticks) / Double(Self.ticksPerSecond))
+        let scale = Double(Self.ticksPerSecond)
+        let seconds = Double(ticks) / scale
+        // Below the exact tick when the fused difference is negative; the quotient is the nearest, so the next is above.
+        let below = (-Double(ticks)).addingProduct(seconds, scale) < 0
+        return Date(timeIntervalSinceReferenceDate: below ? seconds.nextUp : seconds)
     }
 
     /// Orders times from midnight to the last tick of the day.
