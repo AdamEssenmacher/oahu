@@ -1156,6 +1156,10 @@ internal sealed partial class ContractModelBuilder
                 return new ValueTypeModel(ValueKind.Instant, false);
             if (Is(named, _values.TimeSpan))
                 return new ValueTypeModel(ValueKind.Duration, false);
+            if (Is(named, _values.DateOnly))
+                return new ValueTypeModel(ValueKind.Day, false);
+            if (Is(named, _values.TimeOnly))
+                return new ValueTypeModel(ValueKind.Time, false);
             if (Is(named, _values.Color))
                 return new ValueTypeModel(ValueKind.Color, false);
             if (Is(named, _values.Unit))
@@ -1230,8 +1234,8 @@ internal sealed partial class ContractModelBuilder
     private void NotAValue(ITypeSymbol type, ISymbol where) =>
         Problem(ContractRules.NotAValue, where,
             $"{type.ToDisplayString()} is not a type a contract value may have. A value is a bool, an int, a long, a " +
-            "double, a string, a DateTimeOffset, a TimeSpan, an OahuColor, an enum, a record, a union, an OahuList<T> of " +
-            "values, or a nullable value of one of them.");
+            "double, a string, a DateTimeOffset, a TimeSpan, a DateOnly, a TimeOnly, an OahuColor, an enum, a record, a " +
+            "union, an OahuList<T> of values, or a nullable value of one of them.");
 
     // A record, a union, a union's case and an enum are not generic. An enum cannot be, but Roslyn calls a type
     // declared in a generic type generic, and that is what both branches ask. The declaration breaks the rule, however

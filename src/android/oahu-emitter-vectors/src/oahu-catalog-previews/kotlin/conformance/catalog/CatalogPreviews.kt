@@ -53,6 +53,8 @@ public enum class CatalogPreviews(public val id: String, public val title: Strin
         _stream12(_preview, "AA==")
         _stream13(_preview, "AA==")
         _stream15(_preview, "AQQ=")
+        _stream16(_preview, "8+RX")
+        _stream17(_preview, "AA==")
     }
 
     private fun _entryFilled(_preview: Catalog.Preview) {
@@ -71,6 +73,8 @@ public enum class CatalogPreviews(public val id: String, public val title: Strin
         _stream12(_preview, "AwECAgQAAQA=")
         _stream13(_preview, "BURyYWZ0")
         _stream15(_preview, "AwQAAAFhBUFscGhhAAEBYgRCZXRh")
+        _stream16(_preview, "jLUC")
+        _stream17(_preview, "/v/NpqUy")
     }
 
     private fun _stream0(_preview: Catalog.Preview, vararg _base64: String) {
@@ -131,6 +135,14 @@ public enum class CatalogPreviews(public val id: String, public val title: Strin
 
     private fun _stream15(_preview: Catalog.Preview, vararg _base64: String) {
         _preview.setRows(OahuCaptured.rows(*_base64) { _reader -> CatalogRowCodec.read(_reader) })
+    }
+
+    private fun _stream16(_preview: Catalog.Preview, vararg _base64: String) {
+        _preview.setDue(OahuCaptured.value(*_base64) { _reader -> _reader.readDay() })
+    }
+
+    private fun _stream17(_preview: Catalog.Preview, vararg _base64: String) {
+        _preview.setAlarm(OahuCaptured.value(*_base64) { _reader -> _reader.readTime() })
     }
 
     // A duration is a count of 100-nanosecond ticks.

@@ -92,6 +92,9 @@ public sealed class OahuTestLoop : IDisposable
     // long.MaxValue, and only grows, so an ID is positive and never issued twice, across test loops and threads.
     private static long s_lastMountId = Random.Shared.NextInt64(1, 1L << 62);
 
+    // The last mount ID this test loop issued, when it issues its own from a fixed start instead, as a capture's do.
+    private long? _lastOwnMountId;
+
     // The contract name of each mount of this test loop that is open: added when the core registers the stand-in and
     // removed when it unregisters it, at the close request. The test loop's thread only.
     private readonly Dictionary<long, string> _openMounts = [];
@@ -131,6 +134,15 @@ public sealed class OahuTestLoop : IDisposable
         _nativeCaller = new NativeCaller();
         t_current = new WeakReference<OahuTestLoop>(this);
     }
+
+    /// <summary>
+    /// Makes the calling thread the UI thread, as the public constructor does, for a test loop that issues mount IDs
+    /// of its own, each one more than the last, from <paramref name="lastMountId"/> plus one. They can repeat those of
+    /// other test loops.
+    /// </summary>
+    internal OahuTestLoop(long lastMountId)
+        : this() =>
+        _lastOwnMountId = lastMountId;
 
     // The thread's test loop, if its record is alive.
     private static OahuTestLoop? CurrentOnThread =>
@@ -459,7 +471,9 @@ public sealed class OahuTestLoop : IDisposable
             mount = screen.RegisterMount(
                 _ =>
                 {
-                    var id = Interlocked.Increment(ref s_lastMountId);
+                    var id = _lastOwnMountId is { } last
+                        ? (_lastOwnMountId = checked(last + 1)).Value
+                        : Interlocked.Increment(ref s_lastMountId);
                     _openMounts.Add(id, contractName);
                     return id;
                 },

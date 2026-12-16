@@ -1,4 +1,4 @@
-oahu 2 contract ItemViewModel
+oahu 3 contract ItemViewModel
 stream 0 state Item: Item
 stream 1 state Row: ItemRow
 type Item = record {Key: string}

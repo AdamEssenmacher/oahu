@@ -12,7 +12,7 @@ namespace AdamE.Oahu.Build.Tests;
 public sealed class PreviewCapturesTests : IDisposable
 {
     internal const string Signature = """
-        oahu 2 contract Tasks
+        oahu 3 contract Tasks
         stream 0 state Title: string
         stream 1 events Done: unit
         stream 2 list Rows: TaskRow

@@ -34,7 +34,7 @@ public sealed class SwiftConformanceSourcesTests
     /// which a payload label may be; and members named as those Swift gives every generated type.
     /// </summary>
     internal static readonly string Names = """
-        oahu 2 contract Names
+        oahu 3 contract Names
         stream 0 state Text: String
         stream 1 state Moment: Date
         stream 2 state Outcome: Result
@@ -94,7 +94,7 @@ public sealed class SwiftConformanceSourcesTests
     /// module's type. The package's client builds <c>Result.failed(cause: Error(message: "disk"), all: Results(count: 1))</c>.
     /// </summary>
     internal const string Lookup = """
-        oahu 2 contract Lookup
+        oahu 3 contract Lookup
         stream 0 state Outcome: Result
         type Result = union {Error {Code: int}, Failed {Cause: Error, All: Results}}
         type Error = record {Message: string}
@@ -110,7 +110,7 @@ public sealed class SwiftConformanceSourcesTests
     /// play on a preview port.
     /// </summary>
     internal const string Hostile = """
-        oahu 2 contract Hostile
+        oahu 3 contract Hostile
         stream 0 state Default: Preview?
         stream 1 editable Class: list<string>
         stream 2 events Repeat: unit
@@ -131,7 +131,7 @@ public sealed class SwiftConformanceSourcesTests
 
     /// <summary>A contract whose model is named <c>Preview</c>, as the handle nested in it, which names the model through its alias.</summary>
     internal const string SelfNamed = """
-        oahu 2 contract Preview
+        oahu 3 contract Preview
         stream 0 editable Title: string
         member 0 edit Title: stream 0
         member 1 method Rename(title: string)

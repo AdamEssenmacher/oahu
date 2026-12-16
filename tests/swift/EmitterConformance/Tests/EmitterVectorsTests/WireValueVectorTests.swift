@@ -75,6 +75,7 @@ private let declared: [Swift.String: any AnyCodec] = [
     "Pair": codec(Pair._read, Pair._write),
     "Sampler": codec(Sampler._read, Sampler._write),
     "Swatch": codec(Swatch._read, Swatch._write),
+    "Schedule": codec(Schedule._read, Schedule._write),
     "Priority": codec(Priority._read, Priority._write),
     "Solo": codec(Solo._read, Solo._write),
     "Wide": codec(Wide._read, Wide._write),

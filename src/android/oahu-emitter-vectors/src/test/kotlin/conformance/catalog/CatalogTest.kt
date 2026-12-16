@@ -3,6 +3,8 @@ package conformance.catalog
 import com.adamessenmacher.oahu.runtime.OahuColor
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -40,6 +42,8 @@ class CatalogTest {
         assertEquals(listOf(listOf(1, 2), null, emptyList<Int>()), model.lists)
         assertEquals("Draft", model.title)
         assertEquals(listOf(CatalogRow("a", "Alpha"), CatalogRow("b", "Beta")), model.rows)
+        assertEquals(LocalDate.of(2024, 2, 29), model.due)
+        assertEquals(LocalTime.ofNanoOfDay(86_399_999_999_900), model.alarm)
         model._close()
     }
 
@@ -60,6 +64,8 @@ class CatalogTest {
         assertNull(model.note)
         assertEquals(emptyList<List<Int>?>(), model.lists)
         assertEquals(emptyList<CatalogRow>(), model.rows)
+        assertEquals(LocalDate.of(1, 1, 1), model.due)
+        assertEquals(LocalTime.MIDNIGHT, model.alarm)
         model._close()
     }
 

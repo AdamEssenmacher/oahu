@@ -199,12 +199,12 @@ public sealed class SessionTests
         // Edge values: the smallest and largest of each, negative zero, an empty string, and no tags.
         public static readonly Reading Lows = new(
             int.MinValue, long.MaxValue, -0.0, "", DateTimeOffset.FromUnixTimeMilliseconds(-62135596800000), TimeSpan.MinValue,
-            new OahuColor(0, 0, 0, 0), false, null, []);
+            DateOnly.MinValue, TimeOnly.MinValue, new OahuColor(0, 0, 0, 0), false, null, []);
 
         // The other ends: a NaN, text beyond ASCII and outside the Basic Multilingual Plane, and tags.
         public static readonly Reading Highs = new(
             int.MaxValue, long.MinValue, double.NaN, "naïve ☃ \U0001D11E", DateTimeOffset.FromUnixTimeMilliseconds(253402300799999),
-            TimeSpan.MaxValue, new OahuColor(255, 128, 1, 255), true, Shade.Light, ["x", ""]);
+            TimeSpan.MaxValue, DateOnly.MaxValue, TimeOnly.MaxValue, new OahuColor(255, 128, 1, 255), true, Shade.Light, ["x", ""]);
 
         /// <summary>Every task a method returned, in order, which the recorder reads to see what a call did.</summary>
         public List<Task> Started { get; } = [];

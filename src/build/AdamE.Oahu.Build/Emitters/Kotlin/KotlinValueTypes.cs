@@ -27,7 +27,8 @@ namespace AdamE.Oahu.Build.Emitters.Kotlin;
 /// </description></item>
 /// <item><description>
 /// Values are <c>Boolean</c>, <c>Int</c>, <c>Long</c>, <c>Double</c>, <c>String</c>, <c>java.time.Instant</c>,
-/// <c>java.time.Duration</c>, <c>OahuColor</c>, <c>List&lt;T&gt;</c> and <c>T?</c>. A duration is
+/// <c>java.time.Duration</c>, <c>java.time.LocalDate</c> for a day, <c>java.time.LocalTime</c> for a time of day,
+/// <c>OahuColor</c>, <c>List&lt;T&gt;</c> and <c>T?</c>. A duration is
 /// <c>java.time.Duration</c>, which holds every count of 100-nanosecond ticks exactly; its codec writes a duration with
 /// a part of a tick rounded down, towards the earlier time, and refuses one of more ticks than a <c>long</c> holds.
 /// </description></item>
@@ -301,6 +302,8 @@ internal static class KotlinValueTypes
             ValueKind.String => imports.External(KotlinSymbol.String),
             ValueKind.Instant => imports.External(KotlinSymbol.Instant),
             ValueKind.Duration => imports.External(KotlinSymbol.Duration),
+            ValueKind.Day => imports.External(KotlinSymbol.LocalDate),
+            ValueKind.Time => imports.External(KotlinSymbol.LocalTime),
             ValueKind.Color => imports.External(KotlinSymbol.OahuColor),
             ValueKind.Unit => imports.External(KotlinSymbol.Unit),
             ValueKind.List => $"{imports.External(KotlinSymbol.List)}<{Spell(imports, type.Item!)}>",
@@ -406,6 +409,8 @@ internal static class KotlinValueTypes
                 ValueKind.String => $"{reader}.readString()",
                 ValueKind.Instant => $"{reader}.readInstant()",
                 ValueKind.Duration => Durations($"{helpers}readDuration({reader})"),
+                ValueKind.Day => $"{reader}.readDay()",
+                ValueKind.Time => $"{reader}.readTime()",
                 ValueKind.Color => $"{reader}.readColor()",
                 ValueKind.List => $"{reader}.readList {{ {ReadInline(value.Item!)} }}",
                 ValueKind.Named => $"{imports.Generated(value.Name! + "Codec")}.read({reader})",
@@ -433,6 +438,8 @@ internal static class KotlinValueTypes
                 ValueKind.String => $"{writer}.writeString({expression})",
                 ValueKind.Instant => $"{writer}.writeInstant({expression})",
                 ValueKind.Duration => Durations($"{helpers}writeDuration({writer}, {expression})"),
+                ValueKind.Day => $"{writer}.writeDay({expression})",
+                ValueKind.Time => $"{writer}.writeTime({expression})",
                 ValueKind.Color => $"{writer}.writeColor({expression})",
                 ValueKind.List => $"{writer}.writeList({expression}) {{ _, {Item(depth)} -> {WriteInline(value.Item!, Item(depth), depth + 1)} }}",
                 ValueKind.Named => $"{imports.Generated(value.Name! + "Codec")}.write({writer}, {expression})",
