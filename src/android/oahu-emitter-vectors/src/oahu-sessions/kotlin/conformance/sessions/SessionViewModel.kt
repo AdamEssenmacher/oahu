@@ -86,6 +86,19 @@ public class SessionViewModel(port: OahuPort) {
         _connection.call(3) { _writer -> QueryCodec.write(_writer, query) }
     }
 
+    /**
+     * Calls Load on the view model and waits until this call's work has ended, whatever its outcome, or until the
+     * screen closes. It returns no value and says nothing of the outcome, which the model's streams carry. On the UI
+     * thread.
+     *
+     * Cancelling the coroutine does not end the wait: the cancel is sent if the call is still waiting then, a C# method
+     * that takes a token sees it, and the call throws the coroutine's CancellationException once the work has ended or
+     * the screen has closed.
+     */
+    public suspend fun awaitLoad(query: Query) {
+        _connection.callAwaited(3) { _writer -> QueryCodec.write(_writer, query) }
+    }
+
     /** Calls Fail on the view model without waiting for asynchronous work to finish. */
     public fun fail() {
         _connection.call(4)
@@ -177,7 +190,9 @@ public class SessionViewModel(port: OahuPort) {
             }
         }
 
-        /** Answers each call of Load with handler, given the call's value. */
+        /**
+         * Answers each call of Load with handler, given the call's value. awaitLoad returns once the handler has run.
+         */
         public fun onLoad(handler: (Query) -> Unit) {
             _port.onMethod(3) { _reader ->
                 val _value = QueryCodec.read(_reader)

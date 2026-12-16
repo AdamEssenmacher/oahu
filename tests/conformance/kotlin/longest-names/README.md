@@ -10,13 +10,13 @@ The Kotlin emitter's output for one contract whose names are each the longest th
 | A case of the union `L` | 247 | the case's class file, 255, `OAHU400` | the case's class file, 255 | `OAHU400` | `KotlinLongestNamesFixture.One_character_more_is_refused` |
 | A model | 186 | its screen provider's source file stem, 200, `OAHU232` | the provider's class file `NScreenProvider$createScreen$2.class`, 221; in the run's package, `N$Companion.class` and `N$_Editable.class`, 202 | `OAHU232` on the provider's file | `KotlinLongestNamesFixture.One_character_more_is_refused` |
 
-The model has a state of each type, an editable, a keyed list, events and a method, so it has each of its nested classes. The module compiles the files of the run's package. The fixture neither writes nor compiles the screen provider's file at its 200-character stem: `KotlinLongestNamesFixture.Each_name_at_its_limit_is_generated_and_each_class_file_name_fits` checks only the length of its name, and its longest class file, of 221 characters, is under the limit of 255.
+The model has a state of each type, an editable, a keyed list, events and a `Task` method, so it has each of its nested classes, and the method's suspend form, `awaitPing`, which compiles to no class of its own. The module compiles the files of the run's package. The fixture neither writes nor compiles the screen provider's file at its 200-character stem: `KotlinLongestNamesFixture.Each_name_at_its_limit_is_generated_and_each_class_file_name_fits` checks only the length of its name, and its longest class file, of 221 characters, is under the limit of 255.
 
 The module's test checks three things:
 
 1. The class files under the module's class folder are those the emitter predicts, which the build tool's test writes to `class-files.txt` beside the sources. Two of them have names of 255 characters.
 2. Each predicted class loads by its name.
-3. The model, built on the preview port, reads back each value its preview wrote through the generated codecs, settles an edit, and calls its method.
+3. The model, built on the preview port, reads back each value its preview wrote through the generated codecs, settles an edit, and calls its method, in both forms.
 
 So a class the compiler could not write, or wrote under another name, fails the test even though the compile succeeded.
 

@@ -129,7 +129,8 @@ public sealed class KotlinLongestNamesFixture
         }
     }
 
-    // A contract with a state of each type and a stream of each kind, so that its model has every holder.
+    // A contract with a state of each type and a stream of each kind, so that its model has every holder, and a Task
+    // method, whose suspend form adds no class file.
     private static (Emitted Emitted, ContractSet Set) Emit(string record, string @enum, string union, string unionCase, string shortCase, string model)
     {
         var signature = string.Join(
@@ -143,7 +144,7 @@ public sealed class KotlinLongestNamesFixture
             "stream 5 list Rows: Row",
             "stream 6 events Pinged: int",
             "member 0 edit Title: stream 4",
-            "member 1 method Ping(times: int)",
+            "member 1 method Ping(times: int) task",
             $"type {record} = record {{Value: int}}",
             $"type {@enum} = enum {{First, Second}}",
             $"type {union} = union {{{unionCase} {{Value: int}}, Other {{}}}}",
