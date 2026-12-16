@@ -2,18 +2,6 @@ package com.adamessenmacher.referenceapp
 
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import com.adamessenmacher.oahu.compose.rememberOahuTextFieldState
-
-@Composable
-fun PasswordFormViewModelScreen(model: PasswordFormViewModel) {
-    val first = rememberOahuTextFieldState(model::password)
-    val second = rememberOahuTextFieldState(model::confirmation)
-    DisposableEffect(model) { onDispose { model.reset() } }
-    Text("Try matching sample values. Use disposable text only.")
-    OutlinedSecureTextField(state = first.state, inputTransformation = first.inputTransformation, label = { Text("Password") })
-    OutlinedSecureTextField(state = second.state, inputTransformation = second.inputTransformation, label = { Text("Confirm password") })
-    Button(onClick = model::submit, enabled = model.canSubmit) { Text("Submit and clear") }
-}
 
 @Composable
 fun ControlsViewModelScreen(model: ControlsViewModel) {
