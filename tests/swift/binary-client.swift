@@ -26,6 +26,8 @@ func name(_ reason: OahuFormatError.Reason) -> String {
     case .stringLengthExceedsBytes: "stringLengthExceedsBytes"
     case .invalidUTF8: "invalidUTF8"
     case .instantOutOfRange: "instantOutOfRange"
+    case .dayOutOfRange: "dayOutOfRange"
+    case .timeOutOfRange: "timeOutOfRange"
     case .truncatedColor: "truncatedColor"
     case .invalidPresence: "invalidPresence"
     case .listCountExceedsBytes: "listCountExceedsBytes"
@@ -168,6 +170,25 @@ func run() throws {
     var applied: [Row] = []
     apply(batch, to: &applied)
     check(applied == [Row(key: "b", title: "B")], "a batch applied")
+
+    // A day and a time of day, through the inlined reads and writes, with their range checks.
+    guard let day = OahuDay(year: 9999, month: 12, day: 31), let time = OahuTime(ticksSinceMidnight: 863_999_999_999)
+    else { fatalError("The latest day and time of day are valid.") }
+    let civilBytes = try OahuWriter.encode { writer throws(OahuWriteError) in
+        writer.writeDay(day)
+        writer.writeTime(time)
+    }
+    check(civilBytes == [0xc0, 0x82, 0xe6, 0x02, 0xfe, 0xff, 0xcd, 0xa6, 0xa5, 0x32], "a day and a time of day written")
+    let civil = try decode(civilBytes) { reader throws(OahuFormatError) in (try reader.readDay(), try reader.readTime()) }
+    check(civil == (day, time), "a day and a time of day round trip")
+    do throws(OahuFormatError) {
+        _ = try decode([0x00, 0xc2, 0x82, 0xe6, 0x02]) { reader throws(OahuFormatError) in
+            (try reader.readTime(), try reader.readDay())
+        }
+        check(false, "a day after 9999-12-31 read")
+    } catch {
+        check(name(error.reason) == "dayOutOfRange" && error.offset == 1, "a late day rejected as \(name(error.reason))")
+    }
 
     // A cursor gone on with inside a nullable value: the inlined nextItem sets the mark, and the runtime's ensureEnd
     // reports it.

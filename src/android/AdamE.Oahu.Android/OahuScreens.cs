@@ -298,8 +298,8 @@ public static class OahuScreens
         return Register(viewModel, owner);
     }
 
-    // Initializes, then runs the factory with a new scope, to which a disposable view model is added last. If the
-    // factory throws or returns null, the scope closes before the exception leaves.
+    // Initializes, then builds the view model with a new scope. If the factory throws or returns null, the scope closes
+    // before the exception leaves.
     private static (TContract ViewModel, OahuScopeOwner Owner) Build<TContract>(Func<OahuScope, TContract> factory)
         where TContract : class
     {
@@ -307,11 +307,7 @@ public static class OahuScreens
         var owner = new OahuScopeOwner();
         try
         {
-            var viewModel = factory(owner.Scope)
-                ?? throw new InvalidOperationException("The factory returned no view model.");
-            if (viewModel is IDisposable disposable)
-                owner.Scope.Add(disposable);
-            return (viewModel, owner);
+            return (owner.Build(factory), owner);
         }
         catch
         {

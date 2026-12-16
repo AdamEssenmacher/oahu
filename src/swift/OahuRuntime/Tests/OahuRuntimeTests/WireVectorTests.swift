@@ -4,7 +4,7 @@ import Testing
 
 private enum Primitive: String, CaseIterable, Sendable {
     case varUInt = "varuint"
-    case count, bool, int, long, double, string, instant, duration, color, unit
+    case count, bool, int, long, double, string, instant, duration, day, time, color, unit
 }
 
 /// A type expression of the vector file, such as `list<Item?>` or `batch<Row>`.
@@ -71,6 +71,8 @@ private indirect enum Value: Equatable, Sendable {
     case stringUTF8([UInt8])
     case instant(Date)
     case durationTicks(Int64)
+    case day(OahuDay)
+    case time(OahuTime)
     case color(OahuColor)
     case unit
     case list([Value])
@@ -226,6 +228,8 @@ private struct VectorCodec: Sendable {
             case .string: return .stringUTF8(Array(try reader.readString().utf8))
             case .instant: return .instant(try reader.readInstant())
             case .duration: return .durationTicks(try reader.readDurationTicks())
+            case .day: return .day(try reader.readDay())
+            case .time: return .time(try reader.readTime())
             case .color: return .color(try reader.readColor())
             case .unit: return .unit
             }
@@ -281,6 +285,8 @@ private struct VectorCodec: Sendable {
             case .stringUTF8(let bytes): try writer.writeString(String(decoding: bytes, as: UTF8.self))
             case .instant(let date): try writer.writeInstant(date)
             case .durationTicks(let ticks): writer.writeDurationTicks(ticks)
+            case .day(let day): writer.writeDay(day)
+            case .time(let time): writer.writeTime(time)
             case .color(let color): writer.writeColor(color)
             case .unit: break
             default: preconditionFailure("\(value) is not a \(type)")
@@ -351,6 +357,8 @@ private struct VectorCodec: Sendable {
                 let milliseconds = try number(Int64.self)
                 return .instant(Date(timeIntervalSinceReferenceDate: (Double(milliseconds) - 978_307_200_000) / 1_000))
             case .duration: return .durationTicks(try number(Int64.self))
+            case .day: return .day(try required(OahuDay(daysSince1970: required(json.int)), "a valid day"))
+            case .time: return .time(try required(OahuTime(ticksSinceMidnight: number(Int64.self)), "a valid time of day"))
             case .color:
                 let rgba = try required(json.object)
                 func component(_ name: String) throws -> UInt8 { try required(UInt8(exactly: required(rgba[name].int))) }
@@ -491,7 +499,7 @@ private struct Vector: Sendable, CustomTestStringConvertible {
             let last = try required(input[start...].firstIndex { $0 < 0x80 })
             let length = input[start...last].reversed().reduce(0) { ($0 << 7) | Int($1 & 0x7f) }
             return last + 1 + length
-        case .varUInt, .count, .int, .long, .instant, .duration:
+        case .varUInt, .count, .int, .long, .instant, .duration, .day, .time:
             let last = try required(input[start...].firstIndex { $0 < 0x80 })
             return last + 1
         }
@@ -548,6 +556,8 @@ extension OahuFormatError.Reason {
         case .intOverflow: "int-overflow"
         case .stringLengthExceedsBytes: "string-length-exceeds-bytes"
         case .instantOutOfRange: "instant-range"
+        case .dayOutOfRange: "day-range"
+        case .timeOutOfRange: "time-range"
         case .invalidUTF8: "string-utf8"
         case .listCountExceedsBytes: "list-count-exceeds-bytes"
         case .indexOutOfRange: "index-range"

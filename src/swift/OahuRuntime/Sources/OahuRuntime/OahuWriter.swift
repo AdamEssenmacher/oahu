@@ -228,6 +228,19 @@ public struct OahuWriter: ~Copyable {
         }
     }
 
+    /// Writes a day as days since 1970-01-01. Every `OahuDay` is in the format's range, so none is refused.
+    @inlinable
+    public mutating func writeDay(_ day: OahuDay) {
+        writeInt(day.daysSince1970)
+    }
+
+    /// Writes a time of day as ticks of 100 nanoseconds since midnight. Every `OahuTime` is in the format's range, so
+    /// none is refused.
+    @inlinable
+    public mutating func writeTime(_ time: OahuTime) {
+        writeLong(time.ticks)
+    }
+
     /// Writes four straight-alpha sRGB bytes in red, green, blue, alpha order.
     @inlinable
     public mutating func writeColor(_ color: OahuColor) {

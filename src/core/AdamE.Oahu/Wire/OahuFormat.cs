@@ -28,6 +28,9 @@ public static class OahuFormat
     // The number of bytes of a color: red, green, blue and alpha, one byte each.
     internal const int ColorSize = 4;
 
+    // The DateOnly.DayNumber of 1970-01-01, the day a day's value counts from: the days from 0001-01-01.
+    internal const int UnixEpochDayNumber = 719_162;
+
     // The tags of a keyed list's operations in a batch, each written as a variable-length integer.
     internal const byte InsertTag = 0;
     internal const byte RemoveTag = 1;

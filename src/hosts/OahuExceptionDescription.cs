@@ -145,7 +145,7 @@ internal static class OahuExceptionDescription
         var bytes = 0;
         while (length < text.Length)
         {
-            var step = char.IsHighSurrogate(text[length]) && length + 1 < text.Length ? 2 : 1;
+            var step = length + 1 < text.Length && char.IsSurrogatePair(text[length], text[length + 1]) ? 2 : 1;
             var size = encoding.GetByteCount(text.AsSpan(length, step));
             if (bytes + size > room)
                 break;

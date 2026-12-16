@@ -81,8 +81,10 @@ internal static class NativeRules
     internal const string BuildStopped = "OAHU215";
 
     /// <summary>
-    /// The build targets' own: an <c>OahuNativeLanguage</c> item without its <c>Folder</c> or its <c>Name</c>, or an app
-    /// that declares more than one <c>OahuSwiftPackage</c>, or one that is not a folder with a <c>Package.swift</c>.
+    /// The build targets' own: an <c>OahuNativeLanguage</c> item without its <c>Folder</c> or its <c>Name</c>; an app
+    /// that declares more than one <c>OahuSwiftPackage</c>, or one that is not a folder with a <c>Package.swift</c>; or
+    /// an app that declares more than one <c>OahuGradleModule</c>, one without its <c>Package</c>, or one that is not a
+    /// folder with a <c>build.gradle.kts</c> or a <c>build.gradle</c>.
     /// </summary>
     internal const string LanguageInvalid = "OAHU216";
 
@@ -105,7 +107,10 @@ internal static class NativeRules
     /// </summary>
     internal const string NoSwiftRuntime = "OAHU220";
 
-    /// <summary>The Swift build's own: the app supports an iOS before 17, which the runtime does not.</summary>
+    /// <summary>
+    /// The Swift and Gradle builds' own: the app supports an iOS before 17, or an Android before API level 28, which
+    /// the runtime does not.
+    /// </summary>
     internal const string IosTooOld = "OAHU221";
 
     /// <summary>The Swift build's own: the build's runtime identifier is not one the Swift package is built for.</summary>
@@ -128,4 +133,22 @@ internal static class NativeRules
     /// run at the same time.
     /// </summary>
     internal const string LanguageInEachFramework = "OAHU225";
+
+    /// <summary>
+    /// The Gradle build's own: the Gradle module is in no Gradle build, with no settings script in its folder or one
+    /// above it, or that build has no Gradle wrapper.
+    /// </summary>
+    internal const string NoGradleBuild = "OAHU226";
+
+    /// <summary>
+    /// The Gradle build's own: <c>OahuAndroidMavenRepository</c> or <c>OahuAndroidVersion</c>, which AdamE.Oahu.Android
+    /// sets, is not set, or the repository folder does not exist.
+    /// </summary>
+    internal const string NoAndroidRepository = "OAHU227";
+
+    /// <summary>
+    /// The Gradle build's own: Gradle could not build the module, or handed back no AAR and POM. Each Kotlin error is the
+    /// build's error at its file, line and column, without an ID; this one names the log.
+    /// </summary>
+    internal const string GradleBuildFailed = "OAHU228";
 }

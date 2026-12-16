@@ -438,18 +438,19 @@ public sealed class OahuTestLoop : IDisposable
     /// <remarks>
     /// <para>
     /// It takes the path a host takes for a view model built with a scope: it creates an <see cref="OahuScopeOwner"/>,
-    /// calls <paramref name="factory"/> with its <see cref="OahuScopeOwner.Scope"/>, and mounts the view model as
-    /// <see cref="Mount{TContract}(TContract, IDisposable)"/> does, with the owner as the owned resource. The scope
-    /// closes last when the mount closes. A view model the factory returns that is <see cref="IDisposable"/> is added
-    /// to the scope after the factory returns, so it is disposed first when the scope closes.
+    /// runs <paramref name="factory"/> with <see cref="OahuScopeOwner.Build{TViewModel}"/>, and mounts the view model
+    /// as <see cref="Mount{TContract}(TContract, IDisposable)"/> does, with the owner as the owned resource. The scope
+    /// closes last when the mount closes. It disposes the view model first, if it is <see cref="IDisposable"/>, and
+    /// then each resource it holds once, newest first, those the view model adds after it is built included.
     /// </para>
     /// <para>
     /// If <paramref name="factory"/> is null, the call is on another thread, or the test loop is over, this throws and
     /// creates nothing. From then on the scope is the test loop's, and a failure closes it in one of two ways. If the
-    /// factory throws or returns null, or the exporter or the stand-in screen is not created, the test loop closes the
-    /// scope before the exception leaves. Once the stand-in screen exists it owns the scope, so a registration that
-    /// fails closes the scope with the screen, last in teardown order. What the scope throws as it closes then is
-    /// recorded as a failure for <see cref="TakeFailures"/>. Either way, the creation's exception is the one thrown.
+    /// factory throws or returns null, the factory ended the test loop or disposed its <see cref="Loop"/>, or the
+    /// exporter or the stand-in screen is not created, the test loop closes the scope before the exception leaves. Once
+    /// the stand-in screen exists it owns the scope, so a registration that fails closes the scope with the screen,
+    /// last in teardown order. What the scope throws as it closes then is recorded as a failure for
+    /// <see cref="TakeFailures"/>. Either way, the creation's exception is the one thrown.
     /// </para>
     /// </remarks>
     /// <typeparam name="TContract">
@@ -466,7 +467,7 @@ public sealed class OahuTestLoop : IDisposable
     /// As for <see cref="Mount{TContract}(TContract, IDisposable)"/>.
     /// </exception>
     /// <exception cref="ObjectDisposedException">
-    /// As for <see cref="Mount{TContract}(TContract, IDisposable)"/>.
+    /// As for <see cref="Mount{TContract}(TContract, IDisposable)"/>, before the factory runs or after it returns.
     /// </exception>
     public OahuMount Mount<[OahuContractLookup] TContract>(Func<OahuScope, TContract> factory) where TContract : class
     {
@@ -479,10 +480,10 @@ public sealed class OahuTestLoop : IDisposable
         OahuScreen<StandIn> screen;
         try
         {
-            var viewModel = factory(owner.Scope)
-                ?? throw new InvalidOperationException("The factory returned no view model.");
-            if (viewModel is IDisposable disposable)
-                owner.Scope.Add(disposable);
+            var viewModel = owner.Build(factory);
+            // A factory that ended the test loop, or disposed its Loop and made another, is refused here, before the
+            // view model's exporter binds to the thread's other loop.
+            CheckInForce();
             screen = CreateStandIn(viewModel, owner);
         }
         catch

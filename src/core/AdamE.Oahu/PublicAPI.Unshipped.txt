@@ -151,6 +151,7 @@ AdamE.Oahu.Wire.OahuReader.ReadBatch<T>(AdamE.Oahu.Wire.OahuReadFunc<T>! readRow
 AdamE.Oahu.Wire.OahuReader.ReadBool() -> bool
 AdamE.Oahu.Wire.OahuReader.ReadColor() -> AdamE.Oahu.OahuColor
 AdamE.Oahu.Wire.OahuReader.ReadCount() -> int
+AdamE.Oahu.Wire.OahuReader.ReadDay() -> System.DateOnly
 AdamE.Oahu.Wire.OahuReader.ReadDouble() -> double
 AdamE.Oahu.Wire.OahuReader.ReadDuration() -> System.TimeSpan
 AdamE.Oahu.Wire.OahuReader.ReadIndex(int count) -> int
@@ -162,6 +163,7 @@ AdamE.Oahu.Wire.OahuReader.ReadLong() -> long
 AdamE.Oahu.Wire.OahuReader.ReadNullableListInto<T>(AdamE.Oahu.Wire.OahuReadInto<T>! readItem) -> AdamE.Oahu.OahuList<T?>
 AdamE.Oahu.Wire.OahuReader.ReadPresence() -> bool
 AdamE.Oahu.Wire.OahuReader.ReadString() -> string!
+AdamE.Oahu.Wire.OahuReader.ReadTime() -> System.TimeOnly
 AdamE.Oahu.Wire.OahuReader.ReadVarUInt() -> ulong
 AdamE.Oahu.Wire.OahuReader.Remaining.get -> int
 AdamE.Oahu.Wire.OahuReadFunc<T>
@@ -177,6 +179,7 @@ AdamE.Oahu.Wire.OahuWriter.WriteBatch<T>(System.Collections.Generic.IReadOnlyLis
 AdamE.Oahu.Wire.OahuWriter.WriteBool(bool value) -> void
 AdamE.Oahu.Wire.OahuWriter.WriteColor(AdamE.Oahu.OahuColor value) -> void
 AdamE.Oahu.Wire.OahuWriter.WriteCount(int count) -> void
+AdamE.Oahu.Wire.OahuWriter.WriteDay(System.DateOnly value) -> void
 AdamE.Oahu.Wire.OahuWriter.WriteDouble(double value) -> void
 AdamE.Oahu.Wire.OahuWriter.WriteDuration(System.TimeSpan value) -> void
 AdamE.Oahu.Wire.OahuWriter.WriteIndex(int index, int count) -> void
@@ -187,6 +190,7 @@ AdamE.Oahu.Wire.OahuWriter.WriteLong(long value) -> void
 AdamE.Oahu.Wire.OahuWriter.WriteMessage<T>(T value, System.Action<AdamE.Oahu.Wire.OahuWriter!, T>! write) -> System.ReadOnlySpan<byte>
 AdamE.Oahu.Wire.OahuWriter.WritePresence(bool present) -> void
 AdamE.Oahu.Wire.OahuWriter.WriteString(string! value) -> void
+AdamE.Oahu.Wire.OahuWriter.WriteTime(System.TimeOnly value) -> void
 AdamE.Oahu.Wire.OahuWriter.WriteVarUInt(ulong value) -> void
 AdamE.Oahu.Wire.OahuWriter.WrittenCount.get -> int
 AdamE.Oahu.Wire.OahuWriter.WrittenSpan.get -> System.ReadOnlySpan<byte>
@@ -306,8 +310,8 @@ AdamE.Oahu.KeyedListSource<T>.Connection.IsConnected.get -> bool
 AdamE.Oahu.KeyedListSource<T>.Connection.Items.get -> System.Collections.Generic.IReadOnlyList<T>!
 AdamE.Oahu.KeyedListSource<T>.Connection.Reconcile(System.Collections.Generic.IEnumerable<T>! rows) -> void
 AdamE.Oahu.Hosting.OahuScopeOwner
+AdamE.Oahu.Hosting.OahuScopeOwner.Build<TViewModel>(System.Func<AdamE.Oahu.OahuScope!, TViewModel!>! factory) -> TViewModel!
 AdamE.Oahu.Hosting.OahuScopeOwner.Dispose() -> void
 AdamE.Oahu.Hosting.OahuScopeOwner.OahuScopeOwner() -> void
-AdamE.Oahu.Hosting.OahuScopeOwner.Scope.get -> AdamE.Oahu.OahuScope!
 AdamE.Oahu.OahuScope
 AdamE.Oahu.OahuScope.Add<T>(T! resource) -> T!

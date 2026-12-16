@@ -6,6 +6,8 @@ import com.google.gson.JsonNull
 import com.google.gson.JsonObject
 import com.google.gson.JsonPrimitive
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
 
 /**
  * Stands in for generated codecs by following the field and case declarations in vectors.json.
@@ -44,6 +46,8 @@ internal class VectorCodec(types: JsonArray) {
             "string" -> JsonPrimitive(reader.readString())
             "instant" -> JsonPrimitive(reader.readInstant().toEpochMilli().toString())
             "duration" -> JsonPrimitive(reader.readDurationTicks().toString())
+            "day" -> JsonPrimitive(reader.readDay().toEpochDay())
+            "time" -> JsonPrimitive((reader.readTime().toNanoOfDay() / 100).toString())
             "color" -> reader.readColor().let { color ->
                 JsonObject().apply {
                     addProperty("red", color.red)
@@ -122,6 +126,8 @@ internal class VectorCodec(types: JsonArray) {
             "string" -> writer.writeString(text(value))
             "instant" -> writer.writeInstant(Instant.ofEpochMilli(value.asString.toLong()))
             "duration" -> writer.writeDurationTicks(value.asString.toLong())
+            "day" -> writer.writeDay(LocalDate.ofEpochDay(value.asLong))
+            "time" -> writer.writeTime(LocalTime.ofNanoOfDay(value.asString.toLong() * 100))
             "color" -> with(value.asJsonObject) {
                 writer.writeColor(OahuColor(get("red").asInt, get("green").asInt, get("blue").asInt, get("alpha").asInt))
             }

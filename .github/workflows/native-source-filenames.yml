@@ -1,33 +1,43 @@
 name: Native source filenames
 
 on:
+  # These filters cover everything both jobs' results depend on. The Kotlin job's Gradle build configures every project
+  # of src/android; the build tool's tests reference src/build, src/analyzers and src/core; the Swift job builds the
+  # Swift emitter's output against src/swift's runtime and SwiftUI library.
   pull_request:
     # Converting back to draft lets concurrency cancel the active run.
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths:
       - '.github/workflows/native-source-filenames.yml'
-      - 'src/build/AdamE.Oahu.Build/**'
-      - 'tests/conformance/native-device-names/**'
-      - 'src/analyzers/AdamE.Oahu.Analyzers/Model/**'
-      - 'tests/build/AdamE.Oahu.Build.Tests/**'
+      - 'src/android/**'
+      - 'src/build/**'
+      - 'src/analyzers/**'
+      - 'src/core/**'
+      - 'src/swift/**'
+      - 'tests/build/**'
+      - 'tests/conformance/**'
       - '.editorconfig'
-      - 'Directory.Build.props'
-      - 'Directory.Packages.props'
-      - 'NuGet.config'
+      - 'Directory.*.props'
       - 'global.json'
+      - 'NuGet.config'
+      - '*.slnx'
   push:
     branches: [main]
     paths:
       - '.github/workflows/native-source-filenames.yml'
-      - 'src/build/AdamE.Oahu.Build/**'
-      - 'tests/conformance/native-device-names/**'
-      - 'src/analyzers/AdamE.Oahu.Analyzers/Model/**'
-      - 'tests/build/AdamE.Oahu.Build.Tests/**'
+      - 'src/android/**'
+      - 'src/build/**'
+      - 'src/analyzers/**'
+      - 'src/core/**'
+      - 'src/swift/**'
+      - 'tests/build/**'
+      - 'tests/conformance/**'
       - '.editorconfig'
-      - 'Directory.Build.props'
-      - 'Directory.Packages.props'
-      - 'NuGet.config'
+      - 'Directory.*.props'
       - 'global.json'
+      - 'NuGet.config'
+      - '*.slnx'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -59,27 +69,13 @@ jobs:
           OAHU_SWIFT_STEM_LIMIT_OUT="$package" dotnet test --project tests/build/AdamE.Oahu.Build.Tests -c Release -- \
             --filter-class AdamE.Oahu.Build.Tests.Emitters.Swift.SwiftStemLimitFixture
           swift run --package-path "$package" Probe
-      - name: Preserve existing fixture consumers
-        run: |
-          check_existing_consumer() {
-            local original="$RUNNER_TEMP/original-$1" output="$RUNNER_TEMP/existing-$1"
-            mkdir "$original"
-            echo "Keep this consumer" > "$original/$2"
-            cp -R "$original" "$output"
-            if dotnet run --file tests/conformance/native-device-names/Generate.cs -- "$1" "$output" 2>"$output.log"; then
-              echo "Generation unexpectedly succeeded with an existing $2" >&2
-              exit 1
-            fi
-            grep -Fx "Output directory must be empty: $output" "$output.log"
-            diff -r "$original" "$output"
-          }
-          check_existing_consumer kotlin Probe.kt
 
   kotlin:
     name: Build Kotlin source filenames (${{ matrix.os }})
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    # Gradle downloads its distribution and the module's dependencies on each run.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -91,28 +87,38 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
-      - name: Check out Kotlin sources and run the consumer from a JAR
+      # The Kotlin emitter's own output at the longest names it accepts, written by the build tool's test into an
+      # Android project layout as deep as an app's and committed, then checked out as an app's developer would: Git
+      # refuses each source of a 200-character stem with core.longpaths=false, and with core.longpaths=true checks it
+      # out at an absolute path of at least 260 characters. The Gradle module compiles that checkout to loose class
+      # files in its build folder, two of them of the 255-character name a build can write, at paths longer still, and
+      # its test loads and uses every class from there.
+      - name: Check out the Kotlin emitter's longest names and compile them to loose class files
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $env:JAVA_HOME = $env:JAVA_HOME_17_X64
-          $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
           $sources = Join-Path $env:RUNNER_TEMP sources
           $checkoutRoot = Join-Path $env:RUNNER_TEMP 'Users\dev\source\repos'
           $checkout = Join-Path $checkoutRoot MyApp
           $checkoutWithoutLongPaths = Join-Path $checkoutRoot Probe
           $generated = 'MyApp.Android\Generated\Oahu'
-          $checkoutSources = Join-Path $checkout $generated
-          $longestFilename = 'A' * 200 + '.kt'
-          $longestFile = Join-Path $checkoutSources $longestFilename
-          $jar = Join-Path $env:RUNNER_TEMP probe.jar
-          if ($longestFile.Length -lt 260) {
-            throw "The longest Kotlin fixture must reach the legacy Windows path limit."
+          $package = 'kotlin\conformance\longest'
+
+          $env:OAHU_KOTLIN_LONGEST_NAMES_OUT = Join-Path $sources $generated
+          dotnet test --project tests/build/AdamE.Oahu.Build.Tests -c Release -- `
+            --filter-class AdamE.Oahu.Build.Tests.Emitters.Kotlin.KotlinLongestNamesFixture
+          Remove-Item Env:OAHU_KOTLIN_LONGEST_NAMES_OUT
+          $longestSources = @(Get-ChildItem -LiteralPath (Join-Path $sources $generated $package) -Filter *.kt -File |
+            Where-Object { $_.BaseName.Length -eq 200 } | ForEach-Object Name)
+          # The record's, the enum's and the union's; the model's screen provider, the fourth, is not compiled here.
+          if ($longestSources.Count -ne 3) {
+            throw "Expected three Kotlin sources of a 200-character stem, found $($longestSources.Count)."
           }
-          dotnet run --file tests/conformance/native-device-names/Generate.cs -- kotlin (Join-Path $sources $generated)
+          # The sources are deeper here than the legacy limit allows too.
           git init --quiet $sources
-          git -C $sources add -- .
-          git -C $sources -c 'user.name=Oahu CI' -c 'user.email=oahu-ci@example.invalid' commit --quiet -m 'Track generated Kotlin sources'
+          git -C $sources -c core.longpaths=true add -- .
+          git -C $sources -c core.longpaths=true -c 'user.name=Oahu CI' -c 'user.email=oahu-ci@example.invalid' commit --quiet -m 'Track generated Kotlin sources'
 
           # Override any runner Git setting so this checkout exercises the legacy limit.
           $PSNativeCommandUseErrorActionPreference = $false
@@ -120,15 +126,27 @@ jobs:
           $cloneExitCode = $LASTEXITCODE
           $PSNativeCommandUseErrorActionPreference = $true
           $cloneMessage = $cloneOutput -join "`n"
-          if ($cloneExitCode -eq 0 -or $cloneMessage -notlike "*${longestFilename}: Filename too long*") {
-            throw "Expected the longest Kotlin source to fail checkout with core.longpaths=false.`n$cloneMessage"
+          $unnamed = @($longestSources | Where-Object { $cloneMessage -notlike "*${_}: Filename too long*" })
+          if ($cloneExitCode -eq 0 -or $unnamed.Count -gt 0) {
+            throw "Expected each longest Kotlin source to fail checkout with core.longpaths=false.`n$cloneMessage"
           }
-          Write-Host "Git rejected the longest Kotlin source with core.longpaths=false."
+          Write-Host "Git rejected the $($longestSources.Count) longest Kotlin sources with core.longpaths=false."
 
           git clone --quiet -c core.longpaths=true -- $sources $checkout
-          if (-not (Test-Path -LiteralPath $longestFile -PathType Leaf)) {
-            throw "The checkout is missing the longest Kotlin fixture: $longestFile"
+          foreach ($name in $longestSources) {
+            $file = Join-Path $checkout $generated $package $name
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "The checkout is missing $file" }
+            if ($file.Length -lt 260) { throw "The longest Kotlin sources must reach the legacy Windows path limit: $file" }
           }
-          $files = (Get-ChildItem $checkoutSources -Filter *.kt -File).FullName
-          kotlinc @files -d $jar
-          kotlin -classpath $jar devicecheck.ProbeKt
+
+          .\src\android\gradlew.bat -p src/android --no-daemon --console=plain :oahu-emitter-longest:build "-PoahuLongestNames=$(Join-Path $checkout $generated)"
+          $classes = @(Get-ChildItem -LiteralPath src/android/oahu-emitter-longest/build/classes/kotlin/main -Recurse -Filter *.class -File)
+          $longest = @($classes | Where-Object { $_.Name.Length -eq 255 })
+          if ($longest.Count -ne 2) {
+            throw "Expected two class files of 255-character names, found $($longest.Count)."
+          }
+          $short = @($longest | Where-Object { $_.FullName.Length -lt 260 })
+          if ($short.Count -gt 0) {
+            throw "Expected each 255-character class file beyond the legacy Windows path limit, but these are shorter than 260 characters:`n$(($short | ForEach-Object { "$($_.FullName) ($($_.FullName.Length))" }) -join "`n")"
+          }
+          Write-Host "Compiled, loaded and used $($classes.Count) class files; the longest path has $(($classes | ForEach-Object { $_.FullName.Length } | Measure-Object -Maximum).Maximum) characters."
