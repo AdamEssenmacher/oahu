@@ -24,7 +24,8 @@ private sealed class Page(val title: String) {
     object Drawer : Page("Workspace drawer")
     object Inbox : Page("Task inbox")
     class Tasks(project: String) : Page(project)
-    class Task(val key: String, val schedule: Boolean = false) : Page(if (schedule) "Schedule" else "Task")
+    class Task(val key: String, val schedule: Boolean = false, val request: Long? = null)
+        : Page(if (schedule) "Schedule" else "Task")
     class Screen(title: String, val mountId: Long) : Page(title)
 }
 
@@ -38,49 +39,69 @@ fun GalleryViewModelScreen(model: GalleryViewModel) {
     var tab by remember(model) { mutableStateOf(Tab.Explore) }
     val stacks = remember(model) { Tab.entries.associateWith { mutableStateListOf<Page>() } }
     val drafts = remember(model) { mutableStateMapOf<Workspace, String>() }
-    val rename = remember(model) { InlineRename() }
+    val editing = remember(model) { TaskEditing() }
     val visits = rememberSaveableStateHolder()
     val stack = stacks.getValue(tab)
     val page = stack.lastOrNull()
+    fun visitKey(owner: Tab, depth: Int): String {
+        val task = stacks.getValue(owner).getOrNull(depth - 1) as? Page.Task
+        return "${owner.name}:$depth:${task?.request}"
+    }
     fun pop() {
-        visits.removeState("${tab.name}:${stack.size}")
+        visits.removeState(visitKey(tab, stack.size))
         stack.removeAt(stack.lastIndex)
+    }
+    fun clear(owner: Tab) {
+        val history = stacks.getValue(owner)
+        for (depth in 0..history.size) visits.removeState(visitKey(owner, depth))
+        history.clear()
     }
     fun select(workspace: Workspace) {
         if (model.selection == workspace) return
         model.selection = workspace
-        // Keep Explore, including the drawer example, independent of either board.
-        for (owner in listOf(Tab.Projects, Tab.Favorites)) {
-            val history = stacks.getValue(owner)
-            for (depth in 0..history.size) visits.removeState("${owner.name}:$depth")
-            history.clear()
+        clear(Tab.Projects)
+        clear(Tab.Favorites)
+    }
+    val link = model.pendingLink
+    LaunchedEffect(link?.request) {
+        if (link == null) return@LaunchedEffect
+        editing.leave {
+            if (model.selection == link.workspace) clear(Tab.Projects) else select(link.workspace)
+            tab = Tab.Projects
+            // A link is a fresh visit, even when it replaces the same task at the same depth.
+            stacks.getValue(Tab.Projects).apply {
+                add(Page.Tasks(model.project))
+                add(Page.Task(link.key, request = link.request))
+            }
         }
+        // The native guard now owns the request, including any deferred action.
+        model.consumeLink(link.request)
     }
     BackHandler(enabled = page != null || tab != Tab.Explore) {
-        rename.leave { if (page != null) pop() else tab = Tab.Explore }
+        editing.leave { if (page != null) pop() else tab = Tab.Explore }
     }
     val colors = if (isSystemInDarkTheme()) darkColorScheme(primary = Color(0xFF83D5CB))
                  else lightColorScheme(primary = Color(0xFF006B61), surface = Color(0xFFF5F8F7))
     MaterialTheme(colorScheme = colors) {
-        CompositionLocalProvider(LocalRename provides rename) {
+        CompositionLocalProvider(LocalEditing provides editing) {
             Surface(Modifier.fillMaxSize()) {
                 BoxWithConstraints(Modifier.safeDrawingPadding()) {
                     val wide = maxWidth >= 840.dp
                     val body: @Composable (() -> Unit) -> Unit = { show ->
                         GalleryLayout(
                             model, tab, page, wide,
-                            switchTab = { target -> if (tab != target) rename.leave { tab = target } },
-                            up = { rename.leave(::pop) },
-                            select = { target -> if (model.selection != target) rename.leave { select(target) } },
+                            switchTab = { target -> if (tab != target) editing.leave { tab = target } },
+                            up = { editing.leave(::pop) },
+                            select = { target -> if (model.selection != target) editing.leave { select(target) } },
                         ) {
-                            visits.SaveableStateProvider("${tab.name}:${stack.size}") {
+                            visits.SaveableStateProvider(visitKey(tab, stack.size)) {
                                 val openTask: (TaskRow) -> Unit = { stack.add(Page.Task(it.key)) }
                                 when (page) {
                                     Page.Drawer -> DrawerExample(model.selection, show)
                                     Page.Inbox -> OahuMount(model.inboxId)
                                     is Page.Tasks -> TaskList(model, drafts, openTask)
                                     is Page.Task -> Form {
-                                        TaskDestination(model, page.key, page.schedule) {
+                                        TaskDestination(model, page.key, page.schedule, linked = page.request != null) {
                                             stack.add(Page.Task(page.key, schedule = true))
                                         }
                                     }
@@ -134,7 +155,7 @@ private fun GalleryLayout(
         }
         Column(Modifier.weight(1f)) {
             TopAppBar(
-                title = { Text(if (LocalRename.current.task != null) "Rename task" else page?.title ?: tab.name, maxLines = 1) },
+                title = { Text(if (LocalEditing.current.inline) "Rename task" else page?.title ?: tab.name, maxLines = 1) },
                 navigationIcon = {
                     if (page != null) {
                         IconButton(onClick = up) {

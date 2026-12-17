@@ -18,7 +18,7 @@ Turn on **Fail next save**, change the title and minutes and tap Save. Compare t
 
 ## Guard an inline rename
 
-Choose **Rename in place**, type a new title and switch tabs. Keep editing leaves you in the editor. Try the switch again and discard. This time the requested tab opens. The [Compose gallery](../Android/Screens/src/main/kotlin/GalleryViewModelScreen.kt) routes Back, Up, tab changes and sidebar workspace changes through the same inline editor. It remembers where to go while the user decides. The managed task still owns the draft.
+Choose **Rename in place**, type a new title and switch tabs. Keep editing leaves you in the editor. Try the switch again and discard. This time the requested tab opens. The [Compose gallery](../Android/Screens/src/main/kotlin/GalleryViewModelScreen.kt) routes Back, Up, tab changes and sidebar workspace changes through the same inline editor. It remembers where to go while the user decides. The managed task still owns the draft. Both editors also guard [incoming links](links.md#defer-a-link-during-a-save).
 
 ## Handle both ways out on iOS
 

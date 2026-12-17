@@ -17,6 +17,8 @@
 | [Task editing](../../../samples/ReferenceApp/Guides/sheets.md) | [check_task_editor.py](check_task_editor.py) | Expand and dismiss, guard dirty drafts, discard, fail and retry, reject an empty title. |
 | [Scheduling](../../../samples/ReferenceApp/Guides/schedule.md) | [check_task_schedule.py](check_task_schedule.py) | On an English Pixel, drive both pickers, switch zones, check duration bounds and reopen across midnight. |
 | [Inline rename](../../../samples/ReferenceApp/Guides/sheets.md) | [check_task_rename.py](check_task_rename.py) | Protect Back, Up and tab changes, then save across visits. |
+| [Task links](../../../samples/ReferenceApp/Guides/links.md) | [check_task_links.py](check_task_links.py) | Open cold and warm, ignore malformed links, guard rename, replace the stack and resolve by key after deletion. |
+| [Deferred links](../../../samples/ReferenceApp/Guides/links.md) | [check_task_deferred.py](check_task_deferred.py) | Keep the newest destination, guard a sheet, retry a failure and resume navigation after successful sheet and inline saves. |
 | [Task inbox](../../../samples/ReferenceApp/Guides/refresh.md) | [check_inbox.py](check_inbox.py) | Check a late reply, offline retry, import, pull gesture, cancellation, tab retention and Back. |
 | [Workspace menu and drawer](../../../samples/ReferenceApp/Guides/workspaces.md) | [check_workspaces.py](check_workspaces.py) | Switch projects, verify favorites and visits, dismiss by gesture, Close, scrim and Back. |
 | [Workspace sidebar](../../../samples/ReferenceApp/Guides/workspaces.md) | [check_workspace_resize.py](check_workspace_resize.py) | Widen a portrait phone emulator during an inbox request, change workspaces and restore the original display size. |
@@ -183,4 +185,22 @@ After rebasing onto bf5dd634, a second isolated Release build passed a focused e
 edbc08b1cca02f3316f2c46e3fb1fce4f506b3081618b3a725775634fd816f92  AdamE.Oahu.0.0.0-local.nupkg
 5060a217dd86631aa03f9469f54609f06b0a4b9ecf3b991754fca02177e25776  AdamE.Oahu.Build.0.0.0-local.nupkg
 31cc2b31204c88d7238e8fec51880b332bb9d795cd66f7219da59037ea1706ce  AdamE.Oahu.Android.0.0.0-local.nupkg
+```
+
+## Incoming links and deferred navigation · December 17, 2026 · API 36 · arm64
+
+A signed Release APK on the Pixel emulator used a fresh private NuGet cache, cached third-party dependencies and an isolated copy of the app. All three restored Oahu archives matched the freshly packed feed byte for byte. The build passed with zero warnings and zero errors.
+
+The browsable VIEW intent launched Check the proof from a stopped app. Unknown workspaces and invalid paths left the starred task open. A repeated link preserved the star and one Back returned to Field guide. During inline rename, Keep editing retained the changed title. Discard opened Choose seedlings and Back reached Garden. Deleting the original task and creating one with the same title left the old link unavailable. The new task still opened from the list.
+
+With a sheet draft open the newest link replaced the earlier destination. After a failed save, Keep editing cancelled the link and Retry saved the retained draft on the original screen. Successful sheet and inline saves continued to Home. Returning through the original link showed the saved 90 minutes and title. A clean sheet closed without prompting.
+
+In a separate timed check, the Save tap and Android's report of delivery to the existing activity took about 70 ms together, within the simulated 500 ms write. The Home link opened and the original task retained the saved 90 minutes on return.
+
+The first deferred run timed out while reading the accessibility tree. After extending the helper's wait, the complete deferred check passed. The links, inline rename and sheet editor regression scripts passed on the same APK.
+
+```text
+2f3c36b38713fd180e9120e61f807d476f3b7018de829ff50762768976e4cbd2  AdamE.Oahu.0.0.0-local.nupkg
+fbb024610eafdca926d2817be28b1b14d93f7cbfe39ffe0353f61cb4272e4c3a  AdamE.Oahu.Android.0.0.0-local.nupkg
+674ad5c4c48b7acdff464ea7c55ffc5e01ff155f2f23f886c24974c90f9dc287  AdamE.Oahu.Build.0.0.0-local.nupkg
 ```

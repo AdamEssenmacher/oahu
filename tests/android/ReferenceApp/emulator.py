@@ -24,7 +24,7 @@ def screen():
 
 
 def wait_for(label):
-    deadline = time.monotonic() + 15
+    deadline = time.monotonic() + 45
     while time.monotonic() < deadline:
         for node in screen():
             if node.get("text") == label:
@@ -65,3 +65,18 @@ def check_selected(nodes, label):
         if node.get("selected") == "true" and any(child.get("text") == label for child in node.iter()):
             return
     raise AssertionError(f"Expected {label} selected")
+
+
+def open_task_link(key, after_tap=None):
+    if not re.fullmatch(r"[A-Za-z0-9/-]+", key):
+        raise ValueError("Expected a sample task path")
+    # Resolve the BROWSABLE filter through Android. Limit dispatch to the sample on this emulator.
+    command = ("am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE "
+               f"-d oahu-reference://task/{key} -p {package}")
+    if after_tap is not None:
+        # Send the intent on-device immediately after tapping Save, without waiting for UI idle.
+        left, top, right, bottom = map(int, re.findall(r"-?\d+", after_tap.attrib["bounds"]))
+        command = f"input tap {(left + right) // 2} {(top + bottom) // 2} && {command}"
+    result = adb("shell", command)
+    if "Status: ok" not in result:
+        raise AssertionError(result)

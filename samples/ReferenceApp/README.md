@@ -1,6 +1,6 @@
 # Oahu reference app
 
-[Run on Android](#run-on-android) or [run on iOS](#run-the-example). Both hosts compile the same [C# contracts](Contracts/Contracts.csproj) and [gallery](Shared/Gallery.cs). The [Compose gallery](Android/Screens/src/main/kotlin/GalleryViewModelScreen.kt) includes [Counter](Guides/counter.md), [View cancellation](Guides/cancellation.md), [Text editing](Guides/editing.md), [Password form](Guides/password.md), [Dependent controls](Guides/controls.md) and [Digest settings](Guides/adapters.md). On Android, open **Projects** for the [task inbox](Guides/refresh.md) and the current project’s [task list](Guides/collections.md). Change [workspaces](Guides/workspaces.md) in Projects or in **Explore → Workspace drawer**. Add tasks, search, filter, reorder, delete and undo. Star a task to see it in **Favorites**. Open a task to [edit its title and duration or rename it in place](Guides/sheets.md). Choose [Schedule](Guides/schedule.md) to edit the appointment, due date and daily reminder.
+[Run on Android](#run-on-android) or [run on iOS](#run-the-example). Both hosts compile the same [C# contracts](Contracts/Contracts.csproj) and [gallery](Shared/Gallery.cs). The [Compose gallery](Android/Screens/src/main/kotlin/GalleryViewModelScreen.kt) includes [Counter](Guides/counter.md), [View cancellation](Guides/cancellation.md), [Text editing](Guides/editing.md), [Password form](Guides/password.md), [Dependent controls](Guides/controls.md) and [Digest settings](Guides/adapters.md). On Android, open **Projects** for the [task inbox](Guides/refresh.md) and the current project’s [task list](Guides/collections.md). Change [workspaces](Guides/workspaces.md) in Projects or in **Explore → Workspace drawer**. Add tasks, search, filter, reorder, delete and undo. Star a task to see it in **Favorites**. Open a task to [edit its title and duration or rename it in place](Guides/sheets.md). Choose [Schedule](Guides/schedule.md) to edit the appointment, due date and daily reminder. [Open a task link](Guides/links.md) while editing to try guarded navigation.
 
 [How do I show my first screen?](Guides/counter.md) Start with a counter whose value lives in C# and whose buttons and label use SwiftUI or Compose.
 
@@ -82,6 +82,8 @@ Open **Counter** and increment 41 to 42. Press Android Back, reopen Counter and 
 | Task editing, dismissal and retry | `python3 tests/android/ReferenceApp/check_task_editor.py emulator-5554` |
 | Task scheduling and temporal controls | `python3 tests/android/ReferenceApp/check_task_schedule.py emulator-5554` |
 | Inline rename and guarded navigation | `python3 tests/android/ReferenceApp/check_task_rename.py emulator-5554` |
+| Cold and warm task links, Back and missing tasks | `python3 tests/android/ReferenceApp/check_task_links.py emulator-5554` |
+| Deferred task links during editing and saving | `python3 tests/android/ReferenceApp/check_task_deferred.py emulator-5554` |
 | Inbox refresh, import, cancellation and tab history | `python3 tests/android/ReferenceApp/check_inbox.py emulator-5554` |
 | Workspace menu, drawer and favorites | `python3 tests/android/ReferenceApp/check_workspaces.py emulator-5554` |
 | Sidebar and resizing | `python3 tests/android/ReferenceApp/check_workspace_resize.py emulator-5554` |

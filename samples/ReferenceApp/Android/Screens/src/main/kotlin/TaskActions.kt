@@ -29,17 +29,19 @@ private fun shareTask(task: TaskRow): () -> Unit {
 }
 
 @Composable
-internal fun TaskDestination(model: GalleryViewModel, taskKey: String, schedule: Boolean, openSchedule: () -> Unit) {
+internal fun TaskDestination(
+    model: GalleryViewModel, taskKey: String, schedule: Boolean, linked: Boolean, openSchedule: () -> Unit,
+) {
     // A favorite can disappear from the grid without leaving the board.
     val task = model.tasks.firstOrNull { it.key == taskKey }
     if (task == null) {
-        Text("Task deleted", style = MaterialTheme.typography.headlineSmall)
+        Text(if (linked) "Task unavailable" else "Task deleted", style = MaterialTheme.typography.headlineSmall)
         return
     }
     CompositionLocalProvider(LocalSchedule provides schedule) {
         key(task.mountId) { OahuMount(task.mountId) }
     }
-    if (!schedule && LocalRename.current.task == null) {
+    if (!schedule && !LocalEditing.current.inline) {
         OutlinedButton(onClick = openSchedule) { Text("Schedule") }
         OutlinedButton(onClick = shareTask(task)) { Text("Share task link") }
     }

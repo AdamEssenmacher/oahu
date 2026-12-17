@@ -46,7 +46,7 @@ items(tasks, key = { it.key }) { task ->
 
 The outer key follows the task when it moves. The inner key gives a task restored by Undo a fresh swipe state. [TaskActions.kt](../Android/Screens/src/main/kotlin/TaskActions.kt) resolves an open task against the entire workspace by key. Unstarring it leaves the detail open. Deleting it shows **Task deleted**. Undo can restore that visit with a fresh mount.
 
-Long-press a row or use its overflow menu for favorite, share and delete actions. **Share task link** opens the Android Sharesheet with the same local URL as iOS. The Android sample does not yet handle incoming task links.
+Long-press a row or use its overflow menu for favorite, share and delete actions. **Share task link** opens the Android Sharesheet with the same local URL as iOS. See [opening a task link](links.md) to test incoming links and deferred navigation.
 
 ## Keep drag offsets in the right list
 

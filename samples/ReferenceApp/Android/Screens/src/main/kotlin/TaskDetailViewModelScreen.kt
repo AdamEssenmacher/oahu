@@ -17,28 +17,25 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import com.adamessenmacher.oahu.compose.rememberOahuTextFieldState
 
-// Up, system Back, tab changes and the wide workspace sidebar all leave the same visit.
-internal class InlineRename {
+// One visible editor owns the decision to leave. A newer request replaces the pending destination.
+internal class TaskEditing {
     var task by mutableStateOf<TaskDetailViewModel?>(null)
+        private set
+    var inline by mutableStateOf(false)
         private set
     var pending by mutableStateOf<(() -> Unit)?>(null)
         private set
 
-    fun begin(model: TaskDetailViewModel) {
+    fun begin(model: TaskDetailViewModel, inPlace: Boolean) {
         model.beginEdit()
+        inline = inPlace
         task = model
     }
 
     fun leave(action: () -> Unit = {}) {
-        val model = task
-        when {
-            model == null -> action()
-            model.phase == EditPhase.Saving || model.hasChanges -> pending = action
-            else -> {
-                finish()
-                action()
-            }
-        }
+        val model = task ?: return action()
+        pending = action
+        if (model.phase != EditPhase.Saving && !model.hasChanges) finish()
     }
 
     fun keepEditing() { pending = null }
@@ -48,42 +45,45 @@ internal class InlineRename {
         pending = null
         task?.let { if (it.phase != EditPhase.Saved) it.discard() }
         task = null
+        inline = false
         next?.invoke()
     }
 }
 
-internal val LocalRename = staticCompositionLocalOf<InlineRename> { error("Missing gallery navigation") }
+internal val LocalEditing = staticCompositionLocalOf<TaskEditing> { error("Missing gallery navigation") }
 
 @Composable
 fun TaskDetailViewModelScreen(model: TaskDetailViewModel) {
     if (LocalSchedule.current) return TaskSchedule(model)
-    val rename = LocalRename.current
-    var sheet by remember(model) { mutableStateOf(false) }
-    if (rename.task === model) {
-        val saving = model.phase == EditPhase.Saving
+    val editing = LocalEditing.current
+    val active = editing.task === model
+    if (active) {
         LaunchedEffect(model.phase) {
-            if (model.phase == EditPhase.Saved) rename.finish()
+            if (model.phase == EditPhase.Saved) editing.finish()
         }
-        TitleField(model)
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            TextButton(onClick = { rename.leave() }, enabled = !saving) { Text("Cancel") }
-            Button(onClick = { model.save(false) }, enabled = model.canSave) {
-                Text(if (saving) "Saving…" else "Save title")
+        if (editing.pending != null && model.phase != EditPhase.Saving && model.phase != EditPhase.Saved) {
+            DiscardChanges(editing::keepEditing, editing::finish)
+        }
+        if (editing.inline) {
+            val saving = model.phase == EditPhase.Saving
+            TitleField(model)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextButton(onClick = { editing.leave() }, enabled = !saving) { Text("Cancel") }
+                Button(onClick = { model.save(false) }, enabled = model.canSave) {
+                    Text(if (saving) "Saving…" else "Save title")
+                }
             }
+            return
         }
-        if (rename.pending != null && !saving && model.phase != EditPhase.Saved) {
-            DiscardChanges(rename::keepEditing, rename::finish)
-        }
-        return
+        TaskEditor(model, editing)
     }
     Text(model.title, style = MaterialTheme.typography.headlineSmall)
     Text("Duration: ${model.duration.toMinutes()} min")
     Button(onClick = model::toggleFavorite) {
         Text(if (model.isFavorite) "Remove from Favorites" else "Add to Favorites")
     }
-    FilledTonalButton(onClick = { model.beginEdit(); sheet = true }) { Text("Edit task") }
-    OutlinedButton(onClick = { rename.begin(model) }) { Text("Rename in place") }
-    if (sheet) TaskEditor(model) { sheet = false }
+    FilledTonalButton(onClick = { editing.begin(model, inPlace = false) }) { Text("Edit task") }
+    OutlinedButton(onClick = { editing.begin(model, inPlace = true) }) { Text("Rename in place") }
 }
 
 @Composable
@@ -110,32 +110,24 @@ private fun DiscardChanges(keep: () -> Unit, discard: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TaskEditor(model: TaskDetailViewModel, close: () -> Unit) {
-    var confirming by remember { mutableStateOf(false) }
+private fun TaskEditor(model: TaskDetailViewModel, editing: TaskEditing) {
     var failNext by remember { mutableStateOf(false) }
     val saving = model.phase == EditPhase.Saving
     val failed = model.phase == EditPhase.Failed
-    fun discard() {
-        model.discard()
-        close()
-    }
     fun canDismiss(): Boolean {
         if (model.phase == EditPhase.Saving) return false
         if (!model.hasChanges) return true
-        confirming = true
+        editing.leave()
         return false
     }
     fun requestClose() {
-        if (canDismiss()) discard()
+        if (model.phase != EditPhase.Saving) editing.leave()
     }
 
     // Veto hiding before Material animates the sheet away. Both visible heights remain available.
     val sheet = rememberModalBottomSheetState(
         confirmValueChange = { target -> target != SheetValue.Hidden || canDismiss() },
     )
-    LaunchedEffect(model.phase) {
-        if (model.phase == EditPhase.Saved) close()
-    }
     ModalBottomSheet(sheetState = sheet, onDismissRequest = ::requestClose) {
         Column(
             Modifier.fillMaxWidth().heightIn(min = LocalConfiguration.current.screenHeightDp.dp * 0.6f)
@@ -179,7 +171,6 @@ private fun TaskEditor(model: TaskDetailViewModel, close: () -> Unit) {
             }
         }
     }
-    if (confirming) DiscardChanges({ confirming = false }, ::discard)
 }
 
 @Composable
