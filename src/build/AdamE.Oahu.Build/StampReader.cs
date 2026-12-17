@@ -21,21 +21,8 @@ internal sealed record StampedContract(string FullName, string Assembly, string 
 /// diagnostics: those of attributes that cannot be read, in the order of the assembly's attributes, then those of the
 /// contracts, contract by contract in their order.
 /// </summary>
-/// <param name="Path">The assembly's absolute path.</param>
-/// <param name="Mvid">Its module version ID, or null when it cannot be read.</param>
-/// <param name="Contracts">The contracts read from it.</param>
-/// <param name="Diagnostics">The diagnostics of reading it.</param>
-/// <param name="Refused">
-/// Each contract the assembly registers and that is not read, by its full name and its assembly's name, in the order
-/// of <paramref name="Contracts"/>: one registered twice, or whose signature is missing, of another version or refused.
-/// </param>
-/// <param name="Unnamed">
-/// Whether something the assembly may register cannot be read as far as its contract's name: the whole assembly, or an
-/// assembly attribute.
-/// </param>
 internal sealed record AssemblyStamps(
-    string Path, Guid? Mvid, EquatableArray<StampedContract> Contracts, EquatableArray<NativeDiagnostic> Diagnostics,
-    EquatableArray<(string FullName, string Assembly)> Refused = default, bool Unnamed = false);
+    string Path, Guid? Mvid, EquatableArray<StampedContract> Contracts, EquatableArray<NativeDiagnostic> Diagnostics);
 
 /// <summary>
 /// Reads the contracts an assembly registers, and the signature each registration records, from the assembly's
@@ -135,8 +122,6 @@ internal static class StampReader
         var self = metadata.GetString(metadata.GetAssemblyDefinition().Name);
         var registrations = new List<(string FullName, string Assembly, string Exporter, string? Signature)>();
         var diagnostics = ImmutableArray.CreateBuilder<NativeDiagnostic>();
-        var refused = ImmutableArray.CreateBuilder<(string FullName, string Assembly)>();
-        var unnamed = false;
         foreach (var handle in metadata.GetCustomAttributes(EntityHandle.AssemblyDefinition))
         {
             string? attributeClass = null;
@@ -158,7 +143,6 @@ internal static class StampReader
             }
             catch (Exception exception) when (exception is NotReadable or BadImageFormatException)
             {
-                unnamed = true;
                 diagnostics.Add(Error(
                     NativeRules.UnreadableAssembly,
                     attributeClass is null
@@ -189,7 +173,6 @@ internal static class StampReader
             var contract = assembly == self ? fullName : $"{fullName}, of assembly {assembly},";
             if (group.Count() > 1)
             {
-                refused.Add((fullName, assembly));
                 var exporters = group.Select(registration => registration.Exporter).Order(StringComparer.Ordinal);
                 diagnostics.Add(Error(
                     NativeRules.RegisteredTwice,
@@ -204,7 +187,6 @@ internal static class StampReader
             var registered = assembly == self ? $"{fullName}, registered by {exporter}," : $"{contract} registered by {exporter},";
             if (string.IsNullOrEmpty(signature))
             {
-                refused.Add((fullName, assembly));
                 diagnostics.Add(Error(
                     NativeRules.NoSignature,
                     $"Contract {registered} has no signature: the assembly was built with a version of AdamE.Oahu that does " +
@@ -214,8 +196,6 @@ internal static class StampReader
             }
 
             var (model, problem) = ContractSignature.Parse(signature);
-            if (problem is not null)
-                refused.Add((fullName, assembly));
             if (problem is { IsOtherVersion: true })
             {
                 diagnostics.Add(Error(
@@ -238,7 +218,7 @@ internal static class StampReader
             }
         }
 
-        return new(path, mvid, contracts.ToImmutable(), diagnostics.ToImmutable(), refused.ToImmutable(), unnamed);
+        return new(path, mvid, contracts.ToImmutable(), diagnostics.ToImmutable());
     }
 
     // The full name of the exporter the registration's class is nested in, when it is a registration as the generator
@@ -589,7 +569,7 @@ internal static class StampReader
     }
 
     private static AssemblyStamps Unreadable(string path, string reason) =>
-        new(path, null, ImmutableArray<StampedContract>.Empty, ImmutableArray.Create(Error(NativeRules.UnreadableAssembly, $"The assembly cannot be read: {reason}", path)), Unnamed: true);
+        new(path, null, ImmutableArray<StampedContract>.Empty, ImmutableArray.Create(Error(NativeRules.UnreadableAssembly, $"The assembly cannot be read: {reason}", path)));
 
     private static NativeDiagnostic Error(string id, string message, string path) => new(id, NativeSeverity.Error, message, path);
 

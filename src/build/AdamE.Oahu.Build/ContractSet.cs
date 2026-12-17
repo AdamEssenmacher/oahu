@@ -35,22 +35,12 @@ internal sealed record SetContract(StampedContract Stamp, EquatableArray<string>
 /// contract's in the order its checks give them; then each clash of the contracts left with each other, OAHU043,
 /// contract by contract in the set's order.
 /// </param>
-/// <param name="Refused">
-/// Each contract an assembly registers that is not one of the set, by its full name and its assembly's name, once, in
-/// ordinal order: refused by the stamp reader, registered with different signatures, breaking a rule, or clashing with
-/// another. What depends on one of them is not reported: its own diagnostic is its one problem.
-/// </param>
-/// <param name="Unnamed">
-/// Whether an assembly or one of its attributes cannot be read as far as the name of a contract it may register, so the
-/// set may lack a contract that neither it nor <paramref name="Refused"/> names.
-/// </param>
 /// <remarks>
 /// Nothing here depends on the order the paths are given in, nor on the order a file system lists files in: two sets of
 /// the same paths, in any order and with any repeats, are equal.
 /// </remarks>
 internal sealed record ContractSet(
-    EquatableArray<string> Assemblies, EquatableArray<SetContract> Contracts, EquatableArray<NativeDiagnostic> Diagnostics,
-    EquatableArray<(string FullName, string Assembly)> Refused = default, bool Unnamed = false)
+    EquatableArray<string> Assemblies, EquatableArray<SetContract> Contracts, EquatableArray<NativeDiagnostic> Diagnostics)
 {
     /// <summary>Whether any diagnostic is an error, which fails the run.</summary>
     internal bool HasErrors => Diagnostics.Any(diagnostic => diagnostic.Severity == NativeSeverity.Error);
@@ -151,13 +141,8 @@ internal sealed record ContractSet(
 
         inputs.Sort((left, right) => StringComparer.Ordinal.Compare(left.Path, right.Path));
         var diagnostics = ImmutableArray.CreateBuilder<NativeDiagnostic>();
-        var refused = new SortedSet<(string FullName, string Assembly)>(Comparer<(string FullName, string Assembly)>.Create((left, right) =>
-            StringComparer.Ordinal.Compare(left.FullName, right.FullName) is var byName and not 0 ? byName : StringComparer.Ordinal.Compare(left.Assembly, right.Assembly)));
         foreach (var input in inputs)
-        {
             diagnostics.AddRange(input.Diagnostics);
-            refused.UnionWith(input.Refused);
-        }
 
         // Each contract with the assemblies that register it, which are in ordinal order as the inputs are.
         var registered = new Dictionary<(string FullName, string Assembly), List<(StampedContract Stamp, string Path)>>();
@@ -184,7 +169,6 @@ internal sealed record ContractSet(
                 continue;
             }
 
-            refused.Add((fullName, assembly));
             diagnostics.Add(new NativeDiagnostic(
                 NativeRules.SignaturesDiffer,
                 NativeSeverity.Error,
@@ -210,7 +194,6 @@ internal sealed record ContractSet(
                 continue;
             }
 
-            refused.Add((contract.Stamp.FullName, contract.Stamp.Assembly));
             foreach (var (rule, finding) in broken)
             {
                 diagnostics.Add(new NativeDiagnostic(
@@ -225,13 +208,10 @@ internal sealed record ContractSet(
         }
 
         var clashing = AcrossContracts(usable, diagnostics, cancellationToken);
-        refused.UnionWith(clashing.Select(contract => (contract.Stamp.FullName, contract.Stamp.Assembly)));
         return new ContractSet(
             inputs.Select(input => input.Path).ToImmutableArray(),
             usable.Where(contract => !clashing.Contains(contract)).ToImmutableArray(),
-            diagnostics.ToImmutable(),
-            refused.ToImmutableArray(),
-            inputs.Any(input => input.Unnamed));
+            diagnostics.ToImmutable());
     }
 
     // The rules a contract's model breaks, each with its ID and what breaks it, in words. The shape's first, and the
