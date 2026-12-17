@@ -23,7 +23,6 @@ private enum class DisplayZone(val label: String, val zone: ZoneId) {
 }
 
 private val clock = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
-private fun LocalDate.asDay() = CalendarDay(year, monthValue, dayOfMonth)
 
 @Composable
 internal fun TaskSchedule(model: TaskDetailViewModel) {
@@ -55,7 +54,7 @@ internal fun TaskSchedule(model: TaskDetailViewModel) {
     val due = model.dueDay
     Row(
         Modifier.fillMaxWidth().toggleable(due != null, role = Role.Switch) {
-            model.dueDay = if (it) start.toLocalDate().asDay() else null
+            model.dueDay = if (it) start.toLocalDate() else null
         },
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -64,14 +63,11 @@ internal fun TaskSchedule(model: TaskDetailViewModel) {
     }
     if (due != null) {
         PickerRow("Due") {
-            DayButton("Due date", LocalDate.of(due.year, due.month, due.day)) { model.dueDay = it.asDay() }
+            DayButton("Due date", due) { model.dueDay = it }
         }
     }
     PickerRow("Daily reminder") {
-        val reminder = model.reminder
-        TimeButton("Daily reminder", LocalTime.of(reminder.hour, reminder.minute)) {
-            model.reminder = ClockTime(it.hour, it.minute)
-        }
+        TimeButton("Daily reminder", model.reminder) { model.reminder = it }
     }
     HorizontalDivider()
     Text("Example controls", style = MaterialTheme.typography.titleSmall)

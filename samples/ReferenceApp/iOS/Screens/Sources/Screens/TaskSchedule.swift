@@ -1,3 +1,4 @@
+import OahuRuntime
 import SwiftUI
 
 struct TaskSchedule: View {
@@ -32,19 +33,19 @@ struct TaskSchedule: View {
             Section("Local calendar") {
                 Toggle("Due date", isOn: Binding(
                     get: { model.dueDay != nil },
-                    set: { model.dueDay = $0 ? day(model.start, in: timeZone) : nil }
+                    set: { model.dueDay = $0 ? OahuDay(model.start, in: timeZone) : nil }
                 ))
                 if let due = model.dueDay {
                     DatePicker("Due", selection: Binding(
-                        get: { componentDate(due) },
-                        set: { model.dueDay = day($0, in: .gmt) }
+                        get: { due.gmtDate },
+                        set: { if let day = OahuDay($0, in: .gmt) { model.dueDay = day } }
                     ), displayedComponents: .date)
                     Text("Day: \(due.year.formatted(.number.grouping(.never)))-\(due.month)-\(due.day)")
                         .accessibilityIdentifier("schedule.day")
                 }
                 DatePicker("Daily reminder", selection: reminder, displayedComponents: .hourAndMinute)
             }
-            .environment(\.calendar, componentsCalendar)
+            .environment(\.calendar, Calendar(identifier: .gregorian))
             .environment(\.timeZone, .gmt)
 
             Section("Example controls") {
@@ -69,29 +70,10 @@ struct TaskSchedule: View {
         return formatter.string(from: date)
     }
 
-    // A picker needs Date. Use a fixed calendar and zone to carry civil components without a DST gap.
-    private var componentsCalendar: Calendar {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .gmt
-        return calendar
-    }
-
-    private func day(_ date: Date, in zone: TimeZone) -> CalendarDay {
-        let parts = componentsCalendar.dateComponents(in: zone, from: date)
-        return CalendarDay(year: Int32(parts.year!), month: Int32(parts.month!), day: Int32(parts.day!))
-    }
-
-    private func componentDate(_ day: CalendarDay) -> Date {
-        componentsCalendar.date(from: DateComponents(year: Int(day.year), month: Int(day.month), day: Int(day.day)))!
-    }
-
     private var reminder: Binding<Date> {
-        Binding(get: {
-            componentsCalendar.date(from: DateComponents(year: 2000, month: 1, day: 1,
-                hour: Int(model.reminder.hour), minute: Int(model.reminder.minute)))!
-        }, set: { date in
-            let parts = componentsCalendar.dateComponents([.hour, .minute], from: date)
-            model.reminder = ClockTime(hour: Int32(parts.hour!), minute: Int32(parts.minute!))
-        })
+        Binding(
+            get: { model.reminder.gmtDate },
+            set: { if let time = OahuTime($0, in: .gmt) { model.reminder = time } }
+        )
     }
 }

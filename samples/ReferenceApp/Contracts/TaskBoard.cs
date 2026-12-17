@@ -7,7 +7,7 @@ namespace ReferenceApp;
 public sealed record TaskRow(string Key, string Title, bool IsFavorite, long MountId) : IOahuKeyed;
 public sealed record TaskMove(string Key, int To);
 
-public sealed class TaskBoard : IDisposable
+public sealed class TaskBoard
 {
     private readonly string _workspace;
     private readonly Func<ITaskDetailViewModel, OahuMount> _mount;
@@ -90,14 +90,6 @@ public sealed class TaskBoard : IDisposable
                 items.Insert(item.Index, new Entry(item.Key, item.Task, _mount(item.Task)));
         });
         _canUndoDelete.Set(_deletions.Count > 0);
-    }
-
-    public void Dispose()
-    {
-        foreach (var entry in _entries)
-            entry.Mount.Dispose();
-        _entries.Clear();
-        _deletions.Clear();
     }
 
     private sealed class Entry(string key, ProjectTask task, OahuMount mount)

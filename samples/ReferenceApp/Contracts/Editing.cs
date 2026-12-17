@@ -6,7 +6,8 @@ public enum EditPolicy
 {
     Accept,
     Uppercase,
-    Refuse
+    Refuse,
+    Letters
 }
 
 [OahuContract]
@@ -48,6 +49,7 @@ public sealed class Editing : IEditingViewModel
     {
         EditPolicy.Uppercase => proposed.ToUpperInvariant(),
         EditPolicy.Refuse => current,
+        EditPolicy.Letters when !proposed.All(char.IsLetter) => current,
         _ => proposed
     };
 }

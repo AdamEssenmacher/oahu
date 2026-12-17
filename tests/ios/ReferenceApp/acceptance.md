@@ -10,10 +10,10 @@ The guide filename identifies the example. Each guide links to compiled sources.
 | --- | --- | --- |
 | [counter](../../../samples/ReferenceApp/Guides/counter.md) | Explore → Counter | `testCounterRoundTrip` |
 | [tabs](../../../samples/ReferenceApp/Guides/tabs.md) | Projects → Field guide | `testTwoVisitsShareAFavoriteButKeepTheirOwnHistory` |
-| [editing](../../../samples/ReferenceApp/Guides/editing.md) | Explore → Text editing | `testTitleSettlementAndSave`, `testUppercaseSearch` |
+| [editing](../../../samples/ReferenceApp/Guides/editing.md) | Explore → Text editing | `testTitleSettlementAndSave`, `testSelectiveRefusal`, `testUppercaseSearch` |
 | [password](../../../samples/ReferenceApp/Guides/password.md) | Explore → Password form | `testPasswordConfirmation` |
 | [workspaces](../../../samples/ReferenceApp/Guides/workspaces.md) | Projects → Studio or sidebar, Explore → Workspace drawer | `testWorkspaceSelection`, `testWorkspaceDrawer` |
-| [schedule](../../../samples/ReferenceApp/Guides/schedule.md) | Task → Schedule | `testScheduleAcrossClockChange` |
+| [schedule](../../../samples/ReferenceApp/Guides/schedule.md) | Task → Schedule | `testScheduleAcrossClockChange`, `testReminderSurvivesZoneChangeAndReopen` |
 | [sheets](../../../samples/ReferenceApp/Guides/sheets.md) | Task → Edit task or project → Filters | `testEditorDismissal`, `testNativeFilters` |
 | [controls](../../../samples/ReferenceApp/Guides/controls.md) | Explore → Dependent controls | `testDependentControls` |
 | [collections](../../../samples/ReferenceApp/Guides/collections.md) | Projects → Field guide | `testMoveOpenTaskAndDeleteSelection`, `testSearchAndSwipeDelete`, `testNewTaskDraftAndShare` |
@@ -102,3 +102,15 @@ In `testRemovingPreviewCancelsOnlyItsInvocation`, hiding the preview on a live m
 For a negative control, a disposable copy on iOS 17.5 replaced `await model.loadPreview()` with `await Task { await model.loadPreview() }.value`. The same test failed waiting for **Preview: Cleaning up** after hiding the view. The independent Swift task kept the call alive.
 
 The full suite passed 21 of 21 cases on iPhone 15 Pro (iOS 17.5) and 21 of 21 on iPhone 18 Pro (iOS 27.2). Device verification covered publishing only.
+
+## Scoped gallery, calendar types and text settlement · December 17, 2026
+
+The fully trimmed simulator Release build used the freshly packed feed from the 12A branch rebased onto 36b4e68a. The isolated consumer restored all three packages byte for byte. The unsigned ios-arm64 publish produced the Native AOT object. Device verification covered publishing only.
+
+On iOS 27.2 all 22 cases passed in the suite run, then the added reminder case passed separately on the same app. On iOS 17.5 the targeted cases passed for title settlement, a refused digit followed by a letter, the spring clock change, moving and restoring tasks, and the reminder. Setting the picker to 09:15 preserved the minutes after switching to London and reopening. The schedule check also asserted the initial calendar day was March 8, 2026. Both runs used the same app binary.
+
+```text
+585eb16a585a9d3a99ca5a7599935bae958d4b6a90c9f094fd846922f5f7feb5  AdamE.Oahu.0.0.0-local.nupkg
+da676836c5153fa7b634e589b5fe3917b7c19a4163407aebbab693abe54b06d7  AdamE.Oahu.Build.0.0.0-local.nupkg
+e710689e9594228d98eef9ecef1f53fe07db22a4e7e11681545b8017b98530b7  AdamE.Oahu.iOS.0.0.0-local.nupkg
+```

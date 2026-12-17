@@ -105,6 +105,22 @@ final class ReferenceAppTests: XCTestCase {
     }
 
     @MainActor
+    func testSelectiveRefusal() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        app.launch()
+        defer { app.terminate() }
+        app.buttons["Text editing"].tap()
+        app.buttons["Letters"].tap()
+        let title = app.textFields["Title"]
+        title.tap()
+        title.typeText("ab1c")
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.staticTexts["editing.saved"].wait(for: \.label, toEqual: "Saved: abc", timeout: 5))
+        XCTAssertEqual(title.value as? String, "abc")
+    }
+
+    @MainActor
     func testUppercaseSearch() {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
@@ -213,6 +229,7 @@ final class ReferenceAppTests: XCTestCase {
         let day = app.staticTexts["schedule.day"]
         XCTAssertTrue(day.waitForExistence(timeout: 5))
         let originalDay = day.label
+        XCTAssertEqual(originalDay, "Day: 2026-3-8")
         app.buttons["London"].tap()
         XCTAssertTrue(interval.wait(for: \.label, toEqual: "06:30 → 07:30 · 60 min", timeout: 5))
         XCTAssertEqual(day.label, originalDay)
@@ -228,6 +245,37 @@ final class ReferenceAppTests: XCTestCase {
         XCTAssertEqual(day.label, originalDay)
         due.tap()
         XCTAssertTrue(day.waitForNonExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testReminderSurvivesZoneChangeAndReopen() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        app.launch()
+        defer { app.terminate() }
+        app.buttons["Projects"].firstMatch.tap()
+        app.buttons["Field guide"].tap()
+        app.buttons["Check the proof"].tap()
+        app.buttons["Schedule"].tap()
+        // With Due date off the pickers are Start, End and Daily reminder.
+        let reminder = app.datePickers.element(boundBy: 2)
+        let minutes = app.pickerWheels.element(boundBy: 1)
+        reminder.tap()
+        XCTAssertTrue(minutes.waitForExistence(timeout: 5))
+        minutes.adjust(toPickerWheelValue: "15")
+        app.navigationBars["Schedule"].tap()
+        XCTAssertTrue(minutes.waitForNonExistence(timeout: 5))
+        app.buttons["London"].tap()
+        reminder.tap()
+        XCTAssertTrue(minutes.waitForExistence(timeout: 5))
+        XCTAssertTrue((minutes.value as? String)?.hasPrefix("15") == true)
+        app.navigationBars["Schedule"].tap()
+        XCTAssertTrue(minutes.waitForNonExistence(timeout: 5))
+        app.navigationBars["Schedule"].buttons.firstMatch.tap()
+        app.buttons["Schedule"].tap()
+        reminder.tap()
+        XCTAssertTrue(minutes.waitForExistence(timeout: 5))
+        XCTAssertTrue((minutes.value as? String)?.hasPrefix("15") == true)
     }
 
     @MainActor

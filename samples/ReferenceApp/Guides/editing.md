@@ -2,6 +2,12 @@
 
 [Run on Android](../README.md#run-on-android) or [run on iOS](../README.md#run-the-example) and choose **Explore → Text editing**. Select **Uppercase**, type `abc` quickly in Title and tap Save immediately. The field, Managed and Saved should all read `ABC`. Select **Refuse** and try typing a fourth character twice. Both times the field should return to `ABC`. Tap **Replace from C#**. Title and Managed become `From C#`. Saved stays at `ABC` until the next save.
 
+## Keep the key after a refused edit
+
+Start with an empty Title, choose **Letters** and type `ab1c` in one burst. Tap Save. The field, Managed and Saved should all read `abc`. The model refuses the proposal containing a digit. The following letter still reaches the accepted text. A paste is one proposal, so pasting the same four characters refuses the entire paste.
+
+Try the same edit between two letters. Switch to **Refuse**, press Backspace twice, switch to **Accept** and type a letter. The two refused deletions should leave the insertion point in place. On Android, the [editing check](../../../tests/android/ReferenceApp/check_editing.py) verifies the caret by reading the resulting text.
+
 ## Decide in the view model
 
 In [Editing.cs](../Contracts/Editing.cs), an editable's accept function receives the current string and the proposal. Return the proposal to accept it, a transformed string to normalize it or the current string to refuse it. Changing the policy affects future proposals. The model can still set its own value directly with `_title.Set(...)`. Save reads `_title.Current`, so it sees the settled value even while the field is finishing an edit.
@@ -10,7 +16,7 @@ In [Editing.cs](../Contracts/Editing.cs), an editable's accept function receives
 
 [EditingViewModelScreen.swift](../iOS/Screens/Sources/Screens/EditingViewModelScreen.swift) uses `@Bindable` with the generated model. Pass `$model.title` to `OahuSettled` and give its closure's binding to the field. Use a regular binding for the policy picker. The Managed label reads the generated model. The Saved label shows an independent snapshot taken by C#.
 
-The managed decision is synchronous. The field can briefly show proposed text while typing. When the answer differs, the wrapper waits for a pause before showing it. Accepted edits preserve the caret. Avoid writing the displayed value back from an extra `onChange` handler.
+The managed decision is synchronous. The field can briefly show proposed text while typing. The wrapper reconciles the displayed text after a short pause and applies intervening edits to the settled value. Accepted edits preserve the caret. Avoid writing the displayed value back from an extra `onChange` handler.
 
 ## Bind a Compose field
 

@@ -32,10 +32,11 @@ public sealed class SceneDelegate : UIResponder, IUIWindowSceneDelegate
     [Export("scene:willConnectToSession:options:")]
     public void WillConnect(UIScene scene, UISceneSession session, UISceneConnectionOptions connectionOptions)
     {
-        var gallery = _gallery = new Gallery();
+        var (gallery, owner) = Gallery.Create();
+        _gallery = gallery;
         if (connectionOptions.UrlContexts is { Count: > 0 } contexts)
             OpenUrls(scene, contexts);
-        _container = OahuScreens.CreateContainer<IGalleryViewModel>(gallery, gallery);
+        _container = OahuScreens.CreateContainer<IGalleryViewModel>(gallery, owner);
         Window = new UIWindow((UIWindowScene)scene) { RootViewController = _container.ViewController };
         Window.MakeKeyAndVisible();
     }

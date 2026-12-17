@@ -5,8 +5,8 @@
 | Meaning | C# value | SwiftUI control | Compose control |
 | --- | --- | --- | --- |
 | An appointment that begins at one instant | `DateTimeOffset` and an elapsed `TimeSpan` | Start and End date pickers, plus a stepper | Separate date and time buttons for each endpoint, plus a stepper |
-| An optional due day, wherever you are | Nullable `CalendarDay` record | Toggle and date-only picker | Switch and date picker |
-| A reminder at the same local time each day | `ClockTime` record | Time-only picker | Time picker |
+| An optional due day, wherever you are | `DateOnly?` | Toggle and date-only picker | Switch and date picker |
+| A reminder at the same local time each day | `TimeOnly` | Time-only picker | Time picker |
 
 ## Keep an appointment fixed when the display changes
 
@@ -18,7 +18,20 @@ The example begins at 06:30 UTC on March 8, 2026. With New York selected, the in
 
 Turn on Due date. It starts on the appointment's day in the current display zone. Pick March 9, 2026 and change the reminder to 09:15. Switch zones and verify that March 9 and 09:15 stay put. Go back to the task, reopen Schedule and verify both values. Turn off Due date to send a null value.
 
-In [TaskSchedule.swift](../iOS/Screens/Sources/Screens/TaskSchedule.swift), SwiftUI date pickers take a Date even for a single component. The two local pickers use a Gregorian calendar in GMT as a stable conversion aid. Only year, month and day or hour and minute cross the seam. The reminder captures a clock reading. Scheduling an actual notification would also require a policy for a skipped or repeated local hour.
+The [shared model](../Contracts/Schedule.cs) holds a nullable `DateOnly` and a `TimeOnly`. Both types guarantee valid values. This task keeps reminders to whole minutes. The date and time have no zone. Scheduling a notification would also require a policy for skipped and repeated hours.
+
+## Connect SwiftUI pickers to the task
+
+[TaskSchedule.swift](../iOS/Screens/Sources/Screens/TaskSchedule.swift) uses `OahuDay(model.start, in: timeZone)` once to seed the due day. The generated model then holds an `OahuDay?` and an `OahuTime`. SwiftUI needs a `Date` even for a time-only picker. Use `gmtDate` and pin the picker to GMT for both directions of the conversion.
+
+```swift
+DatePicker("Daily reminder", selection: Binding(
+    get: { model.reminder.gmtDate },
+    set: { if let time = OahuTime($0, in: .gmt) { model.reminder = time } }
+), displayedComponents: .hourAndMinute)
+.environment(\.calendar, Calendar(identifier: .gregorian))
+.environment(\.timeZone, .gmt)
+```
 
 Try editing Start across midnight. The end follows the elapsed duration, while an existing due day stays fixed. Each task owns its values for the current scene. Relaunching the example restores the seed data.
 
@@ -35,4 +48,13 @@ AppointmentRow("End", end, model::setEnd)
 
 Each row applies the selected `LocalDate` or `LocalTime` to its `ZonedDateTime`, then proposes the resulting instant. If the selected time falls in a spring gap, Java moves it forward by the gap. During a repeated hour it keeps the previous offset when possible. The summary reads the accepted end and elapsed duration from C#. For example, set End to 03:45 in the initial New York appointment. The result is 75 minutes.
 
-For Due, pass a `LocalDate` directly to the Material date picker. For Daily reminder, pass the hour and minute to the time picker. The sample converts these values to the shared `CalendarDay` and `ClockTime` records without consulting the device time zone. Tap **Keyboard** to enter a time numerically or **Clock** to return to the dial.
+The generated Kotlin properties already use `LocalDate?` and `LocalTime`. Bind them directly to the picker controls. Use the display zone only when deriving an initial due day from the appointment.
+
+```kotlin
+model.dueDay?.let { due ->
+    DayButton("Due date", due) { model.dueDay = it }
+}
+TimeButton("Daily reminder", model.reminder) { model.reminder = it }
+```
+
+Tap **Keyboard** to enter a time numerically or **Clock** to return to the dial.

@@ -56,8 +56,8 @@ public interface ITaskDetailViewModel
     IOahuState<EditPhase> Phase { get; }
     Task Save(bool simulateFailure, CancellationToken cancellation);
 
-    IOahuEditable<CalendarDay?> DueDay { get; }
-    IOahuEditable<ClockTime> Reminder { get; }
+    IOahuEditable<DateOnly?> DueDay { get; }
+    IOahuEditable<TimeOnly> Reminder { get; }
     IOahuEditable<DateTimeOffset> Start { get; }
     IOahuEditable<TimeSpan> Duration { get; }
     IOahuState<DateTimeOffset> End { get; }

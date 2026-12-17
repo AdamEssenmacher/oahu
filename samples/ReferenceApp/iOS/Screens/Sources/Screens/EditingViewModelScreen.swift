@@ -11,6 +11,7 @@ struct EditingViewModelScreen: View {
                     Text("Accept").tag(EditPolicy.accept)
                     Text("Uppercase").tag(EditPolicy.uppercase)
                     Text("Refuse").tag(EditPolicy.refuse)
+                    Text("Letters").tag(EditPolicy.letters)
                 }
                 .pickerStyle(.segmented)
             }

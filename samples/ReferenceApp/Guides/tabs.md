@@ -22,6 +22,23 @@ To try two open visits on Android, open **Projects → Field guide → Check the
 
 ## Keep the registration as long as its owner
 
-[Gallery.cs](../Shared/Gallery.cs) mounts each child once and exposes its ID through the gallery contract. The generated Swift model receives the IDs as 64-bit integers. Each placement resolves its own view of the registered screen. Popping a visit removes a placement. Disposing the registration there would also affect future visits from the other tab.
+[Gallery.cs](../Shared/Gallery.cs) mounts each child once and exposes its ID through the gallery contract. The generated models receive the IDs as 64-bit integers. Each placement resolves its own view of the registered screen. Popping a visit removes a placement. Disposing the registration there would also affect future visits from the other tab.
 
-[Main.cs](../iOS/Main.cs) passes the gallery as both the root model and the resource owned by its container. Disconnecting the scene disposes the container and then releases the child registrations. Never persist these process-local IDs. Save a domain key if you need to find a task after relaunch.
+[Main.cs](../iOS/Main.cs) and [MainActivity.cs](../Android/MainActivity.cs) call `OahuScreens.Initialize()` on the UI thread before the gallery creates its scope. The scope owner needs a running Oahu loop even if no screen has been mounted yet.
+
+`Gallery.Create()` calls `owner.Build(scope => new Gallery(scope))` and returns the gallery and owner together. If construction throws, it disposes the owner to release children already registered. Pass the owner to the container. Here is the Android call.
+
+```csharp
+OahuScreens.Initialize();
+var (gallery, owner) = Gallery.Create();
+_container = OahuScreens.CreateContainer<IGalleryViewModel>(this, gallery, owner);
+```
+
+The gallery adds each child to the scope, including tasks added after launch and tasks restored by Undo.
+
+```csharp
+OahuMount MountTask(ITaskDetailViewModel task) =>
+    scope.Add(OahuScreens.Mount<ITaskDetailViewModel>(task));
+```
+
+[TaskBoard.cs](../Contracts/TaskBoard.cs) still disposes an individual mount when its task is deleted. Closing the gallery container releases the remaining mounts through the owner. Never persist process-local mount IDs. Save a domain key if you need to find a task after relaunch.

@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | [Counter](../../../samples/ReferenceApp/Guides/counter.md) | [check_counter.py](check_counter.py) | Increment from 41 to 42, leave and return at 42, then reset to 41. |
 | [View cancellation](../../../samples/ReferenceApp/Guides/cancellation.md) | [check_cancellation.py](check_cancellation.py) | Hide a loading preview, release cleanup, retry and leave during cleanup on a later visit. |
-| [Text editing](../../../samples/ReferenceApp/Guides/editing.md) | [check_editing.py](check_editing.py) | Save immediately after typing, refuse edits, replace from C#, insert within a title, save from the keyboard, edit multiline notes and filter with a settled query. |
+| [Text editing](../../../samples/ReferenceApp/Guides/editing.md) | [check_editing.py](check_editing.py) | Save immediately after typing, keep the next key after rejecting a digit, check the caret after refused backspaces, replace from C#, insert within a title, save from the keyboard, edit multiline notes and filter with a settled query. |
 | [Password form](../../../samples/ReferenceApp/Guides/password.md) | [check_password.py](check_password.py) | Check focus, matching, visibility controls, Submit, Reset and clearing across visits. |
 | [Dependent controls](../../../samples/ReferenceApp/Guides/controls.md) | [check_controls.py](check_controls.py) | Refuse Alerts before permission, change delivery and plays, drag and clamp volume, hide and restore settings, then reset. |
 | [Digest settings](../../../samples/ReferenceApp/Guides/adapters.md) | [check_digest.py](check_digest.py) | Save a changed frequency, replace the device collection and verify only current devices update the form. |
@@ -161,4 +161,18 @@ The task editor opened with 480 minutes. Saving a decrease to 465 minutes update
 e45c2249f6712b651aa90658e57e632184f9a17910eb425355f26a1b30dc82e7  AdamE.Oahu.0.0.0-local.nupkg
 b099db89f5bf2be38ef674775cf5fb96fee3ba5817255655c8d9ed2e11eefc22  AdamE.Oahu.Android.0.0.0-local.nupkg
 b1fd87450733e2e9b5967cd3afababef39ca5946cfc6c28b27747acdc34c7d05  AdamE.Oahu.Build.0.0.0-local.nupkg
+```
+
+## Scoped gallery, calendar types and text settlement · December 17, 2026 · API 36 · arm64
+
+An early launch failed because the gallery created its scope before the Android main loop existed. MainActivity now calls OahuScreens.Initialize before constructing the gallery. The rebuilt signed Release APK passed the editing, scheduling, task identity and task list checks on the Pixel emulator. The isolated build used cached third-party dependencies and a fresh NuGet cache. All three Oahu archives matched the freshly packed feed from the branch rebased onto 36b4e68a.
+
+Letters rejected the digit in ab1c and kept the c. After an insertion in the middle and two refused backspaces, the next letter landed at the expected position. The calendar and reminder used LocalDate and LocalTime. Zone switches, the spring clock change, both duration bounds, midnight rollover, clearing a due day, cancelling a picker and saving from the editor all passed.
+
+Deleting a starred duplicate retired its open visit and undo reconnected it. Deleting two tasks together left the survivor, and undo restored both positions, favorites and a working detail.
+
+```text
+585eb16a585a9d3a99ca5a7599935bae958d4b6a90c9f094fd846922f5f7feb5  AdamE.Oahu.0.0.0-local.nupkg
+da676836c5153fa7b634e589b5fe3917b7c19a4163407aebbab693abe54b06d7  AdamE.Oahu.Build.0.0.0-local.nupkg
+e839e33b6d65df8b067160d2906b71ce885459f714ec42f32a84e4e09601d923  AdamE.Oahu.Android.0.0.0-local.nupkg
 ```

@@ -17,7 +17,7 @@ Use the sheet when trying this example on iOS 17.5. In an earlier version, a Swi
 
 ## Send identities across the seam
 
-[The gallery contract](../Contracts/Gallery.cs) exposes a keyed list per workspace. [TaskBoard.cs](../Contracts/TaskBoard.cs) assigns each task a stable key and mounts its detail once. Two tasks can have the same title. A rename replaces the row under the same key and preserves its mount. The registration lasts until deletion or scene teardown.
+[The gallery contract](../Contracts/Gallery.cs) exposes a keyed list per workspace. [TaskBoard.cs](../Contracts/TaskBoard.cs) assigns each task a stable key and mounts its detail once. Two tasks can have the same title. A rename replaces the row under the same key and preserves its mount. The [gallery scope](tabs.md#keep-the-registration-as-long-as-its-owner) holds each registration until deletion or container teardown.
 
 ## Keep a row in sync with its detail
 

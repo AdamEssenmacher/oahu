@@ -1,52 +1,54 @@
 using AdamE.Oahu;
+using AdamE.Oahu.Hosting;
 
 namespace ReferenceApp;
 
-// The host owns the registrations. A visit can end while another tab still displays the same task.
-internal sealed partial class Gallery : IGalleryViewModel, IDisposable
+internal sealed partial class Gallery : IGalleryViewModel
 {
-    private readonly List<OahuMount> _mounts = [];
-
-    private readonly TaskBoard _studio = new("studio", MountTask);
-    private readonly TaskBoard _home = new("home", MountTask);
+    private readonly TaskBoard _studio;
+    private readonly TaskBoard _home;
     private TaskBoard Current => Selection.Current == Workspace.Studio ? _studio : _home;
 
-    private static OahuMount MountTask(ITaskDetailViewModel task) => OahuScreens.Mount<ITaskDetailViewModel>(task);
-
-    public Gallery()
+    // The host passes the owner to the container. Until then we own a failed construction.
+    public static (Gallery Model, OahuScopeOwner Owner) Create()
     {
+        var owner = new OahuScopeOwner();
         try
         {
-            var studioInbox = Register(OahuScreens.Mount<IInboxViewModel>(new Inbox(_studio.Add)));
-            var homeInbox = Register(OahuScreens.Mount<IInboxViewModel>(new Inbox(_home.Add)));
-            InboxId = OahuState.Derive(Selection, choice =>
-                choice == Workspace.Studio ? studioInbox.Current : homeInbox.Current);
-            DigestId = Register(OahuScreens.Mount<IDigestViewModel>(new DigestAdapter(_settings)));
-            CounterId = Register(OahuScreens.Mount<ICounterViewModel>(new Counter()));
-            _studio.Add("Check the proof", "proof");
-            _studio.Add("Review illustrations", "illustrations");
-            _studio.Add("Update references", "references");
-            _home.Add("Choose seedlings", "seedlings");
-            _home.Add("Prepare the soil", "soil");
-            CanUndoDelete = OahuState.Derive(Selection, _studio.CanUndoDelete, _home.CanUndoDelete,
-                (workspace, studio, home) => workspace == Workspace.Studio ? studio : home);
-            Project = OahuState.Derive(Selection, choice => choice == Workspace.Studio ? "Field guide" : "Garden");
-            EditingId = Register(OahuScreens.Mount<IEditingViewModel>(new Editing()));
-            ControlsId = Register(OahuScreens.Mount<IControlsViewModel>(new Controls()));
-            LoadsId = Register(OahuScreens.Mount<ILoadsViewModel>(new Loads()));
-            PasswordFormId = Register(OahuScreens.Mount<IPasswordFormViewModel>(new PasswordForm()));
+            return (owner.Build(scope => new Gallery(scope)), owner);
         }
         catch
         {
-            Dispose();
+            owner.Dispose();
             throw;
         }
     }
 
-    private StateSource<long> Register(OahuMount mount)
+    private Gallery(OahuScope scope)
     {
-        _mounts.Add(mount);
-        return new StateSource<long>(mount.Id);
+        StateSource<long> Register(OahuMount mount) => new(scope.Add(mount).Id);
+        OahuMount MountTask(ITaskDetailViewModel task) => scope.Add(OahuScreens.Mount<ITaskDetailViewModel>(task));
+
+        _studio = new("studio", MountTask);
+        _home = new("home", MountTask);
+        var studioInbox = Register(OahuScreens.Mount<IInboxViewModel>(new Inbox(_studio.Add)));
+        var homeInbox = Register(OahuScreens.Mount<IInboxViewModel>(new Inbox(_home.Add)));
+        InboxId = OahuState.Derive(Selection, choice =>
+            choice == Workspace.Studio ? studioInbox.Current : homeInbox.Current);
+        DigestId = Register(OahuScreens.Mount<IDigestViewModel>(new DigestAdapter(_settings)));
+        CounterId = Register(OahuScreens.Mount<ICounterViewModel>(new Counter()));
+        _studio.Add("Check the proof", "proof");
+        _studio.Add("Review illustrations", "illustrations");
+        _studio.Add("Update references", "references");
+        _home.Add("Choose seedlings", "seedlings");
+        _home.Add("Prepare the soil", "soil");
+        CanUndoDelete = OahuState.Derive(Selection, _studio.CanUndoDelete, _home.CanUndoDelete,
+            (workspace, studio, home) => workspace == Workspace.Studio ? studio : home);
+        Project = OahuState.Derive(Selection, choice => choice == Workspace.Studio ? "Field guide" : "Garden");
+        EditingId = Register(OahuScreens.Mount<IEditingViewModel>(new Editing()));
+        ControlsId = Register(OahuScreens.Mount<IControlsViewModel>(new Controls()));
+        LoadsId = Register(OahuScreens.Mount<ILoadsViewModel>(new Loads()));
+        PasswordFormId = Register(OahuScreens.Mount<IPasswordFormViewModel>(new PasswordForm()));
     }
 
     public IOahuState<long> InboxId { get; }
@@ -65,13 +67,4 @@ internal sealed partial class Gallery : IGalleryViewModel, IDisposable
     public IOahuState<bool> CanUndoDelete { get; }
     public void UndoDelete() => Current.UndoDelete();
     public void DeleteTasks(OahuList<string> keys) => Current.Delete(keys);
-
-    public void Dispose()
-    {
-        _studio.Dispose();
-        _home.Dispose();
-        foreach (var mount in _mounts)
-            mount.Dispose();
-        _mounts.Clear();
-    }
 }
