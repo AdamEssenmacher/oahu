@@ -62,8 +62,12 @@ final class AnswersExporter {
         port.setRows(0, rows, writeRow: AnswerRow.write)
         port.on(0, read: AnswerRow.read) { [weak self] _, edit in
             guard let self else { return }
+            // An edit for a key no row has is recorded apart, as `gone <key>=<text>`, and changes nothing.
+            guard let index = index(of: edit.key) else {
+                proposals.append("gone \(edit.key)=\(edit.text)")
+                return
+            }
             proposals.append("\(edit.key)=\(edit.text)")
-            guard let index = index(of: edit.key) else { return }
             let current = rows[index].text
             let settled = answer.settle(edit.text, current: current, refusals: 0)
             // As `KeyedListSource.Reconcile` does, a row equal to the one there changes nothing.
@@ -132,8 +136,8 @@ final class AnswersExporter {
 /// change the rows at a tap, or, with the buttons `… on key`, one main-queue turn after the next edit UIKit makes,
 /// inside the hold of an edit that settled differently. `Move` moves row a with an animation, `Move plain` without.
 /// `Caret 1` puts the focused field's caret after its first character. `Read rows` writes the focused field's text and
-/// caret into the `rowsState` label, the rows into `rowsRows`, and the edits proposed, `<key>=<text>` each, into
-/// `rowsProposals`.
+/// caret into the `rowsState` label, the rows into `rowsRows`, and the edits proposed, `<key>=<text>` each, or
+/// `gone <key>=<text>` for a key no row had, into `rowsProposals`.
 struct AnswersScreen: View {
     let model: Answers
     let exporter: AnswersExporter

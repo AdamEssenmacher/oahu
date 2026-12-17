@@ -997,10 +997,14 @@ final class TextEditingUITests: XCTestCase {
     }
 
     /// Under upper case, "abc" typed into row a in one go, and row a removed one main-queue turn after the "a", inside
-    /// the hold of its answer: the view model received the edit of the "a" alone, and no other row changed. The
-    /// field of the removed row still took the "b" (UIKit's edits `a|ab`, iOS 27.2), and SwiftUI set its binding with
-    /// "Ab", which a binding that did not drop a set for a gone row sent to the view model; the "c" reached no field.
-    /// The keys are typed once, not through `type`, as those after the removal cannot be typed again.
+    /// the hold of its answer. Nothing orders the removal against the keys after the "a": a key that comes before it
+    /// is an edit of row a, which still exists, and one that comes after it can still reach the removed row's field,
+    /// whose binding SwiftUI then sets (on iOS 27.2 UIKit's edits were `a|ab` in some runs and `a|ab|abc` in others).
+    /// So the view model must receive no edit for the gone row, the edits it received must be a prefix of those of
+    /// the three keys, whatever case each was typed in (see `checkKeysAfterARelease`), and rows b and c must be
+    /// untouched. A binding that does not drop a set for a gone row fails whenever a key reaches the removed field;
+    /// `aGoneRowGivesItsLastDrawnValueAndDropsASet` in the SwiftUI library's tests checks the drop every time. The keys
+    /// are typed once, not through `type`, as those after the removal cannot be typed again.
     func testARowRemovedInsideAHoldSendsNothingMore() {
         launch("uppercase", ["-rows"])
         focus(row("a"))
@@ -1010,8 +1014,16 @@ final class TextEditingUITests: XCTestCase {
         waitForRows("no field", rows: "b:,c:")
         // Past several holds, so a set the hold's end could make has been made.
         usleep(500_000)
-        XCTAssertEqual(typedProposals(), ["a=a"], "UIKit edits \(keysLabel.label)")
-        XCTAssertEqual(rowsRead().rows, "b:,c:")
+        let read = rowsRead()
+        let message = "proposals \(read.proposals); UIKit edits \(keysLabel.label)"
+        let proposals = read.proposals.split(separator: "|").map(String.init)
+        XCTAssertEqual(proposals.filter { $0.hasPrefix("gone ") }, [], message)
+        // The tap that focuses the field may set "" first.
+        let edits = proposals.filter { !$0.hasSuffix("=") }.map { $0.lowercased() }
+        let keys = ["a=a", "a=ab", "a=abc"]
+        XCTAssertFalse(edits.isEmpty, message)
+        XCTAssertEqual(edits, Array(keys.prefix(edits.count)), message)
+        XCTAssertEqual(read.rows, "b:,c:", message)
     }
 
     /// Waits up to fifteen seconds for the row field `element` to show `value`, and checks it on one reading after.
