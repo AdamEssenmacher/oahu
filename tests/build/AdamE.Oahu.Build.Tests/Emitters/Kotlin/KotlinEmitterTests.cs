@@ -916,6 +916,19 @@ public sealed class KotlinEmitterTests
             KotlinLimits.Constants("com/a/T", "com.a", kinds, Assert.Single(model.Types, type => type.Name == "T").Fields));
     }
 
+    // Bytes are the runtime's OahuBytes, a final class, so a list of them has no wildcard: the three fields' descriptors
+    // are 44, 44 and 16 bytes, and the list's signature is 62.
+    [Fact]
+    public void A_data_class_s_constants_spell_bytes_as_the_runtime_s_class()
+    {
+        var model = ContractSignature.Parse("oahu 4 contract Wide\nstream 0 state S: T\ntype T = record {A: bytes, B: bytes?, C: list<bytes>}").Model!;
+        var kinds = model.Types.ToDictionary(type => type.Name, type => type.Kind, StringComparer.Ordinal);
+
+        Assert.Equal(
+            [("constructor", "descriptor", 107), ("copy", "descriptor", 115), ("copy$default", "descriptor", 143), ("constructor", "signature", 153), ("copy", "signature", 161)],
+            KotlinLimits.Constants("com/a/T", "com.a", kinds, Assert.Single(model.Types, type => type.Name == "T").Fields));
+    }
+
     // Each count KotlinLimits limits, at its limit and one past it. The limits are pinned here as numbers: a probe compiled
     // each, at its most expensive, once, and KotlinLimits' table says what failed and where.
     public static TheoryData<string, string, bool> Sizes => new()
