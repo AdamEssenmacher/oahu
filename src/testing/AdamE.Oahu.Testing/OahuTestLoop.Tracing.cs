@@ -9,8 +9,8 @@ public sealed partial class OahuTestLoop
 
     /// <summary>
     /// The screens of <see cref="Loop"/> whose close has not finished, in the order they opened, as
-    /// <see cref="OahuLoop.OpenScreens"/> gives them: the screens of <see cref="Mount{TContract}"/>, and any other screen
-    /// the test owns through <see cref="OahuExporter.CreateOwnedScreen{TScreen}"/>. Read it on the test loop's thread.
+    /// <see cref="OahuLoop.OpenScreens"/> gives them: the screens of both <c>Mount</c> overloads, and any other screen the
+    /// test owns through <see cref="OahuExporter.CreateOwnedScreen{TScreen}"/>. Read it on the test loop's thread.
     /// </summary>
     /// <exception cref="InvalidOperationException">It is read on another thread.</exception>
     public IReadOnlyList<OahuOpenScreen> OpenScreens => Loop.OpenScreens;

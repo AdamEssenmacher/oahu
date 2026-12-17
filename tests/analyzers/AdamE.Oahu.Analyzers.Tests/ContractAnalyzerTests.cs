@@ -139,6 +139,28 @@ public sealed class ContractAnalyzerTests
         });
     }
 
+    // The overload that builds the view model with a scope carries the same marker, so a factory that returns an
+    // unregistered class infers it.
+    [Fact]
+    public async Task Test_loop_mount_of_a_factory_warns_only_when_it_infers_an_unregistered_class()
+    {
+        var compilation = WithTestLoop(Compiled("""
+            using AdamE.Oahu;
+            using AdamE.Oahu.Testing;
+            public interface IScreen { }
+            public class Screen(OahuScope scope) : IScreen { public OahuScope Scope { get; } = scope; }
+            public static class Host
+            {
+                public static void Test(OahuTestLoop test)
+                {
+                    _ = test.Mount(scope => new Screen(scope));
+                    _ = test.Mount<IScreen>(scope => new Screen(scope));
+                }
+            }
+            """));
+        await AssertLookupWarnings(compilation, "Mount(scope => new Screen(scope))");
+    }
+
     [Fact]
     public async Task Test_loop_mount_method_groups_warn_at_the_inferred_reference()
     {

@@ -9,8 +9,9 @@ namespace AdamE.Oahu.Testing;
 /// The method takes no parameter, or one <see cref="OahuTestLoop"/>. Without one it is called inside a run of a new
 /// test loop, so code after an <see langword="await"/> in the view model resumes on the loop. With one it is called
 /// as a test body is, outside a run, and can call <see cref="OahuTestLoop.Run(Action)"/>,
-/// <see cref="OahuTestLoop.RunAsNativeCall(Action)"/> and <see cref="OahuTestLoop.Mount{TContract}"/> itself.
-/// A fixture fixes its own clock, IDs and random values, so that each capture of it is the same.
+/// <see cref="OahuTestLoop.RunAsNativeCall(Action)"/> and
+/// <see cref="OahuTestLoop.Mount{TContract}(TContract, IDisposable)"/> itself. A fixture fixes its own clock, IDs and
+/// random values, so that each capture of it is the same.
 /// </remarks>
 /// <param name="id">
 /// The preview's ID, unique in the assembly by ordinal comparison. Null gives the contract's native name, a dot and

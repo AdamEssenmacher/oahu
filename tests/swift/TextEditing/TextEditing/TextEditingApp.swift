@@ -6,8 +6,9 @@ import SwiftUI
 /// simulator's keyboard and reads what the field holds back from a label.
 ///
 /// Launch arguments: `-answer <name>` picks how the exporter answers an edit (see `Answer`); `-vertical` makes the
-/// field a multi-line one (`axis: .vertical`); `-native` binds the title and the subtitle to a native model that
-/// answers the same way, with no Oahu runtime under it (see `NativeNote`).
+/// field a multi-line one (`axis: .vertical`); `-secure` and `-editor` make it a `SecureField` or a `TextEditor`;
+/// `-native` binds the title and the subtitle to a native model that answers the same way, with no Oahu runtime under
+/// it (see `NativeNote`).
 @main
 struct TextEditingApp: App {
     @State private var mount = Mount(arguments: ProcessInfo.processInfo.arguments)

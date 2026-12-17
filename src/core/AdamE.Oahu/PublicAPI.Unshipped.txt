@@ -368,3 +368,9 @@ static AdamE.Oahu.Hosting.OahuTraceEvent.operator ==(AdamE.Oahu.Hosting.OahuTrac
 ~override AdamE.Oahu.Hosting.OahuOpenScreen.ToString() -> string
 ~override AdamE.Oahu.Hosting.OahuTraceEvent.Equals(object obj) -> bool
 ~override AdamE.Oahu.Hosting.OahuTraceEvent.ToString() -> string
+AdamE.Oahu.Hosting.OahuScopeOwner
+AdamE.Oahu.Hosting.OahuScopeOwner.Build<TViewModel>(System.Func<AdamE.Oahu.OahuScope!, TViewModel!>! factory) -> TViewModel!
+AdamE.Oahu.Hosting.OahuScopeOwner.Dispose() -> void
+AdamE.Oahu.Hosting.OahuScopeOwner.OahuScopeOwner() -> void
+AdamE.Oahu.OahuScope
+AdamE.Oahu.OahuScope.Add<T>(T! resource) -> T!
