@@ -11,11 +11,12 @@ enum ProjectRoute: Hashable {
 // A navigation request is applied only after the current editor lets it proceed.
 @MainActor @Observable
 final class ProjectNavigation {
+    var listSheet: TaskList.Sheet?
     var tab = GalleryTab.explore
     var path: [ProjectRoute] = []
     var newTitles: [Workspace: String] = [:]
     // Projects and Favorites can have separate placements of the same model.
-    var inlineEditor: (visit: UUID, model: TaskDetailViewModel)?
+    var inlineEditor: (visit: GalleryTab, model: TaskDetailViewModel)?
     var confirming = false
     @ObservationIgnored private var pending: (() -> Void)?
     @ObservationIgnored weak var sheet: EditorPresenter.Coordinator?
@@ -54,6 +55,7 @@ final class ProjectNavigation {
     func open(_ link: TaskLink, in model: GalleryViewModel) {
         request { [weak self] in
             guard let self else { return }
+            listSheet = nil
             model.selection = link.workspace
             tab = .projects
             path = [.tasks, .task(OahuKey(link.key), visit: link.request)]

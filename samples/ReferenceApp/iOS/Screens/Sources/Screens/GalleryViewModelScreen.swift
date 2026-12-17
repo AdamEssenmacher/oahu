@@ -90,7 +90,7 @@ struct GalleryViewModelScreen: View {
                 }
                 .navigationDestination(for: ProjectRoute.self) { route in
                     switch route {
-                    case .tasks: TaskList(model: model)
+                    case .tasks: TaskList(model: model).id(model.selection)
                     case .inbox(let id): OahuMountView(id: id)
                     case .task(let key, let visit):
                         TaskDestination(model: model, key: key, linked: visit != 0)
@@ -107,10 +107,32 @@ struct GalleryViewModelScreen: View {
             .id(model.selection)
             .tabItem { Label("Favorites", systemImage: "star") }
             .tag(GalleryTab.favorites)
+            .environment(\.taskVisit, .favorites)
         }
         .environment(navigation)
         .onChange(of: model.pendingLink, initial: true) {
             if let link = model.pendingLink { navigation.open(link, in: model) }
+        }
+    }
+}
+
+// Segments have a fixed label height. A menu gives the selected value the whole row.
+struct AdaptivePicker<Value: Hashable>: View {
+    let title: String
+    @Binding var selection: Value
+    let choices: [(label: String, value: Value)]
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let picker = Picker(title, selection: $selection) {
+            ForEach(choices, id: \.value) { choice in
+                Text(choice.label).tag(choice.value)
+            }
+        }
+        if typeSize.isAccessibilitySize {
+            picker.pickerStyle(.menu).labelsHidden()
+        } else {
+            picker.pickerStyle(.segmented)
         }
     }
 }

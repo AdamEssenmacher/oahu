@@ -63,3 +63,5 @@ For bulk deletion, pass the selected keys in one command. Resolve them to distin
 After step 4, return to the project list and tap **Undo Delete**. Both tasks return in their previous positions. Favorites should show two tasks again. Open one and change its favorite status to verify the restored detail is live.
 
 Each board records the deleted models, domain keys and positions in memory until you undo or close the scene. One undo restores one deletion, including an entire selection. Insert in ascending order so earlier rows are back before later indices are used. Register a fresh mount for each restored task. A real app with large or persistent data can store snapshots with an appropriate retention policy.
+
+With Favorites only active, mark two tasks for deletion and remove one star in the Favorites tab. When you return, both native lists intersect the marked keys with the current results. Delete selected acts only on matching rows and becomes disabled if every marked row is hidden.

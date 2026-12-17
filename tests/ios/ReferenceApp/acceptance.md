@@ -8,19 +8,19 @@ The guide filename identifies the example. Each guide links to compiled sources.
 
 | Guide | Start in the app | Acceptance cases |
 | --- | --- | --- |
-| [counter](../../../samples/ReferenceApp/Guides/counter.md) | Explore → Counter | `testCounterRoundTrip` |
+| [counter](../../../samples/ReferenceApp/Guides/counter.md) | Explore → Counter | `testCounterRoundTrip`, `testLargeTextCounter` |
 | [tabs](../../../samples/ReferenceApp/Guides/tabs.md) | Projects → Field guide | `testTwoVisitsShareAFavoriteButKeepTheirOwnHistory` |
-| [editing](../../../samples/ReferenceApp/Guides/editing.md) | Explore → Text editing | `testTitleSettlementAndSave`, `testSelectiveRefusal`, `testUppercaseSearch` |
-| [password](../../../samples/ReferenceApp/Guides/password.md) | Explore → Password form | `testPasswordConfirmation` |
-| [workspaces](../../../samples/ReferenceApp/Guides/workspaces.md) | Projects → Studio or sidebar, Explore → Workspace drawer | `testWorkspaceSelection`, `testWorkspaceDrawer`, `testAdaptiveEditorAndSession` |
+| [editing](../../../samples/ReferenceApp/Guides/editing.md) | Explore → Text editing | `testTitleSettlementAndSave`, `testLargeTextEditing`, `testSelectiveRefusal`, `testUppercaseSearch` |
+| [password](../../../samples/ReferenceApp/Guides/password.md) | Explore → Password form | `testPasswordConfirmation`, `testLargeTextPassword` |
+| [workspaces](../../../samples/ReferenceApp/Guides/workspaces.md) | Projects → Studio or sidebar, Explore → Workspace drawer | `testRenameAcrossSizeClasses`, `testWorkspaceSelection`, `testWorkspaceDrawer`, `testAdaptiveEditorAndSession` |
 | [schedule](../../../samples/ReferenceApp/Guides/schedule.md) | Task → Schedule | `testScheduleAcrossClockChange`, `testReminderSurvivesZoneChangeAndReopen` |
 | [sheets](../../../samples/ReferenceApp/Guides/sheets.md) | Task → Edit task or project → Filters | `testEditorDismissal`, `testNativeFilters` |
 | [controls](../../../samples/ReferenceApp/Guides/controls.md) | Explore → Dependent controls | `testDependentControls` |
-| [collections](../../../samples/ReferenceApp/Guides/collections.md) | Projects → Field guide | `testMoveOpenTaskAndDeleteSelection`, `testSearchAndSwipeDelete`, `testNewTaskDraftAndShare` |
+| [collections](../../../samples/ReferenceApp/Guides/collections.md) | Projects → Field guide | `testFilteredDeletionAcrossTabs`, `testMoveOpenTaskAndDeleteSelection`, `testSearchAndSwipeDelete`, `testNewTaskDraftAndShare` |
 | [cancellation](../../../samples/ReferenceApp/Guides/cancellation.md) | Explore → View cancellation | `testRemovingPreviewCancelsOnlyItsInvocation` |
 | [refresh](../../../samples/ReferenceApp/Guides/refresh.md) | Projects → Task inbox | `testInboxRefreshOrderRetryAndImport`, `testInboxPullCancelAndDismiss`, `testAdaptiveInbox` |
 | [adapters](../../../samples/ReferenceApp/Guides/adapters.md) | Explore → Digest settings | `testExistingSettingsModel` |
-| [links](../../../samples/ReferenceApp/Guides/links.md) | Open a task URL | `testTaskLinksAndBack`, `testTaskLinkDuringSheetAndAfterDeletion` |
+| [links](../../../samples/ReferenceApp/Guides/links.md) | Open a task URL | `testLinksDismissListSheets`, `testTaskLinksAndBack`, `testTaskLinkDuringSheetAndAfterDeletion` |
 | [journey](../../../samples/ReferenceApp/Guides/journey.md) | Projects → Field guide → New task | `testPlannerJourney` |
 
 ## Check on a simulator or device
@@ -164,3 +164,23 @@ The phone target now declares both landscape orientations alongside portrait. Th
 The Home workspace and dirty title survived landscape, backgrounding and return to portrait. Keep editing and Save retained the 75-minute duration. The Favorites and Projects visits showed the same updated task after rotating the other way. Relaunching started in Studio with the original Home task and favorite state. A held inbox request returned once after rotation and resume. On iPad the split view kept Home selected when hiding and showing its sidebar.
 
 The first SE run checked Save before the rotation transition settled. The final checks wait for the window bounds and a hittable Save button, and accept background or suspended before reactivation. These checks cover app relaunch and foreground transitions. They do not simulate scene eviction under memory pressure or dragging an iPad window divider.
+
+## Accessibility and large text · December 17, 2026
+
+The Release consumer used the four-package feed recorded above. The iPhone SE (3rd generation) on iOS 17.5 and the iPhone 18 Pro on 27.2 ran the large-text cases at the largest accessibility category. Each launches with an app-local content size override. Other tests keep the simulator's text size.
+
+- Explore and Counter expose a single Count element with a changing value and separate Increment and Reset buttons.
+- Text editing exposes the policy as a menu at accessibility sizes. Select Uppercase, save, replace the title and scroll back to compare the field, Managed and Saved. The replaced value differs from the saved snapshot.
+- Password form exposes two named secure fields. Revealing one leaves confirmation secure. Submit stays disabled for an empty form.
+
+The tests run XCTest audits for clipped text, element descriptions, hit regions and traits on the displayed states. Use the [screen reader walkthrough](../../../samples/ReferenceApp/README.md#try-a-screen-reader) for speech, focus traversal and drawer behavior. These checks cover selected screens and do not assess every page or contrast.
+
+An earlier standard-size search run on 17.5 displayed `MA` in both the field and Query after the test sent `map`. The same test passed on retry. Retain the rapid-input regression. The matching field and query do not tell us where the final character was lost.
+
+## Review regressions
+
+Run `testRenameAcrossSizeClasses` on a Max-size iPhone. The iPhone 15 Pro Max on 17.5 switched from the compact workspace menu to a regular layout in landscape. A dirty inline title survived the return to portrait. Keep editing and Discard both worked. This case skips on devices that do not cross the boundary.
+
+On both tested runtimes, opening a link dismissed New task and Filters. Back from a link into Garden showed Garden without the prior search. Bulk deletion kept the task unstarred in the other tab, and the destructive action was disabled when only that hidden task remained marked.
+
+The packaged check also runs [contract checks](../../ReferenceApp/ContractChecks.cs) on a single-threaded Oahu loop. They check a supplementary Unicode letter, a refused digit, cancellation during a write, preservation of the draft and successful retry.

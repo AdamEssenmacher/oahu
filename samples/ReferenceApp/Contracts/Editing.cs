@@ -1,3 +1,4 @@
+using System.Text;
 using AdamE.Oahu;
 
 namespace ReferenceApp;
@@ -49,7 +50,7 @@ public sealed class Editing : IEditingViewModel
     {
         EditPolicy.Uppercase => proposed.ToUpperInvariant(),
         EditPolicy.Refuse => current,
-        EditPolicy.Letters when !proposed.All(char.IsLetter) => current,
+        EditPolicy.Letters when !proposed.EnumerateRunes().All(Rune.IsLetter) => current,
         _ => proposed
     };
 }

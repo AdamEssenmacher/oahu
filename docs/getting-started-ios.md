@@ -8,7 +8,7 @@ Start in an empty directory. From the [reference app](../samples/ReferenceApp), 
 
 - [Directory.Build.props](../samples/ReferenceApp/Directory.Build.props) sets the version, implicit usings and nullable analysis. Set the default `OahuVersion` to `0.1.0-preview.1`.
 - [Contracts/Contracts.csproj](../samples/ReferenceApp/Contracts/Contracts.csproj) references `AdamE.Oahu`. [Contracts/Counter.cs](../samples/ReferenceApp/Contracts/Counter.cs) marks the interface with `[OahuContract]`. Its implementation publishes changes through a `StateSource<int>`.
-- [iOS/ReferenceApp.csproj](../samples/ReferenceApp/iOS/ReferenceApp.csproj) references Contracts, `AdamE.Oahu.iOS` and `AdamE.Oahu.Build`. Remove the `Compile` line for the gallery's Shared folder. Keep the `OahuSwiftPackage` item pointing at Screens. [iOS/Info.plist](../samples/ReferenceApp/iOS/Info.plist) declares the scene.
+- [iOS/ReferenceApp.csproj](../samples/ReferenceApp/iOS/ReferenceApp.csproj) references Contracts, `AdamE.Oahu.iOS` and `AdamE.Oahu.Build`. Remove the `Compile` line for the gallery's Shared folder. Keep the `OahuSwiftPackage` item pointing at Screens. [iOS/Info.plist](../samples/ReferenceApp/iOS/Info.plist) disables multiple scenes. Remove the `CFBundleURLTypes` entry for the gallery’s task links. The `GetConfiguration` override below supplies the scene configuration.
 - [iOS/Screens/Package.swift](../samples/ReferenceApp/iOS/Screens/Package.swift) declares the dynamic library and runtime products. [iOS/Screens/Sources/Screens/CounterViewModelScreen.swift](../samples/ReferenceApp/iOS/Screens/Sources/Screens/CounterViewModelScreen.swift) reads `model.count` and calls `model.increment()` and `model.reset()`.
 
 ## Present the screen

@@ -50,9 +50,11 @@ def inspect(path, name, version, commit):
                 f"Wrong source revision in {path}")
         if path.suffix == ".snupkg":
             pdb, = (f for f in files if f.endswith(".pdb"))
-            require(pdb.endswith("/" + name + ".pdb") and package.read(pdb).startswith(b"BSJB")
+            require(pdb.startswith("lib/") and pdb.endswith("/" + name + ".pdb")
                     and all(f.endswith((".pdb", ".nuspec", ".xml", ".psmdcp", ".rels")) for f in files),
                     f"Invalid portable symbol package {path}")
+            subprocess.run(["dotnet", "run", "--file", ROOT / "tests/release/VerifySymbols.cs",
+                            "--", path.resolve(), pdb], cwd=ROOT, check=True, stdout=sys.stderr)
             return
         require(package.read("README.md") == (ROOT / "README.md").read_bytes(), f"Stale README in {path}")
         require(metadata.findtext("{*}license") == "MIT" and metadata.findtext("{*}readme") == "README.md"
@@ -83,8 +85,9 @@ def files(feed, version, commit):
 
 def verify(feed, expected):
     path = feed / "manifest.json"
-    require(digest(path) == expected, "Manifest digest mismatch")
-    manifest = json.loads(path.read_text())
+    data = path.read_bytes()
+    require(hashlib.sha256(data).hexdigest() == expected, "Manifest digest mismatch")
+    manifest = json.loads(data)
     require(manifest["files"] == files(feed, manifest["version"], manifest["commit"]),
             "Candidate contents changed")
     return manifest

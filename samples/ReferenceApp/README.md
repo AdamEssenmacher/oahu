@@ -93,3 +93,15 @@ Open **Counter** and increment 41 to 42. Press Android Back, reopen Counter and 
 Start the workspace checks on a portrait phone emulator. The resize and rotation checks temporarily change the emulated display and restore its original settings on exit.
 
 The gallery belongs to the activity. Rotation and window resizing update the Compose layout in place. Recreating the activity starts a new gallery with fresh example data.
+
+## Try a screen reader
+
+Use VoiceOver or TalkBack on an English device. Choose the largest text setting. Use sample text only.
+
+1. Move through Explore by heading and then by control. Check that the selected tab and each destination have meaningful names.
+2. Open Counter. Find Count and its value together. Activate Increment and check for 42. Reset should return to 41. Confirm each action is a separate focus stop.
+3. Open Text editing. Select Uppercase and check that you can identify the active policy without color. Enter `abc`, save and compare the field, Managed and Saved. Replace the title from C# and check that Saved still reads `ABC`.
+4. Open Password form. Check the two secure fields by name, reveal and hide the first and verify that the second stays secure. Check that Submit is disabled when the entries are empty.
+5. Open the workspace drawer, select Home and return. Check that focus stays inside the open drawer and returns to the content when it closes.
+
+The [iOS checks](../../tests/ios/ReferenceApp/acceptance.md) and [Android checks](../../tests/android/ReferenceApp/acceptance.md) inspect accessibility elements. Listening to announcements and following focus through transitions still need a screen reader.

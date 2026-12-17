@@ -78,9 +78,9 @@ class CandidateTests(unittest.TestCase):
             (app / "project.assets.json").write_text(json.dumps(dict(libraries={}, project=dict(restore=dict(frameworks={})))))
             package = root / "cached.nupkg"
             package.write_bytes(b"old")
-            (root / f"{candidate.CORE}.{VERSION}.nupkg").write_bytes(b"new")
+            manifest = {"files": {f"{candidate.CORE}.{VERSION}.nupkg": {"sha256": "a" * 64}}}
             with self.assertRaisesRegex(ValueError, "Wrong bytes"):
-                consumer.check_restore(app, {candidate.CORE: package}, root, VERSION)
+                consumer.check_restore(app, {candidate.CORE: package}, manifest, VERSION)
             framework = dict(projectReferences={str(root / "other.csproj"): {}})
             restore = dict(frameworks={"net11.0": framework})
             (app / "project.assets.json").write_text(json.dumps(dict(project=dict(restore=restore), libraries={})))
