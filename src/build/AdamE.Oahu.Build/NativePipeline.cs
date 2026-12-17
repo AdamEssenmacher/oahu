@@ -21,11 +21,19 @@ internal static class NativeEmitters
             ]);
 }
 
-/// <summary>One language a run generates: its name, the absolute path of its owned folder, and its emitter's options.</summary>
+/// <summary>
+/// One language a run generates: its name, the absolute path of its owned folder, its emitter's options, and the
+/// absolute path of its previews folder, for a language that writes its preview catalogs in a folder of their own.
+/// </summary>
 /// <param name="Language">The language, as <see cref="NativeLanguage.Name"/>.</param>
 /// <param name="Folder">The owned folder's absolute path.</param>
 /// <param name="Options">The emitter's options, by name.</param>
-internal sealed record LanguageRequest(string Language, string Folder, ImmutableSortedDictionary<string, string> Options);
+/// <param name="PreviewsFolder">
+/// The previews folder's absolute path, owned as the language's folder is, under the name
+/// <see cref="NativePipeline.PreviewsName"/> of the language; or null, for a language that writes its catalogs in its own
+/// folder or a run with no previews folder.
+/// </param>
+internal sealed record LanguageRequest(string Language, string Folder, ImmutableSortedDictionary<string, string> Options, string? PreviewsFolder = null);
 
 /// <summary>
 /// What one run of the tool does: the assemblies it reads, the languages it generates, and whether it only checks.
@@ -37,8 +45,10 @@ internal sealed record LanguageRequest(string Language, string Folder, Immutable
 /// The absolute paths of assemblies read as the input assemblies are, which may register no contract: a build passes
 /// every assembly a project references, most of which register none, and is warned of none of them.
 /// </param>
+/// <param name="Previews">The absolute paths of the preview capture files, as <see cref="PreviewCaptures"/> reads them.</param>
 internal sealed record PipelineRequest(
-    EquatableArray<string> Assemblies, EquatableArray<LanguageRequest> Languages, bool Check, EquatableArray<string> References = default)
+    EquatableArray<string> Assemblies, EquatableArray<LanguageRequest> Languages, bool Check, EquatableArray<string> References = default,
+    EquatableArray<string> Previews = default)
 {
     /// <summary>Every assembly the run reads: the input assemblies, then the references.</summary>
     internal IEnumerable<string> Inputs => Assemblies.Concat(References);
@@ -85,13 +95,20 @@ internal sealed record PipelineResult(int ExitCode, EquatableArray<NativeDiagnos
 /// <para>
 /// <b>Diagnostics</b>, in this order: a language with no emitter, by language; two folders that overlap; the set's,
 /// but for a reference's <see cref="NativeRules.NoContracts"/>, and one of the tool's in their place when no assembly is
-/// given and no reference registers a contract; then
-/// each language's, in ordinal order of the language, its emitter's first and then its folder's. Each is one line.
+/// given and no reference registers a contract; then the preview captures', as <see cref="PreviewCaptures"/> gives them;
+/// then each language's, in ordinal order of the language, its emitter's first and then its folders'. Each is one line.
 /// </para>
 /// <para>
-/// <b>Lines</b>, in ordinal order of the language. Written: <c>swift: 3 written, 1 deleted, 9 unchanged in /abs/out</c>.
-/// Checked: <c>swift: missing /abs/out/Board.swift</c>, one for each difference, in ordinal order of its relative path,
-/// or <c>swift: current, 12 files in /abs/out</c>.
+/// <b>Previews.</b> The capture files' previews are joined to the set's contracts and given to each emitter, which plans a
+/// catalog for each contract that has any. A language with a previews folder, as Kotlin's, writes its catalogs there, a
+/// folder it owns as it owns its own, under <see cref="PreviewsName"/>, which is compared with the other folders for
+/// overlap and checked, rehearsed and written with them; it is written also when it holds no catalog, so that a catalog
+/// whose previews are gone is deleted.
+/// </para>
+/// <para>
+/// <b>Lines</b>, in ordinal order of the language, each language's folder and then its previews folder. Written:
+/// <c>swift: 3 written, 1 deleted, 9 unchanged in /abs/out</c>. Checked: <c>swift: missing /abs/out/Board.swift</c>, one
+/// for each difference, in ordinal order of its relative path, or <c>swift: current, 12 files in /abs/out</c>.
 /// </para>
 /// <para>
 /// The pipeline takes absolute paths only: the command line resolves a relative path against the current folder, once.
@@ -101,6 +118,12 @@ internal sealed record PipelineResult(int ExitCode, EquatableArray<NativeDiagnos
 /// </remarks>
 internal static class NativePipeline
 {
+    /// <summary>
+    /// The name a language's previews folder is owned under, which its marker and the run's lines give: the language's
+    /// name and <c>previews</c>, as <c>kotlinpreviews</c>.
+    /// </summary>
+    internal static string PreviewsName(string language) => language + "previews";
+
     /// <summary>Runs the request with the emitters compiled into the tool.</summary>
     internal static PipelineResult Run(PipelineRequest request, CancellationToken cancellationToken = default) =>
         Run(request, NativeEmitters.All, cancellationToken);
@@ -123,7 +146,7 @@ internal static class NativePipeline
                 "use a build of AdamE.Oahu.Build that has its emitter."));
         }
 
-        diagnostics.AddRange(Overlaps(languages));
+        diagnostics.AddRange(Overlaps(Folders(languages)));
 
         // A reference that registers no contract is what most of a build's references are, and is no warning; when none
         // of the run's assemblies registers one, one warning says so.
@@ -145,39 +168,59 @@ internal static class NativePipeline
                 null));
         }
 
-        // Each language's emitter, and then, when it planned with no error, the check or the rehearsal of its folder.
-        var runs = new List<(LanguageRequest Language, Emitted Emitted, FolderResult? Folder)>();
+        // The previews of the capture files, joined to the set's contracts.
+        var (previews, previewDiagnostics) = PreviewCaptures.Read(request.Previews, set, cancellationToken);
+        diagnostics.AddRange(previewDiagnostics);
+
+        // Each language's emitter, and then, when it planned with no error, the check or the rehearsal of each of its
+        // folders: its own, and its previews folder when it has one.
+        var runs = new List<(LanguageRequest Language, Emitted Emitted, List<(string Name, string Folder, EquatableArray<OutputFile> Files, FolderResult? Result)> Folders)>();
         foreach (var language in languages.Where(language => emitters.ContainsKey(language.Language)))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var emitted = EmitContext.Run(emitters[language.Language](), set, language.Options, cancellationToken);
-            var folder = emitted.HasErrors
-                ? null
-                : request.Check
-                    ? OwnedFolder.Check(language.Folder, language.Language, emitted.Files, request.Inputs, cancellationToken)
-                    : OwnedFolder.Rehearse(language.Folder, language.Language, emitted.Files, request.Inputs, cancellationToken);
-            runs.Add((language, emitted, folder));
+            var emitted = EmitContext.Run(emitters[language.Language](), set, language.Options, cancellationToken, previews);
+            var folders = new List<(string Name, string Folder, EquatableArray<OutputFile> Files, FolderResult? Result)> { (language.Language, language.Folder, emitted.Files, null) };
+            if (language.PreviewsFolder is { } previewsFolder)
+                folders.Add((PreviewsName(language.Language), previewsFolder, emitted.PreviewFiles, null));
+            else if (!emitted.PreviewFiles.IsEmpty)
+                throw new InvalidOperationException($"The {language.Language} emitter planned preview catalogs, and the run gives it no previews folder.");
+            for (var at = 0; at < folders.Count; at++)
+            {
+                var (name, folder, files, _) = folders[at];
+                folders[at] = (name, folder, files, emitted.HasErrors
+                    ? null
+                    : request.Check
+                        ? OwnedFolder.Check(folder, name, files, request.Inputs, cancellationToken)
+                        : OwnedFolder.Rehearse(folder, name, files, request.Inputs, cancellationToken));
+            }
+
+            runs.Add((language, emitted, folders));
         }
 
-        var stop = request.Check || diagnostics.Any(IsError) || runs.Any(run => run.Folder is null || run.Folder.HasErrors);
+        var stop = request.Check || diagnostics.Any(IsError) || runs.Any(run => run.Folders.Any(folder => folder.Result is null || folder.Result.HasErrors));
         if (stop)
         {
             foreach (var run in runs)
-                diagnostics.AddRange(run.Emitted.Diagnostics.Concat(run.Folder?.Diagnostics ?? []));
+                diagnostics.AddRange(run.Emitted.Diagnostics.Concat(run.Folders.SelectMany(folder => folder.Result?.Diagnostics ?? [])));
             if (diagnostics.Any(IsError))
                 return new PipelineResult(2, diagnostics.ToImmutable(), []);
 
-            var differences = runs.SelectMany(run => CheckLines(run.Language, run.Emitted, run.Folder!)).ToImmutableArray();
-            return new PipelineResult(runs.Any(run => !run.Folder!.IsCurrent) ? 1 : 0, diagnostics.ToImmutable(), differences);
+            var folders = runs.SelectMany(run => run.Folders).ToList();
+            var differences = folders.SelectMany(folder => CheckLines(folder.Name, folder.Folder, folder.Files, folder.Result!)).ToImmutableArray();
+            return new PipelineResult(folders.Any(folder => !folder.Result!.IsCurrent) ? 1 : 0, diagnostics.ToImmutable(), differences);
         }
 
         var lines = ImmutableArray.CreateBuilder<string>();
-        foreach (var (language, emitted, _) in runs)
+        foreach (var (_, emitted, folders) in runs)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var written = OwnedFolder.Write(language.Folder, language.Language, emitted.Files, request.Inputs, cancellationToken);
-            diagnostics.AddRange(emitted.Diagnostics.Concat(written.Diagnostics));
-            lines.Add(WriteLine(language, emitted, written));
+            diagnostics.AddRange(emitted.Diagnostics);
+            foreach (var (name, folder, files, _) in folders)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var written = OwnedFolder.Write(folder, name, files, request.Inputs, cancellationToken);
+                diagnostics.AddRange(written.Diagnostics);
+                lines.Add(WriteLine(name, folder, files, written));
+            }
         }
 
         return new PipelineResult(diagnostics.Any(IsError) ? 2 : 0, diagnostics.ToImmutable(), diagnostics.Any(IsError) ? [] : lines.ToImmutable());
@@ -189,18 +232,25 @@ internal static class NativePipeline
             throw new ArgumentException("A run reads at least one assembly.", nameof(request));
         if (request.Languages.IsEmpty)
             throw new ArgumentException("A run generates at least one language.", nameof(request));
-        if (request.Inputs.Concat(request.Languages.Select(language => language.Folder)).FirstOrDefault(path => !Path.IsPathFullyQualified(path)) is { } relative)
+        if (request.Inputs.Concat(request.Previews).Concat(request.Languages.Select(language => language.Folder))
+                .Concat(request.Languages.Select(language => language.PreviewsFolder).OfType<string>()).FirstOrDefault(path => !Path.IsPathFullyQualified(path)) is { } relative)
             throw new ArgumentException($"The pipeline takes absolute paths, and {relative} is not one.", nameof(request));
         if (request.Languages.GroupBy(language => language.Language, StringComparer.Ordinal).FirstOrDefault(group => group.Count() > 1) is { } twice)
             throw new ArgumentException($"The language {twice.Key} is asked for twice.", nameof(request));
     }
 
-    // Two languages' folders that are one, or one inside the other: each write would find the other's marker and refuse,
+    // Each owned folder of the run, by the name it is owned under: each language's, and each previews folder.
+    private static List<(string Name, string Folder)> Folders(List<LanguageRequest> languages) =>
+        languages.SelectMany(language => language.PreviewsFolder is { } previews
+            ? new[] { (language.Language, language.Folder), (PreviewsName(language.Language), previews) }
+            : [(language.Language, language.Folder)]).ToList();
+
+    // Two owned folders that are one, or one inside the other: each write would find the other's marker and refuse,
     // after the first had written. Each folder is resolved as the owned folder's rails resolve it, every link followed
     // and a part not there yet kept as given, and compared as they compare, letter case ignored. A folder whose path goes
     // through a link the walk cannot follow is compared with none: its own rails refuse it, once, before anything is
     // written.
-    private static IEnumerable<NativeDiagnostic> Overlaps(List<LanguageRequest> languages)
+    private static IEnumerable<NativeDiagnostic> Overlaps(List<(string Name, string Folder)> languages)
     {
         var resolved = languages.Select(language => OwnedFolder.Resolve(Path.TrimEndingDirectorySeparator(Path.GetFullPath(language.Folder)))).ToList();
         for (var one = 0; one < languages.Count; one++)
@@ -215,31 +265,31 @@ internal static class NativePipeline
 
                 var same = OwnedFolder.Within(a, b) && OwnedFolder.Within(b, a);
                 yield return Error(NativeRules.FolderRefused,
-                    $"The {languages[one].Language} output folder {languages[one].Folder} and the {languages[other].Language} output " +
+                    $"The {languages[one].Name} output folder {languages[one].Folder} and the {languages[other].Name} output " +
                     $"folder {languages[other].Folder} are {(same ? "one folder" : "one inside the other")}, and each " +
                     "language owns its folder whole. Give each language a folder of its own, beside the other's.");
             }
         }
     }
 
-    private static IEnumerable<string> CheckLines(LanguageRequest language, Emitted emitted, FolderResult result)
+    private static IEnumerable<string> CheckLines(string name, string folder, EquatableArray<OutputFile> files, FolderResult result)
     {
         if (result.Changes.IsEmpty)
         {
-            yield return $"{language.Language}: current, {Count(emitted.Files.Length)} files in {language.Folder}";
+            yield return $"{name}: current, {Count(files.Length)} files in {folder}";
             yield break;
         }
 
         foreach (var change in result.Changes)
-            yield return $"{language.Language}: {change.Kind.ToString().ToLowerInvariant()} {Path.Join(language.Folder, change.Path.Replace('/', Path.DirectorySeparatorChar))}";
+            yield return $"{name}: {change.Kind.ToString().ToLowerInvariant()} {Path.Join(folder, change.Path.Replace('/', Path.DirectorySeparatorChar))}";
     }
 
-    private static string WriteLine(LanguageRequest language, Emitted emitted, FolderResult result)
+    private static string WriteLine(string name, string folder, EquatableArray<OutputFile> planned, FolderResult result)
     {
-        var files = emitted.Files.Select(file => file.Path.Relative).ToHashSet(StringComparer.Ordinal);
+        var files = planned.Select(file => file.Path.Relative).ToHashSet(StringComparer.Ordinal);
         var written = result.Changes.Count(change => change.Kind is FolderChangeKind.Missing or FolderChangeKind.Changed && files.Contains(change.Path));
         var deleted = result.Changes.Count(change => change.Kind == FolderChangeKind.Stale);
-        return $"{language.Language}: {Count(written)} written, {Count(deleted)} deleted, {Count(files.Count - written)} unchanged in {language.Folder}";
+        return $"{name}: {Count(written)} written, {Count(deleted)} deleted, {Count(files.Count - written)} unchanged in {folder}";
     }
 
     private static bool IsError(NativeDiagnostic diagnostic) => diagnostic.Severity == NativeSeverity.Error;

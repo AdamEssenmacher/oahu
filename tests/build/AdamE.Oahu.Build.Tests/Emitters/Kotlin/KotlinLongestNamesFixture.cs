@@ -1,4 +1,6 @@
+using AdamE.Oahu.Analyzers.Model;
 using AdamE.Oahu.Build.Emitters.Kotlin;
+using AdamE.Oahu.Wire;
 using Xunit;
 
 namespace AdamE.Oahu.Build.Tests.Emitters.Kotlin;
@@ -68,6 +70,10 @@ public sealed class KotlinLongestNamesFixture
             classes.Where(name => name.StartsWith(ModelName, StringComparison.Ordinal) && name.Length == ModelName.Length + "$_Editable.class".Length).Order(StringComparer.Ordinal));
         Assert.Contains($"{ModelName}$_Rows.class", classes);
         Assert.Contains($"{ModelName}$_Value.class", classes);
+
+        // The catalog's constants, as the emitter counts them, are at least the 6,056 its class was measured to have.
+        var model = Assert.Single(set.Contracts).Stamp.Model;
+        Assert.Equal(6586, KotlinCatalog.Constants(model, [.. Previews(set).Select(preview => (preview, preview.Name))]));
 
         if (Environment.GetEnvironmentVariable(OutVariable) is not { Length: > 0 } folder)
             return;
@@ -152,8 +158,62 @@ public sealed class KotlinLongestNamesFixture
             "type Row = keyed record {Key: string, Value: int}");
         var set = EmitContextTests.Set(($"Conformance.I{model}", signature));
         return (
-            EmitContext.Run(new KotlinEmitter(), set, new Dictionary<string, string> { [KotlinEmitter.PackageOption] = Package }, TestContext.Current.CancellationToken),
+            EmitContext.Run(
+                new KotlinEmitter(), set, new Dictionary<string, string> { [KotlinEmitter.PackageOption] = Package }, TestContext.Current.CancellationToken,
+                Previews(set)),
             set);
+    }
+
+    /// <summary>The number of the model's previews, whose catalog the module builds each of: the most a test makes.</summary>
+    internal const int PreviewCount = 300;
+
+    // The model's previews, PreviewNNN of the ID longest-NNN and the title "Preview N", each of values of its own number
+    // N: the record, the union's case and the short union's case of N, the enum's entry N % 2, the title "Preview N" and
+    // one row, of the key "a" and the value N; so that each preview's base64 is a constant of its own, as an app's are.
+    private static CapturedPreview[] Previews(ContractSet set) =>
+    [
+        .. Enumerable.Range(0, PreviewCount).Select(number =>
+        {
+            var name = $"Preview{number:000}";
+            return new CapturedPreview(
+                $"longest-{number:000}", $"Preview {number}", name, $"Conformance.LongestPreviews.{name}", set.Contracts[0],
+                new EquatableArray<CapturedStream>(
+                [
+                    Captured(0, writer => Nested(writer, () => writer.WriteInt(number))),
+                    Captured(1, writer => writer.WriteIndex(number % 2, 2)),
+                    Captured(2, writer => Nested(writer, () =>
+                    {
+                        writer.WriteIndex(0, 2);
+                        writer.WriteInt(number);
+                    })),
+                    Captured(3, writer => Nested(writer, () =>
+                    {
+                        writer.WriteIndex(0, 1);
+                        writer.WriteInt(number);
+                    })),
+                    Captured(4, writer => writer.WriteString($"Preview {number}")),
+                    Captured(5, writer => writer.WriteBatch<Keyed>(
+                        [new ListOp<Keyed>.Clear(), new ListOp<Keyed>.Insert(0, new Keyed("a", number))],
+                        (each, row) => Nested(each, () =>
+                        {
+                            each.WriteString(row.Key);
+                            each.WriteInt(row.Value);
+                        }))),
+                ]),
+                "/longest/previews.json");
+        }),
+    ];
+
+    private sealed record Keyed(string Key, int Value) : IOahuKeyed;
+
+    private static CapturedStream Captured(int number, Action<OahuWriter> write) =>
+        new(number, new EquatableArray<byte>([.. new OahuWriter().WriteMessage(write, (writer, each) => each(writer))]));
+
+    private static void Nested(OahuWriter writer, Action fields)
+    {
+        writer.EnterNested();
+        fields();
+        writer.ExitNested();
     }
 
     // The class files of the run's package, as the emitter predicts them, which the module compiles; not the screen
@@ -162,7 +222,7 @@ public sealed class KotlinLongestNamesFixture
     private static List<string> ClassFiles(ContractSet set)
     {
         var model = Assert.Single(set.Contracts).Stamp.Model;
-        return [.. model.Types.SelectMany(KotlinClassFiles.Of).Select(each => each.Name).Concat(KotlinClassFiles.Of(model)).Order(StringComparer.Ordinal)];
+        return [.. model.Types.SelectMany(KotlinClassFiles.Of).Select(each => each.Name).Concat(KotlinClassFiles.Of(model)).Concat(KotlinClassFiles.OfCatalog(model)).Order(StringComparer.Ordinal)];
     }
 
     private static void Write(string folder, Emitted emitted, List<string> classes)
@@ -170,7 +230,7 @@ public sealed class KotlinLongestNamesFixture
         if (Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any())
             throw new InvalidOperationException($"{folder} must be empty or not exist.");
         var sources = Path.Combine(folder, "kotlin");
-        foreach (var file in emitted.Files.Where(file => !IsProvider(file)))
+        foreach (var file in emitted.Files.Where(file => !IsProvider(file)).Concat(emitted.PreviewFiles))
         {
             var path = Path.Combine(sources, Path.Combine(file.Path.Relative.Split('/')));
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);

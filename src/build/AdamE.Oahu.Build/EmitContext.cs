@@ -46,7 +46,12 @@ internal sealed record ModelRef(SetContract? Contract, string? Type = null, Equa
 /// <param name="Language">The language's name.</param>
 /// <param name="Files">The files whose paths no diagnostic refuses, their text with line feeds alone.</param>
 /// <param name="Diagnostics">The options', the emitter's and the paths' diagnostics.</param>
-internal sealed record Emitted(string Language, EquatableArray<OutputFile> Files, EquatableArray<NativeDiagnostic> Diagnostics)
+/// <param name="PreviewFiles">
+/// The files for the language's previews folder, of a language that writes its preview catalogs in a folder of their
+/// own, checked as <paramref name="Files"/> are; empty for any other.
+/// </param>
+internal sealed record Emitted(
+    string Language, EquatableArray<OutputFile> Files, EquatableArray<NativeDiagnostic> Diagnostics, EquatableArray<OutputFile> PreviewFiles = default)
 {
     /// <summary>Whether any diagnostic is an error, which fails the run.</summary>
     internal bool HasErrors => Diagnostics.Any(diagnostic => diagnostic.Severity == NativeSeverity.Error);
@@ -71,24 +76,32 @@ internal sealed class EmitContext
     private readonly HashSet<string> _declared;
     private readonly HashSet<SetContract> _contracts;
     private readonly List<(OutputFile File, ModelRef Origin)> _files = [];
+    private readonly List<(OutputFile File, ModelRef Origin)> _previewFiles = [];
     private readonly ImmutableArray<NativeDiagnostic>.Builder _diagnostics = ImmutableArray.CreateBuilder<NativeDiagnostic>();
     private bool _done;
 
     private EmitContext(
         NativeLanguage language, ImmutableArray<EmitterOption> declared, ContractSet contracts, IReadOnlyDictionary<string, string> options,
-        CancellationToken cancellation)
+        IReadOnlyList<CapturedPreview> previews, CancellationToken cancellation)
     {
         _language = language;
         _declared = new HashSet<string>(declared.Select(option => option.Name), StringComparer.Ordinal);
         _options = options;
         _contracts = new HashSet<SetContract>(contracts.Contracts, ReferenceEqualityComparer.Instance);
         Contracts = contracts;
+        Previews = previews.Where(preview => _contracts.Contains(preview.Contract)).ToImmutableArray();
         Cancellation = cancellation;
         Names = new NameTable(this);
     }
 
     /// <summary>The run's contracts, as <see cref="INativeEmitter"/> says an emitter may take them.</summary>
     internal ContractSet Contracts { get; }
+
+    /// <summary>
+    /// The previews captured from the app's fixtures, each of a contract of <see cref="Contracts"/>, in ordinal order of
+    /// their IDs, which are unique: the emitter plans a catalog for each contract that has any.
+    /// </summary>
+    internal ImmutableArray<CapturedPreview> Previews { get; }
 
     /// <summary>The names the emitter declares, by scopes it opens, which report the names that clash or are reserved.</summary>
     internal NameTable Names { get; }
@@ -108,6 +121,44 @@ internal sealed class EmitContext
         if (!_declared.Contains(name))
             throw new ArgumentException($"\"{name}\" is not an option of the {_language.Name} emitter.", nameof(name));
         return _options.TryGetValue(name, out var value) ? value : null;
+    }
+
+    /// <summary>
+    /// The cases of a catalog, each preview's method named by the language's rule, or null when a case is a name the
+    /// catalog reserves or two previews have one case: each such problem is reported, naming the methods.
+    /// </summary>
+    internal List<(CapturedPreview Preview, string Case)>? CatalogCases(
+        ModelRef origin, string catalog, IReadOnlyList<CapturedPreview> previews, Func<string, string> caseName,
+        IReadOnlyList<string> reserved)
+    {
+        var cases = new List<(CapturedPreview Preview, string Case)>();
+        var byCase = new Dictionary<string, CapturedPreview>(StringComparer.Ordinal);
+        var usable = true;
+        foreach (var preview in previews)
+        {
+            var @case = caseName(preview.Name);
+            if (reserved.Contains(@case, StringComparer.Ordinal))
+            {
+                Report(EmitRules.ReservedName, origin,
+                    $"the preview {preview.Source}, of ID \"{preview.Id}\", is the case {@case} of the preview catalog {catalog}, " +
+                    $"which has a member {@case} of its own: rename the method");
+                usable = false;
+            }
+            else if (byCase.TryGetValue(@case, out var first))
+            {
+                Report(EmitRules.NameClash, origin,
+                    $"the previews {first.Source} and {preview.Source} are both the case {@case} of the preview catalog {catalog}: " +
+                    "rename one of the methods");
+                usable = false;
+            }
+            else
+            {
+                byCase.Add(@case, preview);
+                cases.Add((preview, @case));
+            }
+        }
+
+        return usable ? cases : null;
     }
 
     /// <summary>Reports an error that keeps what it is about from being generated.</summary>
@@ -144,7 +195,18 @@ internal sealed class EmitContext
     /// A path with another extension than the language's, a reference to no contract of the set, or a text that is not
     /// well-formed UTF-16: an emitter's bug, which <see cref="Run"/> gives as <see cref="NativeRules.EmitterFailed"/>.
     /// </exception>
-    internal void AddFile(OutputPath path, ModelRef origin, string text)
+    internal void AddFile(OutputPath path, ModelRef origin, string text) => Add(_files, path, origin, text);
+
+    /// <summary>
+    /// Plans a source file for the language's previews folder, a folder of its own beside the language's, as
+    /// <see cref="AddFile"/> plans one for the language's folder.
+    /// </summary>
+    /// <param name="path">Where it goes in the previews folder.</param>
+    /// <param name="origin">What it is generated from.</param>
+    /// <param name="text">Its text.</param>
+    internal void AddPreviewFile(OutputPath path, ModelRef origin, string text) => Add(_previewFiles, path, origin, text);
+
+    private void Add(List<(OutputFile File, ModelRef Origin)> files, OutputPath path, ModelRef origin, string text)
     {
         Live();
         ArgumentNullException.ThrowIfNull(path);
@@ -161,7 +223,7 @@ internal sealed class EmitContext
             throw new ArgumentException($"The text of {path.Relative} is not well-formed UTF-16.", nameof(text), exception);
         }
 
-        _files.Add((new OutputFile(path, text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n')), origin));
+        files.Add((new OutputFile(path, text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n')), origin));
     }
 
     /// <summary>
@@ -181,8 +243,10 @@ internal sealed class EmitContext
     /// <param name="contracts">The run's contracts.</param>
     /// <param name="options">The options the run gives, by name.</param>
     /// <param name="cancellationToken">Cancels the run, before the emitter and while it runs.</param>
+    /// <param name="previews">The previews captured from the app's fixtures, as <see cref="Previews"/> gives them, or none.</param>
     internal static Emitted Run(
-        INativeEmitter emitter, ContractSet contracts, IReadOnlyDictionary<string, string> options, CancellationToken cancellationToken = default)
+        INativeEmitter emitter, ContractSet contracts, IReadOnlyDictionary<string, string> options, CancellationToken cancellationToken = default,
+        IReadOnlyList<CapturedPreview>? previews = null)
     {
         ArgumentNullException.ThrowIfNull(emitter);
         ArgumentNullException.ThrowIfNull(contracts);
@@ -208,7 +272,7 @@ internal sealed class EmitContext
             if (declared.Select(option => option.Name).Distinct(StringComparer.Ordinal).Count() != declared.Length)
                 throw new ArgumentException($"The {language.Name} emitter has two options of one name.", nameof(emitter));
 
-            context = new EmitContext(language, declared, contracts, options, cancellationToken);
+            context = new EmitContext(language, declared, contracts, options, previews ?? [], cancellationToken);
             context.CheckOptions(declared);
             if (context._diagnostics.Count > 0)
                 return new Emitted(language.Name, [], context._diagnostics.ToImmutable());
@@ -327,8 +391,20 @@ internal sealed class EmitContext
     private Emitted Planned()
     {
         var found = new List<(string Path, NativeDiagnostic Diagnostic)>();
+        var files = Checked(_files, found);
+        var previewFiles = Checked(_previewFiles, found);
+        _diagnostics.AddRange(found
+            .OrderBy(each => each.Path, StringComparer.Ordinal)
+            .ThenBy(each => each.Diagnostic.Message, StringComparer.Ordinal)
+            .Select(each => each.Diagnostic));
+        return new Emitted(_language.Name, files, _diagnostics.ToImmutable(), previewFiles);
+    }
+
+    // The files of one folder whose paths no problem refuses, each problem added to those found.
+    private ImmutableArray<OutputFile> Checked(List<(OutputFile File, ModelRef Origin)> planned, List<(string Path, NativeDiagnostic Diagnostic)> found)
+    {
         var usable = new List<(OutputFile File, ModelRef Origin)>();
-        foreach (var (file, origin) in _files.OrderBy(each => each.File.Path.Relative, StringComparer.Ordinal))
+        foreach (var (file, origin) in planned.OrderBy(each => each.File.Path.Relative, StringComparer.Ordinal))
         {
             var problems = file.Path.Problems().ToList();
             foreach (var (rule, problem) in problems)
@@ -345,14 +421,7 @@ internal sealed class EmitContext
                 $"{problem}, and planned before for {(first.Contract is null ? "the run itself" : first.ToString())}.")));
         }
 
-        _diagnostics.AddRange(found
-            .OrderBy(each => each.Path, StringComparer.Ordinal)
-            .ThenBy(each => each.Diagnostic.Message, StringComparer.Ordinal)
-            .Select(each => each.Diagnostic));
-        return new Emitted(
-            _language.Name,
-            usable.Where((_, at) => !clashes.ContainsKey(at)).Select(each => each.File).ToImmutableArray(),
-            _diagnostics.ToImmutable());
+        return usable.Where((_, at) => !clashes.ContainsKey(at)).Select(each => each.File).ToImmutableArray();
     }
 
     private NativeDiagnostic Diagnostic(string id, ModelRef on, string message) =>

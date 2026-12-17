@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text;
 using AdamE.Oahu.Analyzers.Model;
 
 namespace AdamE.Oahu.Build.Emitters.Swift;
@@ -37,6 +38,11 @@ namespace AdamE.Oahu.Build.Emitters.Swift;
 /// <b>Storage.</b> Swift refuses a value type that stores itself inline, also through an optional. The emitter finds
 /// the cycles of inline storage over every type of the run, a field or payload of a type or of its optional being
 /// stored inline and a list not, and stores each field or payload whose type is in its own type's cycle out of line.
+/// </para>
+/// <para>
+/// A contract with previews in the run, captured from its C# preview fixtures, also has its preview catalog, as
+/// <see cref="SwiftCatalog"/> says: <c>{Model}Previews.swift</c> in the same folder, a name of the module as the model's
+/// is, whose cases are its previews' methods' names as members are named.
 /// </para>
 /// </remarks>
 internal sealed class SwiftEmitter : INativeEmitter
@@ -114,7 +120,10 @@ internal sealed class SwiftEmitter : INativeEmitter
         var cycleOf = Cycles(types.Select(each => each.Type).ToList());
         var bodies = types.Select(each => new SwiftValueTypes(
             each.Type, held => cycleOf.TryGetValue(held, out var component) && component == cycleOf[each.Type.Name])).ToList();
-        var aliased = new HashSet<string>(bodies.SelectMany(body => body.Aliased).Concat(models.SelectMany(each => each.Model.Aliased)), StringComparer.Ordinal);
+        var catalogs = Catalogs(context, models.Select(each => (each.Contract, each.Origin)));
+        var aliased = new HashSet<string>(
+            bodies.SelectMany(body => body.Aliased).Concat(models.SelectMany(each => each.Model.Aliased)).Concat(catalogs.SelectMany(each => each.Catalog.Aliased)),
+            StringComparer.Ordinal);
         foreach (var (model, name, origin, _) in models)
         {
             // A model that names itself through its alias declares it; the module has no type of its name.
@@ -136,6 +145,89 @@ internal sealed class SwiftEmitter : INativeEmitter
             context.AddFile(new OutputPath([], name, NativeLanguage.Swift.Extension), origin, model.Source());
             context.AddFile(
                 new OutputPath([], SwiftScreenProvider.ClassName(name), NativeLanguage.Swift.Extension), origin, new SwiftScreenProvider(contract.Stamp.Model).Source());
+        }
+
+        foreach (var (catalog, contract, origin) in catalogs)
+        {
+            context.Cancellation.ThrowIfCancellationRequested();
+            if (catalog.NamesModel)
+                context.Names.Declare(ModuleScope, SwiftNames.Alias(contract.Stamp.Model.NativeName), origin);
+            context.AddFile(new OutputPath([], SwiftCatalog.Name(contract.Stamp.Model.NativeName), NativeLanguage.Swift.Extension), origin, catalog.Source());
+        }
+    }
+
+    // The preview catalog of each generated model whose contract has previews: its name, in the scope of the module, and
+    // its cases, each a preview's method's name as a member's, which two previews of the contract cannot share and which
+    // cannot be a member the enum has; and its IDs, which no other preview of the catalogs may have as Swift compares
+    // strings. A catalog with any of these problems is not generated.
+    private static List<(SwiftCatalog Catalog, SetContract Contract, ModelRef Origin)> Catalogs(
+        EmitContext context, IEnumerable<(SetContract Contract, ModelRef Origin)> models)
+    {
+        var generated = models.ToList();
+        var clashing = SameIds(context, generated);
+        var catalogs = new List<(SwiftCatalog Catalog, SetContract Contract, ModelRef Origin)>();
+        foreach (var (contract, origin) in generated)
+        {
+            var previews = context.Previews.Where(preview => ReferenceEquals(preview.Contract, contract)).ToList();
+            if (previews.Count == 0 || clashing.Contains(contract))
+                continue;
+
+            var name = SwiftCatalog.Name(contract.Stamp.Model.NativeName);
+            if (!context.Names.Declare(ModuleScope, name, origin, $"the preview catalog of contract {contract.Stamp.Model.NativeName}"))
+                continue;
+            var cases = context.CatalogCases(origin, name, previews, SwiftNames.Member, SwiftCatalog.Reserved);
+            if (cases is not null)
+                catalogs.Add((new SwiftCatalog(contract.Stamp.Model, cases), contract, origin));
+        }
+
+        return catalogs;
+    }
+
+    // Swift compares strings by canonical equivalence, so two IDs that C# tells apart, as "\u00E9" and "e\u0301", can be
+    // one Swift string: two cases of one raw value, of which init(rawValue:) finds the first, or two catalogs' previews
+    // that the app cannot tell apart by ID. Each preview whose ID, composed (NFC), is an earlier one's, in ordinal order,
+    // is a clash naming both, and its catalog is not generated. With invariant globalization .NET's normalization does
+    // nothing, so the comparison is then ordinal only. Returns the contracts whose catalogs are not generated.
+    private static HashSet<SetContract> SameIds(EmitContext context, List<(SetContract Contract, ModelRef Origin)> models)
+    {
+        var origins = new Dictionary<SetContract, ModelRef>(ReferenceEqualityComparer.Instance);
+        foreach (var (contract, origin) in models)
+            origins.Add(contract, origin);
+        var previews = context.Previews.Where(preview => origins.ContainsKey(preview.Contract)).ToList();
+        var clashing = new HashSet<SetContract>(ReferenceEqualityComparer.Instance);
+        var first = new Dictionary<string, CapturedPreview>(StringComparer.Ordinal);
+        foreach (var preview in previews)
+        {
+            var composed = Composed(preview.Id);
+            if (first.TryGetValue(composed, out var earlier))
+            {
+                context.Report(EmitRules.NameClash, origins[preview.Contract],
+                    $"the previews {earlier.Source}, of ID {SwiftCatalog.Literal(earlier.Id)}, and {preview.Source}, of ID " +
+                    $"{SwiftCatalog.Literal(preview.Id)}, have one Swift string as their IDs, as Swift compares strings by canonical " +
+                    "equivalence: give one of them another ID");
+                clashing.Add(preview.Contract);
+            }
+            else
+            {
+                first.Add(composed, preview);
+            }
+        }
+
+        return clashing;
+    }
+
+    // .NET refuses to normalize a text with U+FFFE, a starter that composes with nothing, so the runs between them are
+    // composed on their own, which is the whole composed. A text .NET still refuses, with a lone surrogate, which a capture
+    // never gives, is compared as it is.
+    private static string Composed(string id)
+    {
+        try
+        {
+            return string.Join('\uFFFE', id.Split('\uFFFE').Select(run => run.Normalize(NormalizationForm.FormC)));
+        }
+        catch (ArgumentException)
+        {
+            return id;
         }
     }
 

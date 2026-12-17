@@ -23,8 +23,9 @@ namespace AdamE.Oahu.Testing.Tests;
 public sealed class OahuPreviewsTests
 {
     // The whole fixtures assembly: a state of a string and of null, an editable of a string and of an empty one, a
-    // keyed list of two rows and of none, and an event stream, which is left out. One fixture takes the loop, and one
-    // awaits as its view model is made. The previews are in ordinal order of their IDs.
+    // keyed list of two rows and of none, and an event stream, which is left out. One fixture takes the loop, one
+    // awaits as its view model is made, and one is of a contract nested in a class. The previews are in ordinal order
+    // of their IDs.
     [Fact]
     public void The_capture_of_an_assembly_is_these_bytes()
     {
@@ -33,6 +34,7 @@ public sealed class OahuPreviewsTests
         OahuPreviews.Capture(typeof(TasksPreviews).Assembly, output);
 
         var hash = RegisteredContract.Read(typeof(ITasksViewModel)).Model.Hash.ToString("x16", null);
+        var badge = RegisteredContract.Read(typeof(Panels.IBadgeViewModel)).Model.Hash.ToString("x16", null);
         string Preview(string id, string title, string name, string note, string draft, string tasks) =>
             $$"""{"id":"{{id}}","title":"{{title}}","name":"{{name}}","source":"AdamE.Oahu.Testing.Previews.TasksPreviews.{{name}}","contract":{"name":"AdamE.Oahu.Testing.Previews.ITasksViewModel","assembly":"AdamE.Oahu.Testing.Previews","hash":"{{hash}}"},"streams":[{"number":0,"value":"{{note}}"},{"number":1,"value":"{{draft}}"},{"number":3,"value":"{{tasks}}"}]}""";
 
@@ -40,6 +42,7 @@ public sealed class OahuPreviewsTests
             """{"version":1,"previews":[""" +
             Preview("TasksViewModel.Loaded", "Loaded", "Loaded", Note("Loaded"), Draft(""), EmptyList) + "," +
             Preview("TasksViewModel.Nothing_yet", "Nothing yet", "Nothing_yet", Note(null), Draft(""), EmptyList) + "," +
+            $$"""{"id":"badge-new","title":"A new badge","name":"New_badge","source":"AdamE.Oahu.Testing.Previews.BadgePreviews.New_badge","contract":{"name":"AdamE.Oahu.Testing.Previews.Panels+IBadgeViewModel","assembly":"AdamE.Oahu.Testing.Previews","hash":"{{badge}}"},"streams":[{"number":0,"value":"{{Draft("New")}}"}]}""" + "," +
             Preview("tasks-seeded", "Two tasks", "Seeded", Note("Due today"), Draft("Buy milk"), SeededList) +
             "]}\n";
         Assert.Equal(expected, Encoding.UTF8.GetString(output.ToArray()));

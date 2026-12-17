@@ -31,6 +31,11 @@ namespace AdamE.Oahu.Build.Emitters.Kotlin;
 /// signature line, is one declaration and one file. A file is generated only for a type whose names were all declared,
 /// and a model only when its names were and every type its contract uses was generated.
 /// </para>
+/// <para>
+/// A contract with previews in the run, captured from its C# preview fixtures, also has its preview catalog, as
+/// <see cref="KotlinCatalog"/> says: <c>{Model}Previews.kt</c> in the package's folders, a name of the package as the
+/// model's is, planned as a preview file, which the run writes to its previews folder, as the debug source set's.
+/// </para>
 /// </remarks>
 internal sealed class KotlinEmitter : INativeEmitter
 {
@@ -290,6 +295,27 @@ internal sealed class KotlinEmitter : INativeEmitter
             models.Add((model, origin));
         }
 
+        // The preview catalog of each generated model whose contract has previews, in the package, beside the types and
+        // the models, and so declared before any file is made; its entries, each a preview's method's name as an enum's
+        // entry, compared with letter case, which cannot be a name the enum has.
+        var catalogs = new List<(ContractModel Model, ModelRef Origin, List<(CapturedPreview Preview, string Case)> Cases)>();
+        foreach (var (model, origin) in models)
+        {
+            var previews = context.Previews.Where(preview => ReferenceEquals(preview.Contract, origin.Contract)).ToList();
+            if (previews.Count == 0)
+                continue;
+            var name = KotlinCatalog.Name(model.NativeName);
+            if (!context.Names.Declare(packageScope, name, origin, $"the preview catalog of contract {model.NativeName}"))
+                continue;
+            generated.Add(name);
+            if (context.CatalogCases(origin, $"{package}.{name}", previews, entry => entry, KotlinCatalog.Reserved) is not { } cases)
+                continue;
+            if (KotlinCatalog.Check(model, cases) is { } catalogTooLarge)
+                context.Report(KotlinRules.TooLarge, origin, catalogTooLarge);
+            else
+                catalogs.Add((model, origin, cases));
+        }
+
         foreach (var (type, origin) in types)
             context.AddFile(new OutputPath(directories, type.Name, NativeLanguage.Kotlin.Extension), origin, KotlinValueTypes.Source(package, generated, type));
         foreach (var (model, origin) in models)
@@ -299,6 +325,14 @@ internal sealed class KotlinEmitter : INativeEmitter
                 new OutputPath(screens, KotlinScreenProvider.ClassName(model.NativeName), NativeLanguage.Kotlin.Extension),
                 origin,
                 KotlinScreenProvider.Source(package, providers, model));
+        }
+
+        foreach (var (model, origin, cases) in catalogs)
+        {
+            context.AddPreviewFile(
+                new OutputPath(directories, KotlinCatalog.Name(model.NativeName), NativeLanguage.Kotlin.Extension),
+                origin,
+                KotlinCatalog.Source(package, generated, model, cases));
         }
     }
 

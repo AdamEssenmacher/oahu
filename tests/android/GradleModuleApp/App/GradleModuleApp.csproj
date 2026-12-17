@@ -3,7 +3,8 @@
     <!--
         An Android app with its own Gradle module, built from the packed packages of OahuPackageVersion as an app that
         installs them is built: AdamE.Oahu.Android, which brings AdamE.Oahu and the runtime's Maven repository, and
-        AdamE.Oahu.Build, whose targets generate the module's Kotlin and build it with Gradle. Nothing of the checkout is
+        AdamE.Oahu.Build, whose targets generate the module's Kotlin and its preview fixtures' catalog, and build it with
+        Gradle; the fixtures, in Previews, reference AdamE.Oahu.Testing. Nothing of the checkout is
         built. The restore must find the packages: check-build.sh gives a NuGet.config with their folder as a source and
         a packages folder of its own, so that no package of that version is taken from another cache.
 
@@ -25,6 +26,7 @@
     <ItemGroup>
         <OahuGradleModule Include="Screens" Package="com.example.gradlemoduleapp" />
         <ProjectReference Include="../Contracts/GradleModuleApp.Contracts.csproj" />
+        <ProjectReference Include="../Previews/GradleModuleApp.Previews.csproj" OahuPreview="true" ReferenceOutputAssembly="false" />
         <PackageVersion Include="AdamE.Oahu.Android;AdamE.Oahu.Build" Version="$(OahuPackageVersion)" />
         <PackageReference Include="AdamE.Oahu.Android" />
         <PackageReference Include="AdamE.Oahu.Build" />

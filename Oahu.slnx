@@ -4,6 +4,7 @@
   </Folder>
   <Folder Name="/src/build/">
     <Project Path="src/build/AdamE.Oahu.Build/AdamE.Oahu.Build.csproj" />
+    <Project Path="src/build/AdamE.Oahu.Build.PreviewRunner/AdamE.Oahu.Build.PreviewRunner.csproj" />
   </Folder>
   <Folder Name="/src/core/">
     <Project Path="src/core/AdamE.Oahu/AdamE.Oahu.csproj" />
