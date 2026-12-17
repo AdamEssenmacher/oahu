@@ -82,7 +82,7 @@ public sealed class ChildStackTests
             _test = test;
             Mount = test.Mount<ILibraryViewModel>(scope => _library = new Library(scope, title =>
             {
-                var book = test.Mount<ILibraryBookViewModel>(new LibraryBook(title), new OnDispose(() => Closed.Add(title)));
+                var book = test.Mount<IBookViewModel>(new Book(title), new OnDispose(() => Closed.Add(title)));
                 Books.Add(book);
                 return book;
             }));
@@ -110,12 +110,12 @@ public sealed class ChildStackTests
 }
 
 [OahuContract]
-public interface ILibraryBookViewModel
+public interface IBookViewModel
 {
     IOahuState<string> Title { get; }
 }
 
-internal sealed class LibraryBook(string title) : ILibraryBookViewModel
+public sealed class Book(string title) : IBookViewModel
 {
     public IOahuState<string> Title { get; } = new StateSource<string>(title);
 }
