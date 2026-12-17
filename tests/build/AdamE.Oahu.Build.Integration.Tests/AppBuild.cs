@@ -115,6 +115,7 @@ internal sealed class AppBuild : IDisposable
               <PropertyGroup>
                 {frameworks}
                 <OahuNativeToolPath>{Escaped(Beside("AdamE.Oahu.Build.dll"))}</OahuNativeToolPath>
+                <OahuPreviewRunnerPath>{Escaped(Beside("AdamE.Oahu.Build.PreviewRunner.dll"))}</OahuPreviewRunnerPath>
                 <SwiftModule Condition="'$(SwiftModule)' == ''">Screens</SwiftModule>
                 {appProperties}
               </PropertyGroup>

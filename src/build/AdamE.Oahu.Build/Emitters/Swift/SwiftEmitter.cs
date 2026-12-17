@@ -187,8 +187,7 @@ internal sealed class SwiftEmitter : INativeEmitter
     // one Swift string: two cases of one raw value, of which init(rawValue:) finds the first, or two catalogs' previews
     // that the app cannot tell apart by ID. Each preview whose ID, composed (NFC), is an earlier one's, in ordinal order,
     // is a clash naming both, and its catalog is not generated. With invariant globalization .NET's normalization does
-    // nothing, so the comparison is then ordinal only, as it is for an ID that cannot be normalized, such as one with a
-    // noncharacter. Returns the contracts whose catalogs are not generated.
+    // nothing, so the comparison is then ordinal only. Returns the contracts whose catalogs are not generated.
     private static HashSet<SetContract> SameIds(EmitContext context, List<(SetContract Contract, ModelRef Origin)> models)
     {
         var origins = new Dictionary<SetContract, ModelRef>(ReferenceEqualityComparer.Instance);
@@ -217,11 +216,14 @@ internal sealed class SwiftEmitter : INativeEmitter
         return clashing;
     }
 
+    // .NET refuses to normalize a text with U+FFFE, a starter that composes with nothing, so the runs between them are
+    // composed on their own, which is the whole composed. A text .NET still refuses, with a lone surrogate, which a capture
+    // never gives, is compared as it is.
     private static string Composed(string id)
     {
         try
         {
-            return id.Normalize(NormalizationForm.FormC);
+            return string.Join('\uFFFE', id.Split('\uFFFE').Select(run => run.Normalize(NormalizationForm.FormC)));
         }
         catch (ArgumentException)
         {

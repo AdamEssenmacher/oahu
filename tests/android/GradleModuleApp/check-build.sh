@@ -3,22 +3,28 @@ set -Eeuo pipefail
 
 # Builds the Gradle module app for android-x64 from the packed packages, as an app that references AdamE.Oahu.Build and
 # AdamE.Oahu.Android is built, with real Gradle, and checks the Gradle build's steps, each on the build before it:
-# 1. cold: Gradle builds the module, and the APK holds the screen's class and the generated model's;
-# 2. again with nothing changed: no Gradle runs;
+# 1. cold, as a fresh clone is built: no obj or bin, an empty packages folder and no restore before a plain build of
+#    the app; Gradle builds the module, and the APK holds the screen's class, the generated model's and, from the
+#    debug source set, the preview catalog's, which the build captured from the app's preview project;
+# 2. again with nothing changed: no Gradle runs, no capture, and the restore, now with the build package's targets
+#    imported, is up to date and leaves the app's assets as the cold build wrote them; so does a plain restore after
+#    one without the targets, in a copy of its own;
 # 3. a changed screen: Gradle runs again, and the APK holds the change;
 # 4. a renamed contract: the old model's file goes, the build fails on the screen that still names it, at its file,
-#    and passes once the screen and the app's C# follow, with the new model in the APK and not the old;
+#    and passes once the screen and the app's C# follow, with the new model and catalog in the APK and not the old;
+#    the preview fixtures follow with the contract;
 # 5. a generation error: the build fails with the generator's error, runs no Gradle and leaves the module's AAR;
 # 6. a Kotlin error: the build fails with the error at its file, line and column, and with the error naming the log;
-# 7. a Release build: Gradle builds the release variant, and the APK holds the screen's class;
+# 7. a Release build: Gradle builds the release variant, the APK holds the screen's class and no preview catalog, and
+#    the generator rewrites no catalog;
 # 8. a module that compiles no Kotlin, as com.android.library alone on the Android Gradle plugin 8: the build fails
 #    with the init script's error, which names the plugin to apply;
 # 9. Clean, then a build: Clean deletes the Gradle work folder, and the build runs Gradle and makes the APK again.
 # The app it last builds is the copy as it is checked in, Debug, which an emulator can run. The Release APK of step 7,
 # built from the copy as it is checked in, stays in place for CI's emulator to run.
 #
-# Usage: check-build.sh PACKAGE_FOLDER COPY_FOLDER. PACKAGE_FOLDER holds AdamE.Oahu, AdamE.Oahu.Build and
-# AdamE.Oahu.Android, packed at one version; the builds restore them from it alone, into a packages folder of the
+# Usage: check-build.sh PACKAGE_FOLDER COPY_FOLDER. PACKAGE_FOLDER holds AdamE.Oahu, AdamE.Oahu.Build,
+# AdamE.Oahu.Testing and AdamE.Oahu.Android, packed at one version; the builds restore them from it alone, into a packages folder of the
 # copy's own, so no other cache serves them. COPY_FOLDER must not exist: the script copies the app, with the links of
 # its wrapper and version catalog followed, and the checkout's build settings into it, and builds and edits only that
 # copy, so it writes nothing of the checkout. The copy stays, with each step's log in its logs folder. JAVA_HOME, when
@@ -42,7 +48,7 @@ if (( ${#android_packages[@]} != 1 )); then
 fi
 version=$(basename "${android_packages[0]}" .nupkg)
 version=${version#AdamE.Oahu.Android.}
-for id in AdamE.Oahu AdamE.Oahu.Build; do
+for id in AdamE.Oahu AdamE.Oahu.Build AdamE.Oahu.Testing; do
     if [[ ! -f $packages/$id.$version.nupkg ]]; then
         echo "check-build.sh: $packages has no $id.$version.nupkg, the version of its AdamE.Oahu.Android package." >&2
         exit 2
@@ -64,6 +70,8 @@ kotlin=$app/Screens/src/main/kotlin
 screens=$kotlin/com/example/gradlemoduleapp
 screen=$screens/CounterViewModelScreen.kt
 generated=$kotlin/generated/com/example/gradlemoduleapp
+previews=$app/Screens/src/debug/kotlin/generated/com/example/gradlemoduleapp
+fixtures=$copy/GradleModuleApp/Previews/CounterPreviews.cs
 types=Lcom/example/gradlemoduleapp
 log=
 
@@ -195,7 +203,7 @@ step "1. A cold build from the packages $version" cold
 build Debug || fail 'The cold build failed.'
 ran_gradle || fail 'The cold build ran no Gradle.'
 folder_version=$(printf '%s' "$version" | tr '[:upper:]' '[:lower:]')
-for id in adame.oahu adame.oahu.build adame.oahu.android; do
+for id in adame.oahu adame.oahu.build adame.oahu.android adame.oahu.testing; do
     [[ -d $copy/packages/$id/$folder_version ]] || fail "The build did not restore $id $version into the copy's packages."
 done
 if LC_ALL=C grep -qF "$repository/src/" "$log"; then
@@ -206,12 +214,42 @@ fi
 read_classes Debug
 defines Debug "$types/CounterViewModelScreenKt;" || fail "The APK has no class of the module's screen."
 defines Debug "$types/CounterViewModel;" || fail 'The APK has no class of the generated model.'
+assets=$app/obj/project.assets.json
+LC_ALL=C grep -qF 'AdamE.Oahu.Testing' "$assets" && fail "The app's assets hold the preview project's AdamE.Oahu.Testing."
+cp "$assets" "$copy/assets-cold.json"
+[[ -f $previews/CounterViewModelPreviews.kt ]] || fail 'The generator wrote no CounterViewModelPreviews.kt in the debug source set.'
+LC_ALL=C grep -qF 'GradleModuleApp: captures the previews of ' "$log" || fail 'The cold build captured no previews.'
+defines Debug "$types/CounterViewModelPreviews;" || fail 'The APK has no class of the preview catalog.'
 
 step '2. A build with nothing changed' again
 build Debug || fail 'The build with nothing changed failed.'
+LC_ALL=C grep -qF 'All projects are up-to-date for restore.' "$log" || fail 'The build with nothing changed restored again.'
+cmp -s "$copy/assets-cold.json" "$assets" || fail "The build with the build package's targets changed the app's assets."
+# A plain restore, in a copy of its own with nothing restored, and again now that the build package's targets are
+# imported: the second is up to date and leaves the app's assets as they were. A plain restore is compared with a
+# plain restore, as a build's restore of an app with a runtime identifier also downloads the runtime pack.
+restored=$copy/restore/GradleModuleApp
+rm -rf "$copy/restore"
+mkdir -p "$restored"
+rsync -r --exclude bin/ --exclude obj/ --exclude generated/ --exclude build/ --exclude .gradle/ --exclude .kotlin/ \
+    "$copy/checkout/" "$restored/"
+restore() {
+    (cd "$copy" && dotnet restore "$restored/App/GradleModuleApp.csproj" -r android-x64 "-p:OahuPackageVersion=$version" \
+        "-p:RestorePackagesPath=$copy/packages" -v:n) > "$log" 2>&1
+}
+log=$copy/logs/restore-first.log
+restore || fail 'The first plain restore failed.'
+cp "$restored/App/obj/project.assets.json" "$copy/assets-restore.json"
+log=$copy/logs/restore-again.log
+restore || fail "The plain restore with the build package's targets failed."
+LC_ALL=C grep -qF 'All projects are up-to-date for restore.' "$log" || fail "The plain restore with the build package's targets restored again."
+cmp -s "$copy/assets-restore.json" "$restored/App/obj/project.assets.json" ||
+    fail "The plain restore with the build package's targets changed the app's assets."
+log=$copy/logs/again.log
 ! ran_gradle || fail 'The build with nothing changed ran Gradle.'
 LC_ALL=C grep -qF 'Skipping target "_OahuRunGradle" because all output files are up-to-date' "$log" ||
     fail 'The build with nothing changed did not skip the Gradle run.'
+! LC_ALL=C grep -qF 'GradleModuleApp: captures the previews of ' "$log" || fail 'The build with nothing changed captured the previews again.'
 read_classes Debug
 defines Debug "$types/CounterViewModelScreenKt;" || fail "The APK lost the module's screen."
 
@@ -224,7 +262,8 @@ sync_sources
 
 step '4. A renamed contract' rename
 contract=$copy/GradleModuleApp/Contracts/Contract.cs
-perl -pi -e 's/CounterViewModel/TallyViewModel/g' "$contract"
+# The fixtures follow with the contract: the build builds them, and captures them, before it generates.
+perl -pi -e 's/CounterViewModel/TallyViewModel/g' "$contract" "$fixtures"
 if build Debug; then
     fail 'The build after the rename succeeded with a screen that names the old model.'
 fi
@@ -240,6 +279,9 @@ build Debug || fail 'The build after the screen followed the rename failed.'
 read_classes Debug
 defines Debug "$types/TallyViewModel;" || fail 'The APK has no class of the renamed model.'
 ! defines Debug "$types/CounterViewModel;" || fail "The APK still has the old model's class."
+[[ ! -e $previews/CounterViewModelPreviews.kt && -f $previews/TallyViewModelPreviews.kt ]] ||
+    fail 'The rename did not replace CounterViewModelPreviews.kt with TallyViewModelPreviews.kt.'
+defines Debug "$types/TallyViewModelPreviews;" || fail 'The APK has no class of the renamed preview catalog.'
 sync_sources
 
 step '5. A generation error' generation
@@ -274,6 +316,8 @@ build Release || fail 'The Release build failed.'
 LC_ALL=C grep -qF 'GradleModuleApp: Gradle builds :Screens, release,' "$log" || fail 'The Release build did not build the release variant.'
 read_classes Release
 defines Release "$types/CounterViewModelScreenKt;" || fail "The Release APK has no class of the module's screen."
+! defines Release "$types/CounterViewModelPreviews;" || fail 'The Release APK has the class of the preview catalog.'
+LC_ALL=C grep -qF 'kotlinpreviews: 0 written, 0 deleted, 1 unchanged in ' "$log" || fail 'The Release build rewrote the catalog the Debug build wrote.'
 
 step '8. A module that compiles no Kotlin' no-kotlin
 # The Android Gradle plugin 9 without its built-in Kotlin, and the module's script without its kotlin block, which

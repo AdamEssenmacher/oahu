@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!--
+        The preview runner: the small program AdamE.Oahu.Build's targets run to capture an app's preview fixtures, in a
+        process of its own, as dotnet exec with the fixtures' own dependencies file, so that the AdamE.Oahu.Testing it
+        calls and every assembly a fixture loads are the fixtures project's, at its versions. It references nothing:
+        it finds OahuPreviews.Capture by reflection. It runs on a JIT, as the capture does, so it is neither trimmed nor
+        compiled ahead of time. The AdamE.Oahu.Build package carries it beside the generator, and it runs as the
+        generator does: on .NET 11 when the machine has it, and otherwise on the lowest major version above 11 that it
+        has, as RollForward Major does.
+    -->
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <OutputType>Exe</OutputType>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <RollForward>Major</RollForward>
+        <DebugType>embedded</DebugType>
+        <UseAppHost>false</UseAppHost>
+    </PropertyGroup>
+
+</Project>
