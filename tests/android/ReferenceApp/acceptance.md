@@ -20,9 +20,11 @@
 | [Inline rename](../../../samples/ReferenceApp/Guides/sheets.md) | [check_task_rename.py](check_task_rename.py) | Protect Back, Up and tab changes, then save across visits. |
 | [Task links](../../../samples/ReferenceApp/Guides/links.md) | [check_task_links.py](check_task_links.py) | Open cold and warm, ignore malformed links, guard rename, replace the stack and resolve by key after deletion. |
 | [Deferred links](../../../samples/ReferenceApp/Guides/links.md) | [check_task_deferred.py](check_task_deferred.py) | Keep the newest destination, guard a sheet, retry a failure and resume navigation after successful sheet and inline saves. |
+| [Tab history](../../../samples/ReferenceApp/Guides/tabs.md) | [check_inbox.py](check_inbox.py) | Revisit the inbox across tab changes. |
 | [Task inbox](../../../samples/ReferenceApp/Guides/refresh.md) | [check_inbox.py](check_inbox.py) | Check a late reply, offline retry, import, pull gesture, cancellation, tab retention and Back. |
 | [Workspace menu and drawer](../../../samples/ReferenceApp/Guides/workspaces.md) | [check_workspaces.py](check_workspaces.py) | Switch projects, verify favorites and visits, dismiss by gesture, Close, scrim and Back. |
 | [Workspace sidebar](../../../samples/ReferenceApp/Guides/workspaces.md) | [check_workspace_resize.py](check_workspace_resize.py) | Widen a portrait phone emulator during an inbox request, change workspaces and restore the original display size. |
+| [Recreation](../../../samples/ReferenceApp/Guides/links.md) | [check_restore.py](check_restore.py) | Reopen a backgrounded task after process death using fresh mounts. |
 
 ## December 16, 2026 · API 36 · arm64
 
@@ -228,16 +230,8 @@ All 19 scripts passed on the first run. Four Pixel 8 emulator instances ran disj
 
 The [iOS acceptance record](../../ios/ReferenceApp/acceptance.md) lists the SHA-256 hashes of the single four-package feed shared by both platforms. The Android consumer restored AdamE.Oahu, AdamE.Oahu.Build and AdamE.Oahu.Android byte for byte from that feed.
 
-To repeat all Android checks on one unlocked portrait emulator, install the candidate once with `run.sh` and run this from the repository root with the appropriate serial. The loop continues after a failed script and exits with a failure if any check failed.
+Run the [suite](check.sh) from the repository root with an unlocked portrait emulator. API 28 runs the minimum-version checks. API 36 runs every script, including process restoration added after this record.
 
 ```sh
-(
-    serial=emulator-5554
-    status=0
-    for check in tests/android/ReferenceApp/check_*.py; do
-        echo "$check"
-        python3 "$check" "$serial" || status=1
-    done
-    exit "$status"
-)
+bash tests/android/ReferenceApp/check.sh emulator-5554 /absolute/path/to/feed 0.1.0-preview.1
 ```

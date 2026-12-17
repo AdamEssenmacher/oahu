@@ -45,6 +45,16 @@ for name in tests - mapped:
     errors.append(f"No guide listed for {name}")
 for name in mapped - tests:
     errors.append(f"Unknown acceptance case {name}")
+android = here.parents[1] / "android/ReferenceApp"
+table = android / "acceptance.md"
+targets = set(links(table))
+for missing in guides - targets:
+    errors.append(f"Android acceptance omits {missing.name}")
+for missing in set(android.glob("check_*.py")) - targets:
+    errors.append(f"No Android guide listed for {missing.name}")
+for row in table.read_text().splitlines():
+    if "/Guides/" in row and not re.search(r"\(check_\w+\.py\)", row):
+        errors.append(f"Missing Android check in {row}")
 if errors:
     raise SystemExit("\n".join(sorted(errors)))
 print(f"Checked links for {len(guides)} guides and {len(tests)} UI tests.")

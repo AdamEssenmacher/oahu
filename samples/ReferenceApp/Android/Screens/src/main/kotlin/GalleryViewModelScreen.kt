@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -62,7 +63,31 @@ fun GalleryViewModelScreen(model: GalleryViewModel) {
         clear(Tab.Projects)
         clear(Tab.Favorites)
     }
+    // Save only domain keys. A new activity owns a new gallery and fresh registrations.
+    var workspace by rememberSaveable { mutableStateOf(model.selection.name) }
+    var taskKey by rememberSaveable { mutableStateOf<String?>(null) }
     val link = model.pendingLink
+    var restored by remember(model) { mutableStateOf(false) }
+    LaunchedEffect(model) {
+        if (model.pendingLink == null) {
+            select(Workspace.valueOf(workspace))
+            taskKey?.let { key ->
+                tab = Tab.Projects
+                stacks.getValue(Tab.Projects).apply {
+                    add(Page.Tasks(model.project))
+                    add(Page.Task(key, request = 0L))
+                }
+            }
+        }
+        restored = true
+    }
+    // Do not overwrite restored keys with the empty stack of the initial composition.
+    SideEffect {
+        if (restored) {
+            workspace = model.selection.name
+            taskKey = (page as? Page.Task)?.key
+        }
+    }
     LaunchedEffect(link?.request) {
         if (link == null) return@LaunchedEffect
         editing.leave {

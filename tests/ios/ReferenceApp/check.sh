@@ -61,12 +61,9 @@ for rid in iossimulator-arm64 ios-arm64; do
     done
 done
 
-id=${PROBE_SIMULATOR:-}
-if [[ -z $id ]]; then
-    id=$(bash "$here/../run-probe.sh" --start-simulator)
-    trap 'bash "$here/../run-probe.sh" --delete-simulator "$id"' EXIT
+sim="$output/iossimulator-arm64/ReferenceApp.app"
+if [[ -n ${REFERENCE_ARCHIVE:-} ]]; then
+    ditto -c -k --keepParent "$sim" "$REFERENCE_ARCHIVE"
+else
+    bash "$here/run.sh" "$sim"
 fi
-xcrun simctl bootstatus "$id" -b
-xcrun simctl install "$id" "$output/iossimulator-arm64/ReferenceApp.app"
-xcodebuild test -project "$here/ReferenceAppTests.xcodeproj" -scheme ReferenceAppTests \
-    -destination "platform=iOS Simulator,id=$id" -derivedDataPath "$work/DerivedData" -parallel-testing-enabled NO
