@@ -187,7 +187,8 @@ internal sealed class SwiftEmitter : INativeEmitter
     // one Swift string: two cases of one raw value, of which init(rawValue:) finds the first, or two catalogs' previews
     // that the app cannot tell apart by ID. Each preview whose ID, composed (NFC), is an earlier one's, in ordinal order,
     // is a clash naming both, and its catalog is not generated. With invariant globalization .NET's normalization does
-    // nothing, so the comparison is then ordinal only. Returns the contracts whose catalogs are not generated.
+    // nothing, so the comparison is then ordinal only, as it is for an ID that cannot be normalized, such as one with a
+    // noncharacter. Returns the contracts whose catalogs are not generated.
     private static HashSet<SetContract> SameIds(EmitContext context, List<(SetContract Contract, ModelRef Origin)> models)
     {
         var origins = new Dictionary<SetContract, ModelRef>(ReferenceEqualityComparer.Instance);
@@ -198,7 +199,7 @@ internal sealed class SwiftEmitter : INativeEmitter
         var first = new Dictionary<string, CapturedPreview>(StringComparer.Ordinal);
         foreach (var preview in previews)
         {
-            var composed = preview.Id.Normalize(NormalizationForm.FormC);
+            var composed = Composed(preview.Id);
             if (first.TryGetValue(composed, out var earlier))
             {
                 context.Report(EmitRules.NameClash, origins[preview.Contract],
@@ -214,6 +215,18 @@ internal sealed class SwiftEmitter : INativeEmitter
         }
 
         return clashing;
+    }
+
+    private static string Composed(string id)
+    {
+        try
+        {
+            return id.Normalize(NormalizationForm.FormC);
+        }
+        catch (ArgumentException)
+        {
+            return id;
+        }
     }
 
     // The model's streams and methods, in the scope of the model, and the names of its preview handle, in the scope of

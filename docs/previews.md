@@ -1,6 +1,6 @@
 # Previews
 
-A preview shows a native screen with a view model in a chosen state, without running the app. The state comes from a preview fixture, written in C#, and Oahu captures what the screen would first receive from it. This page describes fixtures and the capture. Nothing generates native previews from a capture yet.
+A preview shows a native screen with a view model in a chosen state, without running the app. The state comes from a preview fixture, written in C#, and Oahu captures what the screen would first receive from it. This page describes fixtures and the capture. The native code generator's `--previews` option generates Swift and Kotlin preview catalogs from a capture, as [Preview catalogs](architecture.md#preview-catalogs) describes.
 
 ## Preview fixtures
 
@@ -16,7 +16,7 @@ public static ITasksViewModel Seeded()
 }
 ```
 
-- **ID.** The attribute's argument is the preview's ID. Without one, the ID is the contract's [native name](contract-model.md#native-names), a dot and the method's name, such as `TasksViewModel.Seeded`. IDs are unique in an assembly, compared ordinally. The native code generator compares the IDs of an app's Swift preview catalogs as Swift compares strings, by canonical equivalence, and refuses two that are one Swift string, such as `"\u00E9"` and `"e\u0301"`; with invariant globalization the comparison is ordinal only. Kotlin's catalogs compare IDs ordinally.
+- **ID.** The attribute's argument is the preview's ID. Without one, the ID is the contract's [native name](contract-model.md#native-names), a dot and the method's name, such as `TasksViewModel.Seeded`. IDs are unique in an assembly, compared ordinally. The native code generator compares the IDs of an app's Swift preview catalogs as Swift compares strings, by canonical equivalence, and refuses two that are one Swift string, such as `"\u00E9"` and `"e\u0301"`; with invariant globalization, or for an ID .NET cannot normalize, as one with a noncharacter, the comparison is ordinal only. Kotlin's catalogs compare IDs ordinally.
 - **Title.** `Title` is what a gallery shows. Without one, it is the method's name with each underscore as a space, so `Nothing_yet` is `Nothing yet`.
 - **Parameters.** A fixture takes no parameter, or one `OahuTestLoop`. Without one, it is called inside a run of a new [test loop](loop.md#testing-a-view-model), so code after an `await` in the view model, its constructor included, resumes on the loop. With the loop, it is called as a test body is, outside a run, and can call `Run`, `RunAsNativeCall` and `Mount` itself.
 - **The same each time.** A fixture fixes its own clock, IDs and random values, so that every capture of it is the same. The culture and the time zone are the caller's to fix. The mount IDs that `OahuTestLoop.Mount` issues are fixed for it: in a capture, each fixture's test loop issues them from one fixed start, above where the Swift and Kotlin mount registries issue theirs, so they name no screen of the app and a child's place draws nothing in a preview.
