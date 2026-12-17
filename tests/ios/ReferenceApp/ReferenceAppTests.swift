@@ -2,6 +2,107 @@ import XCTest
 
 final class ReferenceAppTests: XCTestCase {
     @MainActor
+    func testAdaptiveEditorAndSession() throws {
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        defer {
+            app.terminate()
+            device.orientation = original == .unknown ? .portrait : original
+        }
+        device.orientation = .portrait
+        app.launch()
+        let portrait = app.frame
+        let landscape = CGRect(x: 0, y: 0, width: portrait.height, height: portrait.width)
+        XCTAssertLessThan(portrait.width, portrait.height)
+        app.buttons["Projects"].firstMatch.tap()
+        let menu = app.buttons["workspace.menu"]
+        if menu.exists { menu.tap() }
+        app.buttons["Home"].tap()
+        app.buttons["Garden"].tap()
+        app.buttons["Choose seedlings"].tap()
+        app.buttons["Add to Favorites"].tap()
+        app.buttons["Edit task"].tap()
+        app.steppers.buttons["Increment"].tap()
+        let title = app.textFields["Title"]
+        title.tap()
+        title.typeText(" draft")
+        let draft = try XCTUnwrap(title.value as? String)
+        XCTAssertTrue(draft.contains("draft"))
+        device.orientation = .landscapeLeft
+        XCTAssertTrue(app.wait(for: \.frame, toEqual: landscape, timeout: 8))
+        XCTAssertTrue(app.buttons["Save"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(title.value as? String, draft)
+        device.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 2) || app.state == .runningBackgroundSuspended)
+        app.activate()
+        XCTAssertEqual(title.value as? String, draft)
+        device.orientation = .portrait
+        XCTAssertTrue(app.wait(for: \.frame, toEqual: portrait, timeout: 8))
+        app.buttons["Cancel"].tap()
+        app.alerts.buttons["Keep editing"].tap()
+        XCTAssertEqual(title.value as? String, draft)
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.staticTexts[draft].waitForExistence(timeout: 5))
+        app.buttons["Schedule"].tap()
+        XCTAssertTrue(app.staticTexts["schedule.interval"].wait(for: \.label, toEqual: "01:30 → 03:45 · 75 min", timeout: 5))
+        app.navigationBars["Schedule"].buttons.firstMatch.tap()
+        app.buttons["Favorites"].firstMatch.tap()
+        app.buttons[draft].tap()
+        device.orientation = .landscapeRight
+        XCTAssertTrue(app.wait(for: \.frame, toEqual: landscape, timeout: 8))
+        XCTAssertTrue(app.staticTexts[draft].exists)
+        app.buttons["Projects"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts[draft].exists)
+        app.navigationBars["Task"].buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Garden"].waitForExistence(timeout: 5))
+        device.orientation = .portrait
+        app.terminate()
+        app.launch()
+        app.buttons["Projects"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Field guide"].waitForExistence(timeout: 5))
+        if menu.exists { menu.tap() }
+        app.buttons["Home"].tap()
+        app.buttons["Garden"].tap()
+        app.buttons["Choose seedlings"].tap()
+        XCTAssertTrue(app.buttons["Add to Favorites"].exists)
+    }
+
+    @MainActor
+    func testAdaptiveInbox() {
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        defer {
+            app.terminate()
+            device.orientation = original == .unknown ? .portrait : original
+        }
+        device.orientation = .portrait
+        app.launch()
+        let portrait = app.frame
+        let landscape = CGRect(x: 0, y: 0, width: portrait.height, height: portrait.width)
+        XCTAssertLessThan(portrait.width, portrait.height)
+        app.buttons["Projects"].firstMatch.tap()
+        app.buttons["Task inbox"].tap()
+        app.buttons["Hold next reply"].tap()
+        XCTAssertTrue(app.buttons["Release reply"].waitForExistence(timeout: 5))
+        device.orientation = .landscapeRight
+        XCTAssertTrue(app.wait(for: \.frame, toEqual: landscape, timeout: 8))
+        XCTAssertTrue(app.staticTexts["Refreshing inbox"].exists)
+        device.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 2) || app.state == .runningBackgroundSuspended)
+        app.activate()
+        device.orientation = .portrait
+        XCTAssertTrue(app.wait(for: \.frame, toEqual: portrait, timeout: 8))
+        app.buttons["Release reply"].tap()
+        XCTAssertTrue(app.staticTexts["Review delivery 1"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["inbox.completions"].label, "Completed refreshes: 1")
+        XCTAssertEqual(app.staticTexts["inbox.heldReturns"].label, "Held calls returned: 1")
+    }
+
+    @MainActor
     func testRemovingPreviewCancelsOnlyItsInvocation() {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")

@@ -12,13 +12,13 @@ The guide filename identifies the example. Each guide links to compiled sources.
 | [tabs](../../../samples/ReferenceApp/Guides/tabs.md) | Projects → Field guide | `testTwoVisitsShareAFavoriteButKeepTheirOwnHistory` |
 | [editing](../../../samples/ReferenceApp/Guides/editing.md) | Explore → Text editing | `testTitleSettlementAndSave`, `testSelectiveRefusal`, `testUppercaseSearch` |
 | [password](../../../samples/ReferenceApp/Guides/password.md) | Explore → Password form | `testPasswordConfirmation` |
-| [workspaces](../../../samples/ReferenceApp/Guides/workspaces.md) | Projects → Studio or sidebar, Explore → Workspace drawer | `testWorkspaceSelection`, `testWorkspaceDrawer` |
+| [workspaces](../../../samples/ReferenceApp/Guides/workspaces.md) | Projects → Studio or sidebar, Explore → Workspace drawer | `testWorkspaceSelection`, `testWorkspaceDrawer`, `testAdaptiveEditorAndSession` |
 | [schedule](../../../samples/ReferenceApp/Guides/schedule.md) | Task → Schedule | `testScheduleAcrossClockChange`, `testReminderSurvivesZoneChangeAndReopen` |
 | [sheets](../../../samples/ReferenceApp/Guides/sheets.md) | Task → Edit task or project → Filters | `testEditorDismissal`, `testNativeFilters` |
 | [controls](../../../samples/ReferenceApp/Guides/controls.md) | Explore → Dependent controls | `testDependentControls` |
 | [collections](../../../samples/ReferenceApp/Guides/collections.md) | Projects → Field guide | `testMoveOpenTaskAndDeleteSelection`, `testSearchAndSwipeDelete`, `testNewTaskDraftAndShare` |
 | [cancellation](../../../samples/ReferenceApp/Guides/cancellation.md) | Explore → View cancellation | `testRemovingPreviewCancelsOnlyItsInvocation` |
-| [refresh](../../../samples/ReferenceApp/Guides/refresh.md) | Projects → Task inbox | `testInboxRefreshOrderRetryAndImport`, `testInboxPullCancelAndDismiss` |
+| [refresh](../../../samples/ReferenceApp/Guides/refresh.md) | Projects → Task inbox | `testInboxRefreshOrderRetryAndImport`, `testInboxPullCancelAndDismiss`, `testAdaptiveInbox` |
 | [adapters](../../../samples/ReferenceApp/Guides/adapters.md) | Explore → Digest settings | `testExistingSettingsModel` |
 | [links](../../../samples/ReferenceApp/Guides/links.md) | Open a task URL | `testTaskLinksAndBack`, `testTaskLinkDuringSheetAndAfterDeletion` |
 | [journey](../../../samples/ReferenceApp/Guides/journey.md) | Projects → Field guide → New task | `testPlannerJourney` |
@@ -150,3 +150,17 @@ d51f7f97881479b7abe9dba383213dc61ee4a9353eace1240079b8f857057dfc  AdamE.Oahu.And
 8c8c3da4c7f56c203b9fd52fd57f8c1215efd03b3eda08f45d7f268165e23367  AdamE.Oahu.Build.0.0.0-local.nupkg
 63e148c8f5ef483d5c24682e4c5dfa1c76aa32ced6680b4dc6b4914e1bbe9478  AdamE.Oahu.iOS.0.0.0-local.nupkg
 ```
+
+## Adaptive layout and lifecycle · December 17, 2026
+
+The phone target now declares both landscape orientations alongside portrait. The iPad still supports all four orientations. The isolated Release build restored the three iOS packages byte for byte from the feed in the full regression record for `31726e33` above. The unsigned device publish produced the Native AOT object.
+
+| Simulator | Cases passed |
+| --- | --- |
+| iPhone SE (3rd generation), iOS 17.5 | Both adaptive checks, editor dismissal, planner journey and workspace drawer (5) |
+| iPhone 18 Pro, iOS 27.2 | Both adaptive checks and editor dismissal (3) |
+| iPad Pro 13-inch (M5), iPadOS 27.2 | Both adaptive checks, workspace selection and both task-link cases (5) |
+
+The Home workspace and dirty title survived landscape, backgrounding and return to portrait. Keep editing and Save retained the 75-minute duration. The Favorites and Projects visits showed the same updated task after rotating the other way. Relaunching started in Studio with the original Home task and favorite state. A held inbox request returned once after rotation and resume. On iPad the split view kept Home selected when hiding and showing its sidebar.
+
+The first SE run checked Save before the rotation transition settled. The final checks wait for the window bounds and a hittable Save button, and accept background or suspended before reactivation. These checks cover app relaunch and foreground transitions. They do not simulate scene eviction under memory pressure or dragging an iPad window divider.

@@ -22,6 +22,7 @@
 | [Deferred links](../../../samples/ReferenceApp/Guides/links.md) | [check_task_deferred.py](check_task_deferred.py) | Keep the newest destination, guard a sheet, retry a failure and resume navigation after successful sheet and inline saves. |
 | [Task inbox](../../../samples/ReferenceApp/Guides/refresh.md) | [check_inbox.py](check_inbox.py) | Check a late reply, offline retry, import, pull gesture, cancellation, tab retention and Back. |
 | [Workspace menu and drawer](../../../samples/ReferenceApp/Guides/workspaces.md) | [check_workspaces.py](check_workspaces.py) | Switch projects, verify favorites and visits, dismiss by gesture, Close, scrim and Back. |
+| [Orientation and lifecycle](../../../samples/ReferenceApp/Guides/workspaces.md#rotate-and-resume-a-live-workspace) | [check_adaptive.py](check_adaptive.py) | Rotate a dirty sheet, resize, resume a held request and replace the activity in the same process. |
 | [Workspace sidebar](../../../samples/ReferenceApp/Guides/workspaces.md) | [check_workspace_resize.py](check_workspace_resize.py) | Widen a portrait phone emulator during an inbox request, change workspaces and restore the original display size. |
 
 ## December 16, 2026 · API 36 · arm64
@@ -241,3 +242,11 @@ To repeat all Android checks on one unlocked portrait emulator, install the cand
     exit "$status"
 )
 ```
+
+## Adaptive layout and lifecycle · December 17, 2026 · API 36 · arm64
+
+The [previous regression](#full-regression) signed APK ran unchanged on the Pixel 8 emulator. At 360 × 640 dp, editing the starred task and rotating to landscape retained the title draft and Save action across Home and resume. Back in portrait the duration was still 75 minutes. Resizing to 960 × 800 dp kept the sheet open. Cancel, Keep editing and Save worked with the sidebar visible. Narrowing with the Favorites detail open retained both visits. The same process handled the whole sequence.
+
+A held request survived reverse landscape and Home. Its status was below the fold in the short window, so the check scrolls the inbox to see it. Releasing the reply in portrait produced one completion. Clearing the Android task and starting the launcher activity replaced the gallery in the same process. Favorites was empty again and the original 60-minute task was available. The separate live resize check also passed, including cancellation on workspace change. Both checks restored the original display settings.
+
+Android reported a process initialization timeout on the first launch under load. The adaptive check passed on a clean emulator using the same APK.
