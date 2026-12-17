@@ -829,4 +829,111 @@ final class TextEditingUITests: XCTestCase {
         XCTAssertEqual(label.label, "inside=old after=Auto")
         waitFor(field, toShow: "Auto")
     }
+
+    // MARK: Text fields in keyed rows
+
+    /// The field of the row with `key`, on the `-rows` screen.
+    private func row(_ key: String) -> XCUIElement {
+        app.textFields[key]
+    }
+
+    /// The rows screen's three labels, read in the app after a tap of `Read rows`: the focused field's
+    /// `field=… caret=…` or `no field`, the rows as `<key>:<text>,…`, and the edits proposed, `<key>=<text>|…`.
+    private func rowsRead() -> (state: String, rows: String, proposals: String) {
+        app.buttons["readRows"].tap()
+        return (
+            app.staticTexts["rowsState"].label, app.staticTexts["rowsRows"].label,
+            app.staticTexts["rowsProposals"].label
+        )
+    }
+
+    /// Waits up to fifteen seconds for the focused field's state and the rows to be `state` and `rows`, and checks both
+    /// on one reading after the wait, with the proposals and UIKit's edits in the message.
+    private func waitForRows(
+        _ state: String, rows: String, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let deadline = Date().addingTimeInterval(15)
+        var read = rowsRead()
+        while (read.state != state || read.rows != rows), Date() < deadline {
+            usleep(100_000)
+            read = rowsRead()
+        }
+        XCTAssertEqual(
+            "\(read.state) rows=\(read.rows)", "\(state) rows=\(rows)",
+            "proposals \(read.proposals); UIKit edits \(keysLabel.label)", file: file, line: line)
+    }
+
+    /// Waits up to fifteen seconds for `element` to have keyboard focus, and fails if it does not get it.
+    private func expectFocus(_ element: XCUIElement, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
+        let focused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: element)
+        XCTAssertEqual(XCTWaiter.wait(for: [focused], timeout: 15), .completed, message, file: file, line: line)
+    }
+
+    /// The edits proposed, from one reading, without the empty ones a focusing tap may make: `<key>=<text>` each.
+    private func typedProposals() -> [String] {
+        rowsRead().proposals.split(separator: "|").map(String.init).filter { !$0.hasSuffix("=") }
+    }
+
+    /// Types "ab" into row a, puts the caret after the "a", moves row a to the end with the button `move`, and types
+    /// "X": the field keeps its focus, its text and its caret through the move, the key goes to row a alone, and
+    /// only row a's view model row receives edits.
+    private func checkTypingFollowsAMove(
+        _ move: String, _ arguments: [String], file: StaticString = #filePath, line: UInt = #line
+    ) {
+        launch("accept", ["-rows"] + arguments)
+        focus(row("a"))
+        type("ab", into: row("a"), file: file, line: line)
+        waitForRows("field=ab caret=2", rows: "a:ab,b:,c:", file: file, line: line)
+        app.buttons["caret1"].tap()
+        waitForRows("field=ab caret=1", rows: "a:ab,b:,c:", file: file, line: line)
+        app.buttons[move].tap()
+        expectFocus(row("a"), "row a after the move", file: file, line: line)
+        waitForRows("field=ab caret=1", rows: "b:,c:,a:ab", file: file, line: line)
+        // Typed into the app, so the key goes to whichever field has focus. It lands inside the text, which `type`
+        // does not check.
+        app.typeText("X")
+        waitForRows("field=aXb caret=2", rows: "b:,c:,a:aXb", file: file, line: line)
+        XCTAssertEqual(typedProposals(), ["a=a", "a=ab", "a=aXb"], file: file, line: line)
+        XCTAssertEqual(row("b").value as? String, "Answer", file: file, line: line)
+        XCTAssertEqual(row("c").value as? String, "Answer", file: file, line: line)
+    }
+
+    func testTypingFollowsAPlainMoveOfTheRowInAList() {
+        checkTypingFollowsAMove("movePlain", [])
+    }
+
+    func testTypingFollowsAnAnimatedMoveOfTheRowInAList() {
+        checkTypingFollowsAMove("move", [])
+    }
+
+    func testTypingFollowsAPlainMoveOfTheRowInAStack() {
+        checkTypingFollowsAMove("movePlain", ["-stack"])
+    }
+
+    func testTypingFollowsAnAnimatedMoveOfTheRowInAStack() {
+        checkTypingFollowsAMove("move", ["-stack"])
+    }
+
+    /// Under upper case, "a" typed into row a, and row a moved to the end one main-queue turn after the key, inside
+    /// the hold of its answer: the field keeps its focus, shows the settled "A", and "b" typed after it gives "AB"
+    /// in row a alone.
+    private func checkAMoveInsideAHold(_ arguments: [String], file: StaticString = #filePath, line: UInt = #line) {
+        launch("uppercase", ["-rows"] + arguments)
+        focus(row("a"))
+        app.buttons["moveOnKey"].tap()
+        type("a", into: row("a"), file: file, line: line)
+        expectFocus(row("a"), "row a after the move", file: file, line: line)
+        waitForRows("field=A caret=1", rows: "b:,c:,a:A", file: file, line: line)
+        type("b", into: app, file: file, line: line)
+        waitForRows("field=AB caret=2", rows: "b:,c:,a:AB", file: file, line: line)
+        XCTAssertEqual(typedProposals(), ["a=a", "a=Ab"], file: file, line: line)
+    }
+
+    func testAMoveInsideAHoldKeepsTheFieldInAList() {
+        checkAMoveInsideAHold([])
+    }
+
+    func testAMoveInsideAHoldKeepsTheFieldInAStack() {
+        checkAMoveInsideAHold(["-stack"])
+    }
 }

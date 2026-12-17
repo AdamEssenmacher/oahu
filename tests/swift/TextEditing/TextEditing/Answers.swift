@@ -116,20 +116,30 @@ final class AnswersExporter {
         apply(.insert(index: 0, item: AnswerRow(key: "a", text: "New")))
     }
 
-    var summary: String {
-        "rows=\(rows.map { "\($0.key):\($0.text)" }.joined(separator: ",")) proposals=[\(proposals.joined(separator: "|"))]"
+    /// The rows, `<key>:<text>` each, in order.
+    var rowsSummary: String {
+        rows.map { "\($0.key):\($0.text)" }.joined(separator: ",")
+    }
+
+    /// The edits proposed, in order.
+    var proposalsSummary: String {
+        proposals.joined(separator: "|")
     }
 }
 
 /// The screen of the launch argument `-rows`: a list with a wrapped `TextField` in each of the rows a, b and c, whose
 /// accessibility identifier is the row's key; with `-stack` too, a `VStack` in place of the `List`. The view model can
 /// change the rows at a tap, or, with the buttons `… on key`, one main-queue turn after the next edit UIKit makes,
-/// inside the hold of an edit that settled differently. `Read rows` writes the focused field, the rows and the edits
-/// proposed into the `rowsState` label.
+/// inside the hold of an edit that settled differently. `Move` moves row a with an animation, `Move plain` without.
+/// `Caret 1` puts the focused field's caret after its first character. `Read rows` writes the focused field's text and
+/// caret into the `rowsState` label, the rows into `rowsRows`, and the edits proposed, `<key>=<text>` each, into
+/// `rowsProposals`.
 struct AnswersScreen: View {
     let model: Answers
     let exporter: AnswersExporter
     @State private var state = ""
+    @State private var rows = ""
+    @State private var proposals = ""
 
     var body: some View {
         VStack {
@@ -158,11 +168,13 @@ struct AnswersScreen: View {
         VStack {
             HStack {
                 Button("Read rows") { read() }.accessibilityIdentifier("readRows")
+                Button("Caret 1") { caretAfterFirst() }.accessibilityIdentifier("caret1")
                 Button("Replace") { exporter.replaceA() }.accessibilityIdentifier("replace")
                 Button("Add") { exporter.addA() }.accessibilityIdentifier("add")
             }
             HStack {
                 Button("Move") { withAnimation { exporter.moveA() } }.accessibilityIdentifier("move")
+                Button("Move plain") { exporter.moveA() }.accessibilityIdentifier("movePlain")
                 Button("Move on key") { KeyLog.shared.afterNextEdit = { exporter.moveA() } }
                     .accessibilityIdentifier("moveOnKey")
             }
@@ -172,17 +184,27 @@ struct AnswersScreen: View {
                     .accessibilityIdentifier("removeOnKey")
             }
             Text(verbatim: state).accessibilityIdentifier("rowsState")
+            Text(verbatim: rows).accessibilityIdentifier("rowsRows")
+            Text(verbatim: proposals).accessibilityIdentifier("rowsProposals")
         }
         .buttonStyle(.borderless)
     }
 
     private func read() {
-        var focused = "no field"
+        state = "no field"
         if let field = FirstResponder.find() as? UITextInput,
             let all = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument)
         {
-            focused = "field=\(field.text(in: all) ?? "") caret=\(caret(of: field))"
+            state = "field=\(field.text(in: all) ?? "") caret=\(caret(of: field))"
         }
-        state = "\(focused) \(exporter.summary)"
+        rows = exporter.rowsSummary
+        proposals = exporter.proposalsSummary
+    }
+
+    private func caretAfterFirst() {
+        guard let field = FirstResponder.find() as? UITextInput,
+            let place = field.position(from: field.beginningOfDocument, offset: 1)
+        else { return }
+        field.selectedTextRange = field.textRange(from: place, to: place)
     }
 }
