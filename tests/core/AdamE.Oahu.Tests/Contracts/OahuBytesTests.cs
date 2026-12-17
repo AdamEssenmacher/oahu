@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using AdamE.Oahu.Tests.Wire;
 using Xunit;
 
@@ -119,7 +120,7 @@ public sealed class OahuBytesTests
     }
 
     [Fact]
-    public void OpenRead_gives_a_read_only_stream_of_exactly_the_bytes_that_does_not_hand_out_its_buffer()
+    public void OpenRead_gives_a_read_only_stream_of_exactly_the_bytes()
     {
         var value = OahuBytes.Create([1, 2, 3, 4]);
         using var stream = value.OpenRead();
@@ -127,14 +128,15 @@ public sealed class OahuBytesTests
         Assert.Equal(0, stream.Position);
         Assert.Equal(4, stream.Length);
         Assert.True(stream.CanRead);
+        Assert.True(stream.CanSeek);
         Assert.False(stream.CanWrite);
         Assert.Throws<NotSupportedException>(() => stream.WriteByte(9));
         Assert.Throws<NotSupportedException>(() => stream.Write([9], 0, 1));
+        Assert.Throws<NotSupportedException>(() => stream.Write([9]));
         Assert.Throws<NotSupportedException>(() => stream.SetLength(1));
 
-        var memoryStream = Assert.IsAssignableFrom<MemoryStream>(stream);
-        Assert.Throws<UnauthorizedAccessException>(() => memoryStream.GetBuffer());
-        Assert.False(memoryStream.TryGetBuffer(out _));
+        // A MemoryStream gives its own array to the stream it is copied to.
+        Assert.IsNotAssignableFrom<MemoryStream>(stream);
 
         var read = new byte[8];
         Assert.Equal(4, stream.Read(read, 0, read.Length));
@@ -143,6 +145,249 @@ public sealed class OahuBytesTests
 
         // Writing through ToArray's copy changes neither the value nor a stream opened afterwards.
         value.ToArray()[0] = 9;
+        using var again = value.OpenRead();
+        Assert.Equal(1, again.ReadByte());
+    }
+
+    // A stream that changes the buffer it is given to write, as no stream should, through whichever of the four writes
+    // it is given it: it keeps the bytes, then flips every one of them where they lie.
+    private sealed class ScribblingStream : Stream
+    {
+        private readonly MemoryStream _received = new();
+
+        public override bool CanRead => false;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => true;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public byte[] Received() => _received.ToArray();
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            _received.Write(buffer);
+            var bytes = MemoryMarshal.CreateSpan(ref MemoryMarshal.GetReference(buffer), buffer.Length);
+            foreach (ref var each in bytes)
+                each ^= 0xff;
+        }
+
+        public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
+
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            Write(buffer.AsSpan(offset, count));
+            return Task.CompletedTask;
+        }
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Write(buffer.Span);
+            return ValueTask.CompletedTask;
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+    }
+
+    // 200,000 bytes is more than one of the buffers a copy goes through, and 3 is less than one.
+    [Theory]
+    [InlineData(3)]
+    [InlineData(200_000)]
+    public async Task A_stream_that_changes_what_it_is_given_to_write_does_not_change_the_value(int length)
+    {
+        var content = new byte[length];
+        for (var i = 0; i < length; i++)
+            content[i] = (byte)((i * 31) + 7);
+        var value = OahuBytes.Create(content);
+        var hash = value.GetHashCode();
+
+        using (var destination = new ScribblingStream())
+        {
+            using var stream = value.OpenRead();
+            stream.CopyTo(destination);
+            Assert.Equal(content, destination.Received());
+        }
+
+        Assert.Equal(content, value.ToArray());
+
+        using (var destination = new ScribblingStream())
+        {
+            using var stream = value.OpenRead();
+            stream.CopyTo(destination, bufferSize: 7);
+            Assert.Equal(content, destination.Received());
+        }
+
+        Assert.Equal(content, value.ToArray());
+
+        using (var destination = new ScribblingStream())
+        {
+            using var stream = value.OpenRead();
+            await stream.CopyToAsync(destination, TestContext.Current.CancellationToken);
+            Assert.Equal(content, destination.Received());
+        }
+
+        Assert.Equal(content, value.ToArray());
+        Assert.Equal(hash, value.GetHashCode());
+        Assert.Equal(OahuBytes.Create(content), value);
+    }
+
+    [Fact]
+    public void A_copy_from_OpenRead_starts_at_the_streams_position()
+    {
+        var value = OahuBytes.Create([1, 2, 3, 4, 5]);
+        using var stream = value.OpenRead();
+        stream.Position = 2;
+        using var destination = new MemoryStream();
+
+        stream.CopyTo(destination);
+
+        Assert.Equal([3, 4, 5], destination.ToArray());
+        Assert.Equal(5, stream.Position);
+    }
+
+    [Fact]
+    public async Task OpenRead_reads_into_each_kind_of_buffer_and_stops_at_the_end()
+    {
+        var value = OahuBytes.Create([1, 2, 3, 4, 5, 6, 7]);
+        using var stream = value.OpenRead();
+        var array = new byte[] { 0xee, 0xee, 0xee, 0xee };
+
+        Assert.Equal(2, stream.Read(array, 1, 2));
+        Assert.Equal([0xee, 1, 2, 0xee], array);
+        Assert.Equal(2, stream.Position);
+
+        var two = new byte[2];
+        Assert.Equal(2, stream.Read(two.AsSpan()));
+        Assert.Equal("0304", Hex.Of(two));
+
+        Assert.Equal(5, stream.ReadByte());
+        Assert.Equal(5, stream.Position);
+
+        var memory = new byte[1];
+        Assert.Equal(1, await stream.ReadAsync(memory.AsMemory(), TestContext.Current.CancellationToken));
+        Assert.Equal(6, memory[0]);
+
+        // One byte is left for a buffer of four.
+        Assert.Equal(1, await stream.ReadAsync(array, 0, 4, TestContext.Current.CancellationToken));
+        Assert.Equal([7, 1, 2, 0xee], array);
+        Assert.Equal(7, stream.Position);
+
+        Assert.Equal(0, stream.Read(array, 0, 4));
+        Assert.Equal(0, stream.Read(two.AsSpan()));
+        Assert.Equal(-1, stream.ReadByte());
+        Assert.Equal(0, await stream.ReadAsync(memory.AsMemory(), TestContext.Current.CancellationToken));
+        Assert.Equal(0, stream.Read(array, 0, 0));
+        Assert.Equal(7, stream.Position);
+    }
+
+    [Fact]
+    public void OpenRead_checks_the_range_of_an_array_it_reads_into()
+    {
+        using var stream = OahuBytes.Create([1, 2, 3]).OpenRead();
+        var array = new byte[2];
+
+        Assert.Throws<ArgumentNullException>(() => stream.Read(null!, 0, 1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => stream.Read(array, -1, 1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => stream.Read(array, 1, 2));
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => { _ = stream.ReadAsync(array, 0, 3, TestContext.Current.CancellationToken); });
+        Assert.Equal(0, stream.Position);
+    }
+
+    [Fact]
+    public void OpenRead_seeks_from_the_start_the_position_and_the_end()
+    {
+        using var stream = OahuBytes.Create([10, 11, 12, 13, 14]).OpenRead();
+
+        Assert.Equal(3, stream.Seek(3, SeekOrigin.Begin));
+        Assert.Equal(13, stream.ReadByte());
+        Assert.Equal(2, stream.Seek(-2, SeekOrigin.Current));
+        Assert.Equal(12, stream.ReadByte());
+        Assert.Equal(4, stream.Seek(-1, SeekOrigin.End));
+        Assert.Equal(14, stream.ReadByte());
+        Assert.Equal(0, stream.Seek(-5, SeekOrigin.Current));
+        Assert.Equal(10, stream.ReadByte());
+
+        stream.Position = 1;
+        Assert.Equal(1, stream.Position);
+        Assert.Equal(11, stream.ReadByte());
+
+        // Before the start is refused, and the position stays.
+        Assert.Throws<IOException>(() => stream.Seek(-1, SeekOrigin.Begin));
+        Assert.Throws<IOException>(() => stream.Seek(-3, SeekOrigin.Current));
+        Assert.Throws<IOException>(() => stream.Seek(-6, SeekOrigin.End));
+        Assert.Throws<IOException>(() => stream.Seek(long.MinValue, SeekOrigin.End));
+        Assert.Throws<ArgumentOutOfRangeException>(() => stream.Position = -1);
+        Assert.Throws<ArgumentException>(() => stream.Seek(0, (SeekOrigin)3));
+        Assert.Equal(2, stream.Position);
+
+        // Past the end is allowed, as for a MemoryStream, up to the largest position, and reads nothing.
+        Assert.Equal(9, stream.Seek(4, SeekOrigin.End));
+        Assert.Equal(-1, stream.ReadByte());
+        Assert.Equal(0, stream.Read(new byte[4], 0, 4));
+        Assert.Equal(9, stream.Position);
+        Assert.Equal(int.MaxValue, stream.Seek(int.MaxValue, SeekOrigin.Begin));
+        Assert.Equal(0, stream.Read(new byte[4]));
+        Assert.Throws<ArgumentOutOfRangeException>(() => stream.Seek(1, SeekOrigin.Current));
+        Assert.Throws<ArgumentOutOfRangeException>(() => stream.Seek(long.MaxValue, SeekOrigin.End));
+        Assert.Throws<ArgumentOutOfRangeException>(() => stream.Position = int.MaxValue + 1L);
+        Assert.Equal(int.MaxValue, stream.Position);
+        Assert.Equal(5, stream.Length);
+    }
+
+    [Fact]
+    public async Task OpenRead_refuses_a_read_that_is_cancelled_already_and_reads_nothing()
+    {
+        using var stream = OahuBytes.Create([1, 2]).OpenRead();
+        var cancelled = new CancellationToken(canceled: true);
+
+        await Assert.ThrowsAsync<TaskCanceledException>(
+            async () => _ = await stream.ReadAsync(new byte[2].AsMemory(), cancelled));
+        await Assert.ThrowsAsync<TaskCanceledException>(() => stream.ReadAsync(new byte[2], 0, 2, cancelled));
+        await Assert.ThrowsAsync<TaskCanceledException>(() => stream.FlushAsync(cancelled));
+
+        Assert.Equal(0, stream.Position);
+        stream.Flush();
+        await stream.FlushAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(1, stream.ReadByte());
+    }
+
+    [Fact]
+    public void A_disposed_stream_of_OpenRead_reads_nothing_and_leaves_the_value_as_it_was()
+    {
+        var value = OahuBytes.Create([1, 2, 3]);
+        var stream = value.OpenRead();
+        stream.Dispose();
+        stream.Dispose();
+
+        Assert.False(stream.CanRead);
+        Assert.False(stream.CanSeek);
+        Assert.False(stream.CanWrite);
+        Assert.Throws<ObjectDisposedException>(() => stream.Length);
+        Assert.Throws<ObjectDisposedException>(() => stream.Position);
+        Assert.Throws<ObjectDisposedException>(() => stream.Position = 0);
+        Assert.Throws<ObjectDisposedException>(() => stream.ReadByte());
+        Assert.Throws<ObjectDisposedException>(() => stream.Read(new byte[1], 0, 1));
+        Assert.Throws<ObjectDisposedException>(() => stream.Read(new byte[1]));
+        Assert.Throws<ObjectDisposedException>(() => stream.Seek(0, SeekOrigin.Begin));
+        Assert.Throws<ObjectDisposedException>(() => stream.CopyTo(new MemoryStream()));
+
+        Assert.Equal([1, 2, 3], value.ToArray());
         using var again = value.OpenRead();
         Assert.Equal(1, again.ReadByte());
     }
@@ -156,7 +401,10 @@ public sealed class OahuBytesTests
         Assert.Equal(0, stream.Position);
         Assert.False(stream.CanWrite);
         Assert.Equal(-1, stream.ReadByte());
-        Assert.False(((MemoryStream)stream).TryGetBuffer(out _));
+        Assert.Equal(0, stream.Read(new byte[1], 0, 1));
+        using var destination = new MemoryStream();
+        stream.CopyTo(destination);
+        Assert.Equal(0, destination.Length);
     }
 
     [Fact]

@@ -463,7 +463,7 @@ public ref struct OahuReader
         if (length == 0)
             return default;
 
-        // The copy is made before the reader moves, so a failed allocation leaves the reader at the length.
+        // An allocation that fails here is not a format error, and leaves the reader after the length.
         var value = OahuBytes.Own(_input.Slice(bytesStart, length).ToArray());
         _offset = bytesStart + length;
         return value;

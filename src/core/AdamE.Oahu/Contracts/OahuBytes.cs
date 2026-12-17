@@ -17,11 +17,15 @@ namespace AdamE.Oahu;
 /// out lets its bytes change. <see cref="Create(ReadOnlySpan{byte})"/> always copies the bytes it is given, so changing
 /// the array or span it was built from afterwards does not change the value, and there is no way to build one around an
 /// array without a copy. <see cref="AsSpan"/> and <see cref="AsMemory"/> are read-only, <see cref="ToArray"/> returns
-/// a copy, and the stream of <see cref="OpenRead"/> cannot be written and does not hand out its buffer. Code that
-/// reaches the array behind the span or the memory and writes to it, as
+/// a copy, and the stream of <see cref="OpenRead"/> cannot be written and never hands the array to other code. Code
+/// that reaches the array behind the span or the memory and writes to it, as
 /// <see cref="System.Runtime.InteropServices.MemoryMarshal"/> lets it, with
 /// <see cref="System.Runtime.InteropServices.MemoryMarshal.TryGetArray{T}(ReadOnlyMemory{T}, out ArraySegment{T})"/>
-/// for one, breaks that guarantee for every copy of the value, and is not supported.
+/// for one, breaks that guarantee for every copy of the value, and is not supported. <see cref="Stream"/> itself
+/// reaches that array: a stream that does not override
+/// <see cref="Stream.WriteAsync(ReadOnlyMemory{byte}, CancellationToken)"/> is given the value's own array when it is
+/// written the memory. A stream that only reads what it is given to write, as every stream should, is safe. To write
+/// a value to a stream that may not, copy it there from <see cref="OpenRead"/>.
 /// </para>
 /// <para>
 /// <b>Equal by content.</b> Two values are equal when they have the same length and the same byte at each position.
@@ -108,17 +112,15 @@ public readonly struct OahuBytes : IEquatable<OahuBytes>
 
     /// <summary>Returns a stream that reads the bytes, from the first.</summary>
     /// <remarks>
-    /// The stream reads the value's own bytes, without copying them, and is at position 0. It cannot be written or
-    /// resized, and it does not hand out its buffer: <see cref="MemoryStream.GetBuffer"/> throws and
-    /// <see cref="MemoryStream.TryGetBuffer"/> returns <see langword="false"/>. Each call returns a new stream, which
-    /// allocates the stream alone. The empty value gives a stream with no bytes.
+    /// The stream reads the value's own bytes and is at position 0. It can seek, and it cannot be written or resized.
+    /// It never hands the value's array to other code: each read copies into the caller's buffer, and
+    /// <see cref="Stream.CopyTo(Stream)"/> and <see cref="Stream.CopyToAsync(Stream)"/> copy through a buffer of their
+    /// own, so a destination that changes the buffer it is given to write does not change the value. It is not a
+    /// <see cref="MemoryStream"/>. Each call returns a new stream, which allocates the stream alone. The empty value
+    /// gives a stream with no bytes.
     /// </remarks>
     /// <returns>A read-only stream of the bytes.</returns>
-    public Stream OpenRead()
-    {
-        var bytes = _bytes ?? [];
-        return new MemoryStream(bytes, 0, bytes.Length, writable: false, publiclyVisible: false);
-    }
+    public Stream OpenRead() => new OahuBytesStream(_bytes ?? []);
 
     /// <summary>Whether this value and <paramref name="other"/> have the same length and the same bytes, in order.</summary>
     /// <remarks>
