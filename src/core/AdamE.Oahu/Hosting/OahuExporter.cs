@@ -87,7 +87,8 @@ public abstract class OahuExporter : IDisposable
     // shrinks, so one that a message grew past this is let go once that message has been sent: a large message pays
     // for its buffer, and a screen that sent one does not hold its memory for as long as it is open. A writer at or
     // under it is kept, so the next message that fits its buffer allocates no new one. After a writer is let go, the
-    // next message makes a new writer, however small that message is.
+    // next message makes a new writer, however small that message is, unless the exporter still keeps another, as
+    // it does after sends that nested.
     internal const int MaxKeptWriterCapacity = 1024 * 1024;
 
     private readonly OahuLoop _loop;
