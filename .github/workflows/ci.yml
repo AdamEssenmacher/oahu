@@ -7,6 +7,7 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -15,7 +16,7 @@ concurrency:
   # Retrying an older commit must not cancel the current build on the same ref. A push to main is never cancelled
   # either: the simulator jobs run there alone, and a run cancelled by the next merge would only be run again by
   # the one after.
-  group: ${{ github.workflow }}-${{ (github.event_name != 'pull_request' || github.run_attempt > 1) && github.run_id || github.ref }}
+  group: ci-${{ github.workflow }}-${{ (github.event_name != 'pull_request' || github.run_attempt > 1) && github.run_id || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -1076,6 +1077,9 @@ jobs:
       - name: Pack
         run: dotnet pack Oahu.slnx -c Release --no-build -o artifacts/packages
 
+      - name: Exercise the offline release checks
+        run: python3 -B -m unittest discover -s tests/release -v
+
       - name: Verify packages
         run: python3 tests/release/check_packages.py artifacts/packages
 
@@ -1194,6 +1198,7 @@ jobs:
           # The same app with the package and the folder for one framework alone, as NuGet then imports the targets in
           # that framework's build alone: it builds, and generates once.
           mkdir One
+          # shellcheck disable=SC2016 # TargetFramework is an MSBuild property.
           sed -e 's#<PackageReference Include="AdamE.Oahu.Build" Version="\*-\*" />#<PackageReference Include="AdamE.Oahu.Build" Version="*-*" Condition="'"'"'$(TargetFramework)'"'"' == '"'"'net11.0'"'"'" />#' \
             -e 's#<OahuNativeLanguage Include="swift"#<OahuNativeLanguage Condition="'"'"'$(TargetFramework)'"'"' == '"'"'net11.0'"'"'" Include="swift"#' \
             Both/Both.csproj > One/One.csproj

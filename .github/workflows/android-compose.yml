@@ -13,13 +13,14 @@ on:
       - 'src/android/**'
       - '.github/workflows/android-compose.yml'
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
   # Retrying an older commit must not cancel the current build on the same ref.
-  group: ${{ github.workflow }}-${{ (github.event_name == 'workflow_dispatch' || github.run_attempt > 1) && github.run_id || github.ref }}
+  group: android-compose-${{ github.workflow }}-${{ (github.event_name == 'workflow_dispatch' || github.run_attempt > 1) && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:

@@ -1,0 +1,90 @@
+name: Clean installation
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      candidate:
+        type: boolean
+        required: true
+permissions:
+  contents: read
+
+jobs:
+  example:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Testing
+            runner: ubuntu-latest
+          - platform: Android
+            runner: ubuntu-latest
+          - platform: iOS
+            runner: xcode-27
+    env:
+      VERSION: ${{ inputs.version }}
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+      - if: matrix.platform == 'Android'
+        run: bash tests/release/setup-android.sh
+      - if: matrix.platform == 'iOS'
+        run: |
+          dotnet workload install ios
+          bash tests/ios/select-xcode.sh tests/analyzers/RegistrationProbe
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        if: inputs.candidate
+        with:
+          name: candidate
+          path: artifacts/feed
+      - name: Build the example in the setup guide
+        env:
+          CANDIDATE: ${{ inputs.candidate }}
+        run: |
+          args=()
+          if [[ $CANDIDATE == true ]]; then args=(--feed artifacts/feed); fi
+          if [[ $PLATFORM == Android ]]; then args+=(--output Guide.apk); fi
+          if [[ $PLATFORM == iOS ]]; then args+=(--output Guide.app); fi
+          python3 -B tests/release/consumer.py "$PLATFORM" "$VERSION" "${args[@]}"
+      - name: Exercise the first SwiftUI screen
+        if: matrix.platform == 'iOS'
+        run: bash tests/ios/ReferenceApp/run.sh Guide.app -only-testing:ReferenceAppTests/ReferenceAppTests/testCounterRoundTrip
+      - if: matrix.platform == 'Android'
+        run: sudo chmod a+rw /dev/kvm
+      - name: Exercise the first Compose screen
+        if: matrix.platform == 'Android'
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          script: |
+            adb install Guide.apk
+            python3 tests/release/counter.py emulator-5554
+      - name: Verify Gradle resolution and the ARM64 Release APK and bundle
+        if: inputs.candidate && matrix.platform == 'Android'
+        run: |
+          bash tests/android/package/check-maven-consumer.sh "artifacts/feed/AdamE.Oahu.Android.$VERSION.nupkg"
+          bash tests/android/package/check-java-dependencies.sh artifacts/feed
+          python3 -B tests/release/consumer.py Android "$VERSION" --feed artifacts/feed --gallery
+      - name: Publish the unsigned Native AOT app and archive the simulator build
+        if: inputs.candidate && matrix.platform == 'iOS'
+        run: |
+          export REFERENCE_ARCHIVE="$PWD/artifacts/ReferenceApp.zip"
+          bash tests/ios/ReferenceApp/check.sh artifacts/feed "$VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.candidate && matrix.platform == 'iOS'
+        with:
+          name: simulator
+          path: artifacts/ReferenceApp.zip
+          retention-days: 7
+          if-no-files-found: error

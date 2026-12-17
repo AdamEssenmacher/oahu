@@ -5,6 +5,7 @@ on:
     paths:
       - 'samples/ReferenceApp/**'
       - 'tests/android/ReferenceApp/**'
+      - 'tests/release/setup-android.sh'
       - 'tests/ios/ReferenceApp/check_guides.py'
       - 'src/**'
       - 'Directory.*.props'
@@ -38,10 +39,7 @@ jobs:
           global-json-file: global.json
       - name: Install Android build dependencies
         run: |
-          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
-          dotnet workload install android
-          dotnet build tests/android/AdamE.Oahu.Android.Smoke -t:InstallAndroidDependencies -p:AndroidSdkDirectory="$ANDROID_HOME" -p:AcceptAndroidSdkLicenses=true -p:AndroidInstallJavaDependencies=false
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.0.0"
+          bash tests/release/setup-android.sh
           sudo chmod a+rw /dev/kvm
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
         if: inputs.version != ''
@@ -51,15 +49,23 @@ jobs:
       - name: Run the packaged consumer
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         env:
+          REFERENCE_RESULTS: ${{ runner.temp }}/results.txt
           VERSION: ${{ inputs.version }}
         with:
           api-level: ${{ matrix.api }}
           arch: x86_64
           profile: pixel_8
           target: google_apis
-          disable-animations: true
+          disable-animations: false
           script: |
             adb shell wm size 1080x2400
             adb shell wm density 420
             adb shell settings put secure show_ime_with_hard_keyboard 0
             if [ -n "$VERSION" ]; then bash tests/android/ReferenceApp/check.sh emulator-5554 "$PWD/artifacts/feed" "$VERSION"; else bash tests/android/ReferenceApp/check.sh emulator-5554; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: results-android-${{ matrix.api }}
+          path: ${{ runner.temp }}/results.txt
+          retention-days: 90
+          if-no-files-found: error

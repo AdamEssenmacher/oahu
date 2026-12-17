@@ -38,13 +38,14 @@ on:
       - 'NuGet.config'
       - '*.slnx'
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
   # Retrying an older commit must not cancel the current build on the same ref.
-  group: ${{ github.workflow }}-${{ github.run_attempt > 1 && github.run_id || github.ref }}
+  group: native-source-filenames-${{ github.workflow }}-${{ github.run_attempt > 1 && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:

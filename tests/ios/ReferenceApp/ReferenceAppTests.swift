@@ -137,7 +137,8 @@ final class ReferenceAppTests: XCTestCase {
         let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
         app.launch()
         defer { app.terminate() }
-        app.buttons["Counter"].tap()
+        // The standalone setup guide hosts the counter as its root.
+        if app.buttons["Counter"].exists { app.buttons["Counter"].tap() }
         let count = app.staticTexts["counter.value"]
         XCTAssertTrue(count.waitForExistence(timeout: 15))
         XCTAssertEqual(count.label, "41")

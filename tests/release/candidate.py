@@ -54,6 +54,7 @@ def inspect(path, name, version, commit):
                     and all(f.endswith((".pdb", ".nuspec", ".xml", ".psmdcp", ".rels")) for f in files),
                     f"Invalid portable symbol package {path}")
             return
+        require(package.read("README.md") == (ROOT / "README.md").read_bytes(), f"Stale README in {path}")
         require(metadata.findtext("{*}license") == "MIT" and metadata.findtext("{*}readme") == "README.md"
                 and package.read("README.md").strip() and metadata.findtext("{*}authors") == "Adam Essenmacher",
                 f"Missing package metadata in {path}")

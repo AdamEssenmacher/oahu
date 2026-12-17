@@ -1,0 +1,4 @@
+# Apple runner used by CI and the release checks.
+self-hosted-runner:
+  labels:
+    - xcode-27
