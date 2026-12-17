@@ -21,8 +21,14 @@ public sealed class NativeToolScaleTests : IDisposable
 
     public void Dispose()
     {
-        _stamps.Dispose();
-        _directory.Delete(recursive: true);
+        try
+        {
+            _stamps.Dispose();
+        }
+        finally
+        {
+            _directory.Delete(recursive: true);
+        }
     }
 
     private string Swift => Path.Combine(_directory.FullName, "Swift");
