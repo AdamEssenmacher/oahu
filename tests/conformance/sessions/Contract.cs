@@ -38,6 +38,7 @@ public sealed record Reading(
     System.TimeSpan Took,
     System.DateOnly Due,
     System.TimeOnly Opens,
+    OahuBytes Content,
     OahuColor Tint,
     bool On,
     Shade? Shade,

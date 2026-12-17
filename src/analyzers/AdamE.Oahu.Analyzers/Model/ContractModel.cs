@@ -105,6 +105,7 @@ internal enum ValueKind
     Day,
     Time,
     Color,
+    Bytes,
     Unit,
     List,
     Named,

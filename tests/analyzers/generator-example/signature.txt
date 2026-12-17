@@ -1,4 +1,4 @@
-oahu 3 contract DownloadViewModel
+oahu 4 contract DownloadViewModel
 stream 0 state Status: DownloadStatus
 stream 1 editable FileName: string
 stream 2 events Messages: string

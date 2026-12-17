@@ -1162,6 +1162,8 @@ internal sealed partial class ContractModelBuilder
                 return new ValueTypeModel(ValueKind.Time, false);
             if (Is(named, _values.Color))
                 return new ValueTypeModel(ValueKind.Color, false);
+            if (Is(named, _values.Bytes))
+                return new ValueTypeModel(ValueKind.Bytes, false);
             if (Is(named, _values.Unit))
                 return new ValueTypeModel(ValueKind.Unit, false);
 
@@ -1170,6 +1172,13 @@ internal sealed partial class ContractModelBuilder
                 if (lists == ValueTypeModel.MaxLists)
                 {
                     Problem(ContractRules.ListDepth, where, ValueTypeModel.ListsRule);
+                    return null;
+                }
+
+                // An OahuList<byte> is refused whole, as binary data, so that its item is not refused alone.
+                if (named.TypeArguments[0].SpecialType == SpecialType.System_Byte)
+                {
+                    NotAValue(named, where);
                     return null;
                 }
 
@@ -1234,8 +1243,21 @@ internal sealed partial class ContractModelBuilder
     private void NotAValue(ITypeSymbol type, ISymbol where) =>
         Problem(ContractRules.NotAValue, where,
             $"{type.ToDisplayString()} is not a type a contract value may have. A value is a bool, an int, a long, a " +
-            "double, a string, a DateTimeOffset, a TimeSpan, a DateOnly, a TimeOnly, an OahuColor, an enum, a record, a " +
-            "union, an OahuList<T> of values, or a nullable value of one of them.");
+            "double, a string, a DateTimeOffset, a TimeSpan, a DateOnly, a TimeOnly, an OahuColor, an OahuBytes, an " +
+            "enum, a record, a union, an OahuList<T> of values, or a nullable value of one of them." +
+            (IsBinary(type) ? " Binary data is an OahuBytes, made with OahuBytes.Create." : ""));
+
+    // Whether a type is one of the shapes C# gives binary data, which a contract holds as an OahuBytes instead: an
+    // array of bytes, a Memory<byte>, a ReadOnlyMemory<byte> or an OahuList<byte>.
+    private bool IsBinary(ITypeSymbol type) => type switch
+    {
+        IArrayTypeSymbol array => array.ElementType.SpecialType == SpecialType.System_Byte,
+        INamedTypeSymbol { IsGenericType: true, TypeArguments.Length: 1 } named =>
+            named.TypeArguments[0].SpecialType == SpecialType.System_Byte &&
+            (Is(named.OriginalDefinition, _values.Memory) || Is(named.OriginalDefinition, _values.ReadOnlyMemory) ||
+                Is(named.OriginalDefinition, _values.List)),
+        _ => false,
+    };
 
     // A record, a union, a union's case and an enum are not generic. An enum cannot be, but Roslyn calls a type
     // declared in a generic type generic, and that is what both branches ask. The declaration breaks the rule, however

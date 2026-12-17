@@ -10,7 +10,7 @@ The C# test [`SessionTests`](../../analyzers/AdamE.Oahu.Generated.Tests/Sessions
 
 - the opening: a subscribe of each stream in the order of their numbers, with the replays of the state, the editable and the keyed list, and nothing else between;
 - later messages;
-- edge values of each type, such as the smallest `int`, the largest `long`, a NaN, negative zero, an empty string, text outside the Basic Multilingual Plane, the first and last instants, the shortest and longest durations, the earliest and latest days, and midnight and the last tick of a day;
+- edge values of each type, such as the smallest `int`, the largest `long`, a NaN, negative zero, an empty string, text outside the Basic Multilingual Plane, the first and last instants, the shortest and longest durations, the earliest and latest days, midnight and the last tick of a day, and an empty bytes value and one of the bytes `00`, `7f`, `80` and `ff`;
 - each keyed-list operation, a clear, and two batches sent as one message;
 - a member called while an events message is being delivered;
 - an edit the view model settles otherwise, and one it settles as proposed;

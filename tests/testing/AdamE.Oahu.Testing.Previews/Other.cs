@@ -7,11 +7,13 @@ public interface ICounterViewModel
     IOahuState<int> Count { get; }
 }
 
-/// <summary>A contract of a day and a time of day, for the tests' own fixtures.</summary>
+/// <summary>A contract of a day, a time of day and bytes, for the tests' own fixtures.</summary>
 [OahuContract]
 public interface IScheduleViewModel
 {
     IOahuState<DateOnly> Day { get; }
 
     IOahuState<TimeOnly> Time { get; }
+
+    IOahuState<OahuBytes> Attachment { get; }
 }
