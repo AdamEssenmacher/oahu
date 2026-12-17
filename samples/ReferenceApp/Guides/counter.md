@@ -29,3 +29,7 @@ The [Android project](../Android/ReferenceApp.csproj) references the same contra
 [MainActivity.cs](../Android/MainActivity.cs) creates the gallery container and installs its view. [Explore](../Android/Screens/src/main/kotlin/GalleryViewModelScreen.kt) opens the counter with `OahuMount(model.counterId)`. [CounterViewModelScreen.kt](../Android/Screens/src/main/kotlin/CounterViewModelScreen.kt) reads `model.count` directly and passes `model::increment` and `model::reset` to the buttons. Compose observes changes to the generated model. The screen keeps no copy of the count.
 
 Back removes the counter from composition. The gallery keeps its registration until the activity disposes the container, so reopening the counter within that activity shows the same count.
+
+## Expose the count as one reading
+
+SwiftUI groups the caption and number into one accessibility element. Its label stays Count and its value reads directly from the model. Compose merges the caption and number and marks the group as a polite live region. Keep Increment and Reset outside the group so each remains a separate action.

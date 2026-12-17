@@ -2,18 +2,16 @@ import OahuSwiftUI
 import SwiftUI
 
 struct EditingViewModelScreen: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Bindable var model: EditingViewModel
 
     var body: some View {
         Form {
             Section("Edit policy") {
-                Picker("Policy", selection: $model.policy) {
-                    Text("Accept").tag(EditPolicy.accept)
-                    Text("Uppercase").tag(EditPolicy.uppercase)
-                    Text("Refuse").tag(EditPolicy.refuse)
-                    Text("Letters").tag(EditPolicy.letters)
-                }
-                .pickerStyle(.segmented)
+                AdaptivePicker(title: "Policy", selection: $model.policy, choices: [
+                    ("Accept", .accept), ("Uppercase", .uppercase),
+                    ("Refuse", .refuse), ("Letters", .letters),
+                ])
             }
             Section("Title") {
                 OahuSettled($model.title) { text in
@@ -22,16 +20,25 @@ struct EditingViewModelScreen: View {
                         .textInputAutocapitalization(.never)
                         .onSubmit { model.save() }
                 }
-                HStack {
-                    Button("Save") { model.save() }
-                    Spacer()
-                    Button("Replace from C#") { model.replaceTitle() }
-                }
-                .buttonStyle(.borderless)
                 Text("Managed: \(model.title)").accessibilityIdentifier("editing.managed")
                 Text("Saved: \(model.savedTitle)").accessibilityIdentifier("editing.saved")
+                if !typeSize.isAccessibilitySize {
+                    HStack {
+                        Button("Save") { model.save() }
+                        Spacer()
+                        Button("Replace from C#") { model.replaceTitle() }
+                    }
+                    .buttonStyle(.borderless)
+                }
             }
-            Section("More controls") {
+            if typeSize.isAccessibilitySize {
+                Section("Actions") {
+                    Button("Save title") { model.save() }
+                    Button("Replace") { model.replaceTitle() }
+                        .accessibilityHint("Replaces the title from C#.")
+                }
+            }
+            Section("More") {
                 OahuSettled($model.notes) { text in
                     TextField("Notes", text: text, axis: .vertical)
                         .lineLimit(2...5)
@@ -55,5 +62,6 @@ struct EditingViewModelScreen: View {
             }
         }
         .navigationTitle("Text editing")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

@@ -10,11 +10,9 @@ struct TaskSchedule: View {
     var body: some View {
         Form {
             Section("Display time zone") {
-                Picker("Time zone", selection: $zone) {
-                    Text("New York").tag("America/New_York")
-                    Text("London").tag("Europe/London")
-                }
-                .pickerStyle(.segmented)
+                AdaptivePicker(title: "Time zone", selection: $zone, choices: [
+                    ("New York", "America/New_York"), ("London", "Europe/London"),
+                ])
             }
 
             Section {

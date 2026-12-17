@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import java.time.*
 import java.time.format.DateTimeFormatter
@@ -98,9 +99,11 @@ private fun AppointmentRow(label: String, value: ZonedDateTime, propose: (Instan
 @Composable
 private fun DayButton(label: String, value: LocalDate, select: (LocalDate) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    FilledTonalButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = label }) {
-        Text(value.toString())
-    }
+    val display = value.toString()
+    FilledTonalButton(onClick = { open = true }, modifier = Modifier.semantics {
+        contentDescription = label
+        stateDescription = display
+    }) { Text(display) }
     if (!open) return
     val picker = rememberDatePickerState(initialSelectedDate = value, yearRange = 1900..2101)
     val day = picker.getSelectedDate()
@@ -120,9 +123,11 @@ private fun DayButton(label: String, value: LocalDate, select: (LocalDate) -> Un
 @Composable
 private fun TimeButton(label: String, value: LocalTime, select: (LocalTime) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    FilledTonalButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = label }) {
-        Text(value.format(clock))
-    }
+    val display = value.format(clock)
+    FilledTonalButton(onClick = { open = true }, modifier = Modifier.semantics {
+        contentDescription = label
+        stateDescription = display
+    }) { Text(display) }
     if (!open) return
     val picker = rememberTimePickerState(value.hour, value.minute, is24Hour = true)
     var typing by rememberSaveable { mutableStateOf(false) }

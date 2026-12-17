@@ -1,20 +1,25 @@
 import OahuSwiftUI
 import SwiftUI
 
+// Each tab has at most one detail on its stack. The tab survives a size-class change.
+extension EnvironmentValues {
+    @Entry var taskVisit: GalleryTab = .projects
+}
+
 struct TaskDetailViewModelScreen: View {
     let model: TaskDetailViewModel
-    @State private var visit = UUID()
+    @Environment(\.taskVisit) private var visit
     @Environment(ProjectNavigation.self) private var navigation
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        if navigation.inlineEditor?.visit == visit {
+        if navigation.inlineEditor?.visit == visit && navigation.inlineEditor?.model === model {
             let guarded = model.hasChanges || model.phase == .saving
             InlineTitleEditor(model: model)
                 .navigationTitle("Rename task")
                 .navigationBarBackButtonHidden(guarded)
                 .onDisappear {
-                    if navigation.inlineEditor?.visit == visit && !model.hasChanges && model.phase == .editing {
+                    if navigation.inlineEditor?.visit == visit && navigation.inlineEditor?.model === model && !model.hasChanges && model.phase == .editing {
                         navigation.discardAndContinue()
                     }
                 }

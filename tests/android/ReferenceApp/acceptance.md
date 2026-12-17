@@ -4,6 +4,7 @@
 
 | Example | Check | Expected behavior |
 | --- | --- | --- |
+| Accessibility and large text | [check_accessibility.py](check_accessibility.py) | Check the selected tab, navigation label, touch targets, policy choices, settled title and secure fields at 200% text. |
 | [Counter](../../../samples/ReferenceApp/Guides/counter.md) | [check_counter.py](check_counter.py) | Increment from 41 to 42, leave and return at 42, then reset to 41. |
 | [View cancellation](../../../samples/ReferenceApp/Guides/cancellation.md) | [check_cancellation.py](check_cancellation.py) | Hide a loading preview, release cleanup, retry and leave during cleanup on a later visit. |
 | [Text editing](../../../samples/ReferenceApp/Guides/editing.md) | [check_editing.py](check_editing.py) | Save immediately after typing, keep the next key after rejecting a digit, check the caret after refused backspaces, replace from C#, insert within a title, save from the keyboard, edit multiline notes and filter with a settled query. |
@@ -13,6 +14,7 @@
 | [Planner journey](../../../samples/ReferenceApp/Guides/journey.md) | [check_planner_journey.py](check_planner_journey.py) | Create, schedule, fail, retry, star, rename from Favorites and delete from Projects in one process. |
 | [Task favorites](../../../samples/ReferenceApp/Guides/collections.md) | [check_favorites.py](check_favorites.py) | Star a task from its detail, reopen the starred gallery row and remove the star. |
 | [Task creation](../../../samples/ReferenceApp/Guides/collections.md) | [check_task_creation.py](check_task_creation.py) | Keep and discard drafts, filter, search, swipe a result and undo. |
+| Filtered selection | [check_filtered_deletion.py](check_filtered_deletion.py) | Unstar one of two marked tasks in another tab. Only the task still matching the filter can be deleted. |
 | [Task list](../../../samples/ReferenceApp/Guides/collections.md) | [check_task_list.py](check_task_list.py) | Move a task with another visit open, delete two tasks together, undo and reuse the restored detail. |
 | [Task identity](../../../samples/ReferenceApp/Guides/collections.md) | [check_task_identity.py](check_task_identity.py) | Switch workspaces with a draft, add a duplicate title, delete one from Favorites and undo while its detail stays open. |
 | [Task editing](../../../samples/ReferenceApp/Guides/sheets.md) | [check_task_editor.py](check_task_editor.py) | Expand and dismiss, guard dirty drafts, discard, fail and retry, reject an empty title. |
@@ -248,3 +250,15 @@ The [previous regression](#full-regression) signed APK ran unchanged on the Pixe
 A held request survived reverse landscape and Home. Its status was below the fold in the short window, so the check scrolls the inbox to see it. Releasing the reply in portrait produced one completion. Clearing the Android task and starting the launcher activity replaced the gallery in the same process. Favorites was empty again and the original 60-minute task was available. The separate live resize check also passed, including cancellation on workspace change. Both checks restored the original display settings.
 
 Android reported a process initialization timeout on the first launch under load. The adaptive check passed on a clean emulator using the same APK.
+
+## Accessibility and large text · December 17, 2026
+
+The signed Release build used the same four-package feed as the previous regression. The installed APK matched the build by SHA-256. On the API 36 Pixel 8 emulator, run `python3 tests/android/ReferenceApp/check_accessibility.py emulator-5582` with your own serial. Start in portrait with the hardware keyboard enabled. The check restores the previous display size and font scale on exit.
+
+At 360 × 640 dp and 200% text, the tab selection, Navigate up description, counter, edit policy, uppercase keyboard submission and password checks passed. The four policies previously broke mid-word. They now occupy two rows of whole words on this device. The check measures the counter buttons, policy chips and reveal action against a 48 dp minimum.
+
+At standard size, counter, password, controls and editing passed. Earlier attempts under load included accessibility-tree timeouts and one search where entering `map` produced `MMAP` in both the field and the managed query. Two consecutive reruns of the unchanged editing script passed. Keep the rapid-input case under observation. The evidence does not isolate the input source, native editor or seam as the cause.
+
+Use the [screen reader walkthrough](../../../samples/ReferenceApp/README.md#try-a-screen-reader) to assess TalkBack announcements and focus order separately.
+
+The review run also passed the filtered-deletion case and the schedule journey. The date and time buttons expose a description for the field and a state description for the displayed value. The emulator journey verifies the displayed dates and times. Listen for both the field and its value with TalkBack.

@@ -18,6 +18,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.adamessenmacher.oahu.compose.OahuMount
 
@@ -249,7 +251,7 @@ private fun Gallery(model: GalleryViewModel, tab: Tab, open: (Page) -> Unit) {
 
 @Composable
 private fun Section(title: String) {
-    Text(title, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall,
+    Text(title, Modifier.padding(top = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.primary)
 }
 

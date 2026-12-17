@@ -2,6 +2,191 @@ import XCTest
 
 final class ReferenceAppTests: XCTestCase {
     @MainActor
+    private func largeTextApp() -> XCUIApplication {
+        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+        return app
+    }
+
+    @MainActor
+    private func audit(_ app: XCUIApplication) throws {
+        try app.performAccessibilityAudit(for: [.textClipped, .sufficientElementDescription, .hitRegion, .trait]) { issue in
+            print("AX issue", issue.compactDescription, issue.element?.debugDescription ?? "")
+            return false
+        }
+    }
+
+    @MainActor
+    func testLargeTextPassword() throws {
+        continueAfterFailure = false
+        let app = largeTextApp()
+        defer { app.terminate() }
+        if !app.buttons["Password form"].exists { app.swipeUp() }
+        app.buttons["Password form"].tap()
+        XCTAssertTrue(app.secureTextFields["Password"].exists)
+        XCTAssertTrue(app.secureTextFields["Confirm password"].exists)
+        try audit(app)
+        app.buttons["Show password"].tap()
+        XCTAssertTrue(app.textFields["Password"].exists)
+        XCTAssertTrue(app.secureTextFields["Confirm password"].exists)
+        app.buttons["Hide password"].tap()
+        app.swipeUp()
+        XCTAssertFalse(app.buttons["Submit"].isEnabled)
+    }
+
+    @MainActor
+    func testLargeTextCounter() throws {
+        continueAfterFailure = false
+        let app = largeTextApp()
+        defer { app.terminate() }
+        try audit(app)
+        app.buttons["Counter"].tap()
+        try audit(app)
+        let count = app.descendants(matching: .any)["counter.value"]
+        XCTAssertEqual(count.label, "Count")
+        XCTAssertEqual(count.value as? String, "41")
+        app.buttons["Increment"].tap()
+        XCTAssertEqual(count.value as? String, "42")
+        app.buttons["Reset"].tap()
+        XCTAssertEqual(count.value as? String, "41")
+    }
+
+    @MainActor
+    func testLargeTextEditing() throws {
+        continueAfterFailure = false
+        let app = largeTextApp()
+        defer { app.terminate() }
+        app.buttons["Text editing"].tap()
+        let policy = app.buttons["Policy, Accept"]
+        XCTAssertGreaterThanOrEqual(policy.frame.height, 44)
+        try audit(app)
+        policy.tap()
+        try audit(app)
+        app.buttons["Uppercase"].tap()
+        XCTAssertTrue(app.buttons["Policy, Uppercase"].waitForExistence(timeout: 5))
+        let title = app.textFields["Title"]
+        title.tap()
+        title.typeText("abc\n")
+        if !app.buttons["Save title"].exists { app.swipeUp(velocity: .slow) }
+        app.buttons["Save title"].tap()
+        XCTAssertEqual(app.staticTexts["editing.saved"].label, "Saved: ABC")
+        app.buttons["Replace"].tap()
+        // Return to the field to compare the settled value with both snapshots.
+        app.swipeDown()
+        XCTAssertEqual(title.value as? String, "From C#")
+        XCTAssertEqual(app.staticTexts["editing.managed"].label, "Managed: From C#")
+        XCTAssertEqual(app.staticTexts["editing.saved"].label, "Saved: ABC")
+        try audit(app)
+    }
+
+    @MainActor
+    func testFilteredDeletionAcrossTabs() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        app.launch()
+        defer { app.terminate() }
+        app.buttons["Projects"].firstMatch.tap()
+        app.buttons["Field guide"].tap()
+        let proof = app.buttons["Check the proof"]
+        let review = app.buttons["Review illustrations"]
+        for row in [proof, review] {
+            row.tap()
+            app.buttons["Add to Favorites"].tap()
+            app.navigationBars["Task"].buttons.firstMatch.tap()
+        }
+        app.buttons["Filters"].tap()
+        app.switches["Favorites only"].switches.firstMatch.tap()
+        app.buttons["Done"].tap()
+        app.buttons["Edit"].tap()
+        for row in [proof, review] {
+            row.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.5)).tap()
+        }
+        app.buttons["Favorites"].firstMatch.tap()
+        proof.tap()
+        app.buttons["Remove from Favorites"].tap()
+        app.buttons["Projects"].firstMatch.tap()
+        XCTAssertFalse(proof.exists)
+        let circle = review.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.5))
+        circle.tap()
+        XCTAssertFalse(app.buttons["Delete selected"].isEnabled)
+        circle.tap()
+        app.buttons["Delete selected"].tap()
+        XCTAssertTrue(app.staticTexts["No matching tasks"].waitForExistence(timeout: 5))
+        app.buttons["Filters"].tap()
+        app.switches["Favorites only"].switches.firstMatch.tap()
+        app.buttons["Done"].tap()
+        XCTAssertTrue(proof.waitForExistence(timeout: 5))
+        XCTAssertFalse(review.exists)
+    }
+
+    @MainActor
+    func testLinksDismissListSheets() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        let proof = try XCTUnwrap(URL(string: "oahu-reference://task/studio-proof"))
+        let garden = try XCTUnwrap(URL(string: "oahu-reference://task/home-seedlings"))
+        app.launch()
+        defer { app.terminate() }
+        app.buttons["Projects"].firstMatch.tap()
+        app.buttons["Field guide"].tap()
+        for action in ["New task", "Filters"] {
+            app.buttons[action].tap()
+            XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 5))
+            app.open(proof)
+            XCTAssertTrue(app.buttons["Edit task"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+            XCTAssertFalse(app.buttons["Cancel"].exists)
+            app.navigationBars["Task"].buttons.firstMatch.tap()
+        }
+        let search = app.searchFields.firstMatch
+        search.tap()
+        search.typeText("proof")
+        XCTAssertFalse(app.buttons["Review illustrations"].exists)
+        app.open(garden)
+        XCTAssertTrue(app.staticTexts["Choose seedlings"].waitForExistence(timeout: 5))
+        app.navigationBars["Task"].buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["Choose seedlings"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testRenameAcrossSizeClasses() throws {
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        defer {
+            app.terminate()
+            device.orientation = original == .unknown ? .portrait : original
+        }
+        device.orientation = .portrait
+        app.launch()
+        app.buttons["Projects"].firstMatch.tap()
+        let portrait = app.frame
+        let menu = app.buttons["workspace.menu"]
+        try XCTSkipUnless(menu.exists, "Use a phone that switches to a sidebar in landscape.")
+        device.orientation = .landscapeLeft
+        try XCTSkipUnless(menu.waitForNonExistence(timeout: 3), "Use a Max-size phone for the size-class transition.")
+        app.buttons["Field guide"].tap()
+        app.buttons["Check the proof"].tap()
+        app.buttons["Rename in place"].tap()
+        let field = app.textFields["Title"]
+        field.tap()
+        field.typeText(" draft\n")
+        let draft = try XCTUnwrap(field.value as? String)
+        XCTAssertTrue(draft.contains("draft"))
+        device.orientation = .portrait
+        XCTAssertTrue(app.wait(for: \.frame, toEqual: portrait, timeout: 5))
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, draft)
+        app.buttons["Favorites"].firstMatch.tap()
+        app.alerts.buttons["Keep editing"].tap()
+        XCTAssertEqual(field.value as? String, draft)
+        app.buttons["Favorites"].firstMatch.tap()
+        app.alerts.buttons["Discard"].tap()
+        XCTAssertTrue(app.staticTexts["No favorites"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     func testAdaptiveEditorAndSession() throws {
         continueAfterFailure = false
         let device = XCUIDevice.shared
@@ -138,13 +323,14 @@ final class ReferenceAppTests: XCTestCase {
         app.launch()
         defer { app.terminate() }
         app.buttons["Counter"].tap()
-        let count = app.staticTexts["counter.value"]
+        let count = app.descendants(matching: .any)["counter.value"]
         XCTAssertTrue(count.waitForExistence(timeout: 15))
-        XCTAssertEqual(count.label, "41")
+        XCTAssertEqual(count.label, "Count")
+        XCTAssertEqual(count.value as? String, "41")
         app.buttons["Increment"].tap()
-        XCTAssertTrue(count.wait(for: \.label, toEqual: "42", timeout: 5))
+        XCTAssertEqual(count.value as? String, "42")
         app.buttons["Reset"].tap()
-        XCTAssertTrue(count.wait(for: \.label, toEqual: "41", timeout: 5))
+        XCTAssertEqual(count.value as? String, "41")
     }
 
     @MainActor

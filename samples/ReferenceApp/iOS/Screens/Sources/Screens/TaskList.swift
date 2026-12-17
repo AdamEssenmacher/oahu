@@ -9,18 +9,19 @@ extension GalleryViewModel {
 
 struct TaskList: View {
     let model: GalleryViewModel
-    private enum Sheet: Int, Identifiable {
+    enum Sheet: Int, Identifiable {
         case filters, newTask
         var id: Int { rawValue }
     }
 
     @State private var query = ""
-    @State private var sheet: Sheet?
+    @Environment(ProjectNavigation.self) private var navigation
     @State private var favoritesOnly = false
     @State private var marked: Set<OahuKey> = []
     @State private var mode = EditMode.inactive
 
     var body: some View {
+        @Bindable var navigation = navigation
         let filtering = favoritesOnly || !query.isEmpty
         let matches = filtering ? model.tasks.filter {
             (!favoritesOnly || $0.isFavorite) && (query.isEmpty || $0.title.localizedCaseInsensitiveContains(query))
@@ -44,15 +45,16 @@ struct TaskList: View {
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search tasks")
         .toolbar {
             if mode.isEditing {
+                let selected = marked.intersection(matches?.map(\.id) ?? model.tasks.map(\.id))
                 Button("Delete selected", systemImage: "trash", role: .destructive) {
-                    model.deleteTasks(marked.map(\.string))
+                    model.deleteTasks(selected.map(\.string))
                     mode = .inactive
                 }
-                .disabled(marked.isEmpty)
+                .disabled(selected.isEmpty)
             } else {
-                Button("Filters", systemImage: "line.3.horizontal.decrease.circle") { sheet = .filters }
+                Button("Filters", systemImage: "line.3.horizontal.decrease.circle") { navigation.listSheet = .filters }
                 Button("New task", systemImage: "plus") {
-                    sheet = .newTask
+                    navigation.listSheet = .newTask
                 }
             }
             EditButton()
@@ -63,7 +65,7 @@ struct TaskList: View {
         .safeAreaInset(edge: .bottom) {
             if !mode.isEditing { UndoDeletion(model: model) }
         }
-        .sheet(item: $sheet) { destination in
+        .sheet(item: $navigation.listSheet) { destination in
             switch destination {
             case .filters:
                 TaskFilters(favoritesOnly: favoritesOnly) { favoritesOnly = $0 }
