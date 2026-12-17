@@ -36,7 +36,8 @@ final class SettledText {
     @ObservationIgnored private var model: String?
     /// The value the last edit settled on, read from the model right after it proposed: the only text whose write
     /// keeps the selection (see `writeEnded`). It is not the value at the last read, which a binding the view is
-    /// reused for replaces; nil before the first edit and after a reset.
+    /// reused for replaces, nor one read at a repeated set, which proposes nothing, as the model may have changed by
+    /// itself since; nil before the first edit and after a reset.
     @ObservationIgnored private var settledByLastEdit: String?
     /// The model's value read just before the last edit proposed; nil before the first edit and after a reset. Where
     /// it equals `settledByLastEdit`, the edit was refused (see `writeEnded`). A repeated set, which proposes nothing,
@@ -196,7 +197,8 @@ final class SettledText {
         _ typed: String, read model: () -> String, propose: (String) -> Void, setBySwiftUI: Bool
     ) -> Bool {
         released = 0
-        if typed != proposal {
+        let proposes = typed != proposal
+        if proposes {
             var proposed = typed
             let current = model()
             valueBeforeLastEdit = current
@@ -210,7 +212,7 @@ final class SettledText {
         }
         let settled = model()
         self.model = settled
-        settledByLastEdit = settled
+        if proposes { settledByLastEdit = settled }
         if settled == typed {
             // The field shows the model's value; a check still due finds nothing held.
             held = nil

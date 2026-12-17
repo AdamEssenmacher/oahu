@@ -1330,6 +1330,25 @@ struct SettledTextTests {
         #expect(harness.input.selection == 4..<4)
     }
 
+    // raf:5aa2bdbd98: "1" typed into the middle of "ab" is refused, the model changes by itself to "zab", and SwiftUI
+    // then sets "a1b" again. The repeated set proposes nothing, so "zab" is not the value the last edit settled on,
+    // and its write puts the caret at the end, not at 2, before the common "b".
+    @available(macOS 14, *)
+    @Test func aRepeatedSetAfterTheModelChangedByItselfDoesNotKeepTheCaretInItsWrite() {
+        let harness = Harness()
+        harness.answer = { $0.contains(where: \.isNumber) ? harness.value : $0 }
+        harness.value = "ab"
+        harness.key("a1b", selection: 2..<2)
+        harness.value = "zab"
+        harness.type("a1b")
+        #expect(harness.proposals == ["a1b"])
+        harness.advance(milliseconds: 50)
+        harness.writeShown()
+        #expect(harness.input.text == "zab")
+        #expect(harness.input.selects == 0)
+        #expect(harness.input.selection == 3..<3)
+    }
+
     // raf:54191da775: "Abc", caret 1, is released as "ABC", and inside the window the view is reused for another
     // binding, whose value "Axyz" SwiftUI writes: it is not the value the last edit settled on, so the caret goes to
     // the end, and not to 1, after the common "A".
