@@ -52,6 +52,20 @@ public sealed class PreviewBuildTests : IDisposable
         }
         """;
 
+    /// <summary>A fixture that sleeps for longer than a short timeout, and then ends.</summary>
+    private const string Sleeps = """
+
+        public static class SleepingPreviews
+        {
+            [AdamE.Oahu.Testing.OahuPreview("counter-sleeps")]
+            public static App.Screens.ICounterViewModel Sleeps()
+            {
+                System.Threading.Thread.Sleep(30_000);
+                return new App.Previews.Counter(0);
+            }
+        }
+        """;
+
     public PreviewBuildTests() => _app = new AppBuild(appItems: """
         <OahuNativeLanguage Include="swift" Folder="Swift/Generated" Name="$(SwiftModule)" />
         <ProjectReference Include="../Previews/Previews.csproj" OahuPreview="true" ReferenceOutputAssembly="false" />
@@ -152,6 +166,30 @@ public sealed class PreviewBuildTests : IDisposable
         Assert.NotEqual(before, File.ReadAllText(Capture));
     }
 
+    // Two preview projects of one assembly name, both built: switching back to the first, whose files are older than the
+    // capture of the second, captures it again.
+    [Fact]
+    public void A_switch_to_another_built_preview_project_of_the_same_assembly_name_captures_again()
+    {
+        _app.Dispose();
+        using var app = new AppBuild(appItems: """
+            <OahuNativeLanguage Include="swift" Folder="Swift/Generated" Name="$(SwiftModule)" />
+            <ProjectReference Include="../$(PreviewFolder)/Previews.csproj" OahuPreview="true" ReferenceOutputAssembly="false" />
+            """);
+        WritePreviews(app.Root, Fixture.Replace("counter-seeded", "counter-other", StringComparison.Ordinal));
+        Directory.Move(Path.Combine(app.Root, "Previews"), Path.Combine(app.Root, "Other"));
+        WritePreviews(app.Root);
+        var capture = Path.Combine(app.Root, "App", "obj", "Debug", AppBuild.Framework, "oahu", "previews", "Previews.json");
+        app.Build("-p:PreviewFolder=Previews").Succeeded();
+        app.Build("-p:PreviewFolder=Other").Succeeded();
+        Assert.Contains("\"id\":\"counter-other\"", File.ReadAllText(capture), StringComparison.Ordinal);
+
+        var run = app.Build("-p:PreviewFolder=Previews", "-v:n").Succeeded();
+
+        Assert.Single(Regex.Matches(run.Output, "App: captures the previews of "));
+        Assert.Contains("\"id\":\"counter-seeded\"", File.ReadAllText(capture), StringComparison.Ordinal);
+    }
+
     // Each fixture that fails is an error at the fixtures' assembly that names it; the build stops before the generator,
     // leaves no capture, and captures again once the fixture is fixed.
     [Fact]
@@ -205,20 +243,29 @@ public sealed class PreviewBuildTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(app.Root, "Previews", "bin")));
     }
 
-    // The preview project is built and restored with the app, and nothing of it, its references or AdamE.Oahu.Testing is
-    // in the app's output, its dependencies file or its compiler's references.
+    // The preview project is built and restored with the app, and nothing of it, its references, its content or
+    // AdamE.Oahu.Testing is in the app's output, its publish folder, its dependencies file or its compiler's references.
     [Fact]
     public void Nothing_of_the_preview_project_is_the_apps()
     {
-        WritePreviews(_app.Root);
+        WritePreviews(_app.Root, previewsItems: """<None Include="seed.json" CopyToOutputDirectory="PreserveNewest" />""");
+        File.WriteAllText(Path.Combine(_app.Root, "Previews", "seed.json"), "{}");
 
         _app.Build("-p:GenerateDocumentationFile=false").Succeeded();
+        // The default publish folder, a relative path: the SDK cannot publish to a full path with an apostrophe.
+        _app.Run("publish", "App/App.csproj", "-p:GenerateDocumentationFile=false").Succeeded();
+        var published = Path.Combine(_app.Root, "App", "bin", "Release", AppBuild.Framework, "publish");
 
         var output = Path.Combine(_app.Root, "App", "bin", "Debug", AppBuild.Framework);
-        Assert.True(File.Exists(Path.Combine(output, "App.dll")));
-        Assert.True(File.Exists(Path.Combine(output, "Contracts.dll")));
-        foreach (var name in new[] { "Previews.dll", "Seeds.dll", "AdamE.Oahu.Testing.dll" })
-            Assert.False(File.Exists(Path.Combine(output, name)), name);
+        Assert.True(File.Exists(Path.Combine(_app.Root, "Previews", "bin", "Debug", AppBuild.Framework, "seed.json")));
+        foreach (var folder in new[] { output, published })
+        {
+            Assert.True(File.Exists(Path.Combine(folder, "App.dll")), folder);
+            Assert.True(File.Exists(Path.Combine(folder, "Contracts.dll")), folder);
+            foreach (var name in new[] { "Previews.dll", "Seeds.dll", "AdamE.Oahu.Testing.dll", "seed.json" })
+                Assert.False(File.Exists(Path.Combine(folder, name)), Path.Combine(folder, name));
+        }
+
         var dependencies = File.ReadAllText(Path.Combine(output, "App.deps.json"));
         Assert.DoesNotContain("Previews", dependencies, StringComparison.Ordinal);
         Assert.DoesNotContain("Seeds", dependencies, StringComparison.Ordinal);
@@ -321,18 +368,21 @@ public sealed class PreviewBuildTests : IDisposable
         Assert.False(Directory.Exists(app.Swift));
     }
 
-    // A capture that takes longer than the timeout is ended, is an error, and leaves no capture to take as current.
+    // A capture that takes longer than the timeout, as a fixture that sleeps while the runner has its staged capture
+    // open, is ended, is an error, and leaves no capture to take as current, nor a staged one.
     [Fact]
     public void A_capture_past_its_timeout_is_ended_and_leaves_no_capture()
     {
-        WritePreviews(_app.Root);
+        WritePreviews(_app.Root, Fixture + Sleeps);
 
-        var run = _app.Build("-p:OahuPreviewTimeout=1");
+        var run = _app.Build("-p:OahuPreviewTimeout=5000");
 
         Assert.NotEqual(0, run.ExitCode);
-        Assert.Contains("or was ended after OahuPreviewTimeout, 1 milliseconds: ", run.Output, StringComparison.Ordinal);
+        Assert.Contains("or was ended after OahuPreviewTimeout, 5000 milliseconds: ", run.Output, StringComparison.Ordinal);
         Assert.False(File.Exists(Capture));
+        Assert.False(File.Exists(Capture + ".staged"));
         Assert.False(Directory.Exists(_app.Swift));
+        WritePreviews(_app.Root);
         _app.Build().Succeeded();
         Assert.True(File.Exists(Capture));
     }

@@ -45,12 +45,13 @@
         Each preview project is a reference of the app's own, marked OahuPreview, which the app writes with
         ReferenceOutputAssembly false, so that its first restore, before these targets are imported, already restores
         it and brings none of its packages into the app's. So it is restored and built with the app, before the capture
-        runs it, and none of it is the app's: it is no reference of the compiler, nothing of it is copied to the app's
-        output or put in its package, and its build has none of the app's runtime identifier and self-contained
-        settings, as a library built for any runtime. The project's TargetFramework is the one the reference protocol
-        picks for the app's framework, net11.0 for an app's net11.0-ios or net11.0-android. Its build's outputs reach
-        _OahuCapturePreviews as _OahuPreviewFixtures items. The metadata is set here, before the references are
-        resolved, and not at evaluation, so that the restore of a build with these targets is that of one without them.
+        runs it, and none of it is the app's: it is no reference of the compiler, nothing of it, its content files
+        included, is copied to the app's output or publish folder, as Private false says, or put in its package, and its
+        build has none of the app's runtime identifier and self-contained settings, as a library built for any runtime.
+        The project's TargetFramework is the one the reference protocol picks for the app's framework, net11.0 for an
+        app's net11.0-ios or net11.0-android. Its build's outputs reach _OahuCapturePreviews as _OahuPreviewFixtures
+        items. The metadata is set here, before the references are resolved, and not at evaluation, so that the restore
+        of a build with these targets is that of one without them.
         A reference without ReferenceOutputAssembly false is OAHU261; OahuPreviews false leaves the references out.
     -->
     <Target Name="_OahuPreviewReferences" BeforeTargets="AssignProjectConfiguration">
@@ -61,6 +62,7 @@
             <ProjectReference Remove="@(ProjectReference)" Condition="'$(OahuPreviews)' == 'false' and '%(ProjectReference.OahuPreview)' == 'true'" />
             <ProjectReference Condition="'%(ProjectReference.OahuPreview)' == 'true'">
                 <OutputItemType>_OahuPreviewFixtures</OutputItemType>
+                <Private>false</Private>
                 <GlobalPropertiesToRemove>%(ProjectReference.GlobalPropertiesToRemove);RuntimeIdentifier;SelfContained</GlobalPropertiesToRemove>
             </ProjectReference>
         </ItemGroup>
@@ -284,9 +286,11 @@
 
         It captures again only when an input is newer than the capture: an assembly or the dependencies file in the
         fixtures' output folder, as a change to a project or package the fixtures use changes the assemblies copied
-        there and not the fixtures' own, or the runner. The runner writes the capture under a staged name and moves it
-        into place only when every fixture was captured, and this deletes the capture before the run: a capture that
-        fails or is ended leaves none, and the next build captures again. Each fixture that fails is an error, OAHU260,
+        there and not the fixtures' own; the capture's settings file, which holds the fixtures' path and is written only
+        when it changes, so that another preview project of the same assembly name is a change; or the runner. The
+        runner writes the capture under a staged name and moves it into place only when every fixture was captured, and
+        this deletes the capture before the run and both files after one that fails: a capture that fails or is ended
+        leaves neither, and the next build captures again. Each fixture that fails is an error, OAHU260,
         at the fixtures' assembly, that names it, and the build stops before the generator.
 
         The fixtures are the outputs of the preview projects' references, which ResolveProjectReferences builds first,
@@ -309,6 +313,7 @@
             <_OahuPreviewFixture Include="@(_OahuPreviewFixtures->'%(FullPath)')" />
             <_OahuPreviewFixture>
                 <Capture>$(_OahuPreviewFolder)%(Filename).json</Capture>
+                <Settings>$(_OahuPreviewFolder)%(Filename).settings.txt</Settings>
                 <DepsFile>%(RootDir)%(Directory)%(Filename).deps.json</DepsFile>
                 <Project>%(MSBuildSourceProjectFile)</Project>
             </_OahuPreviewFixture>
@@ -324,13 +329,16 @@
                Text="The preview project %(_OahuPreviewFixture.Project) has no dependencies file, %(_OahuPreviewFixture.DepsFile), which its fixtures are run with. Leave GenerateDependencyFile on in it." />
         <Error Code="OAHU260" Condition="'$(_OahuPreviewNames)' != '@(_OahuPreviewFixture->Count())'"
                Text="Two preview projects of $(MSBuildProjectName) build an assembly of one name, @(_OahuPreviewFixture->'%(Filename)%(Extension)', ' and '), and their captures would be one file. Give each its own AssemblyName." />
+        <!-- The fixtures' path, so that another preview project of the same assembly name is a change too. -->
+        <MakeDir Directories="$(_OahuPreviewFolder)" />
+        <WriteLinesToFile Condition="'@(_OahuPreviewFixture)' != ''" File="%(_OahuPreviewFixture.Settings)" Lines="fixtures: %(_OahuPreviewFixture.Identity)" Overwrite="true" WriteOnlyWhenDifferent="true" />
         <ItemGroup>
             <_OahuPreviewCapture Include="@(_OahuPreviewFixture->'%(Capture)')" />
-            <!-- Each assembly and the dependencies file of the fixtures' folder, and the runner, by the capture they make. -->
-            <_OahuPreviewInput Include="%(_OahuPreviewFixture.RootDir)%(_OahuPreviewFixture.Directory)*.dll;%(_OahuPreviewFixture.DepsFile);$(OahuPreviewRunnerPath);$(_OahuPreviewRunnerConfig)"
+            <!-- Each assembly and the dependencies file of the fixtures' folder, the settings and the runner, by their capture. -->
+            <_OahuPreviewInput Include="%(_OahuPreviewFixture.RootDir)%(_OahuPreviewFixture.Directory)*.dll;%(_OahuPreviewFixture.DepsFile);%(_OahuPreviewFixture.Settings);$(OahuPreviewRunnerPath);$(_OahuPreviewRunnerConfig)"
                                Capture="%(_OahuPreviewFixture.Capture)" Fixtures="%(_OahuPreviewFixture.Identity)"
                                DepsFile="%(_OahuPreviewFixture.DepsFile)" Project="%(_OahuPreviewFixture.Project)" />
-            <FileWrites Include="@(_OahuPreviewCapture)" />
+            <FileWrites Include="@(_OahuPreviewCapture);@(_OahuPreviewCapture->'%(Identity).staged');@(_OahuPreviewFixture->'%(Settings)')" />
             <!-- Each folder to probe, as a variable of the command: a path that ends in a separator would escape cmd's closing quote. -->
             <_OahuPreviewProbe Include="$(NuGetPackageFolders)" />
             <_OahuPreviewProbe Variable="OAHU_PROBE_$([MSBuild]::StableStringHash('%(Identity)').ToString('x8'))"
@@ -379,8 +387,8 @@
             <Output TaskParameter="ExitCode" PropertyName="_OahuPreviewExitCode" />
             <Output TaskParameter="ConsoleOutput" PropertyName="_OahuPreviewOutput" />
         </Exec>
-        <!-- A run that was ended, or failed, leaves no capture, whatever it wrote. -->
-        <Delete Files="$(_OahuPreviewCaptureFile)" Condition="'$(_OahuPreviewExitCode)' != '0'" />
+        <!-- A run that was ended, or failed, leaves no capture and no staged one, whatever it wrote. -->
+        <Delete Files="$(_OahuPreviewCaptureFile);$(_OahuPreviewCaptureFile).staged" Condition="'$(_OahuPreviewExitCode)' != '0'" />
         <Error Code="OAHU260" Condition="'$(_OahuPreviewExitCode)' != '0' and $(_OahuPreviewOutput.Contains(': error OAHU'))"
                Text="The previews of $(_OahuPreviewFixturesProject) could not be captured, so the build stops." />
         <!-- Exec ends a run past the timeout with a warning, MSB5002, and the error that it failed, MSB4181. -->

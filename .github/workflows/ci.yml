@@ -1110,12 +1110,14 @@ jobs:
                           remarks = xml.find(".//member[@name='T:AdamE.Oahu.IOahuKeyed']/remarks")
                           if remarks is None or "OAHU037" not in "".join(remarks.itertext()):
                               errors.append(f"IOahuKeyed remarks missing the row diagnostic in {package.name}")
-                  # The build package is targets and a tool: no library, no dependency, and a tool that runs on .NET 11,
-                  # or on the lowest later major version when 11 is missing. Its symbols are embedded in the tool, as a symbol package holds lib/'s.
+                  # The build package is targets and two tools, the generator and the preview runner: no library, no
+                  # dependency, and tools that run on .NET 11, or on the lowest later major version when 11 is missing.
+                  # Their symbols are embedded in the tools, as a symbol package holds lib/'s.
                   if package_id == "AdamE.Oahu.Build":
                       names = archive.namelist()
                       tool = "tools/net11.0/any/"
-                      for name in ["AdamE.Oahu.Build.dll", "AdamE.Oahu.Build.deps.json", "AdamE.Oahu.Build.runtimeconfig.json"]:
+                      for name in ["AdamE.Oahu.Build.dll", "AdamE.Oahu.Build.deps.json", "AdamE.Oahu.Build.runtimeconfig.json",
+                                   "AdamE.Oahu.Build.PreviewRunner.dll", "AdamE.Oahu.Build.PreviewRunner.runtimeconfig.json"]:
                           if tool + name not in names:
                               errors.append(f"Missing {tool}{name} in {package.name}")
                       for name in ["buildTransitive/AdamE.Oahu.Build.props", "buildTransitive/AdamE.Oahu.Build.targets",
@@ -1128,10 +1130,11 @@ jobs:
                           errors.append(f"Dependencies in {package.name}, which an app would get with the build targets")
                       if nuspec.findtext("{*}metadata/{*}developmentDependency") != "true":
                           errors.append(f"{package.name} is not a development dependency, so an app's dependents would get it")
-                      if tool + "AdamE.Oahu.Build.runtimeconfig.json" in names:
-                          runtime = json.loads(archive.read(tool + "AdamE.Oahu.Build.runtimeconfig.json"))
-                          if runtime["runtimeOptions"].get("rollForward") != "Major":
-                              errors.append(f"The tool in {package.name} does not roll forward to a newer major .NET")
+                      for config in ["AdamE.Oahu.Build.runtimeconfig.json", "AdamE.Oahu.Build.PreviewRunner.runtimeconfig.json"]:
+                          if tool + config in names:
+                              runtime = json.loads(archive.read(tool + config))
+                              if runtime["runtimeOptions"].get("rollForward") != "Major":
+                                  errors.append(f"The tool of {config} in {package.name} does not roll forward to a newer major .NET")
                       continue
               if not package.with_suffix(".snupkg").is_file():
                   errors.append(f"No symbol package for {package.name}")
