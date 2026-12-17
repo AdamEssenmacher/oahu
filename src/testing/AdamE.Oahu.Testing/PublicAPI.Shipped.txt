@@ -1,1 +1,40 @@
 #nullable enable
+AdamE.Oahu.Testing.OahuTestLoop
+AdamE.Oahu.Testing.OahuTestLoop.Dispose() -> void
+AdamE.Oahu.Testing.OahuTestLoop.Finish() -> void
+AdamE.Oahu.Testing.OahuTestLoop.Loop.get -> AdamE.Oahu.Hosting.OahuLoop!
+AdamE.Oahu.Testing.OahuTestLoop.Mount<TContract>(TContract! viewModel, System.IDisposable? owned = null) -> AdamE.Oahu.OahuMount!
+AdamE.Oahu.Testing.OahuTestLoop.OahuTestLoop() -> void
+AdamE.Oahu.Testing.OahuTestLoop.Run(System.Action! action) -> void
+AdamE.Oahu.Testing.OahuTestLoop.Run(System.Func<System.Threading.Tasks.Task!>! asyncCode) -> void
+AdamE.Oahu.Testing.OahuTestLoop.RunAsNativeCall(System.Action! action) -> void
+AdamE.Oahu.Testing.OahuTestLoop.RunAsNativeCall(System.Func<System.Threading.Tasks.Task!>! action) -> void
+AdamE.Oahu.Testing.OahuTestLoop.RunPosted() -> void
+AdamE.Oahu.Testing.OahuTestLoop.RunTimeout.get -> System.TimeSpan
+AdamE.Oahu.Testing.OahuTestLoop.RunTimeout.set -> void
+AdamE.Oahu.Testing.OahuTestLoop.TakeFailures() -> System.Collections.Generic.IReadOnlyList<AdamE.Oahu.Hosting.OahuFailure!>!
+AdamE.Oahu.Testing.OahuKeyedListCheck<T>
+AdamE.Oahu.Testing.OahuKeyedListCheck<T>.Dispose() -> void
+AdamE.Oahu.Testing.OahuKeyedListCheck<T>.FirstFault.get -> AdamE.Oahu.Testing.OahuKeyedListCheckException?
+AdamE.Oahu.Testing.OahuKeyedListCheck<T>.Rows.get -> System.Collections.Generic.IReadOnlyList<T>!
+AdamE.Oahu.Testing.OahuKeyedListCheck<T>.VerifyMatchesItems() -> void
+AdamE.Oahu.Testing.OahuKeyedListCheckException
+AdamE.Oahu.Testing.OahuKeyedListCheckException.BatchNumber.get -> int?
+AdamE.Oahu.Testing.OahuKeyedListCheckException.Position.get -> int?
+AdamE.Oahu.Testing.OahuKeyedListCheckException.RowCount.get -> int
+static AdamE.Oahu.Testing.OahuKeyedListCheck<T>.Attach(AdamE.Oahu.IOahuKeyedList<T>! list) -> AdamE.Oahu.Testing.OahuKeyedListCheck<T>!
+AdamE.Oahu.Testing.OahuTestLoop.Mount<TContract>(System.Func<AdamE.Oahu.OahuScope!, TContract!>! factory) -> AdamE.Oahu.OahuMount!
+AdamE.Oahu.Testing.OahuPreviewAttribute
+AdamE.Oahu.Testing.OahuPreviewAttribute.Id.get -> string?
+AdamE.Oahu.Testing.OahuPreviewAttribute.OahuPreviewAttribute(string? id = null) -> void
+AdamE.Oahu.Testing.OahuPreviewAttribute.Title.get -> string?
+AdamE.Oahu.Testing.OahuPreviewAttribute.Title.init -> void
+AdamE.Oahu.Testing.OahuPreviews
+static AdamE.Oahu.Testing.OahuPreviews.Capture(System.Reflection.Assembly! fixtures, System.IO.Stream! output) -> void
+AdamE.Oahu.Testing.OahuTestLoop.Open<TContract>(TContract! viewModel, System.IDisposable? owned = null) -> AdamE.Oahu.Testing.OahuTestScreen<TContract!>!
+AdamE.Oahu.Testing.OahuTestScreen<TContract>
+AdamE.Oahu.Testing.OahuTestScreen<TContract>.Close() -> void
+AdamE.Oahu.Testing.OahuTestScreen<TContract>.Dispose() -> void
+AdamE.Oahu.Testing.OahuTestScreen<TContract>.IsClosed.get -> bool
+AdamE.Oahu.Testing.OahuTestScreen<TContract>.Model.get -> TContract!
+AdamE.Oahu.Testing.OahuTestScreen<TContract>.Received<T>(System.Func<TContract!, System.IObservable<T>!>! stream) -> System.Collections.Generic.IReadOnlyList<T>!
