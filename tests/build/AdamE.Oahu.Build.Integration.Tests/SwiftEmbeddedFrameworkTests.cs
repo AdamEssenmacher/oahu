@@ -10,8 +10,7 @@ namespace AdamE.Oahu.Build.Integration.Tests;
 /// </summary>
 public sealed class SwiftEmbeddedFrameworkTests : IDisposable
 {
-    // A folder whose name has no apostrophe, which the target's condition does not take.
-    private readonly AppBuild _app = new(folder: "oahu-swift-embedded-");
+    private readonly AppBuild _app = new();
 
     public SwiftEmbeddedFrameworkTests()
     {
@@ -45,8 +44,11 @@ public sealed class SwiftEmbeddedFrameworkTests : IDisposable
                       Outputs="@(_DirectoriesToPublish -> '%(StampLocation)')">
                 <ItemGroup>
                   <_StandInFile Include="$(_StandInFramework)/**/*" />
+                  <_StandInFile>
+                    <Destination>$(AppBundleDir)/Frameworks/Screens.framework/%(RecursiveDir)%(Filename)%(Extension)</Destination>
+                  </_StandInFile>
                 </ItemGroup>
-                <Copy SourceFiles="@(_StandInFile)" DestinationFiles="@(_StandInFile->'$(AppBundleDir)/Frameworks/Screens.framework/%(RecursiveDir)%(Filename)%(Extension)')" />
+                <Copy SourceFiles="@(_StandInFile)" DestinationFiles="@(_StandInFile->'%(Destination)')" />
                 <WriteLinesToFile File="%(_DirectoriesToPublish.StampLocation)" Lines="copied" Overwrite="true" />
               </Target>
             </Project>
@@ -65,8 +67,9 @@ public sealed class SwiftEmbeddedFrameworkTests : IDisposable
 
     // The copy into the app at the folder given, as a build of it runs it, after the Swift build named its framework.
     private BuildRun Copy(string app) => _app.MSBuild(
-        "-t:_CopyDirectoriesToBundle", "-v:n", "-p:_OahuSwiftBuildHere=true", $"-p:_OahuSwiftFramework={XCFramework}",
-        $"-p:AppBundleDir={Path.Combine(_app.Root, app)}", $"-p:CustomAfterMicrosoftCommonTargets={StandIn}").Succeeded();
+        "-t:_CopyDirectoriesToBundle", "-v:n", "-p:_OahuSwiftBuildHere=true", "-p:OahuSwiftModule=Screens",
+        $"-p:_OahuSwiftFramework={XCFramework}", $"-p:AppBundleDir={Path.Combine(_app.Root, app)}",
+        $"-p:CustomAfterMicrosoftCommonTargets={StandIn}").Succeeded();
 
     // A build to A, a resource removed by an archive, a build to B with the same intermediate folder, then a build to A
     // again: each app's copy is removed before its own next copy, whichever app was built in between. Times are set, so

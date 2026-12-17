@@ -196,8 +196,8 @@ let package = Package(
         just before the SDK copies the framework in, which then copies it whole, as it does into a new app. The inputs
         and outputs are those of the SDK's _CopyDirectoriesToBundle, whose items its own dependencies set before this
         runs: the output is the stamp the SDK writes for each framework and destination after a copy that succeeds. So
-        this runs exactly when the copy does, for the same frameworks, and a copy that fails leaves both to the next
-        build.
+        this runs exactly when the copy does, and a copy that fails leaves both to the next build. Each item is a
+        framework's binary, whose name the SDK gives the app's copy, and the package's is the module's.
     -->
     <Target Name="_OahuRemoveEmbeddedSwiftFramework"
             BeforeTargets="_CopyDirectoriesToBundle"
@@ -205,7 +205,7 @@ let package = Package(
             Inputs="@(_DirectoriesToPublish);@(_DirectoriesToPublishInfoPlist);$(_CopyDirectoriesToBundleInputFile)"
             Outputs="@(_DirectoriesToPublish -> '%(StampLocation)')">
         <RemoveDir Directories="%(_DirectoriesToPublish.TargetDirectory)"
-                   Condition="$([System.String]::Copy('%(_DirectoriesToPublish.SourceDirectory)').StartsWith('$(_OahuSwiftFramework)/', StringComparison.Ordinal))" />
+                   Condition="'%(_DirectoriesToPublish.Filename)' == '$(OahuSwiftModule)'" />
     </Target>
 
     <!--
