@@ -11,6 +11,10 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <InternalsVisibleTo Include="AdamE.Oahu.Testing.Tests" />
+    </ItemGroup>
+
+    <ItemGroup>
         <ProjectReference Include="../../../src/testing/AdamE.Oahu.Testing/AdamE.Oahu.Testing.csproj" />
         <ProjectReference Include="../../../src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj"
                           OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
