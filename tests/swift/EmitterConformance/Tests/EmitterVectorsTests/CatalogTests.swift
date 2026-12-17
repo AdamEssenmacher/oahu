@@ -1,3 +1,5 @@
+// The catalog is generated inside #if DEBUG, as an app's is, so its tests are too: a release build has neither.
+#if DEBUG
 @testable import EmitterVectors
 import Foundation
 import OahuRuntime
@@ -84,3 +86,4 @@ struct CatalogTests {
         model._close()
     }
 }
+#endif

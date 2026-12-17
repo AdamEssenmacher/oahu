@@ -3,6 +3,7 @@ package conformance.longest
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.util.Locale
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
@@ -77,7 +78,7 @@ class LongestNamesTest {
     fun eachOfTheCatalogsPreviewsBuildsItsModel() {
         assertEquals(300, LongestModelPreviews.entries.size)
         for ((number, entry) in LongestModelPreviews.entries.withIndex()) {
-            assertEquals("longest-%03d".format(number), entry.id)
+            assertEquals("longest-%03d".format(Locale.ROOT, number), entry.id)
             assertEquals("Preview $number", entry.title)
             val model = entry.model()
             assertEquals(LongestRecord(number), model.ofRecord)
