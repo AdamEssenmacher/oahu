@@ -1,0 +1,41 @@
+# Exercise the counter without a phone
+
+Create a .NET 11 console project in an empty directory. Copy [Counter.cs](../samples/ReferenceApp/Contracts/Counter.cs) into the project and use the commands below. Before public indexing, use the [candidate feed](release.md).
+
+```sh
+dotnet new console -f net11.0
+dotnet add package AdamE.Oahu.Testing --version 0.1.0-preview.1
+```
+
+Replace `Program.cs` with this executable check. The testing package brings the core, its analyzer and the generated exporter. Opening the contract lets the test observe the same values a screen receives.
+
+```csharp
+using AdamE.Oahu;
+using AdamE.Oahu.Testing;
+using ReferenceApp;
+
+using var test = new OahuTestLoop();
+using var screen = test.Open<ICounterViewModel>(new Counter());
+void Expect(int count)
+{
+    if (screen.Model.Count.Current != count)
+        throw new InvalidOperationException($"Expected {count}");
+}
+Expect(41);
+test.Run(() => screen.Model.Increment());
+Expect(42);
+test.Run(() => screen.Model.Reset());
+Expect(41);
+screen.Close();
+
+var rows = new KeyedListSource<Row>();
+using var check = OahuKeyedListCheck<Row>.Attach(rows);
+test.Run(() => rows.Apply([new ListOp<Row>.Insert(0, new Row("first"))]));
+check.VerifyMatchesItems();
+test.Finish();
+Console.WriteLine("PASS counter and keyed list");
+
+public sealed record Row(string Key) : IOahuKeyed;
+```
+
+Run `dotnet run -c Release`. The process must print `PASS counter and keyed list`. If registration fails, check that the analyzer is available to the project declaring the contract. Use the [adapter guide](adapters.md) to apply the same list check to another collection.
