@@ -439,7 +439,9 @@ public void Saving_shows_the_saved_title()
 
 ### Child screens in a test
 
-A view model that composes child screens holds their mounts, as [Showing a screen](architecture.md#other-operations) says, and a factory it is given makes them. In a test, `Mount<TContract>(viewModel, owned)` gives that factory a real `OahuMount` with no native screen. It takes a host's path: the exporter registered for the contract, an owned screen with `owned`, and a registration with the test loop's stand-in registry, which issues the mount's ID. The mount, its state, its close and the teardown order, the screen, then the exporter, then `owned`, are the core's. Each ID is positive, and no test loop issues it again in the process, except in a capture of [previews](previews.md): there each fixture's test loop issues its IDs from the same fixed start, so they repeat. The stand-in screen subscribes to nothing and receives nothing, and its contract check cannot fail, because it reports the exporter's own hash. A `Mount` that throws leaves `owned` untouched and records no mount as open. Outside a native call it closes a stand-in screen it created at once, which disposes its exporter. If the core refuses the call, as from code that reads a value, where `Mount` throws the fault, or the loop faults while `Mount` is inside a native call, the stand-in's exporter may be left undisposed; it holds the view model and nothing of a screen. Pass the contract interface as the type argument, or pass a value typed as that interface. Inferred, the type argument is the argument's compile-time type: a value typed as a concrete view-model class infers that class, and a value typed as the contract interface infers the interface. The testing package brings the core's analyzer and generator, so in a test project that references it OAHU100 warns at build time of an inferred class that has no exporter registration, unless the class names a type parameter of the calling code, and a contract the test project declares gets a generated exporter. When creating the exporter for a class throws an `InvalidOperationException`, as it does for a class with no registration, `Mount` throws one whose message adds that advice, with the original inside.
+A view model that composes child screens holds their mounts, as [Showing a screen](architecture.md#other-operations) says, often in its scope, and a factory it is given makes them. In a test, `Mount<TContract>(viewModel, owned)` gives that factory a real `OahuMount` with no native screen. It takes a host's path: the exporter registered for the contract, an owned screen with `owned`, and a registration with the test loop's stand-in registry, which issues the mount's ID. The mount, its state, its close and the teardown order, the screen, then the exporter, then `owned`, are the core's. Each ID is positive, and no test loop issues it again in the process, except in a capture of [previews](previews.md): there each fixture's test loop issues its IDs from the same fixed start, so they repeat. The stand-in screen subscribes to nothing and receives nothing, and its contract check cannot fail, because it reports the exporter's own hash. A `Mount` that throws leaves `owned` untouched and records no mount as open. Outside a native call it closes a stand-in screen it created at once, which disposes its exporter. If the core refuses the call, as from code that reads a value, where `Mount` throws the fault, or the loop faults while `Mount` is inside a native call, the stand-in's exporter may be left undisposed; it holds the view model and nothing of a screen. Pass the contract interface as the type argument, or pass a value typed as that interface. Inferred, the type argument is the argument's compile-time type: a value typed as a concrete view-model class infers that class, and a value typed as the contract interface infers the interface. The testing package brings the core's analyzer and generator, so in a test project that references it OAHU100 warns at build time of an inferred class that has no exporter registration, unless the class names a type parameter of the calling code, and a contract the test project declares gets a generated exporter. When creating the exporter for a class throws an `InvalidOperationException`, as it does for a class with no registration, `Mount` throws one whose message adds that advice, with the original inside.
+
+`Mount<TContract>(factory)` takes a host's path for a view model built with a scope. It creates an `OahuScopeOwner`, runs `factory` with the owner's `Build`, which hands it the `OahuScope`, and mounts the view model the factory returns as `Mount(viewModel, owned)` does, with the owner as `owned`. The scope closes last when the mount closes, so a test that disposes a parent's mount closes every child mount the parent added to its scope. The scope's close disposes the view model first, if it is disposable, and then each resource it holds once, newest first, those the view model adds after it is built included. A null factory, a call on another thread and a call after the test loop is over throw and create nothing. If the factory throws or returns null, the factory ends the test loop or disposes its `Loop`, or the exporter or the stand-in screen is not created, the test loop closes the scope before the exception leaves. Once the stand-in screen exists it owns the scope, so a registration that fails closes the scope with the screen, last in teardown order. What the scope throws as it closes on such a failure is a failure for `TakeFailures()`, and the creation's exception is the one thrown. Inferred, the type argument is the factory's return type, under the same rules.
 
 `RunAsNativeCall` is the frame of a call the native side makes, not a member call through an exporter: nothing is decoded, and what the action throws is thrown to the test as itself, after the call's delivery and before queued work runs, and is not a failure. Inside it a mount's close is requested as inside any native call: the mount is removed at once, reads `Closing`, and closes with the queued work. A call made from code the core is already calling, such as a member run through an exporter outside a run, is nested in that call, and is still a run, so that the context exists. Before the call returns, that run runs what was posted to the test loop: work posted to the context, such as an `await`'s continuation, and the delivery turn the loop posted for what the action changed. What the core holds for the outer call waits for that call to end and for a later run, such as `RunPosted()`: a close the action requested, and work of the core's that the dispatcher reached during the call. A call the core refuses, as from code that reads a value, runs no action and throws the loop's first fault; outside a run that ends the test loop, as a run that throws it does, while the exporter's call that ran that code is still in progress.
 
@@ -457,39 +459,46 @@ public sealed class Book : IBookViewModel
     public IOahuState<string> Title { get; } = new StateSource<string>("");
 }
 
-public sealed class Shelf(Func<Book, OahuMount> mountBook) : IDisposable
+[OahuContract]
+public interface IShelfViewModel
 {
+    IOahuState<long> OpenBook { get; }
+}
+
+public sealed class Shelf(OahuScope scope, Func<Book, OahuMount> mountBook) : IShelfViewModel
+{
+    private readonly StateSource<long> _openBook = new(0);
     private OahuMount? _book;
 
-    public StateSource<long> OpenBook { get; } = new(0);
+    public IOahuState<long> OpenBook => _openBook;
 
     public void Open(Book book)
     {
         _book?.Dispose();
-        _book = mountBook(book);
-        OpenBook.Set(_book.Id);
+        _book = scope.Add(mountBook(book));
+        _openBook.Set(_book.Id);
     }
-
-    public void Dispose() => _book?.Dispose();
 }
 
 [Fact]
 public void Opening_a_book_closes_the_one_before()
 {
     using var test = new OahuTestLoop();
-    var shelf = new Shelf(book => test.Mount<IBookViewModel>(book));
+    Shelf? shelf = null;
+    var shelfMount = test.Mount<IShelfViewModel>(scope =>
+        shelf = new Shelf(scope, book => test.Mount<IBookViewModel>(book)));
 
-    test.RunAsNativeCall(() => shelf.Open(new Book()));
-    var first = shelf.OpenBook.Current;
+    test.RunAsNativeCall(() => shelf!.Open(new Book()));
+    var first = shelf!.OpenBook.Current;
     test.RunAsNativeCall(() => shelf.Open(new Book()));
 
     Assert.NotEqual(first, shelf.OpenBook.Current);
-    shelf.Dispose();
+    shelfMount.Dispose();
     test.Finish();
 }
 ```
 
-The second `Open` requests the first book's close inside the native call, and the call's run then closes it. Without `shelf.Dispose()`, the second book's mount would still be open, and `Finish()` would throw.
+The second `Open` disposes the first book's mount inside the native call, and the call's run then closes it. A view model retires a child early this way, by holding its mount and disposing it, and the scope drops the mounts that have closed as it grows. Disposing the shelf's mount closes the second book with it. Without `shelfMount.Dispose()`, both mounts would still be open, and `Finish()` would throw.
 
 When faults overlap, the test observes the first fault raised, even if a later one reaches the sink first. The loop records the first before it calls the host's fault sink. A host can inspect it with `OahuLoop.GetFirstFault()`, whose diagnostic names the fault as the end of the app does and carries it as its inner exception. When a diagnostic from the test loop escapes a run, the test loop ends and `Finish()` counts that fault as observed. The host checks the issuing loop with `OahuLoop.IsFirstFaultDiagnostic`, so two loops can report the same exception instance and still observe their faults independently.
 

@@ -23,6 +23,7 @@ AdamE.Oahu.Testing.OahuKeyedListCheckException.BatchNumber.get -> int?
 AdamE.Oahu.Testing.OahuKeyedListCheckException.Position.get -> int?
 AdamE.Oahu.Testing.OahuKeyedListCheckException.RowCount.get -> int
 static AdamE.Oahu.Testing.OahuKeyedListCheck<T>.Attach(AdamE.Oahu.IOahuKeyedList<T>! list) -> AdamE.Oahu.Testing.OahuKeyedListCheck<T>!
+AdamE.Oahu.Testing.OahuTestLoop.Mount<TContract>(System.Func<AdamE.Oahu.OahuScope!, TContract!>! factory) -> AdamE.Oahu.OahuMount!
 AdamE.Oahu.Testing.OahuPreviewAttribute
 AdamE.Oahu.Testing.OahuPreviewAttribute.Id.get -> string?
 AdamE.Oahu.Testing.OahuPreviewAttribute.OahuPreviewAttribute(string? id = null) -> void
