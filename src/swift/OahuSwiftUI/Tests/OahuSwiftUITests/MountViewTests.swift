@@ -16,6 +16,7 @@ struct MountViewTests {
 
     @available(macOS 14, iOS 17, *)
     private func mount(_ title: String) -> Mounted {
+        Warnings.capture()
         let log = DrawLog()
         var preview: Greeting.Preview!
         let model = Greeting.preview(title: title) { preview = $0 }
@@ -64,7 +65,7 @@ struct MountViewTests {
         let stage = Stage(mounted.id + 1_000)
         await stage.settle()
         #expect(mounted.log.titles.isEmpty)
-        #expect(OahuMounts.unresolved.ids.contains(mounted.id + 1_000))
+        #expect(Warnings.naming(mounted.id + 1_000) == 1)
         await stage.tearDown()
         mounted.screen.close()
     }
@@ -76,7 +77,7 @@ struct MountViewTests {
         let stage = Stage(mounted.id)
         await stage.settle()
         #expect(mounted.log.titles.isEmpty)
-        #expect(OahuMounts.unresolved.ids.contains(mounted.id))
+        #expect(Warnings.naming(mounted.id) == 1)
         await stage.tearDown()
         mounted.screen.close()
     }
@@ -133,7 +134,7 @@ struct MountViewTests {
         await stage.settle()
         mounted.preview.setTitle("B")
         #expect(await stage.settle { mounted.log.last == "B" })
-        #expect(!OahuMounts.unresolved.ids.contains(mounted.id))
+        #expect(Warnings.naming(mounted.id) == 0)
         await stage.tearDown()
         mounted.screen.close()
     }
@@ -166,8 +167,8 @@ struct MountViewTests {
     }
 
     // An outgoing destination keeps drawing what it resolved after its ID is unregistered, however often its
-    // placement's initializer runs again, and logs nothing. SwiftUI may skip that initializer while the ID is unchanged,
-    // so a bare stage runs it by giving the same placement, in place, an ID that is not registered either.
+    // placement's initializer runs again, and logs nothing. SwiftUI may skip that initializer while the ID is
+    // unchanged, so a bare stage runs it by giving the same placement, in place, an ID that is not registered either.
     @available(macOS 14, iOS 17, *)
     @Test func aPlacementEvaluatedAgainAfterUnregisterLogsNothing() async {
         let mounted = mount("A")
@@ -180,11 +181,39 @@ struct MountViewTests {
         await stage.settle()
         mounted.preview.setTitle("B")
         #expect(await stage.settle { mounted.log.last == "B" })
-        #expect(!OahuMounts.unresolved.ids.contains(mounted.id))
-        #expect(!OahuMounts.unresolved.ids.contains(gone.id))
+        #expect(Warnings.naming(mounted.id) == 0)
+        #expect(Warnings.naming(gone.id) == 0)
         await stage.tearDown()
         mounted.screen.close()
         gone.screen.close()
+    }
+
+    // A placement that found nothing logs once, however often it is evaluated again, and also after the record of
+    // named IDs has let go of its ID. A bare stage evaluates it again by giving it, in place, another ID that is not
+    // registered, then its own.
+    @available(macOS 14, iOS 17, *)
+    @Test func aPlacementThatFoundNothingLogsOnce() async {
+        let mounted = mount("A")
+        let other = mount("X")
+        OahuMounts.unregister(mounted.id)
+        OahuMounts.unregister(other.id)
+        let stage = Stage(mounted.id, bare: true)
+        await stage.settle()
+        #expect(Warnings.naming(mounted.id) == 1)
+        var filler = Int64.max
+        while OahuMounts.unresolved.ids.contains(mounted.id) {
+            _ = OahuMounts.unresolved.insert(filler)
+            filler -= 1
+        }
+        stage.state.ids = [other.id]
+        await stage.settle()
+        stage.state.ids = [mounted.id]
+        await stage.settle()
+        #expect(Warnings.naming(mounted.id) == 1)
+        #expect(Warnings.naming(other.id) == 0)
+        await stage.tearDown()
+        mounted.screen.close()
+        other.screen.close()
     }
 
     @available(macOS 14, iOS 17, *)
@@ -198,5 +227,21 @@ struct MountViewTests {
         await stage.tearDown()
         first.screen.close()
         second.screen.close()
+    }
+}
+
+/// The warnings the mount views write, kept in place of the unified log once a test captures them. Tests run side by
+/// side, so each counts only the lines that name its own IDs.
+@MainActor
+enum Warnings {
+    private static var lines: [String] = []
+
+    static func capture() {
+        OahuMounts.warn = { lines.append($0) }
+    }
+
+    /// The lines that name `id`, each in full.
+    static func naming(_ id: Int64) -> Int {
+        lines.filter { $0 == OahuMounts.unresolvedMessage(id) }.count
     }
 }

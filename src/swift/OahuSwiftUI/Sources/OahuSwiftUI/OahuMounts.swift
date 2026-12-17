@@ -75,10 +75,13 @@ public final class OahuMounts: NSObject {
     /// The IDs a new placement found not registered that the log has named.
     @MainActor static var unresolved = LoggedIDs()
 
+    /// Where a warning goes: the unified log, unless a test replaces it.
+    @MainActor static var warn: (String) -> Void = { log.warning("\($0, privacy: .public)") }
+
     /// Names `id` in the unified log, the first time a new placement finds it not registered.
     @MainActor static func reportUnresolved(_ id: Int64) {
         if unresolved.insert(id) {
-            log.warning("\(unresolvedMessage(id), privacy: .public)")
+            warn(unresolvedMessage(id))
         }
     }
 
