@@ -1,11 +1,20 @@
 #!/usr/bin/env bash
 # Standalone test instrumentation. No changes to the app or its signing key.
 set -euo pipefail
-[[ $1 =~ ^emulator-[0-9]+$ && $(adb -s "$1" shell getprop ro.build.version.sdk | tr -d '\r') == 28 ]]
+if [[ $# != 1 || ! $1 =~ ^emulator-[0-9]+$ ]]; then
+    echo 'Usage: install.sh emulator-PORT' >&2
+    exit 2
+fi
+if [[ $(adb -s "$1" shell getprop ro.build.version.sdk | tr -d '\r') != 28 ]]; then
+    echo "The reader requires a running API 28 emulator. Check $1." >&2
+    exit 1
+fi
+: "${JAVA_HOME:?Set JAVA_HOME to JDK 21}"
+: "${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK}"
 src=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
 cd "$work"
-: "${JAVA_HOME:?Set JAVA_HOME to JDK 21}"
 sdk="$ANDROID_HOME/platforms/android-37.0/android.jar"
 tools="$ANDROID_HOME/build-tools/36.0.0"
 cat > AndroidManifest.xml <<'XML'

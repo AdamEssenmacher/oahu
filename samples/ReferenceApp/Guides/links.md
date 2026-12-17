@@ -54,7 +54,7 @@ Open **Edit task**, increase the duration and turn on **Fail next save**. Send t
 
 ## Return after Android reclaims memory
 
-Open **Home → Garden → Choose seedlings**, star it, then put the app in the background. When Android recreates the process from the saved task, Compose restores the workspace and task key and opens a fresh Projects detail. Back returns to Garden. The star is gone because the gallery recreates its seeded data. The [recreation check](../../../tests/android/ReferenceApp/check_restore.py) exercises this on an emulator. Editor drafts and navigation history are local to the old visit.
+Open **Home → Garden → Choose seedlings**, star it, then put the app in the background. When Android recreates the process from the saved task, Compose restores the workspace, selected tab and open task in each of Projects and Favorites, including a Schedule page. Back from Schedule returns to the detail. Back from the detail returns to Garden in Projects or the grid in Favorites. Switch to Explore before backgrounding to try returning to a hidden task. The star is gone because the gallery recreates its seeded data. The [recreation check](../../../tests/android/ReferenceApp/check_restore.py) exercises this on an emulator. Editor drafts and navigation history are local to the old visit.
 
 ## Try a missing task
 
