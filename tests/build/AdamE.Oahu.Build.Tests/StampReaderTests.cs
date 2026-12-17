@@ -291,6 +291,8 @@ public sealed class StampReaderTests : IDisposable
         var read = StampReader.Read(path);
 
         Assert.Empty(read.Contracts);
+        Assert.Equal([("App.IScreenViewModel", "App.Copy")], read.Refused);
+        Assert.False(read.Unnamed);
         Assert.Equal(
             [new NativeDiagnostic(
                 NativeRules.NoSignature,
@@ -310,6 +312,8 @@ public sealed class StampReaderTests : IDisposable
         var read = StampReader.Read(path);
 
         Assert.Empty(read.Contracts);
+        Assert.Equal([("App.IScreenViewModel", "App.Copy")], read.Refused);
+        Assert.False(read.Unnamed);
         var problem = ContractSignature.Parse("oahu 2 contract ScreenViewModel").Problem!;
         Assert.True(problem.IsOtherVersion);
         Assert.Equal(
@@ -335,6 +339,8 @@ public sealed class StampReaderTests : IDisposable
         var read = StampReader.Read(path);
 
         Assert.Empty(read.Contracts);
+        Assert.Equal([("App.IScreenViewModel", "App.Copy")], read.Refused);
+        Assert.False(read.Unnamed);
         var problem = ContractSignature.Parse(signature.Replace("\\n", "\n", StringComparison.Ordinal)).Problem!;
         Assert.False(problem.IsOtherVersion);
         Assert.Equal(line, problem.Line);
@@ -362,6 +368,8 @@ public sealed class StampReaderTests : IDisposable
         var read = StampReader.Read(built.Path(reference: false));
 
         Assert.Equal(["App.List1.IGrid2ViewModel"], read.Contracts.Select(contract => contract.FullName));
+        Assert.Equal([("App.IScreenViewModel", "App.Twice")], read.Refused);
+        Assert.False(read.Unnamed);
         Assert.Equal(
             [new NativeDiagnostic(
                 NativeRules.RegisteredTwice,
@@ -481,6 +489,7 @@ public sealed class StampReaderTests : IDisposable
         allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
 
         Assert.Empty(read.Contracts);
+        Assert.True(read.Unnamed);
         var diagnostic = Assert.Single(read.Diagnostics);
         Assert.Equal((NativeRules.UnreadableAssembly, NativeSeverity.Error, path), (diagnostic.Id, diagnostic.Severity, diagnostic.Assembly));
         // A length past the blob's end is the registration's alone, as anything of one attribute is.
@@ -506,6 +515,7 @@ public sealed class StampReaderTests : IDisposable
         var read = StampReader.Read(path);
 
         Assert.Empty(read.Contracts);
+        Assert.True(read.Unnamed);
         var diagnostic = Assert.Single(read.Diagnostics);
         Assert.Equal((NativeRules.UnreadableAssembly, NativeSeverity.Error), (diagnostic.Id, diagnostic.Severity));
         Assert.StartsWith("The assembly cannot be read: ", diagnostic.Message, StringComparison.Ordinal);
@@ -535,6 +545,8 @@ public sealed class StampReaderTests : IDisposable
         var read = StampReader.Read(built.Path(reference));
 
         Assert.Equal(["App.IScreenViewModel"], read.Contracts.Select(contract => contract.FullName));
+        Assert.True(read.Unnamed);
+        Assert.Empty(read.Refused);
         Assert.Equal(
             [new NativeDiagnostic(
                 NativeRules.UnreadableAssembly,

@@ -42,7 +42,9 @@ internal sealed record CapturedPreview(
 /// which is ASCII letters, digits and underscores starting with a letter; a value that is not base64, or a stream given
 /// twice; a contract the run does not have, or of another hash, which says the capture is stale; a stream that is not one
 /// of the contract's states, editables and keyed lists, or one of them left out; and a second preview of an ID, compared
-/// ordinally. A preview with a problem is left out of the run's previews.
+/// ordinally. A preview with a problem is left out of the run's previews. So is a preview of a contract the set refused,
+/// or of one it does not have when it could not read an assembly or an attribute far enough to name what it registers,
+/// and nothing is said of it: the set's own error is the one problem.
 /// </para>
 /// </remarks>
 internal static class PreviewCaptures
@@ -223,6 +225,10 @@ internal static class PreviewCaptures
             string.Equals(each.Stamp.FullName, contractName, StringComparison.Ordinal) && string.Equals(each.Stamp.Assembly, assembly, StringComparison.Ordinal));
         if (joined is null)
         {
+            // A contract the set refused has its own error, and one the set could not name may be in what it could not
+            // read: a preview of either is left out, and nothing is said of it.
+            if (set.Unnamed || set.Refused.Contains((contractName!, assembly!)))
+                return null;
             return Problem($"{named} is stale: it was captured from contract {contractName}, of assembly {assembly}, which is not one " +
                 $"of the run's contracts. {Rebuild}");
         }

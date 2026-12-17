@@ -33,6 +33,8 @@ public sealed class ContractSetTests : IDisposable
         Assert.False(set.HasErrors);
         Assert.Equal([path], set.Assemblies);
         Assert.Equal([new SetContract(Assert.Single(StampReader.Read(path).Contracts), ImmutableArray.Create(path))], set.Contracts);
+        Assert.Empty(set.Refused);
+        Assert.False(set.Unnamed);
     }
 
     // Every vector's contract, compiled together and read as built and as its reference assembly, two builds that
@@ -225,6 +227,12 @@ public sealed class ContractSetTests : IDisposable
             [NativeRules.SignaturesDiffer, ContractRules.Unions, ContractRules.NativeNames, ContractRules.NativeNames],
             expected.Diagnostics.Skip(read.Length).Select(diagnostic => diagnostic.Id));
         Assert.Equal([first, second], expected.Diagnostics.TakeLast(2).Select(diagnostic => diagnostic.Assembly));
+        // Each contract refused, by its signatures, its rule or its clash, is named, and the missing assembly may have
+        // registered any.
+        Assert.Equal(
+            [("App.IScreenViewModel", "A.Contracts"), ("App.IScreenViewModel", "App.Contracts"), ("App.IScreenViewModel", "App.Copy"), ("App.IScreenViewModel", "B.Contracts")],
+            expected.Refused);
+        Assert.True(expected.Unnamed);
 
         var random = new Random(20261211);
         for (var round = 0; round < 20; round++)

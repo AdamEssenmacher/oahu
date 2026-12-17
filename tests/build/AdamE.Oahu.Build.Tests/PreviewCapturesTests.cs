@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text;
 using System.Text.Json.Nodes;
 using AdamE.Oahu.Analyzers.Model;
@@ -52,7 +53,7 @@ public sealed class PreviewCapturesTests : IDisposable
         return path;
     }
 
-    private static (System.Collections.Immutable.ImmutableArray<CapturedPreview> Previews, string[] Messages) Read(ContractSet set, params string[] paths)
+    private static (ImmutableArray<CapturedPreview> Previews, string[] Messages) Read(ContractSet set, params string[] paths)
     {
         var (previews, diagnostics) = PreviewCaptures.Read(paths, set, TestContext.Current.CancellationToken);
         Assert.All(diagnostics, diagnostic =>
@@ -255,5 +256,55 @@ public sealed class PreviewCapturesTests : IDisposable
         var message = Assert.Single(messages);
         Assert.Contains(first, message, StringComparison.Ordinal);
         Assert.Contains(says, message, StringComparison.Ordinal);
+    }
+
+    // A contract the set refused, by its own rules or as another's clash, has its own error: its previews are left out,
+    // and none of them is called stale. One the set does not have is still stale beside it.
+    [Fact]
+    public void A_preview_of_a_contract_the_set_refused_is_left_out_with_nothing_said()
+    {
+        var set = ContractSet.Read(
+            ["App.dll"],
+            path => new AssemblyStamps(
+                path,
+                Guid.Empty,
+                ImmutableArray.Create(new StampedContract("App.ITasks", "App", Signature, EmitContextTests.Parsed(Signature))),
+                ImmutableArray<NativeDiagnostic>.Empty,
+                ImmutableArray.Create(("App.IRefused", "App"))),
+            TestContext.Current.CancellationToken);
+        var refused = Preview(set, "refused", "Refused");
+        ((JsonObject)refused["contract"]!)["name"] = "App.IRefused";
+        var unknown = Preview(set, "unknown", "Unknown");
+        ((JsonObject)unknown["contract"]!)["name"] = "App.IUnknown";
+
+        var (previews, messages) = Read(set, File(Capture(Preview(set), refused, unknown)));
+
+        Assert.Equal(["tasks-empty"], previews.Select(preview => preview.Id));
+        Assert.Contains("is stale: it was captured from contract App.IUnknown, of assembly App, which is not one of the run's contracts.", Assert.Single(messages), StringComparison.Ordinal);
+    }
+
+    // An assembly or an attribute the set could not read may register any contract: a preview of a contract the set
+    // does not have may be of one of them, and nothing is said of it.
+    [Fact]
+    public void A_preview_of_a_contract_the_set_does_not_have_says_nothing_when_an_assembly_could_not_be_read()
+    {
+        var set = ContractSet.Read(
+            ["App.dll", "Broken.dll"],
+            path => path.EndsWith("Broken.dll", StringComparison.Ordinal)
+                ? new AssemblyStamps(
+                    path, null, ImmutableArray<StampedContract>.Empty,
+                    ImmutableArray.Create(new NativeDiagnostic(NativeRules.UnreadableAssembly, NativeSeverity.Error, "The assembly cannot be read.", path)), Unnamed: true)
+                : new AssemblyStamps(
+                    path, Guid.Empty, ImmutableArray.Create(new StampedContract("App.ITasks", "App", Signature, EmitContextTests.Parsed(Signature))),
+                    ImmutableArray<NativeDiagnostic>.Empty),
+            TestContext.Current.CancellationToken);
+        var unknown = Preview(set, "unknown", "Unknown");
+        ((JsonObject)unknown["contract"]!)["name"] = "App.IUnknown";
+
+        var (previews, messages) = Read(set, File(Capture(Preview(set), unknown)));
+
+        Assert.True(set.Unnamed);
+        Assert.Equal(["tasks-empty"], previews.Select(preview => preview.Id));
+        Assert.Empty(messages);
     }
 }
