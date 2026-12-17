@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json.Nodes;
 using AdamE.Oahu.Analyzers.Model;
 using Xunit;
@@ -197,5 +198,62 @@ public sealed class PreviewCapturesTests : IDisposable
         var (_, messages) = Read(set, File(Capture(preview)));
 
         Assert.Contains("has no title, no streams of the kind the format gives.", Assert.Single(messages), StringComparison.Ordinal);
+    }
+
+    // A field of the wrong kind, or a string whose escapes or bytes are not well-formed Unicode, is one diagnostic
+    // naming the capture, and the other previews, of this file and of the next, are still read.
+    [Theory]
+    [InlineData("id", "number", "has no id of the kind the format gives")]
+    [InlineData("title", "number", "has no title of the kind the format gives")]
+    [InlineData("name", "number", "has no name of the kind the format gives")]
+    [InlineData("source", "number", "has no source of the kind the format gives")]
+    [InlineData("contract", "number", "has no contract.name, no contract.assembly, no contract.hash of the kind the format gives")]
+    [InlineData("contract.name", "number", "has no contract.name of the kind the format gives")]
+    [InlineData("contract.assembly", "number", "has no contract.assembly of the kind the format gives")]
+    [InlineData("contract.hash", "number", "has no contract.hash of the kind the format gives")]
+    [InlineData("streams", "number", "has no streams of the kind the format gives")]
+    [InlineData("id", "surrogate", "has text that is not well-formed Unicode in id")]
+    [InlineData("title", "surrogate", "has text that is not well-formed Unicode in title")]
+    [InlineData("name", "surrogate", "has text that is not well-formed Unicode in name")]
+    [InlineData("source", "surrogate", "has text that is not well-formed Unicode in source")]
+    [InlineData("contract.name", "surrogate", "has text that is not well-formed Unicode in contract.name")]
+    [InlineData("contract.assembly", "surrogate", "has text that is not well-formed Unicode in contract.assembly")]
+    [InlineData("contract.hash", "surrogate", "has text that is not well-formed Unicode in contract.hash")]
+    [InlineData("title", "bytes", "has text that is not well-formed Unicode in title")]
+    [InlineData("stream.number", "string", "has a stream that is not a number and a value")]
+    [InlineData("stream.value", "number", "has a stream that is not a number and a value")]
+    [InlineData("stream.value", "surrogate", "has stream 0, whose value is not base64")]
+    [InlineData("stream.value", "bytes", "has stream 0, whose value is not base64")]
+    public void A_field_of_the_wrong_kind_or_not_well_formed_is_OAHU229_and_the_rest_is_read(string field, string mistake, string says)
+    {
+        var set = Set();
+        var broken = Preview(set, "tasks-broken", "Broken");
+        var (holder, property) = field switch
+        {
+            "stream.number" => ((JsonObject)broken["streams"]![0]!, "number"),
+            "stream.value" => ((JsonObject)broken["streams"]![0]!, "value"),
+            _ when field.StartsWith("contract.", StringComparison.Ordinal) => ((JsonObject)broken["contract"]!, field["contract.".Length..]),
+            _ => (broken, field),
+        };
+        holder[property] = mistake switch
+        {
+            "number" => 7,
+            "string" => "0",
+            _ => "MISTAKE",
+        };
+        var text = Capture(Preview(set, "tasks-a", "A"), broken, Preview(set, "tasks-c", "C"));
+        var bytes = Encoding.UTF8.GetBytes(text.Replace("\"MISTAKE\"", mistake == "surrogate" ? "\"x\\uD800\"" : "\"x\uFFFF\"", StringComparison.Ordinal));
+        if (mistake == "bytes")
+            bytes = [.. bytes.SelectMany<byte, byte>(each => each == 0xEF ? [0xFF] : [each])];
+        var first = Path.Combine(_directory.FullName, "a.json");
+        System.IO.File.WriteAllBytes(first, bytes);
+        var second = File(Capture(Preview(set, "tasks-d", "D")), "b.json");
+
+        var (previews, messages) = Read(set, first, second);
+
+        Assert.Equal(["tasks-a", "tasks-c", "tasks-d"], previews.Select(preview => preview.Id));
+        var message = Assert.Single(messages);
+        Assert.Contains(first, message, StringComparison.Ordinal);
+        Assert.Contains(says, message, StringComparison.Ordinal);
     }
 }

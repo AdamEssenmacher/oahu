@@ -1,6 +1,5 @@
 using System.Collections.Immutable;
 using System.Globalization;
-using System.Text;
 using System.Text.Json;
 using AdamE.Oahu.Analyzers.Model;
 
@@ -39,7 +38,7 @@ internal sealed record CapturedPreview(
 /// <para>
 /// Each problem is <see cref="NativeRules.PreviewsInvalid"/>, about the capture file, and every one is reported: a file
 /// that cannot be read, that is not JSON or not of the format, or of another version, which gives nothing else of it; a
-/// preview whose fields are missing or of the wrong kind, whose ID is empty or whose method's name cannot name a case,
+/// preview whose fields are missing, of the wrong kind or text that is not well-formed Unicode, whose ID is empty or whose method's name cannot name a case,
 /// which is ASCII letters, digits and underscores starting with a letter; a value that is not base64, or a stream given
 /// twice; a contract the run does not have, or of another hash, which says the capture is stale; a stream that is not one
 /// of the contract's states, editables and keyed lists, or one of them left out; and a second preview of an ID, compared
@@ -151,29 +150,44 @@ internal static class PreviewCaptures
         if (element.ValueKind != JsonValueKind.Object)
             return Problem($"{where} is not an object.");
 
-        var id = Text(element, "id");
-        var title = Text(element, "title");
-        var name = Text(element, "name");
-        var source = Text(element, "source");
-        var contract = element.TryGetProperty("contract", out var found) && found.ValueKind == JsonValueKind.Object ? found : (JsonElement?)null;
-        var contractName = contract is { } c1 ? Text(c1, "name") : null;
-        var assembly = contract is { } c2 ? Text(c2, "assembly") : null;
-        var hash = contract is { } c3 ? Text(c3, "hash") : null;
-        var streams = element.TryGetProperty("streams", out var array) && array.ValueKind == JsonValueKind.Array ? array : (JsonElement?)null;
-        var missing = new[]
+        // Each field the format gives: missing or of another kind, or a string that does not decode as Unicode, as an
+        // escaped lone surrogate or bytes that are not UTF-8 do not.
+        var missing = new List<string>();
+        var undecodable = new List<string>();
+        string? Take(JsonElement? holder, string property, string named)
         {
-            ("id", id is null), ("title", title is null), ("name", name is null), ("source", source is null),
-            ("contract.name", contractName is null), ("contract.assembly", assembly is null), ("contract.hash", hash is null),
-            ("streams", streams is null),
-        }.Where(each => each.Item2).Select(each => each.Item1).ToList();
-        if (missing.Count > 0)
-            return Problem($"{where} has no {string.Join(", no ", missing)} of the kind the format gives. {Rebuild}");
+            var (kind, text) = holder is { } value ? Text(value, property) : (Field.Missing, null);
+            if (kind == Field.Missing)
+                missing.Add(named);
+            else if (kind == Field.Undecodable)
+                undecodable.Add(named);
+            return text;
+        }
+
+        var id = Take(element, "id", "id");
+        var title = Take(element, "title", "title");
+        var name = Take(element, "name", "name");
+        var source = Take(element, "source", "source");
+        var contract = element.TryGetProperty("contract", out var found) && found.ValueKind == JsonValueKind.Object ? found : (JsonElement?)null;
+        var contractName = Take(contract, "name", "contract.name");
+        var assembly = Take(contract, "assembly", "contract.assembly");
+        var hash = Take(contract, "hash", "contract.hash");
+        var streams = element.TryGetProperty("streams", out var array) && array.ValueKind == JsonValueKind.Array ? array : (JsonElement?)null;
+        if (streams is null)
+            missing.Add("streams");
+        if (missing.Count > 0 || undecodable.Count > 0)
+        {
+            var parts = new List<string>();
+            if (missing.Count > 0)
+                parts.Add($"no {string.Join(", no ", missing)} of the kind the format gives");
+            if (undecodable.Count > 0)
+                parts.Add($"text that is not well-formed Unicode in {string.Join(", ", undecodable)}");
+            return Problem($"{where} has {string.Join(", and ", parts)}. {Rebuild}");
+        }
 
         var named = $"The preview {source} of the capture {path}";
         if (id!.Length == 0)
             return Problem($"{named} has an empty ID.");
-        if (!WellFormed(id) || !WellFormed(title!))
-            return Problem($"{named} has an ID or a title that is not well-formed Unicode.");
         if (name!.Length == 0 || !char.IsAsciiLetter(name[0]) || name.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '_'))
         {
             return Problem($"{named} is of a method named \"{Shown(name)}\", and a catalog names its case by the method, which is " +
@@ -187,14 +201,16 @@ internal static class PreviewCaptures
         var bad = new List<string>();
         foreach (var stream in streams!.Value.EnumerateArray())
         {
-            if (stream.ValueKind != JsonValueKind.Object || !stream.TryGetProperty("number", out var numberElement) ||
-                !numberElement.TryGetInt32(out var number) || number < 0 || Text(stream, "value") is not { } value)
+            var (kind, value) = stream.ValueKind == JsonValueKind.Object ? Text(stream, "value") : (Field.Missing, null);
+            if (kind == Field.Missing || !stream.TryGetProperty("number", out var numberElement) ||
+                numberElement.ValueKind != JsonValueKind.Number || !numberElement.TryGetInt32(out var number) || number < 0)
             {
                 bad.Add("a stream that is not a number and a value");
                 continue;
             }
 
-            if (Base64(value) is not { } decoded)
+            // A value that does not decode as Unicode is not base64 either.
+            if (value is null || Base64(value) is not { } decoded)
                 bad.Add($"stream {Count(number)}, whose value is not base64");
             else if (!replays.TryAdd(number, new CapturedStream(number, decoded.ToImmutableArray())))
                 bad.Add($"stream {Count(number)} twice");
@@ -241,8 +257,28 @@ internal static class PreviewCaptures
 
     private const string Rebuild = "Build the app again, so that its previews are captured again.";
 
-    private static string? Text(JsonElement element, string property) =>
-        element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+    private enum Field
+    {
+        Text,
+        Missing,
+        Undecodable,
+    }
+
+    // A string property's text; or Missing, when it is not there or not a string; or Undecodable, when its escapes or
+    // its bytes are not well-formed Unicode, which JsonElement.GetString throws for. A text it gives is well-formed.
+    private static (Field Kind, string? Text) Text(JsonElement element, string property)
+    {
+        if (!element.TryGetProperty(property, out var value) || value.ValueKind != JsonValueKind.String)
+            return (Field.Missing, null);
+        try
+        {
+            return (Field.Text, value.GetString());
+        }
+        catch (InvalidOperationException)
+        {
+            return (Field.Undecodable, null);
+        }
+    }
 
     // The bytes of base64 in its canonical alphabet with its padding, and nothing else, not white space either; or null.
     private static byte[]? Base64(string text)
@@ -254,19 +290,6 @@ internal static class PreviewCaptures
             return null;
         var bytes = new byte[text.Length / 4 * 3];
         return Convert.TryFromBase64String(text, bytes, out var written) && Convert.ToBase64String(bytes, 0, written) == text ? bytes[..written] : null;
-    }
-
-    private static bool WellFormed(string text)
-    {
-        try
-        {
-            new UTF8Encoding(false, throwOnInvalidBytes: true).GetByteCount(text);
-            return true;
-        }
-        catch (EncoderFallbackException)
-        {
-            return false;
-        }
     }
 
     // A text from the file as a message shows it: its first 100 characters.
