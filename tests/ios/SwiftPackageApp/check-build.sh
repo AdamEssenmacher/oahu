@@ -15,6 +15,8 @@ set -Eeuo pipefail
 # 8. that build again with only the app's C# changed: neither architecture archives the Swift package again;
 # and last builds the app as it is checked in, for the simulator run: from the checkout, or, given PACKAGE_FOLDER, cold
 # from the packed packages, as an app that installs them is built, with the generated Swift written again.
+# Steps 1 to 8 build without ReadyToRun, which compiles .NET to native code again in each build that changes the C# and
+# took most of the script's time, and which no check of theirs reads. The last build has it, as an app's own build does.
 #
 # Usage: check-build.sh RUNTIME_FOLDER COPY_FOLDER [PACKAGE_FOLDER]. RUNTIME_FOLDER is build-xcframeworks.sh's output.
 # COPY_FOLDER must not exist: the script copies the app, the checkout's build settings and the runtime into it, and
@@ -62,6 +64,7 @@ framework=$work/Screens.xcframework
 bundle=$app/bin/Release/net11.0-ios/iossimulator-arm64/SwiftPackageApp.app
 screens=$app/Screens/Sources/Screens
 screen=$screens/CounterViewModelScreen.swift
+ready_to_run=false
 log=
 
 # The step's log, printed when the step fails, as a failure on CI shows nothing else.
@@ -92,13 +95,13 @@ sync_sources() {
 
 build() {
     (cd "$copy" && dotnet build "$app" -c Release -r iossimulator-arm64 "-p:OahuSwiftRuntimeFolder=$runtime" \
-        "-p:OahuRepository=$repository/" -v:n "$@") > "$log" 2>&1
+        "-p:OahuRepository=$repository/" "-p:PublishReadyToRun=$ready_to_run" -v:n "$@") > "$log" 2>&1
 }
 
 # A build for iossimulator-arm64 and iossimulator-x64 at once, which the SDK runs as one build for each and merges.
 build_universal() {
     (cd "$copy" && dotnet build "$app" -c Release -p:UniversalSimulator=true "-p:OahuSwiftRuntimeFolder=$runtime" \
-        "-p:OahuRepository=$repository/" -v:n "$@") > "$log" 2>&1
+        "-p:OahuRepository=$repository/" "-p:PublishReadyToRun=$ready_to_run" -v:n "$@") > "$log" 2>&1
 }
 
 # Checks that the app at $1 embeds the three frameworks with the architectures $2, as lipo lists them, as its own
@@ -230,6 +233,7 @@ skipped=$(grep -cF 'Skipping target "_OahuArchiveSwiftPackage" because all outpu
 architectures "$products/SwiftPackageApp.app" 'x86_64 arm64'
 sync_sources
 
+ready_to_run=true
 if [[ -z $packages ]]; then
     step 'The app as it is checked in' last
     build || fail 'The last build failed.'

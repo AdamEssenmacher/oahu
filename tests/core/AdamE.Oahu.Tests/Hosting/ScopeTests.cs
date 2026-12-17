@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Loop;
 using AdamE.Oahu.Tests.Sources;
@@ -732,6 +733,185 @@ public sealed class ScopeTests
     private const string DoneMessage = "The scope's owner has run a factory already. An owner runs one.";
 
     private static void ThrowBroke() => throw new FormatException("Broke.");
+
+    // Each look for closed mounts sets the next at twice what it left, and never below the first: a mount that closes
+    // between looks is kept until the next one.
+    [Fact]
+    public void Each_prune_sets_the_next_at_twice_what_is_left_and_never_below_the_first()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var kept = new OahuScopeOwner();
+        for (var index = 0; index <= OahuScope.FirstPrune; index++)
+            kept.Scope.Add(new Cleanup(() => { }));
+        // The look at the first prune left all it found, so the next is at twice that.
+        kept.Scope.Add(Child(log, "kept", 1)).Dispose();
+        kept.Scope.Add(new Cleanup(() => { }));
+        Assert.Equal(OahuScope.FirstPrune + 3, kept.Scope.HeldCount);
+        while (kept.Scope.HeldCount < 2 * OahuScope.FirstPrune)
+            kept.Scope.Add(new Cleanup(() => { }));
+        kept.Scope.Add(new Cleanup(() => { }));
+        Assert.Equal(2 * OahuScope.FirstPrune, kept.Scope.HeldCount);
+        kept.Dispose();
+
+        var emptied = new OahuScopeOwner();
+        for (var index = 0; index < OahuScope.FirstPrune; index++)
+            emptied.Scope.Add(Child(log, "emptied", index + 2)).Dispose();
+        emptied.Scope.Add(new Cleanup(() => { }));
+        Assert.Equal(1, emptied.Scope.HeldCount);
+        // The look left nothing, so the next is at the first prune again.
+        emptied.Scope.Add(Child(log, "retired", 100)).Dispose();
+        emptied.Scope.Add(new Cleanup(() => { }));
+        Assert.Equal(3, emptied.Scope.HeldCount);
+        emptied.Dispose();
+    }
+
+    [Fact]
+    public void Add_off_the_UI_thread_after_the_close_is_a_fault_and_disposes_nothing()
+    {
+        using var host = new LoopHarness();
+        var owner = new OahuScopeOwner();
+        owner.Dispose();
+        var disposals = 0;
+
+        var thrown = OtherThread.Catch(() => owner.Scope.Add(new Cleanup(() => disposals++)));
+
+        Assert.IsType<OahuFaultException>(thrown);
+        Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Equal(0, disposals);
+    }
+
+    [Fact]
+    public void Add_of_null_off_the_UI_thread_throws_ArgumentNullException_and_raises_no_fault()
+    {
+        using var host = new LoopHarness();
+        var owner = new OahuScopeOwner();
+
+        var thrown = OtherThread.Catch(() => owner.Scope.Add<IDisposable>(null!));
+
+        Assert.Equal("resource", Assert.IsType<ArgumentNullException>(thrown).ParamName);
+        Assert.Empty(host.Sink.Faults);
+        owner.Dispose();
+    }
+
+    [Fact]
+    public void Build_with_a_null_factory_off_the_UI_thread_throws_ArgumentNullException_and_raises_no_fault()
+    {
+        using var host = new LoopHarness();
+        var owner = new OahuScopeOwner();
+
+        var thrown = OtherThread.Catch(() => owner.Build<object>(null!));
+
+        Assert.Equal("factory", Assert.IsType<ArgumentNullException>(thrown).ParamName);
+        Assert.Empty(host.Sink.Faults);
+        owner.Dispose();
+    }
+
+    [Fact]
+    public void Build_off_the_UI_thread_after_the_close_is_a_fault_and_runs_no_factory()
+    {
+        using var host = new LoopHarness();
+        var owner = new OahuScopeOwner();
+        owner.Dispose();
+        var called = false;
+
+        var thrown = OtherThread.Catch(() => owner.Build(_ =>
+        {
+            called = true;
+            return new object();
+        }));
+
+        Assert.IsType<OahuFaultException>(thrown);
+        Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.False(called);
+    }
+
+    // The close is checked before the one factory an owner runs: a Build after a build and the close is refused as
+    // closed, as is one from inside a factory that closed the scope.
+    [Fact]
+    public void A_Build_once_the_close_has_begun_throws_ObjectDisposedException_whatever_the_owner_has_built()
+    {
+        using var host = new LoopHarness();
+        var built = new OahuScopeOwner();
+        built.Build(_ => new object());
+        built.Dispose();
+        var building = new OahuScopeOwner();
+        Exception? nested = null;
+
+        Assert.Throws<ObjectDisposedException>(() => built.Build(_ => new object()));
+        Assert.Throws<ObjectDisposedException>(() => building.Build(_ =>
+        {
+            building.Dispose();
+            nested = Record.Exception(() => building.Build(_ => new object()));
+            return new object();
+        }));
+
+        Assert.IsType<ObjectDisposedException>(nested);
+    }
+
+    [Fact]
+    public void A_factory_that_closes_the_scope_and_returns_null_throws_ObjectDisposedException()
+    {
+        using var host = new LoopHarness();
+        var owner = new OahuScopeOwner();
+
+        Assert.Throws<ObjectDisposedException>(() => owner.Build<object>(_ =>
+        {
+            owner.Dispose();
+            return null!;
+        }));
+    }
+
+    // Build lets go of what the close disposed also when the view model's disposal throws.
+    [Fact]
+    public void A_view_model_whose_disposal_throws_after_a_close_in_the_factory_leaves_the_scope_keeping_nothing()
+    {
+        using var host = new LoopHarness();
+        var owner = new OahuScopeOwner();
+        var broke = new FormatException();
+
+        var thrown = Record.Exception(() => owner.Build(_ =>
+        {
+            owner.Dispose();
+            return new Cleanup(() => throw broke);
+        }));
+
+        Assert.Same(broke, thrown);
+        Assert.False(owner.Scope.KeepsDisposed);
+    }
+
+    [Fact]
+    public void A_closed_scope_keeps_no_reference_to_its_view_model()
+    {
+        using var host = new LoopHarness();
+        var owner = new OahuScopeOwner();
+        var model = BuildWeakly(owner);
+
+        owner.Dispose();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.False(model.IsAlive);
+        GC.KeepAlive(owner);
+    }
+
+    [Fact]
+    public void Two_failures_leave_as_one_AggregateException_that_says_the_scope_failed_to_close()
+    {
+        using var host = new LoopHarness();
+        var owner = new OahuScopeOwner();
+        owner.Scope.Add(new Cleanup(() => throw new FormatException("Older.")));
+        owner.Scope.Add(new Cleanup(() => throw new FormatException("Newer.")));
+
+        var thrown = Assert.Throws<AggregateException>(owner.Dispose);
+
+        Assert.StartsWith("Closing the scope failed.", thrown.Message, StringComparison.Ordinal);
+    }
+
+    // Not inlined, so that no local of the test keeps the view model.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference BuildWeakly(OahuScopeOwner owner) => new(owner.Build(_ => new Cleanup(() => { })));
 
     private static OahuMount Child(List<string> log, string name, long id) =>
         new Exporter(log).CreateOwnedScreen(new Provider(), _ => log.Add(name + " native"))

@@ -2,9 +2,10 @@ import XCTest
 
 /// Types into SwiftUI text fields bound to editables, with the simulator's keyboard, and checks what each field shows
 /// against the text-editing promises of milestone 8. The fields are wrapped in `OahuSettled` unless a test launches
-/// the plain screen (`-plain`):
+/// the plain screen (`-plain`), and bound to the generated-style model unless it launches the native one (`-native`):
 /// 1. an edit settled as typed never resets the field, the caret or marked text;
-/// 2. an edit the view model changes or refuses shows the settled value while editing, the caret at the end;
+/// 2. an edit the view model changes or refuses shows the settled value while editing, the caret kept in the text the
+///    view model did not change;
 /// 3. a change from the view model shows at once, except during a composition, after which it shows;
 /// 4. a composition is never ended by a settled value or a view-model change;
 /// 5. one edit per distinct proposal.
@@ -303,6 +304,241 @@ final class TextEditingUITests: XCTestCase {
         field.typeText("ab")
         field.typeText("1")
         waitFor(field, toShow: "ab")
+    }
+
+    // MARK: A native model, wrapped or not, and the generated-style one
+
+    /// The forms an edit settled as typed must not tell apart: a native `@Observable` model on a plain binding, as an
+    /// app without Oahu has it, the same model wrapped in `OahuSettled`, and the generated-style model wrapped.
+    private static let forms = [
+        ("native plain", ["-native", "-plain"]), ("native wrapped", ["-native"]), ("generated wrapped", []),
+    ]
+
+    /// Launches each form with `arguments`, makes `edit` in it, and checks the focused field's state after it against
+    /// `expected`, naming the form that differs.
+    private func checkEachForm(
+        _ arguments: [String] = [], shows expected: String, after edit: () -> Void, file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        for (name, form) in Self.forms {
+            launch("accept", form + arguments)
+            focus()
+            edit()
+            XCTAssertEqual(state(), expected, name, file: file, line: line)
+        }
+    }
+
+    /// "b" typed between "a" and "c": in every form the field shows "abc" with the caret after the "b", and the model
+    /// holds "abc".
+    func testAnInsertInTheMiddleShowsTheSameTextCaretAndValueInEveryForm() {
+        checkEachForm(shows: "field=abc caret=2 marked=false title=abc") {
+            field.typeText("ac")
+            app.buttons["caret1"].tap()
+            field.typeText("b")
+        }
+    }
+
+    /// "xy" pasted over the "bc" of "abcd", through UIKit's paste: in every form the field shows "axyd" with the caret
+    /// after the "y", and the model holds "axyd".
+    func testAPasteOverASelectionShowsTheSameTextCaretAndValueInEveryForm() {
+        checkEachForm(shows: "field=axyd caret=3 marked=false title=axyd") {
+            field.typeText("abcd")
+            app.buttons["select13"].tap()
+            app.buttons["pasteXY"].tap()
+        }
+    }
+
+    /// The insert in the middle in a multi-line field.
+    func testAnInsertInTheMiddleOfAMultiLineFieldShowsTheSameTextCaretAndValueInEveryForm() {
+        checkEachForm(["-vertical"], shows: "field=abc caret=2 marked=false title=abc") {
+            field.typeText("ac")
+            app.buttons["caret1"].tap()
+            field.typeText("b")
+        }
+    }
+
+    /// Focus leaves the title one main-queue turn after "a", inside the hold of its upper-cased answer (`Leave on
+    /// key`): in both wrapped forms the title still held "a" when UIKit reported its editing ended (the `ended`
+    /// label), so focus left inside the hold and not after it; the title field ends showing "A", the model holds "A",
+    /// and the model received the key's edit alone, after the one the focusing tap makes, so leaving neither loses the
+    /// settled value nor proposes it back (measured on iOS 17.5 and 27.2). A native model on a plain binding is left
+    /// out, as it differs by OS: on iOS 27.2 its field showed "A" and set "A" back twice as editing ended, and on iOS
+    /// 17.5 it kept "a".
+    func testLeavingTheFieldInsideAHoldShowsTheSettledValueAndProposesNothingMore() {
+        for (name, form) in Self.forms where name != "native plain" {
+            launch("uppercase", form)
+            focus()
+            app.buttons["leaveOnKey"].tap()
+            type("a", into: field)
+            let subtitle = app.textFields["subtitle"]
+            let focused = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: subtitle)
+            XCTAssertEqual(XCTWaiter.wait(for: [focused], timeout: 15), .completed, name)
+            // UIKit reports the end of the title's editing before the subtitle has focus, but SwiftUI may draw the
+            // label after it. The wait only waits: the text is checked on one reading after it.
+            let ended = app.staticTexts["ended"].firstMatch
+            let reported = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "label.integerValue >= 1"), object: ended)
+            _ = XCTWaiter.wait(for: [reported], timeout: 15)
+            XCTAssertEqual(ended.label, "1 [a]", name)
+            waitFor(field, toShow: "A")
+            XCTAssertEqual(state(), "field= caret=0 marked=false title=A", name)
+            XCTAssertEqual(app.staticTexts["proposals"].label, "2 [|a]", name)
+        }
+    }
+
+    /// "1" is refused, and "c" follows in the same `typeText`, 14 to 33 ms later on the iOS 17.5 and 27.2 simulators,
+    /// inside the 50 ms hold, while the field still shows "ab1": in both wrapped forms the key is made to the model's
+    /// "ab", and the field and the model end with "abc". Proposed as the field's text, "ab1c", it was refused too.
+    func testAKeyTypedRightAfterARefusedKeyIsKeptInEachWrappedForm() {
+        for (name, form) in Self.forms where name != "native plain" {
+            launch("refuseDigits", form)
+            focus()
+            field.typeText("ab")
+            field.typeText("1c")
+            waitFor(field, toShow: "abc")
+            XCTAssertEqual(state(), "field=abc caret=3 marked=false title=abc", name)
+        }
+    }
+
+    /// "1" typed into the middle of "ab" is refused, and the field shows "ab" within 100 ms of the key, by the app's
+    /// own clock (`-sample`, see `KeyLog` in the app). A native model does not notify when it stores the value it
+    /// held: without the wrapper telling SwiftUI to read again when a hold starts, its field showed the refusal only at
+    /// the second release, 156 to 166 ms after the key, and with it at the first, 53 to 67 ms after (iOS 17.5, 18.6
+    /// and 27.2). Of the offsets sampled in those measurements (a turn, 20, 60, 100, 150 and 300 ms), 100 ms has the
+    /// widest margin from both: 33 ms after the latest first release and 56 ms before the earliest second.
+    func testARefusalShowsAtTheFirstReleaseInEachWrappedForm() {
+        for (name, form) in Self.forms where name != "native plain" {
+            launch("refuseDigits", form + ["-sample"])
+            focus()
+            field.typeText("ab")
+            app.buttons["caret1"].tap()
+            guard let before = Self.edits(in: keysLabel.label)?.count else {
+                XCTFail("\(name): cannot read UIKit's edits from '\(keysLabel.label)'")
+                continue
+            }
+            field.typeText("1")
+            waitFor(field, toShow: "ab")
+            let entry = "sample 100 ms after edit \(before + 1): "
+            var sample: String?
+            for _ in 0..<5 where sample == nil {
+                app.buttons["read"].tap()
+                sample = traceLabel.label.components(separatedBy: "; ").first { $0.contains(entry) }
+                    .map { String($0[$0.range(of: entry)!.upperBound...]) }
+            }
+            XCTAssertEqual(sample, "\"ab\"", "\(name): trace \(traceLabel.label)")
+        }
+    }
+
+    // MARK: The caret across a settled value that differs
+
+    /// Waits up to fifteen seconds for the focused field's state, read in the app (see `state`), to be `expected`, and
+    /// checks it on one reading after the wait. A `SecureField` shows dots, so the text and the caret are read from
+    /// the app's state line for every control alike.
+    private func waitForState(_ expected: String, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
+        let deadline = Date().addingTimeInterval(15)
+        while state() != expected, Date() < deadline { usleep(100_000) }
+        XCTAssertEqual(
+            state(), expected, "\(message); proposals \(app.staticTexts["proposals"].label); UIKit edits "
+                + "\(keysLabel.exists ? keysLabel.label : "not shown")", file: file, line: line)
+    }
+
+    /// In both wrapped forms, with `answer` and `arguments`: types `start` into the title's control, which `element`
+    /// finds, and waits for `started`; taps `caret` to put the caret inside the text; types `first`, which the view
+    /// model settles on another value, and waits for `afterFirst`, the caret where the key left it in the text the view
+    /// model did not change; then types `second`, which must land at that caret, and waits for `afterSecond`.
+    private func checkTheCaretInEachWrappedForm(
+        _ answer: String, _ arguments: [String] = [], in element: () -> XCUIElement, start: String, started: String,
+        caret: String, first: String, afterFirst: String, second: String, afterSecond: String,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        for (name, form) in Self.forms where name != "native plain" {
+            launch(answer, form + arguments)
+            focus(element())
+            type(start, into: element(), file: file, line: line)
+            waitForState(started, name, file: file, line: line)
+            app.buttons[caret].tap()
+            element().typeText(first)
+            waitForState(afterFirst, name, file: file, line: line)
+            element().typeText(second)
+            waitForState(afterSecond, name, file: file, line: line)
+        }
+    }
+
+    /// "b" typed between the "A" and the "C" of "AC" settles as "ABC": the caret stays after the "B", and a "d" typed
+    /// next lands there. Without the wrapper keeping it, SwiftUI's write of "ABC" put the caret at the end, and the
+    /// "d" gave "ABCD".
+    func testAnUppercasedKeyInTheMiddleKeepsTheCaretAfterItInEachWrappedForm() {
+        checkTheCaretInEachWrappedForm(
+            "uppercase", in: { field }, start: "ac", started: "field=AC caret=2 marked=false title=AC", caret: "caret1",
+            first: "b", afterFirst: "field=ABC caret=2 marked=false title=ABC",
+            second: "d", afterSecond: "field=ABDC caret=3 marked=false title=ABDC")
+    }
+
+    /// "1" typed between the "a" and the "b" of "ab" is refused: the caret goes back between them, and a "c" lands
+    /// there.
+    func testARefusedKeyInTheMiddlePutsTheCaretBackWhereItWasTypedInEachWrappedForm() {
+        checkTheCaretInEachWrappedForm(
+            "refuseDigits", in: { field }, start: "ab", started: "field=ab caret=2 marked=false title=ab",
+            caret: "caret1", first: "1", afterFirst: "field=ab caret=1 marked=false title=ab",
+            second: "c", afterSecond: "field=acb caret=2 marked=false title=acb")
+    }
+
+    /// "x" typed after the "b" of "abcde" under a cut to five: the cut takes the "e" at the end, the caret stays after
+    /// the "x", and a "y" lands there.
+    func testACutAtTheEndKeepsACaretBeforeItInEachWrappedForm() {
+        checkTheCaretInEachWrappedForm(
+            "cutToFive", in: { field }, start: "abcde", started: "field=abcde caret=5 marked=false title=abcde",
+            caret: "caret2", first: "x", afterFirst: "field=abxcd caret=3 marked=false title=abxcd",
+            second: "y", afterSecond: "field=abxyc caret=4 marked=false title=abxyc")
+    }
+
+    /// The upper-case case in each other control `OahuSettled` names: SwiftUI writes each through another setter of
+    /// another UIKit class (see `UIKitInput.watchWrites` in the library), and the caret is kept in each.
+    private func checkAnUppercasedKeyInTheMiddle(_ arguments: [String], in element: () -> XCUIElement) {
+        checkTheCaretInEachWrappedForm(
+            "uppercase", arguments, in: element, start: "ac", started: "field=AC caret=2 marked=false title=AC",
+            caret: "caret1", first: "b", afterFirst: "field=ABC caret=2 marked=false title=ABC",
+            second: "d", afterSecond: "field=ABDC caret=3 marked=false title=ABDC")
+    }
+
+    func testAnUppercasedKeyInTheMiddleOfAMultiLineFieldKeepsTheCaret() {
+        checkAnUppercasedKeyInTheMiddle(["-vertical"]) { field }
+    }
+
+    func testAnUppercasedKeyInTheMiddleOfASearchFieldKeepsTheCaret() {
+        checkAnUppercasedKeyInTheMiddle(["-search"]) { app.searchFields.firstMatch }
+    }
+
+    func testAnUppercasedKeyInTheMiddleOfASecureFieldKeepsTheCaret() {
+        checkAnUppercasedKeyInTheMiddle(["-secure"]) { app.secureTextFields["title"] }
+    }
+
+    func testAnUppercasedKeyInTheMiddleOfATextEditorKeepsTheCaret() {
+        checkAnUppercasedKeyInTheMiddle(["-editor"]) { field }
+    }
+
+    /// A backspace after the "b" of "abcd" is refused (`refuseDeletions`): in both wrapped forms the field shows "abcd"
+    /// again with the caret back after the "b", at 2, where it was before the key, and not at 1, where the key left
+    /// it, nor at the end, where SwiftUI's write alone puts it. The same after the first "o" of "book", where the "o"
+    /// the view model keeps could have been added on either side of the caret, which goes back between the two.
+    func testARefusedBackspaceInTheMiddleLeavesTheCaretWhereItWasInEachWrappedForm() {
+        for text in ["abcd", "book"] {
+            for (name, form) in Self.forms where name != "native plain" {
+                launch("refuseDeletions", form)
+                focus()
+                field.typeText(text)
+                app.buttons["caret2"].tap()
+                guard let before = Self.edits(in: keysLabel.label)?.count else {
+                    XCTFail("\(name): cannot read UIKit's edits from '\(keysLabel.label)'")
+                    continue
+                }
+                field.typeText(XCUIKeyboardKey.delete.rawValue)
+                waitForKeys(before + 1)
+                waitFor(field, toShow: text)
+                XCTAssertEqual(state(), "field=\(text) caret=2 marked=false title=\(text)", "\(name), \(text)")
+            }
+        }
     }
 
     // MARK: The plain binding, without OahuSettled

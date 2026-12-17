@@ -127,7 +127,7 @@ public sealed partial class ContractModelTests
     [Fact]
     public void The_vectors_can_be_generated_together()
     {
-        const string Starts = "oahu 2 contract ";
+        const string Starts = "oahu 3 contract ";
         var signatures = Directory.GetDirectories(VectorsDirectory)
             .Select(vector => File.ReadAllText(Path.Combine(vector, "signature.txt")).TrimEnd('\n').Split('\n'))
             .ToArray();
@@ -319,7 +319,7 @@ public sealed partial class ContractModelTests
         { "event System.Action Changed { add { } remove { } }", "OAHU008", "Changed is not a stream or a method." },
         { "IOahuState<float> Ratio { get; }", "OAHU019", "float is not a type a contract value may have." },
         { "IOahuState<System.Guid> Id { get; }", "OAHU019", "System.Guid is not a type a contract value may have." },
-        { "IOahuState<System.DateOnly> Day { get; }", "OAHU019", "System.DateOnly is not a type a contract value may have." },
+        { "IOahuState<System.DateTime> Day { get; }", "OAHU019", "System.DateTime is not a type a contract value may have." },
         { "IOahuState<Other.Result> Outcome { get; }", "OAHU023", "Other.Result.Done<T> is generic, or declared in a generic type." },
         { "static abstract string Shown { get; }", "OAHU008", "Property Shown is not a stream." },
         {
@@ -634,7 +634,7 @@ public sealed partial class ContractModelTests
             public enum Mood { Calm }
             """;
         const string Signature = """
-            oahu 2 contract Screen
+            oahu 3 contract Screen
             stream 0 state Plain: Plain
             stream 1 state Row: Row
             stream 2 events Small: Small?
@@ -797,7 +797,7 @@ public sealed partial class ContractModelTests
         var top = chain == "records through a field" ? "T0?" : "T0";
         var source = new System.Text.StringBuilder(
             $"using AdamE.Oahu;\nnamespace Deep;\n[OahuContract]\npublic interface IDeep {{ IOahuState<{top}> Top {{ get; }} }}\n");
-        var signature = new System.Text.StringBuilder($"oahu 2 contract Deep\nstream 0 state Top: {top}\n");
+        var signature = new System.Text.StringBuilder($"oahu 3 contract Deep\nstream 0 state Top: {top}\n");
         for (var i = 0; i < Length; i++)
         {
             source.AppendFormat(culture, link, i, i + 1).Append('\n');
@@ -1142,7 +1142,7 @@ public sealed partial class ContractModelTests
     {
         {
             "System", "TimeSpan", """
-            oahu 2 contract Clock
+            oahu 3 contract Clock
             stream 0 state Lap: Lap
             member 0 method Wait() task
             type Lap = record {Elapsed: TimeSpan, At: instant}
@@ -1151,7 +1151,7 @@ public sealed partial class ContractModelTests
         },
         {
             "System", "DateTimeOffset", """
-            oahu 2 contract Clock
+            oahu 3 contract Clock
             stream 0 state Lap: Lap
             member 0 method Wait() task
             type Lap = record {Elapsed: duration, At: DateTimeOffset}
@@ -1160,7 +1160,7 @@ public sealed partial class ContractModelTests
         },
         {
             "System.Threading", "CancellationToken", """
-            oahu 2 contract Clock
+            oahu 3 contract Clock
             stream 0 state Lap: Lap
             member 0 method Wait(until: CancellationToken) task
             type Lap = record {Elapsed: duration, At: instant}
@@ -1208,6 +1208,59 @@ public sealed partial class ContractModelTests
         }
     }
 
+    // A contract of days and times of day wherever a value may be: a state, an editable, an events stream, a row's
+    // field, a record's field, a method's value, nullable and in a list. The generator's tests run its exporter.
+    internal const string DaysAndTimesSource = """
+        using System;
+        using System.Threading.Tasks;
+        using AdamE.Oahu;
+
+        namespace Calendar;
+
+        [OahuContract]
+        public interface IPlannerViewModel
+        {
+            IOahuState<DateOnly> Today { get; }
+            IOahuEditable<TimeOnly?> Alarm { get; }
+            IOahuEvents<OahuList<DateOnly>> Holidays { get; }
+            IOahuKeyedList<Slot> Slots { get; }
+            IOahuState<Plan> Plan { get; }
+            Task Move(DateOnly? to);
+            void Ring(OahuList<TimeOnly?> at);
+        }
+
+        public sealed record Slot(string Key, DateOnly Day, TimeOnly Starts) : IOahuKeyed;
+
+        public readonly record struct Plan(DateOnly? Due, OahuList<TimeOnly> Times);
+        """;
+
+    [Fact]
+    public void A_DateOnly_is_a_day_and_a_TimeOnly_a_time_wherever_a_value_may_be()
+    {
+        const string Signature = """
+            oahu 3 contract PlannerViewModel
+            stream 0 state Today: day
+            stream 1 editable Alarm: time?
+            stream 2 events Holidays: list<day>
+            stream 3 list Slots: Slot
+            stream 4 state Plan: Plan
+            member 0 edit Alarm: stream 1
+            member 1 method Move(to: day?) task
+            member 2 method Ring(at: list<time?>)
+            type Slot = keyed record {Key: string, Day: day, Starts: time}
+            type Plan = record {Due: day?, Times: list<time>}
+            """;
+
+        Assert.All(Readings(DaysAndTimesSource), model => Assert.Equal(Signature, model.Signature));
+        var model = FromSource(DaysAndTimesSource);
+        Assert.Equal(new ValueTypeModel(ValueKind.Day, false), model.Streams[0].Type);
+        Assert.Equal(new ValueTypeModel(ValueKind.Time, true), model.Streams[1].Type);
+        var (read, problem) = ContractSignature.Parse(Signature);
+        Assert.Null(problem);
+        Assert.Equal(Signature, read!.Signature);
+        Assert.Equal(model.Streams, read.Streams);
+    }
+
     // A method that returns a record the contract's assembly declares as System.Threading.Tasks.Task returns no task.
     [Fact]
     public void A_record_named_Task_is_not_a_task()
@@ -1251,7 +1304,7 @@ public sealed partial class ContractModelTests
             public readonly record struct Marker;
             """;
         const string signature = """
-            oahu 2 contract View
+            oahu 3 contract View
             stream 0 state Current: Marker
             type Marker = record {}
             """;
@@ -1289,7 +1342,7 @@ public sealed partial class ContractModelTests
             }
             """;
         const string signature = """
-            oahu 2 contract View
+            oahu 3 contract View
             stream 0 state Item: Item
             stream 1 state Shape: Shape
             type Item = record {Name: string, Count: int}

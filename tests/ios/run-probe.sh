@@ -180,12 +180,19 @@ else
     device=$own_device
 fi
 
+# What the launch waits for before the app runs is timed, as it can be minutes on a hosted runner.
+timed() {
+    echo "$1 took $((SECONDS - started)) seconds."
+    started=$SECONDS
+}
+started=$SECONDS
 # A fresh simulator's first boot took between three and more than five minutes on a hosted runner.
 if ! bounded 600 xcrun simctl bootstatus "$device" -b > "$work/boot.txt" 2>&1; then
     cat "$work/boot.txt" >&2
     echo "The simulator did not boot." >&2
     exit 1
 fi
+timed "The simulator's boot"
 if [[ -z $own_device ]]; then
     bounded 60 xcrun simctl terminate "$device" "$bundle_id" > /dev/null 2>&1 || true
     # The first call that reaches a simulator's app installer after its boot is this one, and on a hosted runner
@@ -198,6 +205,7 @@ if [[ -z $own_device ]]; then
             exit 1
         fi
     fi
+    timed "Removing an earlier $bundle_id"
 fi
 # The first install on a simulator of the script's own, just booted, did not finish in two minutes on a hosted
 # runner either, so it has longer here and one more try: whether it was slow or stuck there is not known.
@@ -205,6 +213,7 @@ if ! bounded 300 xcrun simctl install "$device" "$app"; then
     echo "Installing again." >&2
     bounded 300 xcrun simctl install "$device" "$app"
 fi
+timed "Installing $bundle_id"
 
 # The console carries the app's own stdout and stderr for this launch only, and simctl returns when the app
 # exits. Output after the launch limit is not read.

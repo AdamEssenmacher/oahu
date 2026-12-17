@@ -1203,8 +1203,8 @@ public sealed class ContractAnalyzerTests
         Assert.Equal(["OAHU019 Contracts.cs Widget"], Described(diagnostics));
         Assert.Equal(
             "Widget.Ratio, in \"Library, Widget.Scale\": float is not a type a contract value may have. A value is a bool, an " +
-            "int, a long, a double, a string, a DateTimeOffset, a TimeSpan, an OahuColor, an enum, a record, a union, an " +
-            "OahuList<T> of values, or a nullable value of one of them.",
+            "int, a long, a double, a string, a DateTimeOffset, a TimeSpan, a DateOnly, a TimeOnly, an OahuColor, an enum, a " +
+            "record, a union, an OahuList<T> of values, or a nullable value of one of them.",
             diagnostics[0].GetMessage(CultureInfo.InvariantCulture));
     }
 

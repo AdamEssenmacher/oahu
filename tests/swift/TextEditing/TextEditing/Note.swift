@@ -96,6 +96,8 @@ enum Answer: String, CaseIterable {
     case refuseDigitsOnce
     /// Cuts the text to five characters.
     case cutToFive
+    /// Refuses any text shorter than the title, as a backspace or a cut makes: the title stays what it was.
+    case refuseDeletions
 
     /// The settled value for `proposed`, when the value is `current` and the answer has refused `refusals` times.
     func settle(_ proposed: String, current: String, refusals: Int) -> String {
@@ -110,6 +112,7 @@ enum Answer: String, CaseIterable {
         case .refuseDigits: proposed.contains(where: \.isNumber) ? current : proposed
         case .refuseDigitsOnce: refusals == 0 && proposed.contains(where: \.isNumber) ? current : proposed
         case .cutToFive: String(proposed.prefix(5))
+        case .refuseDeletions: proposed.count < current.count ? current : proposed
         }
     }
 }

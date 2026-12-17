@@ -102,6 +102,8 @@ internal enum ValueKind
     String,
     Instant,
     Duration,
+    Day,
+    Time,
     Color,
     Unit,
     List,
