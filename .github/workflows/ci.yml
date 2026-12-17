@@ -288,8 +288,9 @@ jobs:
         if: ${{ !cancelled() && steps.workload.outcome == 'success' }}
         run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet pack src/android/AdamE.Oahu.Android/AdamE.Oahu.Android.csproj -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Release -o "$RUNNER_TEMP/android-package"
 
-      # The core package, which the Android package depends on, and AdamE.Oahu.Build, packed beside it at its version
-      # for the apps below that are built from the packages. A step of their own, so that their failure leaves the Android
+      # The core package, which the Android package depends on, AdamE.Oahu.Build, and AdamE.Oahu.Testing, which the
+      # Gradle module app's preview fixtures reference, packed beside it at its version for the apps below that are
+      # built from the packages. A step of their own, so that their failure leaves the Android
       # package's own checks to run.
       - name: Pack the core and build packages beside it
         id: companion-pack
@@ -297,6 +298,7 @@ jobs:
         run: |
           dotnet pack src/core/AdamE.Oahu/AdamE.Oahu.csproj -c Release -o "$RUNNER_TEMP/android-package"
           dotnet pack src/build/AdamE.Oahu.Build/AdamE.Oahu.Build.csproj -c Release -o "$RUNNER_TEMP/android-package"
+          dotnet pack src/testing/AdamE.Oahu.Testing/AdamE.Oahu.Testing.csproj -c Release -o "$RUNNER_TEMP/android-package"
 
       - name: Check the Android package's layout
         if: ${{ !cancelled() && steps.android-pack.outcome == 'success' }}
@@ -323,7 +325,7 @@ jobs:
         run: JAVA_HOME="$JAVA_HOME_21_X64" JavaSdkDirectory="$JAVA_HOME_21_X64" dotnet test tests/build/AdamE.Oahu.Build.Integration.Tests -c Release -- --filter-class AdamE.Oahu.Build.Integration.Tests.AndroidBuildTests --fail-skips on
 
       # An app with its own Gradle module, built from the packages packed above with real Gradle: a cold build whose
-      # APK holds the module's screen and the generated model, a build that runs no Gradle, a changed screen, a renamed
+      # APK holds the module's screen, the generated model and the preview catalog, a build that runs no Gradle, a changed screen, a renamed
       # contract, a generation error that runs no Gradle, a Kotlin error at its file, line and column, a Release build,
       # a module that compiles no Kotlin, and Clean then a build. It builds and edits a copy of the app, and ends with the copy as it is checked in.
       - name: Check the build of an app's Gradle module
@@ -546,11 +548,12 @@ jobs:
         run: bash tests/ios/package/test-pack-rules.sh
 
       # An app with its own Swift package, built by AdamE.Oahu.Build's targets with the XCFrameworks above as its
-      # runtime: a cold build that embeds the three frameworks, an incremental build that skips the Swift archive, a
-      # runtime slice changed in place, a renamed contract, a generation error that runs no xcodebuild, a Swift error at
-      # its file and line, and a build for both simulator architectures at once, cold and incremental. It builds and
-      # edits a copy of the app, and ends by building the copy as it is checked in, cold from the packages packed above,
-      # as an app that installs them is built, which the simulator then runs.
+      # runtime: a cold build that embeds the three frameworks and the package's resources, an incremental build that
+      # skips the Swift archive, a resource changed and one removed, a runtime slice changed in place, a renamed
+      # contract, a generation error that runs no xcodebuild, a Swift error at its file and line, and a build for both
+      # simulator architectures at once, cold and incremental. It builds and edits a copy of the app, and ends by
+      # building the copy as it is checked in, cold from the packages packed above, as an app that installs them is
+      # built, which the simulator then runs.
       - name: Check the build of an app's Swift package
         id: swift-package-app
         if: ${{ !cancelled() && steps.ios-pack.outcome == 'success' }}
@@ -579,7 +582,8 @@ jobs:
         if: ${{ !cancelled() && steps.smoke-app.outcome == 'success' && steps.simulator.outcome == 'success' }}
         run: bash tests/ios/run-probe.sh "$SMOKE/bin/Release/net11.0-ios/iossimulator-arm64/AdamE.Oahu.iOS.Smoke.app" com.adamessenmacher.oahu.iossmoke 'PASS iOS host smoke'
 
-      # The screen of the app's Swift package appears, from the framework the build made, and calls its view model.
+      # The screen of the app's Swift package appears, from the framework the build made, loads the package's resources
+      # and calls its view model.
       - name: Run the Swift package app on an iOS simulator
         if: ${{ !cancelled() && steps.swift-package-app.outcome == 'success' && steps.simulator.outcome == 'success' }}
         run: bash tests/ios/run-probe.sh "$RUNNER_TEMP/swift-package-app/SwiftPackageApp/App/bin/Release/net11.0-ios/iossimulator-arm64/SwiftPackageApp.app" com.adamessenmacher.oahu.swiftpackageapp "PASS the Swift package's screen appeared"
@@ -1108,12 +1112,14 @@ jobs:
                           remarks = xml.find(".//member[@name='T:AdamE.Oahu.IOahuKeyed']/remarks")
                           if remarks is None or "OAHU037" not in "".join(remarks.itertext()):
                               errors.append(f"IOahuKeyed remarks missing the row diagnostic in {package.name}")
-                  # The build package is targets and a tool: no library, no dependency, and a tool that runs on .NET 11,
-                  # or on the lowest later major version when 11 is missing. Its symbols are embedded in the tool, as a symbol package holds lib/'s.
+                  # The build package is targets and two tools, the generator and the preview runner: no library, no
+                  # dependency, and tools that run on .NET 11, or on the lowest later major version when 11 is missing.
+                  # Their symbols are embedded in the tools, as a symbol package holds lib/'s.
                   if package_id == "AdamE.Oahu.Build":
                       names = archive.namelist()
                       tool = "tools/net11.0/any/"
-                      for name in ["AdamE.Oahu.Build.dll", "AdamE.Oahu.Build.deps.json", "AdamE.Oahu.Build.runtimeconfig.json"]:
+                      for name in ["AdamE.Oahu.Build.dll", "AdamE.Oahu.Build.deps.json", "AdamE.Oahu.Build.runtimeconfig.json",
+                                   "AdamE.Oahu.Build.PreviewRunner.dll", "AdamE.Oahu.Build.PreviewRunner.runtimeconfig.json"]:
                           if tool + name not in names:
                               errors.append(f"Missing {tool}{name} in {package.name}")
                       for name in ["buildTransitive/AdamE.Oahu.Build.props", "buildTransitive/AdamE.Oahu.Build.targets",
@@ -1126,10 +1132,11 @@ jobs:
                           errors.append(f"Dependencies in {package.name}, which an app would get with the build targets")
                       if nuspec.findtext("{*}metadata/{*}developmentDependency") != "true":
                           errors.append(f"{package.name} is not a development dependency, so an app's dependents would get it")
-                      if tool + "AdamE.Oahu.Build.runtimeconfig.json" in names:
-                          runtime = json.loads(archive.read(tool + "AdamE.Oahu.Build.runtimeconfig.json"))
-                          if runtime["runtimeOptions"].get("rollForward") != "Major":
-                              errors.append(f"The tool in {package.name} does not roll forward to a newer major .NET")
+                      for config in ["AdamE.Oahu.Build.runtimeconfig.json", "AdamE.Oahu.Build.PreviewRunner.runtimeconfig.json"]:
+                          if tool + config in names:
+                              runtime = json.loads(archive.read(tool + config))
+                              if runtime["runtimeOptions"].get("rollForward") != "Major":
+                                  errors.append(f"The tool of {config} in {package.name} does not roll forward to a newer major .NET")
                       continue
               if not package.with_suffix(".snupkg").is_file():
                   errors.append(f"No symbol package for {package.name}")

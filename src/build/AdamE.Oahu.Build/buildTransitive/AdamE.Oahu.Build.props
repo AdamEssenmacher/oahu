@@ -1,9 +1,10 @@
 <Project>
     <!--
-        The native code generator that AdamE.Oahu.Build.targets runs: the package's own copy. A build of this repository's
-        tests sets it to the tool it built.
+        The native code generator that AdamE.Oahu.Build.targets runs, and the preview runner that captures an app's
+        preview fixtures: the package's own copies. A build of this repository's tests sets them to the ones it built.
     -->
     <PropertyGroup>
         <OahuNativeToolPath Condition="'$(OahuNativeToolPath)' == ''">$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)../tools/net11.0/any/AdamE.Oahu.Build.dll'))</OahuNativeToolPath>
+        <OahuPreviewRunnerPath Condition="'$(OahuPreviewRunnerPath)' == ''">$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)../tools/net11.0/any/AdamE.Oahu.Build.PreviewRunner.dll'))</OahuPreviewRunnerPath>
     </PropertyGroup>
 </Project>

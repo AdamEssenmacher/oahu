@@ -2,7 +2,7 @@ namespace AdamE.Oahu.Hosting;
 
 /// <summary>Owns a native screen, its exporter and the optional resource supplied by the host.</summary>
 /// <typeparam name="TScreen">The native screen handle.</typeparam>
-public sealed class OahuScreen<TScreen> : IOahuMountedScreen where TScreen : class
+public sealed partial class OahuScreen<TScreen> : IOahuMountedScreen where TScreen : class
 {
     private readonly OahuLoop _loop;
     private OahuExporter? _exporter;
@@ -62,7 +62,7 @@ public sealed class OahuScreen<TScreen> : IOahuMountedScreen where TScreen : cla
         ArgumentNullException.ThrowIfNull(createController);
         ArgumentNullException.ThrowIfNull(releaseUnreturnedController);
         return Present(createController, releaseUnreturnedController, releaseOnClose: false,
-            static controller => controller is not null, "The platform returned a null container.");
+            static controller => controller is not null, "The platform returned a null container.", accepted: null);
     }
 
     /// <summary>Registers the checked native screen on the UI thread and returns its mount.</summary>
@@ -103,12 +103,12 @@ public sealed class OahuScreen<TScreen> : IOahuMountedScreen where TScreen : cla
         ArgumentNullException.ThrowIfNull(register);
         ArgumentNullException.ThrowIfNull(unregister);
         var id = Present(register, unregister, releaseOnClose: true, static id => id > 0,
-            "The native registry returned a mount ID that is not positive.");
+            "The native registry returned a mount ID that is not positive.", Mounted);
         return new OahuMount(id, this);
     }
 
     private TResult Present<TResult>(Func<TScreen, TResult> create, Action<TResult> release, bool releaseOnClose,
-        Func<TResult, bool> accept, string refusedMessage)
+        Func<TResult, bool> accept, string refusedMessage, Action<OahuScreen<TScreen>, TResult>? accepted)
     {
         var handle = CheckPresentationLifetime();
         if (_presentationRequested)
@@ -127,6 +127,7 @@ public sealed class OahuScreen<TScreen> : IOahuMountedScreen where TScreen : cla
                     throw new InvalidOperationException(refusedMessage);
                 _releasePresentation = () => release(result);
                 _releaseAtRequest = releaseOnClose;
+                accepted?.Invoke(this, result);
             }
             finally
             {
@@ -193,15 +194,23 @@ public sealed class OahuScreen<TScreen> : IOahuMountedScreen where TScreen : cla
         {
             if (!_closeRequested)
             {
+                // The request is recorded and its close queued before any code of the host's runs, and a mount is
+                // removed before the request is traced, so the handler finds its ID no longer resolving.
                 _closeRequested = true;
+                RecordCloseRequested();
                 _loop.DeferScreenClose(Close);
                 ReleaseAtRequest();
+                TraceCloseRequested();
             }
             return;
         }
 
         if (!_closeRequested || !_loop.TakesWork)
+        {
+            RecordCloseRequested();
+            TraceCloseRequested();
             Close();
+        }
     }
 
     // A mount's unregister callback runs when its close is requested, so that once it has removed the registry entry no
@@ -239,6 +248,7 @@ public sealed class OahuScreen<TScreen> : IOahuMountedScreen where TScreen : cla
         var exporter = _exporter!;
         var owned = _owned;
         var requestFailure = _requestFailure;
+        TraceClosing();
         _handle = null;
         _releasePresentation = null;
         _requestFailure = null;
@@ -300,5 +310,6 @@ public sealed class OahuScreen<TScreen> : IOahuMountedScreen where TScreen : cla
         if (failures is not null)
             _loop.ReportFailure(
                 new AggregateException("Closing the hosted screen failed.", failures), exporter.ContractName, null);
+        TraceClosed();
     }
 }
