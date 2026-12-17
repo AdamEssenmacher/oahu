@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.findViewTreeLifecycleOwner
+import com.adamessenmacher.oahu.compose.abi.LoggedIds
 import com.adamessenmacher.oahu.compose.abi.OahuMounts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -42,6 +43,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLog
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28, 36])
@@ -121,6 +123,75 @@ class OahuPresentationTest {
             assertNothingIsDrawn()
         }
     }
+
+    // A placement that resolved its screen keeps drawing it after the ID is unregistered, as an
+    // outgoing destination finishing its exit does, and logs nothing however often it recomposes. A
+    // new placement of the ID then draws nothing and logs one line, once, however often it
+    // recomposes and however many new placements follow. The key is a new, equal list on each
+    // composition, so the mount is not skipped and does recompose; an equal key is the same
+    // destination, so it stays the same placement.
+    @Test
+    fun onlyANewPlacementOfAnUnregisteredIdLogsAndOnlyOnce() {
+        val handle = OahuComposeScreen(ui.activity, {}) { BasicText("Shown") }
+        val id = ui.runOnIdle { OahuMounts.register(handle) }
+        var active by mutableLongStateOf(id)
+        var redraws by mutableIntStateOf(0)
+        ui.setContent {
+            Box(Modifier.testTag("mount")) {
+                BasicText("$redraws")
+                OahuMount(active, arrayListOf("detail"))
+            }
+        }
+        ui.onNodeWithText("Shown").assertExists()
+        ui.runOnIdle { OahuMounts.unregister(id) }
+        repeat(3) {
+            ui.runOnIdle { redraws++ }
+            ui.onNodeWithText("$redraws").assertExists()
+        }
+        ui.onNodeWithText("Shown").assertExists()
+        ui.runOnIdle { assertFalse(id in OahuMounts.unresolved) }
+        assertEquals(0, linesNaming(id))
+
+        repeat(3) {
+            ui.runOnIdle { active = 0 }
+            ui.runOnIdle { active = id }
+            ui.runOnIdle { redraws++ }
+            ui.onNodeWithText("$redraws").assertExists()
+            ui.onNodeWithText("Shown").assertDoesNotExist()
+        }
+        ui.runOnIdle { assertTrue(id in OahuMounts.unresolved) }
+        assertEquals(1, linesNaming(id))
+        ui.runOnIdle { handle.close() }
+    }
+
+    @Test
+    fun theLogLineNamesTheIdAndWhyItIsNotRegistered() {
+        assertEquals(
+            "No screen is registered under mount ID 42, so the mount view draws nothing. Either the screen's close " +
+                "was requested, which unregisters its ID, or this process never issued the ID, as with one kept from " +
+                "an earlier process.",
+            OahuMounts.unresolvedMessage(42),
+        )
+    }
+
+    @Test
+    fun eachIdIsLoggedOnceAndTheRecordStaysBounded() {
+        val logged = LoggedIds()
+        assertTrue(logged.add(1))
+        assertFalse(logged.add(1))
+        for (id in 2L..LoggedIds.CAPACITY) assertTrue(logged.add(id))
+        assertEquals(LoggedIds.CAPACITY, logged.size)
+        assertFalse(logged.add(1))
+        // Full: a new ID empties the record first, so the record never passes the capacity.
+        assertTrue(logged.add(LoggedIds.CAPACITY + 1L))
+        assertEquals(1, logged.size)
+        assertTrue(logged.add(1))
+    }
+
+    private fun linesNaming(id: Long): Int =
+        ShadowLog.getLogsForTag(OahuMounts.LOG_TAG).count {
+            it.type == android.util.Log.WARN && it.msg == OahuMounts.unresolvedMessage(id)
+        }
 
     private fun assertNothingIsDrawn() {
         ui.onNodeWithTag("mount").onChildren().assertCountEquals(0)

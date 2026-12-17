@@ -16,7 +16,8 @@ public sealed class ScreenCreationTests
         "A screen provider's contract check refused this exporter, so it cannot be used for a screen. Create a new " +
         "exporter.";
 
-    internal const string AnotherProvider = " Create a new exporter to try another provider.";
+    internal const string Rebuild = " The native code was generated from another version of the contract: rebuild the " +
+        "app so that the native code is generated and built again.";
 
     private const int Notices = 2;
 
@@ -83,7 +84,7 @@ public sealed class ScreenCreationTests
         }, _ => throw new NotSupportedException());
 
         Assert.Equal("Contract Notices has exporter hash 0000000000000002 and screen provider hash 0000000000000000." +
-            AnotherProvider, Assert.Throws<InvalidOperationException>(() => first.CreateScreen(wrong)).Message);
+            Rebuild, Assert.Throws<InvalidOperationException>(() => first.CreateScreen(wrong)).Message);
 
         var sink = new IntSink();
         var created = 0;
@@ -129,9 +130,10 @@ public sealed class ScreenCreationTests
             return 0;
         }, _ => throw new NotSupportedException());
         Assert.Equal(
-            "Contract Notices has exporter hash 0000000000000002 and screen provider hash 0000000000000000. A native call " +
-            "reached this exporter while a screen provider's contract hash was being read, so it cannot be used for a " +
-            "screen. Create a new exporter.",
+            "Contract Notices has exporter hash 0000000000000002 and screen provider hash 0000000000000000. The native " +
+            "code was generated from another version of the contract: rebuild the app so that the native code is " +
+            "generated and built again. A native call reached this exporter while a screen provider's contract hash was " +
+            "being read, so it cannot be used for a screen. Create a new exporter.",
             Assert.Throws<InvalidOperationException>(() => exporter.CreateScreen(calling)).Message);
 
         var sink = new IntSink();
@@ -204,7 +206,7 @@ public sealed class ScreenCreationTests
 
         var error = Assert.IsType<InvalidOperationException>(thrown);
         Assert.Equal("Contract Counter has exporter hash 0000000000000001 and screen provider hash 0000000000000000." +
-            AnotherProvider, error.Message);
+            Rebuild, error.Message);
         Assert.Empty(host.Sink.Faults);
         Assert.Empty(host.Failures.Failures);
     }
@@ -236,7 +238,7 @@ public sealed class ScreenCreationTests
         var mismatch = Assert.Throws<InvalidOperationException>(() => exporter.CreateScreen(rejected));
 
         Assert.Equal("Contract Counter has exporter hash 0000000000000001 and screen provider hash 0000000000000000." +
-            AnotherProvider, mismatch.Message);
+            Rebuild, mismatch.Message);
         Assert.Same(fault, Assert.Single(host.Sink.Faults));
         Assert.True(callbackFinished);
         Assert.Equal(0, exporter.MethodCalls);
@@ -264,7 +266,7 @@ public sealed class ScreenCreationTests
         {
             var mismatch = Assert.Throws<InvalidOperationException>(() => child.CreateScreen(wrong));
             Assert.Equal("Contract Counter has exporter hash 0000000000000002 and screen provider hash 0000000000000001." +
-                (called ? " " + CalledDuringHashReadMessage : AnotherProvider), mismatch.Message);
+                Rebuild + (called ? " " + CalledDuringHashReadMessage : ""), mismatch.Message);
             Assert.Equal(RefusedMessage, Assert.Throws<InvalidOperationException>(() => child.CreateScreen(correct)).Message);
             return new object();
         });

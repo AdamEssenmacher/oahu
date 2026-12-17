@@ -73,6 +73,12 @@ public abstract class OahuExporter : IDisposable
         "A native call reached this exporter while a screen provider's contract hash was being read, so it cannot be " +
         "used for a screen. Create a new exporter.";
 
+    // A host builds the app's C# and native code together from one contract, so hashes that differ mean the native
+    // code is stale, or newer, and the cure is a build that generates it again.
+    private const string RebuildMessage =
+        "The native code was generated from another version of the contract: rebuild the app so that the native code " +
+        "is generated and built again.";
+
     private const string RefusedMessage =
         "A screen provider's contract check refused this exporter, so it cannot be used for a screen. Create a new " +
         "exporter.";
@@ -296,10 +302,11 @@ public abstract class OahuExporter : IDisposable
                 if (providerHash != ContractHash)
                 {
                     var mismatch = string.Create(CultureInfo.InvariantCulture,
-                        $"Contract {ContractName} has exporter hash {ContractHash:x16} and screen provider hash {providerHash:x16}. ");
-                    throw new InvalidOperationException(mismatch + (_screenCreation == ScreenCreation.CalledDuringHashRead
-                        ? CalledDuringHashReadMessage
-                        : "Create a new exporter to try another provider."));
+                        $"Contract {ContractName} has exporter hash {ContractHash:x16} and screen provider hash {providerHash:x16}. ") +
+                        RebuildMessage;
+                    throw new InvalidOperationException(_screenCreation == ScreenCreation.CalledDuringHashRead
+                        ? mismatch + " " + CalledDuringHashReadMessage
+                        : mismatch);
                 }
 
                 if (_screenCreation == ScreenCreation.CalledDuringHashRead)
