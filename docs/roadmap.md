@@ -96,7 +96,7 @@ These need no new platform. Each starts in C# and covers iOS and Android togethe
 - [x] **Previews from C# fixtures.** A preview's state written once, in C#, as a method that returns a view model. A build runs it through the generated exporter, captures what its screen would first receive, and generates a catalog of named previews for SwiftUI and for Compose, in debug builds only. An app declares its fixtures' project, and its build [captures them and generates the catalogs](previews.md#in-an-apps-build).
 - [x] **A test screen.** A stand-in for the native side of a contract in a C# test: it shows what crossed the seam, in the contract's own types, and edits and calls through the exporter.
 - [x] **Failures and faults that say where they came from.** The contract and the member or stream of each, and why a screen could not show.
-- [ ] **Tracing.** Events for a screen's opening and closing, and a list of the screens that are open.
+- [x] **Tracing.** Events for a screen's opening and closing, and a list of the screens that are open.
 - [x] **Builds at scale.** Generation and the native builds measured with the contracts of a large app, and a check that a change rebuilds only what it must.
 
 ## Not scheduled
