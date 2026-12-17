@@ -953,7 +953,7 @@ public sealed class OahuTestLoopMountTests
     private const string SupersededMessage = NotInForceMessage;
 
     private const string NotInForceMessage =
-        "The test loop's loop was disposed directly. Mount and RunAsNativeCall are refused, as they would reach the " +
+        "The test loop's loop was disposed directly. Mount, Open and RunAsNativeCall are refused, as they would reach the " +
         "thread's other loop, if it has one.";
 
     /// <summary>

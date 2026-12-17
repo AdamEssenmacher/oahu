@@ -158,14 +158,15 @@ internal sealed class WireCodecs(ContractModel contract)
         }
     }
 
-    // A record's or a case's fields: the parameters of the constructor that takes them all, in order, read back through
-    // the properties of their names.
+    // A record's or a case's fields: the parameters of the constructor that takes them all, in order, each of its
+    // property's type, read back through the properties of their names.
     private Fields Fields(Type type, string name, EquatableArray<FieldModel> fields)
     {
         const BindingFlags Instance = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
         var names = fields.Select(field => field.Name).ToArray();
         var constructor = type.GetConstructors(Instance).FirstOrDefault(constructor =>
-            constructor.GetParameters().Select(parameter => parameter.Name).SequenceEqual(names, StringComparer.Ordinal));
+            constructor.GetParameters().Select(parameter => (parameter.Name, Type: (Type?)parameter.ParameterType))
+                .SequenceEqual(names.Select(field => ((string?)field, type.GetProperty(field, Instance)?.PropertyType))));
         Expect(constructor is not null || (names.Length == 0 && type.IsValueType), type,
             $"record {name} whose constructor takes ({string.Join(", ", names)})");
 

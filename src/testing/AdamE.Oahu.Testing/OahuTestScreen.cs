@@ -9,15 +9,13 @@ namespace AdamE.Oahu.Testing;
 /// <remarks>
 /// <para>
 /// The screen is the core's own: the exporter registered for the contract, an owned screen, its close and its teardown
-/// order. The stand-in subscribes every stream as the screen is created, as a generated model does, and holds what
-/// crosses: every value the test reads from <see cref="Model"/> was decoded from the bytes the exporter sent, and every
-/// argument the test passes is encoded before the member runs.
+/// order. The stand-in subscribes every stream as the screen is created and keeps what crosses: every value the test
+/// reads from <see cref="Model"/> or <see cref="Received{T}"/> was decoded from the bytes the exporter sent, and every
+/// argument the test passes is encoded inside the native call that runs the member.
 /// </para>
 /// <para>
-/// After the close, the model keeps the last values that crossed. A member called then runs nothing, and a method
-/// that returns a <see cref="Task"/> returns one already complete. Each observer was ended with
-/// <see cref="IObserver{T}.OnCompleted"/> at the close, and one that subscribes later is given a state's value or a
-/// keyed list's rows and then ended.
+/// It is not a native runtime: it has no event buffering, change tracking or UI timing of its own. Those are tested by
+/// the native runtimes' own tests.
 /// </para>
 /// </remarks>
 /// <typeparam name="TContract">The contract interface.</typeparam>
@@ -38,31 +36,44 @@ public sealed class OahuTestScreen<TContract> : IDisposable
     /// <remarks>
     /// <para>
     /// A state, an editable and a keyed list hold the value or rows that crossed last, from the replay on, so a state's
-    /// <see cref="IOahuState{T}.Current"/> has its value as soon as the screen is open. Subscribing to one gives the
-    /// observer that value, or the rows as a clear and an insert of each, and then each later one, once each and in
-    /// order: at once, or, while another message is being applied, after it. Events give each occurrence that crosses
-    /// while the observer is subscribed, and replay nothing. A delivery goes to the observers subscribed when it
-    /// starts, and disposing a subscription stops delivery to it at once, as for the core's sources. The streams are
-    /// not sources of the core's and bind to no loop.
+    /// <see cref="IOahuState{T}.Current"/> has its value as soon as the screen is open. Each message is checked and
+    /// applied as it arrives. A keyed list's batch is checked against the rows as a native runtime checks it, and is
+    /// applied whole, or refused whole as a fault of the loop's. A message that cannot be read is a fault too. The
+    /// streams take no observers: <c>Subscribe</c> throws a <see cref="NotSupportedException"/>. Read what crossed with
+    /// <see cref="Received{T}"/>.
     /// </para>
     /// <para>
-    /// Messages are applied in the order they cross, one at a time: what crosses while an observer is being called, as
-    /// when it calls a member, is applied after that observer's message. A keyed list's batch is checked against the
-    /// rows as a native runtime checks it, and is applied whole, or refused whole as a fault of the loop's. A message
-    /// that cannot be read is a fault too.
+    /// An edit and a method run their member through the exporter in a native call, as
+    /// <see cref="OahuTestLoop.RunAsNativeCall(Action)"/> runs code, so outside a run each is a run of its own. An edit
+    /// returns once its settled value has crossed. A method that returns a <see cref="Task"/> is run awaited: its task
+    /// ends, and never fails, once the call has completed, after what the method changed before it ended has crossed,
+    /// or once the screen closes. Its <see cref="CancellationToken"/>, if it takes one, cancels the call in a later pass
+    /// of the test loop, and the task still ends when the call does. Give such a call to
+    /// <see cref="OahuTestLoop.Run(Func{Task})"/>, which waits for it.
     /// </para>
     /// <para>
-    /// An edit and a method run their member through the exporter in a native call, with their argument encoded, as
-    /// <see cref="OahuTestLoop.RunAsNativeCall(Action)"/> runs code. An edit returns once its settled value has crossed,
-    /// unless it was made while another message was being applied, when the settled value is applied after that one. A
-    /// method that returns a <see cref="Task"/> is run awaited: its task ends, and never fails, once the call has
-    /// completed, after what the method changed before it ended has crossed, or once the screen closes. Its
-    /// <see cref="CancellationToken"/>, if it takes one, cancels the call in a later pass of the test loop, and the
-    /// task still ends when the call does. Give such a call to <see cref="OahuTestLoop.Run(Func{Task})"/>, which waits
-    /// for it.
+    /// After the close, the model keeps the last values that crossed. A member called then runs nothing, and a method
+    /// that returns a <see cref="Task"/> returns one already complete.
     /// </para>
     /// </remarks>
     public TContract Model { get; }
+
+    /// <summary>Everything that crossed on a stream of <see cref="Model"/> since the screen opened, in order.</summary>
+    /// <remarks>
+    /// For a state or an editable, each value from the replay on; for events, each occurrence; for a keyed list, each
+    /// batch from the replay on. The list is a copy, taken now, and it can still be read after the close.
+    /// </remarks>
+    /// <typeparam name="T">The stream's values, or a keyed list's batches.</typeparam>
+    /// <param name="stream">Selects the stream from the model, as in <c>model =&gt; model.Status</c>.</param>
+    /// <returns>What crossed on the stream.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="stream"/> is null.</exception>
+    /// <exception cref="ArgumentException">The selector returns something other than a stream of this screen's model.</exception>
+    public IReadOnlyList<T> Received<T>(Func<TContract, IObservable<T>> stream)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        return _connection.Stream<T>(stream(Model))?.Received() ?? throw new ArgumentException(
+            "The selector must return a stream of this screen's Model, as in model => model.Status.", nameof(stream));
+    }
 
     /// <summary>Whether the screen has closed: its native close has run.</summary>
     public bool IsClosed => _connection.IsClosed;

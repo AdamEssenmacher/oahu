@@ -509,15 +509,16 @@ public sealed class OahuTestLoop : IDisposable
     /// It takes the path a host takes: <see cref="OahuExporter.Create{TContract}"/> creates the exporter registered for
     /// the contract, and <see cref="OahuExporter.CreateOwnedScreen{TScreen}"/> creates an owned screen with
     /// <paramref name="owned"/>. As the screen is created, the stand-in connects its sink and subscribes every stream in
-    /// order, as a generated model does, and a state, an editable or a keyed list that sends no value then is a fault.
+    /// order, and a state, an editable or a keyed list that sends no value then is a fault.
     /// The streams, members and values are those of the signature the registration records, read with the contract
     /// model's own reader, and each value is encoded and decoded by its C# type, as <see cref="OahuTestScreen{TContract}"/>
     /// says. The contract is read once in the process.
     /// </para>
     /// <para>
     /// Call it on the test loop's thread, inside or outside a run. The test loop keeps the screen as open until its native
-    /// close runs, and <see cref="Finish"/> throws for one still open. If it throws, <paramref name="owned"/> is
-    /// untouched, and no screen is recorded as open.
+    /// close runs, and <see cref="Finish"/> throws for one still open. If the loop faults as the screen is created, as
+    /// for a replay the exporter cannot write, Open closes the screen and throws the fault. If it throws,
+    /// <paramref name="owned"/> is untouched, and no screen is recorded as open.
     /// </para>
     /// </remarks>
     /// <typeparam name="TContract">The contract interface, given as the type argument.</typeparam>
@@ -531,6 +532,7 @@ public sealed class OahuTestLoop : IDisposable
     /// support, which the message names, or its exporter's hash is not its signature's; or the loop has faulted and
     /// refuses to create a screen.
     /// </exception>
+    /// <exception cref="OahuFaultException">The loop faulted as the screen was created.</exception>
     /// <exception cref="ObjectDisposedException">
     /// The test loop is over; or its <see cref="Loop"/> was disposed directly.
     /// </exception>
@@ -573,6 +575,13 @@ public sealed class OahuTestLoop : IDisposable
         {
             exporter.Dispose();
             throw;
+        }
+
+        // Such as a replay the exporter could not write: the screen is closed, or its close queued, and owned untouched.
+        if (Loop.GetFirstFault() is { } fault)
+        {
+            screen.Dispose();
+            throw fault;
         }
 
         if (!connection.IsClosed)
@@ -828,9 +837,9 @@ public sealed class OahuTestLoop : IDisposable
             throw new InvalidOperationException(what + " must be called on the thread that created the test loop.");
     }
 
-    // For Mount and RunAsNativeCall, on the test loop's thread: refuses a test loop that is over, and one whose Loop
-    // was disposed directly, where the core would reach the thread's other loop, or none. Only a disposed Loop lets the
-    // thread have another loop or test loop, so its own state is the whole check: nothing is asked of another loop.
+    // For Mount, Open and RunAsNativeCall, on the test loop's thread: refuses a test loop that is over, and one whose
+    // Loop was disposed directly, where the core would reach the thread's other loop, or none. Only a disposed Loop lets
+    // the thread have another loop or test loop, so its own state is the whole check: nothing is asked of another loop.
     private void CheckInForce()
     {
         if (IsOver)
@@ -841,8 +850,8 @@ public sealed class OahuTestLoop : IDisposable
 
     // No object name, as for Over.
     private static ObjectDisposedException NotInForce() =>
-        new(null, "The test loop's loop was disposed directly. Mount and RunAsNativeCall are refused, as they would " +
-            "reach the thread's other loop, if it has one.");
+        new(null, "The test loop's loop was disposed directly. Mount, Open and RunAsNativeCall are refused, as they " +
+            "would reach the thread's other loop, if it has one.");
 
     // Makes one native call into the core and calls the action inside it. Then throws what the action threw, as
     // itself, or the loop's first fault if the core refused the call and the action never ran.

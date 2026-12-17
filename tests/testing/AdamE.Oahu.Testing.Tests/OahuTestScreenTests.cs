@@ -25,8 +25,6 @@ public sealed class OahuTestScreenTests
         using var test = new OahuTestLoop();
         var viewModel = new ValuesViewModel();
         using var screen = test.Open<IValuesViewModel>(viewModel);
-        var sent = 0;
-        using var _ = screen.Model.Sent.Subscribe(new Observer<OahuUnit>(_ => sent++));
 
         Assert.Null(screen.Model.Last.Current);
         foreach (var value in new[] { Sample(new Shape.Dot()), Sample(new Shape.Circle(new Point(5, 6), 0.25)) with { Where = null, Maybe = 9, Note = null, Level = Level.High, MaybeDay = null, MaybeTime = null, Days = OahuList<DateOnly>.Empty } })
@@ -40,7 +38,7 @@ public sealed class OahuTestScreenTests
             Assert.NotSame(viewModel.Received!.Tree, screen.Model.Last.Current!.Tree);
         }
 
-        Assert.Equal(2, sent);
+        Assert.Equal(2, screen.Received(model => model.Sent).Count);
         screen.Close();
         test.Finish();
     }
@@ -59,10 +57,39 @@ public sealed class OahuTestScreenTests
         Assert.Null(viewModel.Received);
     }
 
+    // Outside a run a member call is a run of its own, and throws the fault as any call that faults does.
+    [Fact]
+    public void An_argument_refused_outside_a_run_throws_the_fault()
+    {
+        using var test = new OahuTestLoop();
+        var viewModel = new ValuesViewModel();
+        var screen = test.Open<IValuesViewModel>(viewModel);
+
+        var fault = Assert.Throws<OahuFaultException>(() => screen.Model.Send(Sample(new Shape.Dot()) with { Text = null! }));
+
+        Assert.Contains("Values.Text is null", fault.ToString(), StringComparison.Ordinal);
+        Assert.Null(viewModel.Received);
+    }
+
+    [Fact]
+    public void An_awaited_call_whose_argument_is_refused_is_not_left_waiting()
+    {
+        using var test = new OahuTestLoop();
+        var viewModel = new BoardViewModel();
+        var screen = test.Open<IBoardViewModel>(viewModel);
+        Task? rename = null;
+
+        var fault = Assert.Throws<OahuFaultException>(() => test.Run(() => { rename = screen.Model.Rename(null!); }));
+
+        Assert.Contains("Rename", fault.ToString(), StringComparison.Ordinal);
+        Assert.True(rename!.IsCompletedSuccessfully);
+        Assert.Equal("", viewModel.Title.Current);
+    }
+
     // Streams.
 
     [Fact]
-    public void A_state_shows_its_replay_at_once_and_gives_each_new_observer_its_value_first()
+    public void A_state_shows_its_replay_at_once_and_receives_each_value_after_it()
     {
         using var test = new OahuTestLoop();
         var viewModel = new BoardViewModel();
@@ -70,36 +97,37 @@ public sealed class OahuTestScreenTests
         using var screen = test.Open<IBoardViewModel>(viewModel);
 
         Assert.Equal(3, screen.Model.Count.Current);
-        var seen = new List<int>();
-        using var subscription = screen.Model.Count.Subscribe(new Observer<int>(seen.Add));
+        test.Run(() => screen.Model.Increment());
         test.Run(() => screen.Model.Increment());
 
-        Assert.Equal([3, 4], seen);
-        Assert.Equal(4, screen.Model.Count.Current);
+        Assert.Equal([3, 4, 5], screen.Received(model => model.Count));
+        Assert.Equal(5, screen.Model.Count.Current);
         screen.Close();
         test.Finish();
     }
 
     [Fact]
-    public void Events_deliver_what_crosses_while_subscribed_and_replay_nothing()
+    public void Events_receive_each_occurrence_after_the_open_and_replay_nothing()
     {
         using var test = new OahuTestLoop();
         var viewModel = new BoardViewModel();
-        using var screen = test.Open<IBoardViewModel>(viewModel);
         test.Run(() => viewModel.Messages.Publish("before"));
+        using var screen = test.Open<IBoardViewModel>(viewModel);
 
-        var seen = new List<string>();
-        using (screen.Model.Messages.Subscribe(new Observer<string>(seen.Add)))
-            test.Run(() => viewModel.Messages.Publish("during"));
-        test.Run(() => viewModel.Messages.Publish("after"));
+        Assert.Empty(screen.Received(model => model.Messages));
+        test.Run(() =>
+        {
+            viewModel.Messages.Publish("one");
+            viewModel.Messages.Publish("two");
+        });
 
-        Assert.Equal(["during"], seen);
+        Assert.Equal(["one", "two"], screen.Received(model => model.Messages));
         screen.Close();
         test.Finish();
     }
 
     [Fact]
-    public void A_keyed_list_holds_its_rows_and_gives_a_new_observer_a_replay_then_each_batch()
+    public void A_keyed_list_holds_its_rows_and_receives_its_replay_then_each_batch()
     {
         using var test = new OahuTestLoop();
         var viewModel = new BoardViewModel();
@@ -107,15 +135,77 @@ public sealed class OahuTestScreenTests
         using var screen = test.Open<IBoardViewModel>(viewModel);
 
         Assert.Equal([new CardRow("a", "First")], screen.Model.Cards.Items);
-        var batches = new List<IReadOnlyList<ListOp<CardRow>>>();
-        using var subscription = screen.Model.Cards.Subscribe(new Observer<IReadOnlyList<ListOp<CardRow>>>(batches.Add));
         test.Run(() => screen.Model.Add("Second"));
 
+        var batches = screen.Received(model => model.Cards);
         Assert.Equal(2, batches.Count);
         Assert.Equal([new ListOp<CardRow>.Clear(), new ListOp<CardRow>.Insert(0, new CardRow("a", "First"))], batches[0]);
         Assert.Equal([new ListOp<CardRow>.Insert(1, new CardRow("c1", "Second"))], batches[1]);
         Assert.Equal([new CardRow("a", "First"), new CardRow("c1", "Second")], screen.Model.Cards.Items);
         Assert.NotSame(viewModel.CardSource.Items[1], screen.Model.Cards.Items[1]);
+        screen.Close();
+        test.Finish();
+    }
+
+    [Fact]
+    public void Received_is_a_copy_taken_when_it_is_read()
+    {
+        using var test = new OahuTestLoop();
+        using var screen = test.Open<IBoardViewModel>(new BoardViewModel());
+
+        var before = screen.Received(model => model.Count);
+        test.Run(() => screen.Model.Increment());
+
+        Assert.Equal([0], before);
+        Assert.Equal([0, 1], screen.Received(model => model.Count));
+        screen.Close();
+        test.Finish();
+    }
+
+    [Fact]
+    public void Received_refuses_a_stream_that_is_not_one_of_the_screens_model()
+    {
+        using var test = new OahuTestLoop();
+        var viewModel = new BoardViewModel();
+        using var screen = test.Open<IBoardViewModel>(viewModel);
+        using var other = test.Open<IBoardViewModel>(new BoardViewModel());
+
+        var own = Assert.Throws<ArgumentException>(() => screen.Received(_ => viewModel.Count));
+        Assert.Throws<ArgumentException>(() => screen.Received(_ => other.Model.Count));
+        Assert.Throws<ArgumentNullException>(() => screen.Received<int>(null!));
+
+        Assert.Contains("a stream of this screen's Model", own.Message, StringComparison.Ordinal);
+        screen.Close();
+        other.Close();
+        test.Finish();
+    }
+
+    [Fact]
+    public void Subscribing_to_a_stream_of_the_model_says_to_read_what_crossed()
+    {
+        using var test = new OahuTestLoop();
+        using var screen = test.Open<IBoardViewModel>(new BoardViewModel());
+
+        var state = Assert.Throws<NotSupportedException>(() => screen.Model.Count.Subscribe(new Observer<int>(_ => { })));
+        Assert.Throws<NotSupportedException>(() => screen.Model.Title.Subscribe(new Observer<string>(_ => { })));
+        Assert.Throws<NotSupportedException>(() => screen.Model.Messages.Subscribe(new Observer<string>(_ => { })));
+        Assert.Throws<NotSupportedException>(() =>
+            screen.Model.Cards.Subscribe(new Observer<IReadOnlyList<ListOp<CardRow>>>(_ => { })));
+
+        Assert.Contains("screen.Received(model => model.Count)", state.Message, StringComparison.Ordinal);
+        Assert.Contains("the view model's own stream", state.Message, StringComparison.Ordinal);
+        screen.Close();
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_record_or_union_case_with_a_second_constructor_of_the_same_names_opens()
+    {
+        using var test = new OahuTestLoop();
+        using var screen = test.Open<IAmountsViewModel>(new AmountsViewModel());
+
+        Assert.Equal(new Amount(12), screen.Model.Total.Current);
+        Assert.Equal(new Change.By(3), screen.Model.Last.Current);
         screen.Close();
         test.Finish();
     }
@@ -154,18 +244,16 @@ public sealed class OahuTestScreenTests
         using var test = new OahuTestLoop();
         var viewModel = new BoardViewModel();
         using var screen = test.Open<IBoardViewModel>(viewModel);
-        var seen = new List<int>();
-        using var subscription = screen.Model.Count.Subscribe(new Observer<int>(seen.Add));
 
-        int? afterSave = null;
+        IReadOnlyList<int>? afterSave = null;
         test.Run(async () =>
         {
             await screen.Model.Save();
-            afterSave = screen.Model.Count.Current;
+            afterSave = screen.Received(model => model.Count);
         });
 
-        Assert.Equal(101, afterSave);
-        Assert.Equal([0, 100, 101], seen);
+        Assert.Equal([0, 100, 101], afterSave);
+        Assert.Equal(101, screen.Model.Count.Current);
         screen.Close();
         test.Finish();
     }
@@ -210,120 +298,47 @@ public sealed class OahuTestScreenTests
         test.Finish();
     }
 
+    // A callback is an observer of the view model's own stream: a member it calls while the exporter is sending runs in
+    // the core's delivery, and its change crosses after the delivery, in order.
     [Fact]
-    public void An_observer_that_calls_a_member_sees_its_change_after_its_own_message()
-    {
-        using var test = new OahuTestLoop();
-        using var screen = test.Open<IBoardViewModel>(new BoardViewModel());
-        var seen = new List<int>();
-        int? afterNestedCall = null;
-        using var subscription = screen.Model.Count.Subscribe(new Observer<int>(value =>
-        {
-            seen.Add(value);
-            if (value != 1)
-                return;
-            screen.Model.Increment();
-            afterNestedCall = screen.Model.Count.Current;
-        }));
-
-        test.Run(() => screen.Model.Increment());
-
-        Assert.Equal([0, 1, 2], seen);
-        Assert.Equal(1, afterNestedCall);
-        Assert.Equal(2, screen.Model.Count.Current);
-        screen.Close();
-        test.Finish();
-    }
-
-    [Fact]
-    public void A_new_observer_that_changes_its_state_as_it_receives_the_first_value_sees_both_once_in_order()
-    {
-        using var test = new OahuTestLoop();
-        using var screen = test.Open<IBoardViewModel>(new BoardViewModel());
-        var seen = new List<int>();
-        int[]? whenTheCallReturned = null;
-
-        using var subscription = screen.Model.Count.Subscribe(new Observer<int>(value =>
-        {
-            seen.Add(value);
-            if (value != 0)
-                return;
-            screen.Model.Increment();
-            whenTheCallReturned = [.. seen];
-        }));
-
-        // The change crossed during the call, and is applied once the first value's delivery has returned.
-        Assert.Equal([0], whenTheCallReturned!);
-        Assert.Equal([0, 1], seen);
-        screen.Close();
-        test.Finish();
-    }
-
-    [Fact]
-    public void A_new_observer_that_changes_its_keyed_list_as_it_receives_the_replay_sees_both_once_in_order()
-    {
-        using var test = new OahuTestLoop();
-        using var screen = test.Open<IBoardViewModel>(new BoardViewModel());
-        var batches = new List<IReadOnlyList<ListOp<CardRow>>>();
-
-        using var subscription = screen.Model.Cards.Subscribe(new Observer<IReadOnlyList<ListOp<CardRow>>>(batch =>
-        {
-            batches.Add(batch);
-            if (batches.Count == 1)
-                screen.Model.Add("First");
-        }));
-
-        Assert.Equal(2, batches.Count);
-        Assert.Equal([new ListOp<CardRow>.Clear()], batches[0]);
-        Assert.Equal([new ListOp<CardRow>.Insert(0, new CardRow("c0", "First"))], batches[1]);
-        screen.Close();
-        test.Finish();
-    }
-
-    // As for the core's sources: disposing a subscription stops delivery to it at once, later in the same delivery too.
-    [Fact]
-    public void An_observer_disposed_by_an_earlier_one_in_a_delivery_is_not_called_with_it()
-    {
-        using var test = new OahuTestLoop();
-        using var screen = test.Open<IBoardViewModel>(new BoardViewModel());
-        var second = new List<int>();
-        IDisposable? secondSubscription = null;
-        using var first = screen.Model.Count.Subscribe(new Observer<int>(value =>
-        {
-            if (value == 1)
-                secondSubscription!.Dispose();
-        }));
-        secondSubscription = screen.Model.Count.Subscribe(new Observer<int>(second.Add));
-
-        test.Run(() => screen.Model.Increment());
-
-        Assert.Equal([0], second);
-        screen.Close();
-        test.Finish();
-    }
-
-    // The core runs a close requested in a delivery after it, so the delivery reaches every observer, and then each ends.
-    [Fact]
-    public void A_close_requested_by_an_observer_waits_for_the_delivery_to_reach_the_rest()
+    public void A_member_called_from_an_observer_of_the_view_models_stream_crosses_after_the_delivery()
     {
         using var test = new OahuTestLoop();
         var viewModel = new BoardViewModel();
         using var screen = test.Open<IBoardViewModel>(viewModel);
-        var second = new List<int>();
-        var ended = 0;
-        using var first = screen.Model.Count.Subscribe(new Observer<int>(value =>
+        IReadOnlyList<int>? afterNestedCall = null;
+        test.Run(() => viewModel.Count.Subscribe(new Observer<int>(value =>
         {
-            if (value == 1)
-                screen.Close();
-        }));
-        using var other = screen.Model.Count.Subscribe(new Observer<int>(second.Add, () => ended++));
+            if (value != 1)
+                return;
+            screen.Model.Increment();
+            afterNestedCall = screen.Received(model => model.Count);
+        })));
 
-        test.Run(viewModel.Increment);
+        test.Run(() => screen.Model.Increment());
 
-        Assert.True(screen.IsClosed);
-        Assert.Equal([0, 1], second);
-        Assert.Equal(1, ended);
+        Assert.Equal([0, 1], afterNestedCall);
+        Assert.Equal([0, 1, 2], screen.Received(model => model.Count));
+        screen.Close();
         test.Finish();
+    }
+
+    // Feedback through such a callback is held by the core's own limit on a delivery turn's rounds.
+    [Fact]
+    public void Feedback_from_an_observer_of_the_view_models_stream_is_a_fault_of_the_delivery_turn()
+    {
+        using var test = new OahuTestLoop();
+        var viewModel = new BoardViewModel();
+        var screen = test.Open<IBoardViewModel>(viewModel);
+        test.Run(() => viewModel.Count.Subscribe(new Observer<int>(value =>
+        {
+            if (value > 0)
+                screen.Model.Increment();
+        })));
+
+        var fault = Assert.Throws<OahuFaultException>(() => test.Run(() => screen.Model.Increment()));
+
+        Assert.Contains("did not settle", fault.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -384,14 +399,12 @@ public sealed class OahuTestScreenTests
     // The close.
 
     [Fact]
-    public void Closing_cancels_the_tokens_returns_waiting_calls_ends_observers_and_runs_nothing_after()
+    public void Closing_cancels_the_tokens_returns_waiting_calls_and_runs_nothing_after()
     {
         using var test = new OahuTestLoop();
         var viewModel = new BoardViewModel();
         var owned = new Owned();
         var screen = test.Open<IBoardViewModel>(viewModel, owned);
-        var ended = 0;
-        using var subscription = screen.Model.Count.Subscribe(new Observer<int>(_ => { }, () => ended++));
         Task? load = null;
         test.Run(() => { load = screen.Model.Load(CancellationToken.None); });
 
@@ -402,7 +415,6 @@ public sealed class OahuTestScreenTests
         Assert.True(screen.IsClosed);
         Assert.True(load.IsCompletedSuccessfully);
         Assert.True(viewModel.LoadToken.IsCancellationRequested);
-        Assert.Equal(1, ended);
         Assert.Equal(1, owned.Disposals);
 
         test.Run(() =>
@@ -412,9 +424,7 @@ public sealed class OahuTestScreenTests
         });
         Assert.Equal(0, viewModel.Count.Current);
         Assert.Equal(0, screen.Model.Count.Current);
-        var late = new List<int>();
-        screen.Model.Count.Subscribe(new Observer<int>(late.Add, () => late.Add(-1)));
-        Assert.Equal([0, -1], late);
+        Assert.Equal([0], screen.Received(model => model.Count));
 
         // The cancelled load ends in a later pass, and a cancellation after the close is no failure.
         test.RunPosted();
@@ -450,12 +460,57 @@ public sealed class OahuTestScreenTests
         test.Finish();
     }
 
-    private sealed class Observer<T>(Action<T> next, Action? completed = null) : IObserver<T>
+    // A replay the exporter cannot write faults the loop as the screen is created.
+    private static ValuesViewModel Unwritable()
+    {
+        var viewModel = new ValuesViewModel();
+        viewModel.Last.Set(Sample(new Shape.Dot()) with { Text = null! });
+        return viewModel;
+    }
+
+    [Fact]
+    public void Open_outside_a_run_throws_a_fault_of_the_replay_and_leaves_owned_untouched()
+    {
+        using var test = new OahuTestLoop();
+        var owned = new Owned();
+
+        var fault = Assert.Throws<OahuFaultException>(() => test.Open<IValuesViewModel>(Unwritable(), owned));
+
+        Assert.Contains("Values.Text is null", fault.ToString(), StringComparison.Ordinal);
+        Assert.Equal(0, owned.Disposals);
+        // Outside a run nothing ended the test loop, so Finish throws the loop's first fault too.
+        Assert.Equal(fault.Message, Assert.Throws<OahuFaultException>(test.Finish).Message);
+        Assert.Equal(0, owned.Disposals);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Open_in_a_run_throws_a_fault_of_the_replay_and_records_no_screen(bool inNativeCall)
+    {
+        using var test = new OahuTestLoop();
+        var owned = new Owned();
+        void Open() => test.Open<IValuesViewModel>(Unwritable(), owned);
+
+        var fault = inNativeCall
+            ? Assert.Throws<OahuFaultException>(() => test.RunAsNativeCall(Open))
+            : Assert.Throws<OahuFaultException>(() => test.Run(Open));
+
+        Assert.Contains("Values.Text is null", fault.ToString(), StringComparison.Ordinal);
+        Assert.Equal(0, owned.Disposals);
+        // The run threw the fault, so Finish checks for screens still open, and finds none.
+        test.Finish();
+        Assert.Equal(0, owned.Disposals);
+    }
+
+    private sealed class Observer<T>(Action<T> next) : IObserver<T>
     {
         public void OnNext(T value) => next(value);
 
         public void OnError(Exception error) => throw error;
 
-        public void OnCompleted() => completed?.Invoke();
+        public void OnCompleted()
+        {
+        }
     }
 }

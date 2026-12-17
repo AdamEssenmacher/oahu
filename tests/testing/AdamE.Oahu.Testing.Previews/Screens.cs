@@ -90,6 +90,7 @@ public interface IBoardViewModel
     Task Break();
     Task Reject();
     Task Load(CancellationToken cancellation);
+    Task Rename(string title);
 }
 
 /// <summary>A card.</summary>
@@ -142,6 +143,12 @@ public sealed class BoardViewModel(IOahuKeyedList<CardRow>? cards = null) : IBoa
 
     // Throws before it returns a task.
     public Task Reject() => throw new InvalidOperationException("The board refused.");
+
+    public Task Rename(string title)
+    {
+        Title.Set(title);
+        return Task.CompletedTask;
+    }
 
     public async Task Load(CancellationToken cancellation)
     {
@@ -212,4 +219,43 @@ internal static class Panels
     {
         public IOahuState<string> Name { get; } = new StateSource<string>("panel");
     }
+}
+
+/// <summary>A screen whose record and union case each have a second constructor of the same parameter names.</summary>
+[OahuContract]
+public interface IAmountsViewModel
+{
+    IOahuState<Amount> Total { get; }
+    IOahuState<Change> Last { get; }
+}
+
+/// <summary>A record with a constructor, declared before its own, that takes its field as text.</summary>
+public sealed partial record Amount
+{
+    public Amount(string Value)
+        : this(int.Parse(Value, System.Globalization.CultureInfo.InvariantCulture))
+    {
+    }
+}
+
+/// <summary>The record's own declaration.</summary>
+public sealed partial record Amount(int Value);
+
+/// <summary>A union whose case has a second constructor that takes its field as text.</summary>
+public abstract record Change
+{
+    public sealed record By(int Steps) : Change
+    {
+        public By(string Steps)
+            : this(int.Parse(Steps, System.Globalization.CultureInfo.InvariantCulture))
+        {
+        }
+    }
+}
+
+/// <summary>The view model of <see cref="IAmountsViewModel"/>.</summary>
+public sealed class AmountsViewModel : IAmountsViewModel
+{
+    public IOahuState<Amount> Total { get; } = new StateSource<Amount>(new Amount("12"));
+    public IOahuState<Change> Last { get; } = new StateSource<Change>(new Change.By("3"));
 }

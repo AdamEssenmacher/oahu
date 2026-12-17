@@ -7,16 +7,15 @@ using AdamE.Oahu.Hosting;
 namespace AdamE.Oahu.Testing;
 
 /// <summary>
-/// The native side of a test screen, as a generated model and its connection are: it connects its sink as the screen
-/// is created and subscribes every stream in order, decodes each message as it arrives, applies messages in the order
-/// they arrived, one at a time, and runs members and edits with their arguments encoded.
+/// The native side of a test screen: it connects its sink as the screen is created and subscribes every stream in
+/// order, checks and applies each message as it arrives, and runs members and edits in a native call with their
+/// arguments encoded. No test code runs while a message is applied.
 /// </summary>
 /// <remarks>
-/// A message that arrives while another is applied, as when an observer runs a member, is applied after it. A completion
-/// takes its place among the messages, so a call returns after what the method changed before it ended. A message that
-/// does not decode, a batch that breaks a rule, a missing replay and a completion of no waiting call are faults, which
-/// the connection reports to the exporter as a native connection does; from then on, and once the screen has closed,
-/// it applies nothing and runs nothing. Closing the screen and a fault return every call still waiting.
+/// A message that does not decode, a batch that breaks a rule, a missing replay, a completion of no waiting call and an
+/// argument that cannot be written are faults, which the connection reports to the exporter as a native connection
+/// does; from then on, and once the screen has closed, it applies nothing and runs nothing. Closing the screen and a
+/// fault return every call still waiting.
 /// </remarks>
 [RequiresDynamicCode("Creates client streams and the model's proxy of types made at run time.")]
 [RequiresUnreferencedCode("Creates client streams and the model's proxy by reflection.")]
@@ -27,12 +26,10 @@ internal sealed class TestConnection : IOahuScreenProvider<TestConnection>, IOah
     private readonly ClientStream[] _streams;
     private readonly bool[] _received;
     private readonly List<int> _subscribed = [];
-    private readonly Queue<Action> _pending = new();
     private readonly Dictionary<long, Waiting> _waiting = [];
     private readonly Action _closed;
     private OahuExporter? _exporter;
     private int? _subscribing;
-    private bool _applying;
     private bool _faulted;
     private long _lastCall;
 
@@ -87,27 +84,34 @@ internal sealed class TestConnection : IOahuScreenProvider<TestConnection>, IOah
         return this;
     }
 
-    /// <summary>The native close: ends each stream's observers, unsubscribes the streams, and returns waiting calls.</summary>
+    /// <summary>The native close: unsubscribes the streams and returns waiting calls.</summary>
     public void Close()
     {
         if (IsClosed)
             return;
 
         IsClosed = true;
-        _pending.Clear();
         try
         {
-            foreach (var stream in _streams)
-                stream.End();
             foreach (var stream in _subscribed)
                 _exporter!.Unsubscribe(stream);
-            ReturnAll();
         }
         finally
         {
-            _closed();
+            try
+            {
+                ReturnAll();
+            }
+            finally
+            {
+                _closed();
+            }
         }
     }
+
+    /// <summary>The stream a selector of the test's returned, if it is one of this connection's.</summary>
+    internal IReceived<T>? Stream<T>(object? stream) =>
+        stream is ClientStream client && client.Connection == this ? client as IReceived<T> : null;
 
     // What the proxy runs for each of the interface's methods.
     internal object? Invoke(MethodInfo method, object?[]? args)
@@ -125,30 +129,23 @@ internal sealed class TestConnection : IOahuScreenProvider<TestConnection>, IOah
     /// <summary>
     /// Runs a member in a native call, with its argument encoded. A method that returns a task is run awaited, and its
     /// task ends when the call completes or the screen closes; its token, if the method takes one, cancels the call in a
-    /// later pass. After the close or a fault it runs nothing, and a task is complete.
+    /// later pass. After the close or a fault it runs nothing, and a task is complete. An argument that cannot be
+    /// written is a fault raised in the native call, so outside a run the call throws it.
     /// </summary>
     internal Task? Call(int number, object? value, CancellationToken token)
     {
         var member = _contract.Members[number];
-        var returnsTask = member.Model.ReturnsTask;
         if (IsClosed || _faulted)
-            return returnsTask ? Task.CompletedTask : null;
-
-        byte[] argument;
-        try
-        {
-            argument = member.Codec?.WriteMessage(value) ?? [];
-        }
-        catch (Exception refused)
-        {
-            Fault(Invariant($"Member {number}, {member.Model.Name}: its argument could not be written. ") + refused.Message, refused);
-            return returnsTask ? Task.CompletedTask : null;
-        }
+            return member.Model.ReturnsTask ? Task.CompletedTask : null;
 
         var exporter = _exporter!;
-        if (!returnsTask)
+        if (!member.Model.ReturnsTask)
         {
-            _loop.RunAsNativeCall(() => exporter.Run(number, argument));
+            _loop.RunAsNativeCall(() =>
+            {
+                if (Encode(member, value) is { } argument)
+                    exporter.Run(number, argument);
+            });
             return null;
         }
 
@@ -157,7 +154,17 @@ internal sealed class TestConnection : IOahuScreenProvider<TestConnection>, IOah
         var waiting = new Waiting();
         _waiting.Add(call, waiting);
         var completesLater = false;
-        _loop.RunAsNativeCall(() => completesLater = !exporter.RunAwaited(number, call, argument));
+        try
+        {
+            _loop.RunAsNativeCall(() =>
+                completesLater = Encode(member, value) is { } argument && !exporter.RunAwaited(number, call, argument));
+        }
+        catch
+        {
+            Return(call);
+            throw;
+        }
+
         if (!completesLater)
             Return(call);
         else if (token.CanBeCanceled && _waiting.ContainsKey(call))
@@ -180,10 +187,10 @@ internal sealed class TestConnection : IOahuScreenProvider<TestConnection>, IOah
         var model = _contract.Streams[stream].Model;
         var first = !_received[stream];
         _received[stream] = true;
-        (Action? Apply, string? Refused) decoded;
+        string? refused;
         try
         {
-            decoded = _streams[stream].Decode(message, first);
+            refused = _streams[stream].Receive(message, first);
         }
         catch (Exception malformed)
         {
@@ -191,13 +198,8 @@ internal sealed class TestConnection : IOahuScreenProvider<TestConnection>, IOah
             return;
         }
 
-        if (decoded.Refused is { } refused)
-        {
+        if (refused is not null)
             Fault(refused);
-            return;
-        }
-
-        Apply(decoded.Apply!);
     }
 
     void IOahuSink.Complete(long call)
@@ -211,44 +213,21 @@ internal sealed class TestConnection : IOahuScreenProvider<TestConnection>, IOah
             return;
         }
 
-        Apply(() => Return(call));
+        Return(call);
     }
 
-    /// <summary>
-    /// Gives a new observer its first value in the order of applying: at once unless a message is being applied, and
-    /// after it if one is. Once the screen has closed or faulted, at once.
-    /// </summary>
-    internal void Deliver(Action first)
+    // The argument's message, or null once its refusal is reported as a fault.
+    private byte[]? Encode(MemberBinding member, object? value)
     {
-        if (IsClosed || _faulted)
-            first();
-        else
-            Apply(first);
-    }
-
-    // Applies in arrival order, one at a time: what arrives while one is applied waits for it.
-    private void Apply(Action apply)
-    {
-        _pending.Enqueue(apply);
-        if (_applying)
-            return;
-
-        _applying = true;
         try
         {
-            while (!IsClosed && !_faulted && _pending.TryDequeue(out var next))
-                next();
+            return member.Codec?.WriteMessage(value) ?? [];
         }
-        catch
+        catch (Exception refused)
         {
-            // What an observer threw leaves the sink, where it is a fault: nothing more is applied.
-            _faulted = true;
-            _pending.Clear();
-            throw;
-        }
-        finally
-        {
-            _applying = false;
+            Fault(Invariant($"Member {member.Model.Number}, {member.Model.Name}: its argument could not be written. ") +
+                refused.Message, refused);
+            return null;
         }
     }
 
@@ -279,7 +258,6 @@ internal sealed class TestConnection : IOahuScreenProvider<TestConnection>, IOah
             return;
 
         _faulted = true;
-        _pending.Clear();
         ReturnAll();
         if (cause is null)
             _exporter!.ReportFault(message);
