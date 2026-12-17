@@ -57,10 +57,15 @@ public sealed class OahuPreviewsTests
         Assert.Same(Throws.Thrown, thrown.InnerException);
     }
 
+    // The fault ends the test loop with the screen open, and the view model is still disposed, once.
     [Fact]
     public void A_fixture_whose_screen_faults_the_loop_is_reported()
     {
+        var before = Unreadable.Disposals;
+
         var thrown = Fails(typeof(Faults));
+
+        Assert.Equal(before + 1, Unreadable.Disposals);
 
         Assert.StartsWith(
             Header(1) + "AdamE.Oahu.Testing.Tests.Faults.Unreadable (CounterViewModel.Unreadable): it threw " +
@@ -198,6 +203,25 @@ public sealed class OahuPreviewsTests
         Assert.True(Counts.ClosedBeforeDisposal);
     }
 
+    // Async void work that the subscription starts throws, and ends the test loop with the screen open. The screen is
+    // still closed, which stops its stream, and then the view model is disposed, once. The disposal starts more such
+    // work, on the ended loop, and what it throws is dropped.
+    [Fact]
+    public void A_fixture_whose_async_void_work_throws_is_reported_and_still_closed_and_disposed()
+    {
+        var before = Posts.Disposals;
+
+        var thrown = Fails(typeof(Posts));
+
+        Assert.Equal(
+            Header(1) + "AdamE.Oahu.Testing.Tests.Posts.Throws_later (CounterViewModel.Throws_later): it threw " +
+            "System.InvalidOperationException as its screen was opened: The work broke.",
+            thrown.Message);
+        Assert.Equal("The work broke.", thrown.InnerException?.Message);
+        Assert.Equal(before + 1, Posts.Disposals);
+        Assert.True(Posts.ClosedBeforeDisposal);
+    }
+
     [Fact]
     public void A_fixture_of_a_contract_with_several_registrations_is_reported()
     {
@@ -243,10 +267,16 @@ public sealed class OahuPreviewsTests
         Assert.Equal(Header(1) + "AdamE.Oahu.Testing.Tests.EmptyId.Blank (no ID): its ID is empty.", thrown.Message);
     }
 
+    // Its view model's disposal starts async void work that throws, which ends the test loop in the disposal's run:
+    // the view model is disposed once.
     [Fact]
     public void A_fixture_whose_exporter_has_another_hash_than_its_signature_is_reported()
     {
+        var before = Registrations.Mismatched.Disposals;
+
         var thrown = Fails(typeof(Registrations.Mismatched));
+
+        Assert.Equal(before + 1, Registrations.Mismatched.Disposals);
 
         var hash = RegisteredContract.Read(typeof(IMismatched)).Model.Hash;
         Assert.Equal(
@@ -257,10 +287,16 @@ public sealed class OahuPreviewsTests
         Assert.IsType<InvalidOperationException>(thrown.InnerException);
     }
 
+    // Its stream's close starts async void work that throws, which ends the test loop in the screen's close: the view
+    // model is still disposed, once.
     [Fact]
     public void A_fixture_whose_stream_sends_no_value_is_reported()
     {
+        var before = Registrations.Silent.Disposals;
+
         var thrown = Fails(typeof(Registrations.Silent));
+
+        Assert.Equal(before + 1, Registrations.Silent.Disposals);
 
         Assert.Equal(
             Header(1) + "AdamE.Oahu.Testing.Tests.Registrations+Silent.Fixture (Silent.Fixture): its stream 0, " +
@@ -506,9 +542,25 @@ internal static class Faults
     public static ICounterViewModel Unreadable() => new Unreadable();
 }
 
-internal sealed class Unreadable : ICounterViewModel
+internal sealed class Unreadable : ICounterViewModel, IDisposable
 {
+    public static int Disposals { get; private set; }
+
     public IOahuState<int> Count => throw new InvalidOperationException("The count cannot be read.");
+
+    public void Dispose() => Disposals++;
+}
+
+// Starts work that throws after its first await, posted to the context it started on, as async void work does.
+internal static class Later
+{
+    public static void Throw(string message) => Run(message);
+
+    private static async void Run(string message)
+    {
+        await Task.Yield();
+        throw new InvalidOperationException(message);
+    }
 }
 
 internal static class LeavesFailure
@@ -643,6 +695,42 @@ internal static class Counts
 }
 
 
+internal static class Posts
+{
+    public static int Disposals { get; private set; }
+
+    public static bool ClosedBeforeDisposal { get; private set; }
+
+    [OahuPreview]
+    public static ICounterViewModel Throws_later() => new Starts();
+
+    // A view model whose state starts async void work that throws as it is subscribed, and counts its observers. Its
+    // disposal starts such work too.
+    private sealed class Starts : ICounterViewModel, IDisposable, IOahuState<int>
+    {
+        private int _observers;
+
+        public IOahuState<int> Count => this;
+
+        public int Current => 5;
+
+        public IDisposable Subscribe(IObserver<int> observer)
+        {
+            _observers++;
+            observer.OnNext(Current);
+            Later.Throw("The work broke.");
+            return new Owned(() => _observers--);
+        }
+
+        public void Dispose()
+        {
+            Disposals++;
+            ClosedBeforeDisposal = _observers == 0;
+            Later.Throw("The disposal broke.");
+        }
+    }
+}
+
 internal static class EmptyId
 {
     [OahuPreview("")]
@@ -729,17 +817,30 @@ internal static class Registrations
 
     internal static class Mismatched
     {
+        public static int Disposals { get; private set; }
+
+        // Its disposal starts work that throws.
         [OahuPreview]
-        public static IMismatched Fixture() => new Stub();
+        public static IMismatched Fixture() => new Stub(() =>
+        {
+            Disposals++;
+            Later.Throw("The disposal broke.");
+        });
     }
 
     internal static class Silent
     {
+        public static int Disposals { get; private set; }
+
+        // Its stream's close starts work that throws, as SilentRegistrationAttribute makes it.
         [OahuPreview]
-        public static ISilent Fixture() => new Stub();
+        public static ISilent Fixture() => new Stub(() => Disposals++);
     }
 
-    private sealed class Stub : IMismatched, ISilent;
+    private sealed class Stub(Action disposing) : IMismatched, ISilent, IDisposable
+    {
+        public void Dispose() => disposing();
+    }
 }
 
 internal interface ITwice;
@@ -793,13 +894,14 @@ internal sealed class MismatchedRegistrationAttribute : OahuExporterRegistration
 internal sealed class SilentRegistrationAttribute : OahuExporterRegistrationAttribute<ISilent>
 {
     public override OahuExporter CreateExporter(ISilent viewModel) =>
-        new SilentExporter("Silent", RegisteredContract.Read(typeof(ISilent)).Model.Hash);
+        new SilentExporter("Silent", RegisteredContract.Read(typeof(ISilent)).Model.Hash,
+            () => Later.Throw("The stream's close broke."));
 }
 
-/// <summary>An exporter that opens each stream and sends nothing on it.</summary>
-internal sealed class SilentExporter(string nativeName, ulong hash) : OahuExporter(nativeName, hash)
+/// <summary>An exporter that opens each stream and sends nothing on it, and calls closing as one closes.</summary>
+internal sealed class SilentExporter(string nativeName, ulong hash, Action? closing = null) : OahuExporter(nativeName, hash)
 {
-    protected override IDisposable? OpenStream(int stream) => new Owned();
+    protected override IDisposable? OpenStream(int stream) => new Owned(closing);
 
     protected override void CallMember(int member, ReadOnlySpan<byte> argument)
     {

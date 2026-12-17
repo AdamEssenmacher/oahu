@@ -88,8 +88,9 @@ public sealed class OahuTestLoop : IDisposable
 
     private TimeSpan _runTimeout = TimeSpan.FromSeconds(10);
 
-    // The last mount ID issued, by any test loop in the process. It starts at a random positive point, far below
-    // long.MaxValue, and only grows, so an ID is positive and never issued twice, across test loops and threads.
+    // The last mount ID issued, by any test loop in the process but a capture's. It starts at a random positive point,
+    // far below long.MaxValue, and only grows, so an ID is positive and never issued twice, across test loops and
+    // threads. A capture's test loops issue their own instead, each from the same fixed start, so theirs repeat.
     private static long s_lastMountId = Random.Shared.NextInt64(1, 1L << 62);
 
     // The last mount ID this test loop issued, when it issues its own from a fixed start instead, as a capture's do.
@@ -388,7 +389,9 @@ public sealed class OahuTestLoop : IDisposable
     /// <para>
     /// The stand-in screen connects no sink, subscribes to no stream and calls no member, so it receives nothing. Its
     /// contract check runs and cannot fail: it reports the exporter's own hash. Each ID is positive and is never issued
-    /// again in the process, by this test loop or another. The test loop keeps the ID from registration until the close
+    /// again in the process, by this test loop or another, except in a capture by
+    /// <see cref="OahuPreviews.Capture(System.Reflection.Assembly, Stream)"/>: there each fixture's test loop issues its
+    /// IDs from the same fixed start, so they repeat. The test loop keeps the ID from registration until the close
     /// is requested, and <see cref="Finish"/> throws for a mount still open. Neither <see cref="Finish"/> nor
     /// <see cref="Dispose"/> closes a mount: after the end, disposing it on the test's thread closes it at once.
     /// </para>
