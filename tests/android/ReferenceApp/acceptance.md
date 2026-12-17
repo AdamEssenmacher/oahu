@@ -176,3 +176,11 @@ Deleting a starred duplicate retired its open visit and undo reconnected it. Del
 da676836c5153fa7b634e589b5fe3917b7c19a4163407aebbab693abe54b06d7  AdamE.Oahu.Build.0.0.0-local.nupkg
 e839e33b6d65df8b067160d2906b71ce885459f714ec42f32a84e4e09601d923  AdamE.Oahu.Android.0.0.0-local.nupkg
 ```
+
+After rebasing onto bf5dd634, a second isolated Release build passed a focused emulator check. Typing ab1c saved abc. The due day and 09:00 reminder appeared, London showed the same elapsed hour and increasing it gave 75 minutes. Deleting the task and undoing the deletion reopened it at 75 minutes. The restored package hashes for this run follow.
+
+```text
+edbc08b1cca02f3316f2c46e3fb1fce4f506b3081618b3a725775634fd816f92  AdamE.Oahu.0.0.0-local.nupkg
+5060a217dd86631aa03f9469f54609f06b0a4b9ecf3b991754fca02177e25776  AdamE.Oahu.Build.0.0.0-local.nupkg
+31cc2b31204c88d7238e8fec51880b332bb9d795cd66f7219da59037ea1706ce  AdamE.Oahu.Android.0.0.0-local.nupkg
+```

@@ -114,3 +114,11 @@ On iOS 27.2 all 22 cases passed in the suite run, then the added reminder case p
 da676836c5153fa7b634e589b5fe3917b7c19a4163407aebbab693abe54b06d7  AdamE.Oahu.Build.0.0.0-local.nupkg
 e710689e9594228d98eef9ecef1f53fe07db22a4e7e11681545b8017b98530b7  AdamE.Oahu.iOS.0.0.0-local.nupkg
 ```
+
+After rebasing onto bf5dd634, a second isolated Release build passed the four focused checks on iOS 27.2 for selective refusal, scheduling across the clock change, the reminder and moving and restoring tasks. The unsigned Native AOT publish also passed again. The restored package hashes for this run follow.
+
+```text
+edbc08b1cca02f3316f2c46e3fb1fce4f506b3081618b3a725775634fd816f92  AdamE.Oahu.0.0.0-local.nupkg
+5060a217dd86631aa03f9469f54609f06b0a4b9ecf3b991754fca02177e25776  AdamE.Oahu.Build.0.0.0-local.nupkg
+3e80624738c4de2a94b5bec0f43b3ae79c958fe1d5bacf8485ce3ee1aeea1c8a  AdamE.Oahu.iOS.0.0.0-local.nupkg
+```
