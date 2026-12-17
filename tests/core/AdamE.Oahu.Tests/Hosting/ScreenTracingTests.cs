@@ -211,7 +211,7 @@ public sealed class ScreenTracingTests
 
         Assert.Equal(
             [
-                "ScreenOpening Screen 1 -", "ScreenOpened Screen 1 -", "ScreenCloseRequested Screen 1 7", "unregister",
+                "ScreenOpening Screen 1 -", "ScreenOpened Screen 1 -", "unregister", "ScreenCloseRequested Screen 1 7",
                 "method returns CloseRequested", "native close Closing", "failure reported", "ScreenClosed Screen 1 7",
             ],
             _log);
@@ -223,7 +223,7 @@ public sealed class ScreenTracingTests
     }
 
     [Fact]
-    public void A_deferred_close_is_recorded_and_queued_before_its_handler_and_the_removal_runs_after_it()
+    public void A_deferred_close_is_recorded_queued_and_its_mount_removed_before_its_handler_runs()
     {
         OahuMount? mount = null;
         LoopHarness? harness = null;
@@ -245,11 +245,67 @@ public sealed class ScreenTracingTests
 
         Assert.Equal(
             [
-                "ScreenOpening Screen 1 -", "ScreenOpened Screen 1 -", "ScreenCloseRequested Screen 1 7",
-                "handler Closing CloseRequested", "handler returns", "unregister", "native close",
-                "ScreenClosed Screen 1 7",
+                "ScreenOpening Screen 1 -", "ScreenOpened Screen 1 -", "unregister", "ScreenCloseRequested Screen 1 7",
+                "handler Closing CloseRequested", "handler returns", "native close", "ScreenClosed Screen 1 7",
             ],
             _log);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_deferred_close_whose_removal_throws_is_traced_and_reports_the_failure_with_the_close()
+    {
+        var thrown = new InvalidOperationException("unregister");
+        using var host = Harness();
+        var exporter = new Exporter();
+        var screen = exporter.CreateOwnedScreen(new Provider(), _ => _log.Add("native close"));
+        var mount = screen.RegisterMount(_ => 7, _ =>
+        {
+            _log.Add("unregister");
+            throw thrown;
+        });
+        exporter.Action = () => mount.Dispose();
+
+        exporter.Run(0, []);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(
+            [
+                "ScreenOpening Screen 1 -", "ScreenOpened Screen 1 -", "unregister", "ScreenCloseRequested Screen 1 7",
+                "native close", "ScreenClosed Screen 1 7",
+            ],
+            _log);
+        var failure = Assert.IsType<AggregateException>(Assert.Single(host.Failures.Failures));
+        Assert.Same(thrown, Assert.Single(failure.InnerExceptions));
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void An_immediate_close_is_traced_before_anything_closes_and_a_nested_close_runs_once()
+    {
+        OahuMount? mount = null;
+        LoopHarness? harness = null;
+        using var host = harness = Harness(traced =>
+        {
+            if (traced.Kind != OahuTraceKind.ScreenCloseRequested)
+                return;
+            _log.Add("handler " + mount!.State + " " + harness!.Loop.OpenScreens.Single().State);
+            mount.Dispose();
+            _log.Add("handler returns");
+        });
+        var screen = new Exporter().CreateOwnedScreen(new Provider(), _ => _log.Add("native close"));
+        mount = screen.RegisterMount(_ => 7, _ => _log.Add("unregister"));
+
+        mount.Dispose();
+
+        Assert.Equal(
+            [
+                "ScreenOpening Screen 1 -", "ScreenOpened Screen 1 -", "ScreenCloseRequested Screen 1 7",
+                "handler Open CloseRequested", "unregister", "native close", "ScreenClosed Screen 1 7", "handler returns",
+            ],
+            _log);
+        Assert.Equal(OahuMountState.Closed, mount.State);
+        Assert.Empty(host.Loop.OpenScreens);
         Assert.Empty(host.Sink.Faults);
     }
 

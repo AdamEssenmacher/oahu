@@ -25,10 +25,11 @@ public enum OahuTraceKind
     ScreenOpenFailed,
 
     /// <summary>
-    /// The screen's close was requested, by its owner, its mount or its exporter. Outside a native call the close runs
-    /// once the handler returns. Inside one it waits for a later pass of the UI thread: it is queued, and the mount reads
-    /// <see cref="OahuMountState.Closing"/>, before the handler is called, and a mount's unregister callback runs after
-    /// the handler.
+    /// The screen's close was requested, by its owner, its mount or its exporter. Inside a native call the close waits for
+    /// a later pass of the UI thread: before the handler is called it is queued and a mount's unregister callback has
+    /// run, so the mount reads <see cref="OahuMountState.Closing"/>. Outside one nothing has closed while the handler
+    /// runs: a mount reads <see cref="OahuMountState.Open"/> and its ID still resolves. The close runs after the handler
+    /// returns, or inside it if the handler closes the screen again.
     /// </summary>
     ScreenCloseRequested,
 

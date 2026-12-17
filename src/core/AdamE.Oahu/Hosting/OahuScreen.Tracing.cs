@@ -31,12 +31,13 @@ public sealed partial class OahuScreen<TScreen>
         screen._loop.ScreenMounted(screen._screenId, mountId);
     }
 
-    private void TraceCloseRequested()
+    // The clock reading is taken at the request, before a mount's removal runs.
+    private void TraceCloseRequested(long requestedAt)
     {
         if (_screenId == 0 || _requestTraced)
             return;
         _requestTraced = true;
-        _requestedAt = _loop.Now();
+        _requestedAt = requestedAt;
         _loop.ScreenCloseRequested(_contractName!, _screenId, _mountId, _openedAt, _requestedAt);
     }
 
