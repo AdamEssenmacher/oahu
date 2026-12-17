@@ -40,6 +40,7 @@ struct CatalogTests {
         #expect(Swift.Array(model.rows) == [CatalogRow(key: "a", label: "Alpha"), CatalogRow(key: "b", label: "Beta")])
         #expect(model.due == OahuDay(year: 2024, month: 2, day: 29)!)
         #expect(model.alarm == OahuTime(ticksSinceMidnight: 863_999_999_999)!)
+        #expect(model.picture == Foundation.Data((0..<49_152).map { UInt8(truncatingIfNeeded: $0) }))
         model._close()
     }
 
@@ -61,6 +62,7 @@ struct CatalogTests {
         #expect(model.rows.isEmpty)
         #expect(model.due == OahuDay(year: 1, month: 1, day: 1)!)
         #expect(model.alarm == OahuTime(hour: 0, minute: 0)!)
+        #expect(model.picture.isEmpty)
         model._close()
     }
 

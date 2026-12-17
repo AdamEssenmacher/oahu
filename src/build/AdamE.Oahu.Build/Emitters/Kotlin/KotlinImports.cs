@@ -21,6 +21,7 @@ internal sealed record KotlinSymbol(string Package, string Name)
 
     private const string Runtime = "com.adamessenmacher.oahu.runtime";
     internal static readonly KotlinSymbol OahuColor = new(Runtime, "OahuColor");
+    internal static readonly KotlinSymbol OahuBytes = new(Runtime, "OahuBytes");
     internal static readonly KotlinSymbol OahuGeneratedApi = new(Runtime, "OahuGeneratedApi");
     internal static readonly KotlinSymbol OahuReader = new(Runtime, "OahuReader");
     internal static readonly KotlinSymbol OahuWriter = new(Runtime, "OahuWriter");

@@ -67,6 +67,8 @@ conformance/names/Names$_Value.class
 conformance/names/Names.class
 conformance/names/Nothing.class
 conformance/names/NothingCodec.class
+conformance/names/OahuBytes.class
+conformance/names/OahuBytesCodec.class
 conformance/names/OahuConnection.class
 conformance/names/OahuConnectionCodec.class
 conformance/names/OahuGeneratedApi$Val.class
@@ -129,6 +131,8 @@ conformance/sessions/SessionViewModel$_Value.class
 conformance/sessions/SessionViewModel.class
 conformance/sessions/Shade.class
 conformance/sessions/ShadeCodec.class
+conformance/values/Attachment.class
+conformance/values/AttachmentCodec.class
 conformance/values/DoublePoint.class
 conformance/values/DoublePointCodec.class
 conformance/values/Empty.class
@@ -151,6 +155,10 @@ conformance/values/Paint.class
 conformance/values/PaintCodec.class
 conformance/values/Pair.class
 conformance/values/PairCodec.class
+conformance/values/Payload$None.class
+conformance/values/Payload$Raw.class
+conformance/values/Payload.class
+conformance/values/PayloadCodec.class
 conformance/values/Point.class
 conformance/values/PointCodec.class
 conformance/values/Priority.class
