@@ -301,12 +301,13 @@ public static class OahuPreviews
                 return;
             }
 
-            if (loop.TakeFailures() is { Count: > 0 } failures)
+            if (loop.TakeFailures() is { Count: > 0 } reported)
             {
+                var failures = reported.Select(failure => failure.Exception).ToArray();
                 fixture.Fail(
                     "the loop reported a failure: a method or a close threw, or a task failed. " +
                     string.Join(" ", failures.Select(failure => $"{failure.GetType()}: {failure.Message}")),
-                    failures.Count == 1 ? failures[0] : new AggregateException(failures));
+                    failures.Length == 1 ? failures[0] : new AggregateException(failures));
                 return;
             }
 

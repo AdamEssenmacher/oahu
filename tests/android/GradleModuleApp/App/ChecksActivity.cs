@@ -57,7 +57,7 @@ public sealed class ChecksActivity : ComponentActivity
     {
         try
         {
-            OahuScreens.Initialize(new OahuHostOptions { OnFailure = _failures.Add });
+            OahuScreens.Initialize(new OahuHostOptions { OnFailure = failure => _failures.Add(failure.Exception) });
             await CheckAsync();
             if (_failures.Count > 0)
                 throw new InvalidOperationException("The loop reported a failure: " + _failures[0]);

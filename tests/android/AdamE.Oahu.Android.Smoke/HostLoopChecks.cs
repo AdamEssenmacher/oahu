@@ -29,7 +29,7 @@ internal static class HostLoopChecks
     }
 
     /// <summary>What the process loop's failure handler received, and whether on the main thread.</summary>
-    internal static List<(Exception Failure, bool OnMain)> Failures { get; } = [];
+    internal static List<(Exception Failure, string? Contract, bool OnMain)> Failures { get; } = [];
 
     /// <summary>Creates the process's loop, and checks it.</summary>
     internal static async Task VerifyProcessLoopAsync()
@@ -37,7 +37,7 @@ internal static class HostLoopChecks
         var failures = Failures;
         var options = new OahuHostOptions
         {
-            OnFailure = failure => failures.Add((failure, OnMainThread)),
+            OnFailure = failure => failures.Add((failure.Exception, failure.ContractName, OnMainThread)),
             OnFault = static fault => throw new InvalidOperationException("Unexpected fault.", fault),
         };
         OahuScreens.Initialize(options);
@@ -89,7 +89,7 @@ internal static class HostLoopChecks
         var host = new AndroidMainThreadHost(
             new OahuHostOptions
             {
-                OnFailure = failure => { steps.Add("failure " + failure.Message); throw thrown; },
+                OnFailure = failure => { steps.Add("failure " + failure.Exception.Message); throw thrown; },
                 OnFault = fault => { faulted = fault; steps.Add("fault " + OnMainThread); },
             },
             endProcess: fault => steps.Add("end " + ReferenceEquals(fault, faulted)),
@@ -132,7 +132,7 @@ internal static class HostLoopChecks
         var host = new AndroidMainThreadHost(null, _ => Interlocked.Increment(ref ends), NoFailFast);
         var described = await Within(Task.Run(() =>
         {
-            ((IOahuFailureSink)host).ReportFailure(hostile);
+            ((IOahuFailureSink)host).ReportFailure(new OahuFailure(hostile, "ProbeViewModel", "save"));
             ((IOahuFaultSink)host).HandleFatalFault(hostile);
             return OahuExceptionDescription.Describe(new AggregateException(new ArgumentException("inner"), hostile));
         }));
@@ -348,7 +348,7 @@ internal static class HostLoopChecks
 
     // A method that throws reaches OnFailure on the main thread, inside the call; one that throws after an await of a
     // worker's task resumes on the main thread first, and its failure arrives there later.
-    private static async Task VerifyFailuresAsync(List<(Exception Failure, bool OnMain)> failures)
+    private static async Task VerifyFailuresAsync(List<(Exception Failure, string? Contract, bool OnMain)> failures)
     {
         var exporter = new HostProbeExporter();
         exporter.Run(HostProbeExporter.Throws, []);

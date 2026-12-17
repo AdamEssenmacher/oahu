@@ -1,3 +1,5 @@
+using AdamE.Oahu.Analyzers.Model;
+
 namespace AdamE.Oahu.Build;
 
 /// <summary>
@@ -86,28 +88,12 @@ internal sealed class NameTable
         return true;
     }
 
-    /// <summary>
-    /// The name in lower camel case, as every emitter spells a member, a parameter or a local value: the leading run of
-    /// upper-case letters is lower-cased, all of it when a digit, an underscore or the end follows it, and all but its
-    /// last letter when a lower-case letter follows a run of more than one. <c>Save</c> is <c>save</c>, <c>ID</c>
-    /// <c>id</c>, <c>URLString</c> <c>urlString</c>, <c>URL2Path</c> <c>url2Path</c> and <c>IPv4Address</c>
-    /// <c>iPv4Address</c>. A name that starts with a lower-case letter or an underscore is as it is.
-    /// </summary>
+    /// <summary>The name in lower camel case, as <see cref="ContractNames.LowerCamel"/> says.</summary>
     /// <remarks>
     /// Two names with one lower-camel spelling, declared in one scope, are <see cref="EmitRules.NameClash"/>.
     /// </remarks>
     /// <param name="name">An ASCII name.</param>
-    internal static string LowerCamel(string name)
-    {
-        var run = 0;
-        while (run < name.Length && char.IsAsciiLetterUpper(name[run]))
-            run++;
-        if (run == 0)
-            return name;
-
-        var lowered = run > 1 && run < name.Length && char.IsAsciiLetterLower(name[run]) ? run - 1 : run;
-        return string.Concat(name[..lowered].ToLowerInvariant(), name[lowered..]);
-    }
+    internal static string LowerCamel(string name) => ContractNames.LowerCamel(name);
 
     private sealed record Scope(
         bool IgnoreCase, HashSet<string> Reserved, Dictionary<string, (string Name, ModelRef Origin, string? Described)> Declared);

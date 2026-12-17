@@ -356,7 +356,7 @@ internal sealed class Observer(Action<int> onNext) : IObserver<int>
 // Failures do not come up here: no method is called.
 internal sealed class FailureLog : IOahuFailureSink
 {
-    public void ReportFailure(Exception exception) => Output.Say("FAILED " + exception.GetType().Name);
+    public void ReportFailure(OahuFailure failure) => Output.Say("FAILED " + failure.Exception.GetType().Name);
 }
 
 // A host's sink that records the fault first, then ends the process the default way. It reads nothing of the fault but

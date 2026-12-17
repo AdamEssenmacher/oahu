@@ -309,7 +309,7 @@ public sealed class ProbeActivity : Activity
             FaultWasOnUiThread = IsOnThread;
             Faults.Add(cause);
         }
-        public void ReportFailure(Exception exception) => throw new InvalidOperationException("Unexpected member failure.", exception);
+        public void ReportFailure(OahuFailure failure) => throw new InvalidOperationException("Unexpected member failure.", failure.Exception);
         public void Dispose() => _handler.Dispose();
     }
 }

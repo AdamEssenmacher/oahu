@@ -1504,7 +1504,7 @@ public sealed class OahuTestLoopTests
 
         public bool TryPost(Action action) => false;
 
-        public void ReportFailure(Exception exception) => throw new InvalidOperationException("No failure is expected.", exception);
+        public void ReportFailure(OahuFailure failure) => throw new InvalidOperationException("No failure is expected.", failure.Exception);
     }
 
     private readonly struct NewThread : INotifyCompletion

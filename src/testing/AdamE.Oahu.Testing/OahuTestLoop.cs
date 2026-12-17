@@ -503,7 +503,7 @@ public sealed class OahuTestLoop : IDisposable
         }
         catch
         {
-            CloseAfterFailure(owner);
+            CloseAfterFailure(owner, NativeName(typeof(TContract).Name));
             throw;
         }
 
@@ -570,8 +570,9 @@ public sealed class OahuTestLoop : IDisposable
     }
 
     // A scope the core does not own yet is closed here. What it throws is recorded as the core records what an owned
-    // resource throws as its screen closes, and the creation's exception is the one that leaves.
-    private void CloseAfterFailure(OahuScopeOwner owner)
+    // resource throws as its screen closes, with the contract asked for, as no exporter may exist to name it, and the
+    // creation's exception is the one that leaves.
+    private void CloseAfterFailure(OahuScopeOwner owner, string contractName)
     {
         try
         {
@@ -579,16 +580,25 @@ public sealed class OahuTestLoop : IDisposable
         }
         catch (Exception failure)
         {
-            _host.ReportFailure(failure);
+            _host.ReportFailure(new OahuFailure(failure, contractName, memberName: null));
         }
     }
+
+    // The contract's native name by the generator's rule, as the hosts give it: the interface's, without the I before a
+    // capital letter.
+    private static string NativeName(string interfaceName) =>
+        interfaceName.Length > 1 && interfaceName[0] == 'I' && char.IsAsciiLetterUpper(interfaceName[1])
+            ? interfaceName[1..]
+            : interfaceName;
 
     /// <summary>
     /// Returns the failures the loop has reported since the last call, in the order reported, and forgets them.
     /// </summary>
     /// <remarks>
     /// Each is one report to the loop's <see cref="IOahuFailureSink"/>, as
-    /// <see cref="IOahuFailureSink.ReportFailure"/> was given it. That member says which exception is reported for a
+    /// <see cref="IOahuFailureSink.ReportFailure"/> was given it: the exception, and the contract and the member it
+    /// came from, so that a test can assert where a failure came from as well as what was thrown. That member says
+    /// which exception is reported for a
     /// method or an edit called through an exporter that threw, for a method whose <see cref="Task"/> failed or was
     /// cancelled, and for a callback on a method's token that threw as the token was cancelled. It is not always what
     /// awaiting the <see cref="Task"/> throws: a fault the loop already reported, which the method let go, is not
@@ -597,7 +607,7 @@ public sealed class OahuTestLoop : IDisposable
     /// the method. Any thread, at any time.
     /// </remarks>
     /// <returns>The failures, oldest first. Empty if there are none.</returns>
-    public IReadOnlyList<Exception> TakeFailures() => _host.TakeFailures();
+    public IReadOnlyList<OahuFailure> TakeFailures() => _host.TakeFailures();
 
     /// <summary>
     /// Ends the test loop, as <see cref="Dispose"/> does, then throws the loop's first fault if no run threw it, or
@@ -611,8 +621,8 @@ public sealed class OahuTestLoop : IDisposable
     /// </remarks>
     /// <exception cref="OahuFaultException">The loop faulted, and no run threw its first fault.</exception>
     /// <exception cref="InvalidOperationException">
-    /// A failure was recorded and <see cref="TakeFailures"/> never took it: the failure is the inner exception, or an
-    /// <see cref="AggregateException"/> of them if there were several. Or work was queued and never run; or a mount
+    /// A failure was recorded and <see cref="TakeFailures"/> never took it: the message names where each came from, and
+    /// what was thrown is the inner exception, or an <see cref="AggregateException"/> of them if there were several. Or work was queued and never run; or a mount
     /// was still open, and the message names its contract; or it was called on another thread, or inside a run.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The test loop was finished or disposed.</exception>
@@ -640,11 +650,13 @@ public sealed class OahuTestLoop : IDisposable
         var failures = TakeFailures();
         if (failures.Count > 0)
         {
+            var thrown = failures.Select(failure => failure.Exception).ToArray();
             throw new InvalidOperationException(
-                $"The test loop finished with {failures.Count} failure(s) the test never took: a method or an edit " +
-                "called through an exporter threw, or a method's task failed or was cancelled. The inner exception " +
-                "is what it threw. Fix it, or call TakeFailures and assert on the failure the test expects.",
-                failures.Count == 1 ? failures[0] : new AggregateException(AggregateMessage, failures));
+                $"The test loop finished with {failures.Count} failure(s) the test never took, from " +
+                string.Join(", ", failures.Select(Where)) + ": a method or an edit called through an exporter threw, " +
+                "or a method's task failed or was cancelled. The inner exception is what it threw. Fix it, or call " +
+                "TakeFailures and assert on the failure the test expects.",
+                thrown.Length == 1 ? thrown[0] : new AggregateException(AggregateMessage, thrown));
         }
 
         if (left)
@@ -921,6 +933,10 @@ public sealed class OahuTestLoop : IDisposable
 
     private void ThrowFirstFault() => throw Loop.GetFirstFault()!;
 
+    // Where a failure came from, as Finish names it: the contract and the member, or the contract alone.
+    private static string Where(OahuFailure failure) =>
+        failure.MemberName is { } member ? failure.ContractName + "." + member : failure.ContractName ?? "no contract";
+
     // A run on the owning thread may already be throwing the recorded fault. A refusal on another thread can
     // carry it too. Reading the fault and failures leaves them available even if nobody observes the refusal.
     private InvalidOperationException Abandoned()
@@ -928,7 +944,7 @@ public sealed class OahuTestLoop : IDisposable
         var observed = new List<Exception>();
         if (Loop.GetFirstFault() is { } first)
             observed.Add(first);
-        observed.AddRange(_host.PeekFailures());
+        observed.AddRange(_host.PeekFailures().Select(failure => failure.Exception));
 
         return observed.Count switch
         {
@@ -1049,7 +1065,7 @@ public sealed class OahuTestLoop : IDisposable
         : SynchronizationContext, IOahuDispatcher, IOahuFaultSink, IOahuFailureSink
     {
         private readonly Thread _thread = Thread.CurrentThread;
-        private readonly List<Exception> _failures = [];
+        private readonly List<OahuFailure> _failures = [];
         private volatile OahuTestLoop? _owner = owner;
 
         public bool IsOnThread => ReferenceEquals(Thread.CurrentThread, _thread);
@@ -1074,20 +1090,20 @@ public sealed class OahuTestLoop : IDisposable
         }
 
         // Recorded also after the end: a test may still take it.
-        public void ReportFailure(Exception exception)
+        public void ReportFailure(OahuFailure failure)
         {
             lock (_failures)
-                _failures.Add(exception);
+                _failures.Add(failure);
         }
 
         // The failures nobody has taken, left in place.
-        public IReadOnlyList<Exception> PeekFailures()
+        public IReadOnlyList<OahuFailure> PeekFailures()
         {
             lock (_failures)
                 return _failures.Count == 0 ? [] : _failures.ToArray();
         }
 
-        public IReadOnlyList<Exception> TakeFailures()
+        public IReadOnlyList<OahuFailure> TakeFailures()
         {
             lock (_failures)
             {

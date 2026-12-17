@@ -116,7 +116,7 @@ public sealed class ExporterMemberTests
         // The fault says which member, and repeats what the reader found wrong, which is its inner exception.
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
         var format = Assert.IsType<OahuFormatException>(fault.InnerException);
-        Assert.Equal($"Member {member}'s argument is not its value in the wire format: {format.Message}", fault.Message);
+        Assert.Equal($"Member {member} of MembersViewModel's argument is not its value in the wire format: {format.Message}", fault.Message);
         Assert.Empty(screen.ViewModel.Calls);
         Assert.Equal(1, screen.ViewModel.Count.Current);
         Assert.Empty(host.Failures.Failures);
@@ -133,7 +133,7 @@ public sealed class ExporterMemberTests
         screen.Exporter.Run(AddAfterACall, NoValue);
 
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
-        Assert.StartsWith($"Member {AddAfterACall}'s argument is not its value in the wire format: ", fault.Message);
+        Assert.StartsWith($"Member {AddAfterACall} of MembersViewModel's argument is not its value in the wire format: ", fault.Message);
         Assert.Equal([nameof(ViewModel.Increment)], screen.ViewModel.Calls);
     }
 
@@ -147,7 +147,7 @@ public sealed class ExporterMemberTests
 
         // The contract's exporter calls nothing for a number it does not know, and the exporter raises the fault.
         Assert.Equal(
-            "CallMember called no method for member 99: the contract has no member with that number, or the exporter " +
+            "CallMember called no method for member 99 of MembersViewModel: the contract has no member with that number, or the exporter " +
             "called nothing for it.",
             Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults)).Message);
         Assert.Empty(host.Failures.Failures);
@@ -164,7 +164,7 @@ public sealed class ExporterMemberTests
         screen.Exporter.Run(Increment, NoValue);
 
         Assert.Equal(
-            $"Member {Increment} was run after the exporter was disposed.",
+            $"Member {Increment} of MembersViewModel was run after the exporter was disposed.",
             Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults)).Message);
         Assert.Empty(screen.ViewModel.Calls);
     }
@@ -182,7 +182,7 @@ public sealed class ExporterMemberTests
     }
 
     [Theory]
-    [InlineData(CallsNothing, "CallMember called no method for member 6: the contract has no member with that number, or the exporter called nothing for it.")]
+    [InlineData(CallsNothing, "CallMember called no method for member 6 of MembersViewModel: the contract has no member with that number, or the exporter called nothing for it.")]
     [InlineData(CallsTwice, "CallMember called a second method for one member. It calls Call, CallTask or CallEdit once for each member.")]
     public void An_exporter_that_calls_no_method_or_two_for_a_member_is_a_fault(int member, string message)
     {
@@ -246,7 +246,7 @@ public sealed class ExporterMemberTests
         // member, not only the type of an ArgumentNullException.
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
         var given = helper.StartsWith("CallTask", StringComparison.Ordinal) ? "CallTask" : "Call";
-        Assert.Equal($"Member {NullMember} has no {missing}: the exporter gave {given} a null one.", fault.Message);
+        Assert.Equal($"Member {NullMember} of NullsViewModel has no {missing}: the exporter gave {given} a null one.", fault.Message);
         Assert.Empty(exporter.Ran);
         Assert.Empty(host.Failures.Failures);
     }
@@ -772,22 +772,22 @@ public sealed class ExporterMemberTests
         switch (rule)
         {
             case "after dispose":
-                Assert.Equal("Member -9 was run after the exporter was disposed.", message);
+                Assert.Equal("Member -9 of MembersViewModel was run after the exporter was disposed.", message);
                 break;
             case "unknown":
                 Assert.Equal(
-                    "CallMember called no method for member -8: the contract has no member with that number, or the " +
+                    "CallMember called no method for member -8 of MembersViewModel: the contract has no member with that number, or the " +
                     "exporter called nothing for it.",
                     message);
                 break;
             case "a null method":
-                Assert.Equal("Member -9 has no method: the exporter gave Call a null one.", message);
+                Assert.Equal("Member -9 of NullsViewModel has no method: the exporter gave Call a null one.", message);
                 break;
             case "a null reader":
-                Assert.Equal("Member -9 has no argument reader: the exporter gave Call a null one.", message);
+                Assert.Equal("Member -9 of NullsViewModel has no argument reader: the exporter gave Call a null one.", message);
                 break;
             default:
-                Assert.StartsWith("Member -9's argument is not its value in the wire format: The input ends ", message);
+                Assert.StartsWith("Member -9 of MembersViewModel's argument is not its value in the wire format: The input ends ", message);
                 break;
         }
 
@@ -1588,12 +1588,12 @@ public sealed class ExporterMemberTests
         {
             case "runs a member":
                 Assert.Equal(
-                    Enumerable.Repeat($"Member {Increment} was run after the exporter was disposed.", 2),
+                    Enumerable.Repeat($"Member {Increment} of MembersViewModel was run after the exporter was disposed.", 2),
                     host.Sink.Faults.Select(fault => Assert.IsType<OahuFaultException>(fault).Message));
                 break;
             case "subscribes":
                 Assert.Equal(
-                    Enumerable.Repeat($"Stream {Count} was subscribed after the exporter was disposed.", 2),
+                    Enumerable.Repeat($"Stream {Count} of MembersViewModel was subscribed after the exporter was disposed.", 2),
                     host.Sink.Faults.Select(fault => Assert.IsType<OahuFaultException>(fault).Message));
                 break;
             default:

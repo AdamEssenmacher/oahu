@@ -77,6 +77,25 @@ namespace App.Screens
             }
         }
 
+        /// <inheritdoc />
+        protected override string? MemberName(int member) => member switch
+        {
+            0 => "fileName",
+            1 => "cancel",
+            2 => "saveTo",
+            _ => null,
+        };
+
+        /// <inheritdoc />
+        protected override string? StreamName(int stream) => stream switch
+        {
+            0 => "status",
+            1 => "fileName",
+            2 => "messages",
+            3 => "parts",
+            _ => null,
+        };
+
         // What writes and reads the contract's records, unions and enums.
         private static class Codec
         {
