@@ -9,13 +9,26 @@ here=$(cd "$(dirname "$0")" && pwd)
 python3 "$here/../../ios/ReferenceApp/check_guides.py"
 bash "$here/run.sh" "$@"
 case "$(adb -s "$1" shell getprop ro.build.version.sdk | tr -d '\r')" in
-    28) checks=( "$here"/check_{counter,editing,task_links,planner_journey}.py ) ;;
+    28)
+        bash "$here/reader/install.sh" "$1"
+        trap 'adb -s "$1" uninstall com.adamessenmacher.testreader' EXIT
+        export OAHU_API28_READER=1
+        checks=( "$here"/check_{counter,editing,task_links,planner_journey}.py )
+        ;;
     *) checks=( "$here"/check_*.py ) ;;
 esac
 failed=()
 for check in "${checks[@]}"; do
     echo "Running ${check##*/}"
-    python3 "$check" "$1" || failed+=("${check##*/}")
+    if python3 "$check" "$1"; then
+        result=PASS
+    else
+        result=FAIL
+        failed+=("${check##*/}")
+    fi
+    if [[ -n ${REFERENCE_RESULTS:-} ]]; then
+        echo "$result ${check##*/}" >> "$REFERENCE_RESULTS"
+    fi
 done
 if (( ${#failed[@]} )); then
     echo "Failed: ${failed[*]}" >&2
