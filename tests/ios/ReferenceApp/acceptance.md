@@ -10,7 +10,7 @@ The guide filename identifies the example. Each guide links to compiled sources.
 | --- | --- | --- |
 | [counter](../../../samples/ReferenceApp/Guides/counter.md) | Explore → Counter | `testCounterRoundTrip`, `testLargeTextCounter` |
 | [tabs](../../../samples/ReferenceApp/Guides/tabs.md) | Projects → Field guide | `testTwoVisitsShareAFavoriteButKeepTheirOwnHistory` |
-| [editing](../../../samples/ReferenceApp/Guides/editing.md) | Explore → Text editing | `testTitleSettlementAndSave`, `testLargeTextEditing`, `testSelectiveRefusal`, `testUppercaseSearch` |
+| [editing](../../../samples/ReferenceApp/Guides/editing.md) | Explore → Text editing | `testTitleSettlementAndSave`, `testLargeTextEditing`, `testSelectiveRefusal`, `testUppercaseSearch`, `testSearchDeliveryClassification`, `testSearchDeliveryRecovery` |
 | [password](../../../samples/ReferenceApp/Guides/password.md) | Explore → Password form | `testPasswordConfirmation`, `testLargeTextPassword` |
 | [workspaces](../../../samples/ReferenceApp/Guides/workspaces.md) | Projects → Studio or sidebar, Explore → Workspace drawer | `testRenameAcrossSizeClasses`, `testWorkspaceSelection`, `testWorkspaceDrawer`, `testAdaptiveEditorAndSession` |
 | [schedule](../../../samples/ReferenceApp/Guides/schedule.md) | Task → Schedule | `testScheduleAcrossClockChange`, `testReminderSurvivesZoneChangeAndReopen` |
@@ -184,3 +184,18 @@ Run `testRenameAcrossSizeClasses` on a Max-size iPhone. The iPhone 15 Pro Max on
 On both tested runtimes, opening a link dismissed New task and Filters. Back from a link into Garden showed Garden without the prior search. Bulk deletion kept the task unstarred in the other tab, and the destructive action was disabled when only that hidden task remained marked.
 
 The packaged check also runs [contract checks](../../ReferenceApp/ContractChecks.cs) on a single-threaded Oahu loop. They check a supplementary Unicode letter, a refused digit, cancellation during a write, preservation of the draft and successful retry.
+
+## Search input delivery · December 17, 2026
+
+`testUppercaseSearch` still sends `map` as one XCTest burst. On simulator launches with `OAHU_CHECK_SEARCH=1`, [SearchDelivery](../../../samples/ReferenceApp/iOS/Screens/Sources/Screens/SearchDelivery.swift) exposes two bounded sequences on the Query label. One records changes from the focused search field. The other records proposals reaching the model binding. Only the expected search prefixes are recognized. A UIKit notification alone can be stale during a SwiftUI write.
+
+| Evidence after the original burst | Action |
+| --- | --- |
+| Field and managed query both show `MAP` | Check the filtered results. |
+| Both traces show only `m`, or both show `m` then `ma`, and both outputs show exactly the corresponding uppercase prefix | Record an **Input delivery** activity and type just the missing suffix once. Check both outputs and filtering again. |
+| Either trace saw `map` but settlement is wrong, or the outputs disagree | Fail as a settlement mismatch without typing again. |
+| Evidence for a short result is missing, duplicated or ambiguous | Fail as inconclusive without typing again. |
+
+`testSearchDeliveryClassification` exercises the decisions. `testSearchDeliveryRecovery` deliberately supplies just `m` and must take the recovery path. The original burst remains independent. The [contract checks](../../ReferenceApp/ContractChecks.cs) also supply the proposals for `MAP` and `MMAP` without a keyboard, including a legitimate repeated letter.
+
+On the same packed feed, the six focused cases passed on the iPhone SE (17.5) and iPhone 18 Pro (27.2). They cover classification, recovery, the original search burst, immediate Save, selective refusal and large text. The unsigned Native AOT publish passed. In a temporary 17.5 build with an 80 ms pause after the first UIKit edit, three of three bursts delivered only `m`. Each recovered with one `ap` and passed the final checks. In a separate temporary build, deliberately settling `map` as `MA` failed without recovery. Neither fault is in the sample.

@@ -4,6 +4,7 @@ import SwiftUI
 struct EditingViewModelScreen: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Bindable var model: EditingViewModel
+    @State private var delivery = SearchDelivery()
 
     var body: some View {
         Form {
@@ -46,9 +47,11 @@ struct EditingViewModelScreen: View {
                         .textInputAutocapitalization(.never)
                 }
                 NavigationLink("Search") {
-                    OahuSettled($model.query) { query in
+                    OahuSettled(delivery.observing($model.query)) { query in
                         List {
-                            Text("Query: \(model.query)").accessibilityIdentifier("editing.query")
+                            Text("Query: \(model.query)")
+                                .accessibilityIdentifier("editing.query")
+                                .reporting(delivery)
                             ForEach(["Atlas", "Field guide", "Pocket map"], id: \.self) { title in
                                 if model.query.isEmpty || title.localizedCaseInsensitiveContains(model.query) {
                                     Text(title)

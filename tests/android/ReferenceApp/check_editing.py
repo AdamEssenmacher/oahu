@@ -1,6 +1,7 @@
 """Check the gallery's text fields and the values settled by the shared C# model."""
 
-from emulator import adb, launch, screen, tap, tap_node, wait_for
+from emulator import adb, launch, package, screen, tap, tap_node, wait_for
+from search_delivery import check_burst
 
 
 def input_event(*args):
@@ -18,7 +19,7 @@ def verify(*expected, absent=()):
             raise AssertionError(f"Unexpected {text!r} in {labels!r}")
 
 
-launch()
+launch("--ez", "oahu.checkSearch", "true")
 tap("Text editing")
 tap("Uppercase")
 tap("Title")
@@ -61,7 +62,7 @@ tap("Uppercase")
 tap("Search")
 verify("Atlas", "Field guide", "Pocket map")
 tap("Search")
-input_event("text", "map")
+check_burst(adb, package, screen)
 verify("MAP", "Query: MAP", "Pocket map", absent=("Atlas", "Field guide"))
 tap("Close search")
 verify("From C#abzc", "ONE\nTWO")

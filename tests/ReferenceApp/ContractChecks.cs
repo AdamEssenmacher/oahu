@@ -12,7 +12,16 @@ ui.Run(CheckAsync());
 
 static async Task CheckAsync()
 {
+    // Drive the model independently of either keyboard, including a genuine repeated letter.
     var editor = new Editing();
+    editor.Policy.Edit(EditPolicy.Uppercase);
+    foreach (var proposal in new[] { "m", "Ma", "MAp", "", "m", "Mm", "MMa", "MMAp" })
+    {
+        editor.Query.Edit(proposal);
+        if (editor.Query.Current != proposal.ToUpperInvariant())
+            throw new InvalidOperationException("Search failed to settle the supplied edit.");
+    }
+
     editor.Policy.Edit(EditPolicy.Letters);
     editor.Title.Edit("字");
     editor.Title.Edit("\U00020000");
@@ -44,7 +53,7 @@ static async Task CheckAsync()
     await task.Save(false, CancellationToken.None);
     if (task.Phase.Current != EditPhase.Saved || task.Title.Current != "Revised")
         throw new InvalidOperationException("Retry did not save the draft.");
-    Console.WriteLine("PASS supplementary letter, digit refusal, cancellation and retry");
+    Console.WriteLine("PASS uppercase search, supplementary letter, digit refusal, cancellation and retry");
 }
 
 // Run the delayed save and its continuation on the same thread as the edits.

@@ -264,3 +264,17 @@ At standard size, counter, password, controls and editing passed. Earlier attemp
 Use the [screen reader walkthrough](../../../samples/ReferenceApp/README.md#try-a-screen-reader) to assess TalkBack announcements and focus order separately.
 
 The review run also passed the filtered-deletion case and the schedule journey. The date and time buttons expose a description for the field and a state description for the displayed value. The emulator journey verifies the displayed dates and times. Listen for both the field and its value with TalkBack.
+
+## Search input delivery · December 17, 2026
+
+Run `python3 tests/android/ReferenceApp/check_editing.py emulator-5554` with the serial of the emulator running the current sample. The first launch opts into [SearchDelivery](../../../samples/ReferenceApp/Android/Screens/src/main/kotlin/SearchDelivery.kt) for the synthetic Search field. The observer reports appended test letters and whether the uppercase transformation was correct. Normal launches use the original transformation directly.
+
+[The check](search_delivery.py) sends one `adb shell input text map` and reads the field and Query. It uses unique log markers around the command and snapshot, and limits edit and keyboard evidence to the sample PID. It never clears logcat or repeats input.
+
+- **Settlement mismatch** means an edit produced the wrong transformation, or the final field and query do not agree with the delivered edits. A keyboard timeout cannot excuse that failure.
+- **Input delivery failure** requires an extra `m` before settlement, a matching input-method timeout during this burst and correct settlement of the actual edits.
+- **Inconclusive delivery** covers other unexpected sequences or incomplete evidence.
+
+All three fail the check. The original assertions still check results, retention and Back. Run the five classifier tests without an emulator using `python3 -B -m unittest discover -s tests/android/ReferenceApp -p test_search_delivery.py`.
+
+The signed API 36 Release APK passed the editing script using the original feed. In a disposable emulator an immediate keyboard response passed. A test keyboard that committed one `m` after 2,900 ms triggered the 2,500 ms timeout and a delivery failure with `mmap` arriving and `MMAP` displayed. A reordered `apm` without a timeout failed as inconclusive. With Gboard and a deliberately faulty model, correctly delivered `map` settling as `MA` failed as a settlement mismatch. The test keyboard and faulty model were temporary controls.

@@ -407,22 +407,87 @@ final class ReferenceAppTests: XCTestCase {
         XCTAssertEqual(title.value as? String, "abc")
     }
 
+    // Only a complete sequence of UIKit prefixes with matching settled values
+    // justifies typing a missing suffix. A stale notification alone proves nothing.
+    private enum SearchResult: Equatable {
+        case complete, missing(String), settlement, inconclusive
+    }
+
+    private func classify(_ changes: String, _ field: String, _ query: String) -> SearchResult {
+        if field == "MAP" && query == "Query: MAP" { return .complete }
+        if field == "M" && query == "Query: M" && changes == "UIKit m / Binding m" { return .missing("ap") }
+        if field == "MA" && query == "Query: MA" && changes == "UIKit m ma / Binding m ma" { return .missing("p") }
+        if changes.contains(" map") || query != "Query: " + field || field != field.uppercased() {
+            return .settlement
+        }
+        return .inconclusive
+    }
+
+    func testSearchDeliveryClassification() {
+        XCTAssertEqual(classify("UIKit m / Binding m", "M", "Query: M"), .missing("ap"))
+        XCTAssertEqual(classify("UIKit m ma / Binding m ma", "MA", "Query: MA"), .missing("p"))
+        XCTAssertEqual(classify("UIKit m ma map / Binding m ma", "MA", "Query: MA"), .settlement)
+        XCTAssertEqual(classify("UIKit m ma / Binding m ma map", "MA", "Query: MA"), .settlement)
+        XCTAssertEqual(classify("UIKit m ma / Binding m ma", "MA", "Query: M"), .settlement)
+        XCTAssertEqual(classify("UIKit m / Binding m", "m", "Query: m"), .settlement)
+        XCTAssertEqual(classify("UIKit m m m / Binding m", "M", "Query: M"), .inconclusive)
+        XCTAssertEqual(classify("", "MA", "Query: MA"), .inconclusive)
+        // A later notification can report already-replaced text on newer iOS.
+        XCTAssertEqual(classify("UIKit m m m / Binding m ma map", "MAP", "Query: MAP"), .complete)
+    }
+
     @MainActor
     func testUppercaseSearch() {
+        checkSearch(burst: "map")
+    }
+
+    @MainActor
+    func testSearchDeliveryRecovery() {
+        // Deliberately supply just the prefix to exercise the one suffix attempt.
+        checkSearch(burst: "m")
+    }
+
+    @MainActor
+    private func checkSearch(burst: String) {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        app.launchEnvironment["OAHU_CHECK_SEARCH"] = "1"
         app.launch()
         defer { app.terminate() }
         app.buttons["Text editing"].tap()
         app.buttons["Uppercase"].tap()
         app.buttons["Search"].tap()
         let search = app.searchFields.firstMatch
+        let query = app.staticTexts["editing.query"]
         search.tap()
-        search.typeText("map")
-        XCTAssertTrue(app.staticTexts["editing.query"].wait(for: \.label, toEqual: "Query: MAP", timeout: 5))
+        search.typeText(burst)
+        let expected = "Query: " + burst.uppercased()
+        _ = query.wait(for: \.label, toEqual: expected, timeout: 5)
+        let settled = NSPredicate(format: "value == %@", burst.uppercased())
+        _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: search)], timeout: 2)
+        let changes = query.value as? String ?? ""
+        let field = search.value as? String ?? ""
+        let label = query.label
+        let evidence = "\(changes), field=\(field), \(label)"
+        switch classify(changes, field, label) {
+        case .complete:
+            XCTAssertEqual(burst, "map", "The recovery control must exercise a missing suffix")
+        case .missing(let suffix):
+            XCTContext.runActivity(named: "Input delivery (\(evidence)). Type only \(suffix) once") { _ in
+                search.typeText(suffix)
+            }
+        case .settlement:
+            XCTFail("Search settlement mismatch (\(evidence))")
+            return
+        case .inconclusive:
+            XCTFail("Inconclusive search delivery (\(evidence)). No retry.")
+            return
+        }
+        XCTAssertTrue(query.wait(for: \.label, toEqual: "Query: MAP", timeout: 5), "Final search settlement after \(evidence)")
         XCTAssertEqual(search.value as? String, "MAP")
         XCTAssertTrue(app.staticTexts["Pocket map"].exists)
         XCTAssertFalse(app.staticTexts["Atlas"].exists)
+        XCTAssertFalse(app.staticTexts["Field guide"].exists)
     }
 
     @MainActor
