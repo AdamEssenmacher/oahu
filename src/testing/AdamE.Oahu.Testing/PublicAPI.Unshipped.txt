@@ -23,3 +23,10 @@ AdamE.Oahu.Testing.OahuKeyedListCheckException.BatchNumber.get -> int?
 AdamE.Oahu.Testing.OahuKeyedListCheckException.Position.get -> int?
 AdamE.Oahu.Testing.OahuKeyedListCheckException.RowCount.get -> int
 static AdamE.Oahu.Testing.OahuKeyedListCheck<T>.Attach(AdamE.Oahu.IOahuKeyedList<T>! list) -> AdamE.Oahu.Testing.OahuKeyedListCheck<T>!
+AdamE.Oahu.Testing.OahuPreviewAttribute
+AdamE.Oahu.Testing.OahuPreviewAttribute.Id.get -> string?
+AdamE.Oahu.Testing.OahuPreviewAttribute.OahuPreviewAttribute(string? id = null) -> void
+AdamE.Oahu.Testing.OahuPreviewAttribute.Title.get -> string?
+AdamE.Oahu.Testing.OahuPreviewAttribute.Title.init -> void
+AdamE.Oahu.Testing.OahuPreviews
+static AdamE.Oahu.Testing.OahuPreviews.Capture(System.Reflection.Assembly! fixtures, System.IO.Stream! output) -> void

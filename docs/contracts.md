@@ -618,8 +618,8 @@ A stream carries values of these types. Each links to the section of the wire fo
 | [String](wire-format.md#strings) | `string` |
 | [Instant](wire-format.md#instants-and-durations) | `DateTimeOffset`, to the millisecond, without its offset |
 | [Duration](wire-format.md#instants-and-durations) | `TimeSpan` |
-| [Day](wire-format.md#days-and-times-of-day) | `DateOnly` |
-| [Time of day](wire-format.md#days-and-times-of-day) | `TimeOnly` |
+| [Day](wire-format.md#days-and-times-of-day) | `DateOnly`, as [Days and times of day](#days-and-times-of-day) says |
+| [Time of day](wire-format.md#days-and-times-of-day) | `TimeOnly`, as [Days and times of day](#days-and-times-of-day) says |
 | [Color](wire-format.md#colors) | `OahuColor`, as [Colors](#colors) says |
 | [Enum](wire-format.md#enums) | An enum |
 | [Record](wire-format.md#records) | A positional `sealed record` or `readonly record struct`, or one with no state and no parameter list, as **One primary constructor** in [Rules for values](#rules-for-values) says |
@@ -799,6 +799,56 @@ Keep styling in the native screen. For example, the model can report a validatio
 - **On the wire**, a color is four bytes, its red, green, blue and alpha in that order, as [Colors](wire-format.md#colors) says.
 
 In Swift, generated code holds a color as the runtime's `OahuColor`, which compares by its four components as here and needs no SwiftUI. A SwiftUI screen converts it in one call, `Color(category.color)`, with the initializer the `OahuSwiftUI` library adds, exactly in sRGB with the alpha as the opacity. In Kotlin, generated code holds a color as the runtime's `OahuColor`, which compares by its four components in the same way and needs no Compose. A Compose screen converts it in one call, `category.color.toColor()`, with the extension the Compose library adds, exactly in sRGB with the alpha straight, as Compose's `Color(red, green, blue, alpha)` takes it.
+
+## Days and times of day
+
+A `DateOnly` is a calendar day and a `TimeOnly` is a reading of a clock. Neither has a time zone, and neither is a point in time.
+
+```csharp
+public sealed record Appointment(string Title, DateTimeOffset Start, DateOnly? Due, TimeOnly Reminder);
+```
+
+Choose the type by what must stay the same when the time zone changes:
+
+- **A day that is the same day everywhere** is a `DateOnly`: a due day, a birthday, a holiday. A task due on March 9 is due on March 9 in New York and in London.
+- **A clock reading that is the same reading everywhere** is a `TimeOnly`: a daily reminder at 09:15, a shop's opening time.
+- **A moment that is the same moment everywhere** is a `DateTimeOffset`, an [instant](wire-format.md#instants-and-durations): the start of a call. Its displayed hour changes with the zone, and its day can too.
+
+An instant cannot stand in for the other two. A due day sent as midnight UTC shows as the day before in every zone that is behind UTC. `DateTime` is not a contract value, because it does not say which of these it is.
+
+- **The calendar** is the proleptic Gregorian one, as `DateOnly`'s is: the Gregorian rule for leap years applies to every year, from 0001-01-01 to 9999-12-31.
+- **Resolution.** A `TimeOnly` counts ticks of 100 nanoseconds, and every tick crosses. Oahu never rounds one. A contract that means whole minutes says so where the value is accepted, as any rule of the model is:
+
+  ```csharp
+  public IOahuEditable<TimeOnly> Reminder { get; } = new EditableSource<TimeOnly>(
+      new TimeOnly(9, 0),
+      (current, proposed) => new TimeOnly(proposed.Hour, proposed.Minute));
+  ```
+
+- **Combining them.** Which instant a day and a time of day make depends on a time zone, and some local times happen twice or not at all when clocks change. That choice is the application's, in the model or in the screen. Oahu has no value for a zone.
+- **On the wire**, a day is its count of days from 1970-01-01 and a time of day is its ticks from midnight, as [Days and times of day](wire-format.md#days-and-times-of-day) says.
+
+In Swift, generated code holds a day as the runtime's `OahuDay` and a time of day as its `OahuTime`. Each holds only a valid value, compares and orders as the C# value does, and gives its parts: `year`, `month` and `day`, or `hour`, `minute`, `second` and `ticksSinceMidnight`. `OahuDay(year:month:day:)`, `OahuTime(hour:minute:second:)` and `OahuTime(ticksSinceMidnight:)` return nil for parts that name no value.
+
+Foundation has no type for either, so a screen converts at the control that needs a `Date`:
+
+- **From a `Date`**, `OahuDay(date, in: zone)` is the day that zone's clocks show at that instant, and `OahuTime(date, in: zone)` is the reading they show. Both are optional: the day is nil outside the years 0001 to 9999, and either is nil for a `Date` that is not finite. Today for the user is `OahuDay(.now, in: .current)`, unwrapped with `if let` or `guard let`.
+- **To a `Date`**, `gmtDate` is midnight GMT at the start of the day, or the reading on 2001-01-01 GMT. It is for a control or a format pinned to GMT, where no clock change can move it. Here `Due` is an editable `DateOnly` of the model, not a nullable one:
+
+  ```swift
+  DatePicker("Due", selection: Binding(
+      get: { model.due.gmtDate },
+      set: { if let day = OahuDay($0, in: .gmt) { model.due = day } }
+  ), displayedComponents: .date)
+  .environment(\.timeZone, .gmt)
+
+  Text(model.due.gmtDate, format: Date.FormatStyle(date: .long, time: .omitted, timeZone: .gmt))
+  ```
+
+  A time of day is the same with `OahuTime` and `.hourAndMinute`. A control or a format left in the user's zone shows the day before where that zone is behind UTC, and another hour wherever its offset is not zero. A control left so also hands back a wrong day or hour when the user picks one.
+- **Before 1582-10-15**, Foundation's Gregorian calendar follows the Julian one, so a `Date` made from an earlier day is labelled up to ten days off. Show such a day from its `year`, `month` and `day`.
+
+In Kotlin, generated code holds a day as a `java.time.LocalDate`, whose calendar is the same one, and a time of day as a `java.time.LocalTime`.
 
 ## Equality
 
