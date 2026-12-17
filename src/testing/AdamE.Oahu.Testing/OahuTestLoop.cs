@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Runtime.ExceptionServices;
 using AdamE.Oahu.Hosting;
@@ -101,6 +102,15 @@ public sealed class OahuTestLoop : IDisposable
     // The contract name of each mount of this test loop that is open: added when the core registers the stand-in and
     // removed when it unregisters it, at the close request. The test loop's thread only.
     private readonly Dictionary<long, string> _openMounts = [];
+
+    // The contract name of each screen of this test loop that is open, from Open until its native close runs, by the
+    // order they were opened. The test loop's thread only.
+    private readonly Dictionary<long, string> _openScreens = [];
+    private long _lastScreen;
+
+    // The screens whose close was requested and waited, or was refused: the end of the test loop drops a waiting
+    // close, and closes them itself. The test loop's thread only.
+    private readonly List<OahuScreen<TestConnection>> _closing = [];
 
     // Makes the calls of RunAsNativeCall. Bound to Loop.
     private readonly NativeCaller _nativeCaller;
@@ -592,6 +602,113 @@ public sealed class OahuTestLoop : IDisposable
             : interfaceName;
 
     /// <summary>
+    /// Opens a real screen of <paramref name="viewModel"/> with a stand-in for the native side, and gives the test the
+    /// model that side sees, to test what crosses the seam.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// It takes the path a host takes: <see cref="OahuExporter.Create{TContract}"/> creates the exporter registered for
+    /// the contract, and <see cref="OahuExporter.CreateOwnedScreen{TScreen}"/> creates an owned screen with
+    /// <paramref name="owned"/>. As the screen is created, the stand-in connects its sink and subscribes every stream in
+    /// order, and a state, an editable or a keyed list that sends no value then is a fault.
+    /// The streams, members and values are those of the signature the registration records, read with the contract
+    /// model's own reader, and each value is encoded and decoded by its C# type, as <see cref="OahuTestScreen{TContract}"/>
+    /// says. The contract is read once in the process.
+    /// </para>
+    /// <para>
+    /// Call it on the test loop's thread, inside or outside a run. The test loop keeps the screen as open until its native
+    /// close runs, and <see cref="Finish"/> throws for one still open. If the loop faults as the screen is created, as
+    /// for a replay the exporter cannot write, Open closes the screen and throws the fault: inside a native call, the
+    /// screen closes as the test loop ends. If it throws, <paramref name="owned"/> is untouched, and no screen is
+    /// recorded as open.
+    /// </para>
+    /// </remarks>
+    /// <typeparam name="TContract">The contract interface, given as the type argument.</typeparam>
+    /// <param name="viewModel">The view model the screen's exporter exposes.</param>
+    /// <param name="owned">An optional resource for the view model, disposed last when the screen closes.</param>
+    /// <returns>The screen. Close or dispose it to close it.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="viewModel"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// Called on another thread; or <typeparamref name="TContract"/> is not an interface; or the contract has no
+    /// registered exporter or several, its signature cannot be read, it has a kind of value this package does not
+    /// support, which the message names, or its exporter's hash is not its signature's; or the loop has faulted and
+    /// refuses to create a screen.
+    /// </exception>
+    /// <exception cref="OahuFaultException">The loop faulted as the screen was created.</exception>
+    /// <exception cref="ObjectDisposedException">
+    /// The test loop is over; or its <see cref="Loop"/> was disposed directly.
+    /// </exception>
+    [RequiresDynamicCode("Builds the codecs of a contract's values and a proxy of its interface at run time.")]
+    [RequiresUnreferencedCode("Reads a contract's registration, members and types by reflection.")]
+    public OahuTestScreen<TContract> Open<[OahuContractLookup] TContract>(TContract viewModel, IDisposable? owned = null)
+        where TContract : class
+    {
+        if (viewModel is null)
+            throw NullArgument(nameof(viewModel));
+        CheckThread(nameof(Open));
+        CheckInForce();
+        if (!typeof(TContract).IsInterface)
+        {
+            throw new InvalidOperationException(
+                $"Open takes the contract interface as its type argument, and '{typeof(TContract)}' is not an " +
+                "interface. Pass it as in Open<IContract>(viewModel).");
+        }
+
+        var contract = ScreenContract.For(typeof(TContract));
+        var exporter = OahuExporter.Create(viewModel);
+        if (exporter.ContractHash != contract.Model.Hash)
+        {
+            exporter.Dispose();
+            throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture,
+                $"The exporter of contract '{typeof(TContract)}' has hash {exporter.ContractHash:x16}, and the signature " +
+                $"its registration records has hash {contract.Model.Hash:x16}."));
+        }
+
+        var id = ++_lastScreen;
+        var contractName = exporter.ContractName;
+        var slot = owned is null ? null : new OwnedSlot();
+        var connection = new TestConnection(this, contract, () => _openScreens.Remove(id));
+        OahuScreen<TestConnection> screen;
+        try
+        {
+            screen = exporter.CreateOwnedScreen(connection, static connection => connection.Close(), slot);
+        }
+        catch
+        {
+            exporter.Dispose();
+            throw;
+        }
+
+        // Such as a replay the exporter could not write: the screen closes now or as the test loop ends, and owned is
+        // untouched.
+        if (Loop.GetFirstFault() is { } fault)
+        {
+            CloseScreen(screen, connection);
+            throw fault;
+        }
+
+        if (!connection.IsClosed)
+            _openScreens.Add(id, contractName);
+        slot?.Hold(owned!);
+        return new OahuTestScreen<TContract>(
+            this, screen, connection, (TContract)connection.CreateModel(typeof(TContract)));
+    }
+
+    /// <summary>
+    /// Requests the close of a screen of <see cref="Open{TContract}"/>. Inside a native call it waits for a later pass,
+    /// and the test loop's end closes the screen if that pass never comes.
+    /// </summary>
+    internal void CloseScreen(OahuScreen<TestConnection> screen, TestConnection connection)
+    {
+        screen.Dispose();
+        if (IsOnThread && !connection.IsClosed)
+            _closing.Add(screen);
+    }
+
+    // Posts work to the test loop's queue, from any thread.
+    internal void Post(Action action) => Enqueue(action);
+
+    /// <summary>
     /// Returns the failures the loop has reported since the last call, in the order reported, and forgets them.
     /// </summary>
     /// <remarks>
@@ -611,9 +728,10 @@ public sealed class OahuTestLoop : IDisposable
 
     /// <summary>
     /// Ends the test loop, as <see cref="Dispose"/> does, then throws the loop's first fault if no run threw it, or
-    /// throws if a failure was never taken, if work was still queued, or if a mount from
+    /// throws if a failure was never taken, if work was still queued, if a mount from
     /// <see cref="Mount{TContract}(TContract, IDisposable)"/> or <see cref="Mount{TContract}(Func{OahuScope, TContract})"/>
-    /// was still open. It runs no queued work and closes no mount.
+    /// was still open, or if a screen from <see cref="Open{TContract}"/> was. It runs no queued work and closes no mount,
+    /// and no screen but one whose close was requested.
     /// </summary>
     /// <remarks>
     /// A mount whose close was requested and still waits for a later pass has that close queued, so it is reported as
@@ -622,8 +740,9 @@ public sealed class OahuTestLoop : IDisposable
     /// <exception cref="OahuFaultException">The loop faulted, and no run threw its first fault.</exception>
     /// <exception cref="InvalidOperationException">
     /// A failure was recorded and <see cref="TakeFailures"/> never took it: the message names where each came from, and
-    /// what was thrown is the inner exception, or an <see cref="AggregateException"/> of them if there were several. Or work was queued and never run; or a mount
-    /// was still open, and the message names its contract; or it was called on another thread, or inside a run.
+    /// what was thrown is the inner exception, or an <see cref="AggregateException"/> of them if there were several. Or
+    /// work was queued and never run; or a mount was still open, and the message names its contract; or a screen was,
+    /// and the message names its contract; or it was called on another thread, or inside a run.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The test loop was finished or disposed.</exception>
     public void Finish()
@@ -674,6 +793,15 @@ public sealed class OahuTestLoop : IDisposable
                 " mount(s) still open, of contract(s) " + contracts + ": nothing requested their close. A view model " +
                 "closes the child mounts it holds.");
         }
+
+        if (_openScreens.Count > 0)
+        {
+            var contracts = string.Join(", ", _openScreens.OrderBy(screen => screen.Key).Select(screen => screen.Value));
+            throw new InvalidOperationException(
+                "The test loop finished with " + _openScreens.Count.ToString(CultureInfo.InvariantCulture) +
+                " screen(s) still open, of contract(s) " + contracts + ": nothing closed them. Close each screen Open " +
+                "returned, or dispose it.");
+        }
     }
 
     /// <summary>
@@ -693,7 +821,8 @@ public sealed class OahuTestLoop : IDisposable
     /// It closes no mount from <see cref="Mount{TContract}(TContract, IDisposable)"/> or
     /// <see cref="Mount{TContract}(Func{OahuScope, TContract})"/>, and disposes no resource or scope given with one.
     /// After the end, a mount disposed on the test loop's thread closes at once, also one whose close was still waiting
-    /// for a pass.
+    /// for a pass. A screen from <see cref="Open{TContract}"/> whose close was still waiting is closed as the test loop
+    /// ends.
     /// </remarks>
     /// <exception cref="InvalidOperationException">
     /// Called on another thread, or inside a run, on a test loop that has not ended. When refused on another thread,
@@ -779,6 +908,12 @@ public sealed class OahuTestLoop : IDisposable
         if (ReferenceEquals(CurrentOnThread, this))
             t_current = null;
         Loop.Dispose();
+
+        // The loop runs no more passes, so a close that waited for one is requested again, as a host does after its
+        // loop ends. It changes nothing for a screen that has closed. Inside a native call that is still running it waits
+        // again, for the next end of the test loop. A close can run code of the test's that closes another screen.
+        for (var index = 0; index < _closing.Count; index++)
+            _closing[index].Dispose();
     }
 
     private bool IsOnThread => _host.IsOnThread;
@@ -831,9 +966,9 @@ public sealed class OahuTestLoop : IDisposable
             throw new InvalidOperationException(what + " must be called on the thread that created the test loop.");
     }
 
-    // For Mount and RunAsNativeCall, on the test loop's thread: refuses a test loop that is over, and one whose Loop
-    // was disposed directly, where the core would reach the thread's other loop, or none. Only a disposed Loop lets the
-    // thread have another loop or test loop, so its own state is the whole check: nothing is asked of another loop.
+    // For Mount, Open and RunAsNativeCall, on the test loop's thread: refuses a test loop that is over, and one whose
+    // Loop was disposed directly, where the core would reach the thread's other loop, or none. Only a disposed Loop lets
+    // the thread have another loop or test loop, so its own state is the whole check: nothing is asked of another loop.
     private void CheckInForce()
     {
         if (IsOver)
@@ -844,8 +979,8 @@ public sealed class OahuTestLoop : IDisposable
 
     // No object name, as for Over.
     private static ObjectDisposedException NotInForce() =>
-        new(null, "The test loop's loop was disposed directly. Mount and RunAsNativeCall are refused, as they would " +
-            "reach the thread's other loop, if it has one.");
+        new(null, "The test loop's loop was disposed directly. Mount, Open and RunAsNativeCall are refused, as they " +
+            "would reach the thread's other loop, if it has one.");
 
     // Makes one native call into the core and calls the action inside it. Then throws what the action threw, as
     // itself, or the loop's first fault if the core refused the call and the action never ran.
