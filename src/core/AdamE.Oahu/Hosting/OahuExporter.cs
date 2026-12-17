@@ -354,17 +354,33 @@ public abstract class OahuExporter : IDisposable
         Action<TScreen> closeScreen, IDisposable? owned = null) where TScreen : class
     {
         _loop.CheckExporterCall(OffThreadMessage);
+        ArgumentNullException.ThrowIfNull(provider);
         ArgumentNullException.ThrowIfNull(closeScreen);
-        var handle = CreateScreenCore(provider);
+        var screenId = _loop.ScreenOpening(ContractName, out var openingAt);
+        TScreen handle;
+        try
+        {
+            handle = CreateScreenCore(provider);
+        }
+        catch
+        {
+            _loop.ScreenOpenFailed(ContractName, screenId, openingAt);
+            throw;
+        }
+
         // The provider or the final delivery turn can dispose this exporter before handoff.
         var owner = new OahuScreen<TScreen>(_loop, this, handle, closeScreen, _disposed ? null : owned);
         _requestScreenClose = owner.RequestClose;
         if (_disposed)
         {
+            // The screen never opened, so its close is not traced.
+            _loop.ScreenOpenFailed(ContractName, screenId, openingAt);
             // Only the unreturned handle needs cleanup. A nested close can be retried through this exporter.
             owner.RequestClose();
             throw new ObjectDisposedException(GetType().FullName);
         }
+
+        owner.Opened(ContractName, screenId, openingAt);
         return owner;
     }
 

@@ -79,7 +79,7 @@ namespace AdamE.Oahu.Hosting;
 /// decided by the context the thread has, which the host must provide, as <see cref="IOahuDispatcher"/> says.
 /// </para>
 /// </remarks>
-public sealed class OahuLoop : IDisposable
+public sealed partial class OahuLoop : IDisposable
 {
     private const string DrainedOffThreadMessage =
         "An Oahu loop was asked to run a delivery turn off its thread. Only code on the loop's thread can run one.";
