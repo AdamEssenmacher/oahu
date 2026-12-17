@@ -155,9 +155,9 @@ public sealed class SwiftBuildSettingsTests : IDisposable
     }
 
     // What the archive is built again for: a file of the package wherever its target's sources are, as a generated folder
-    // outside Sources; the generated folder also where it is outside the package, as one a link in the package leads to;
-    // a file inside a runtime framework's slice; and the targets and their script. And not what SwiftPM, Xcode and the
-    // targets themselves write into the package.
+    // outside Sources, and its resources, an asset catalog's image among them; the generated folder also where it is
+    // outside the package, as one a link in the package leads to; a file inside a runtime framework's slice; and the
+    // targets and their script. And not what SwiftPM, Xcode and the targets themselves write into the package.
     [Fact]
     public void The_archives_inputs_are_every_file_it_depends_on_and_none_that_a_build_writes()
     {
@@ -167,6 +167,8 @@ public sealed class SwiftBuildSettingsTests : IDisposable
         string[] wanted =
         [
             Path.Combine(package, "UI", "Screen.swift"), Path.Combine(package, "UI", "Generated", "Model.swift"),
+            Path.Combine(package, "UI", "Resources", "Media.xcassets", "Dot.imageset", "dot.png"),
+            Path.Combine(package, "UI", "Resources", "en.lproj", "Localizable.strings"), Path.Combine(package, "UI", "Resources", "note.txt"),
             Path.Combine(_app.Root, "App", "Shared", "Generated", "Model.swift"), interface_,
         ];
         string[] unwanted =
