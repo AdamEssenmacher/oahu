@@ -13,9 +13,10 @@ import org.robolectric.annotation.Config
  * what is expected. Offsets and lengths count graphemes unless a table says UTF-16, so the rows with emoji and
  * combining marks check that no replacement and no offset splits one. The rows are those of the Swift package's
  * `TextDifferenceTests`: its `affixes`, `maps`, `toCharacters`, `toUTF16` and `selections` tables, with the texts
- * split by [graphemes] on each SDK the tests run on. Rows marked "not in the Swift tables" are added here. Here the
- * common suffix wins a tie for a caret and a selection's start, and the common prefix for a selection's end, where the
- * Swift tables let the prefix win: rows marked "differs from the Swift tables" expect another value than theirs.
+ * split by [graphemes] on each SDK the tests run on. Rows marked "not in the Swift tables" are added here. As in the
+ * Swift tables, the common suffix wins a tie for a caret and a selection's start, and the common prefix for a
+ * selection's end. The Swift tables also have rows for a refused edit inside a run of equal characters, which Compose
+ * does not need, as it restores the selection from before a refused edit.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28, 36])
@@ -47,14 +48,14 @@ class TextDifferenceTest {
     private val maps = listOf(
         Map("equal texts, start", 0, "abc", "abc", 0),
         Map("equal texts, end", 3, "abc", "abc", 3),
-        Map("empty x, differs from the Swift tables", 0, "", "ab", 2),
+        Map("empty x, the added text comes before the offset", 0, "", "ab", 2),
         Map("in the prefix", 1, "ab1", "ab", 1),
         Map("at the end of the prefix", 2, "ab1", "ab", 2),
         Map("at the start of the suffix", 3, "ab1c", "abc", 2),
         Map("at the end, after a refused digit", 4, "ab1c", "abc", 3),
         Map("strictly inside the part that differs", 2, "abcd", "aXd", 2),
-        Map("x a prefix of y, at the end of x, differs from the Swift tables", 2, "ab", "abc", 3),
-        Map("a key the model added at the offset, not in the Swift tables", 2, "abd", "abcd", 3),
+        Map("x a prefix of y, at the end of x", 2, "ab", "abc", 3),
+        Map("a key the model added at the offset", 2, "abd", "abcd", 3),
         Map("y a prefix of x, at the end of x", 3, "abc", "ab", 2),
         Map("after an emoji that lost its skin tone", 2, "a👍🏽b", "a👍b", 2),
         Map("before an emoji that lost its skin tone", 1, "a👍🏽b", "a👍b", 1),
@@ -117,10 +118,7 @@ class TextDifferenceTest {
         Selection("a caret inside the part that changed", TextRange(2), "XabY", "XABY", TextRange(3)),
         Selection("a selection over a refused key", TextRange(1, 4), "a1bc", "abc", TextRange(1, 3)),
         Selection("a selection over the part that changed", TextRange(1, 2), "abc", "aXYZc", TextRange(1, 4)),
-        Selection(
-            "text the model inserted at the caret comes before it, differs from the Swift tables", TextRange(2), "1234",
-            "12-34", TextRange(3),
-        ),
+        Selection("text the model inserted at the caret comes before it", TextRange(2), "1234", "12-34", TextRange(3)),
         Selection("equal texts", TextRange(1, 2), "abc", "abc", TextRange(1, 2)),
         Selection("all of the text replaced", TextRange(3), "abc", "", TextRange(0)),
         Selection("a refused key after an emoji with a skin tone", TextRange(5), "👍🏽1x", "👍🏽x", TextRange(4)),
@@ -134,8 +132,8 @@ class TextDifferenceTest {
         Selection("digits the model added at the caret, not in the Swift tables", TextRange(1), "5", "5.00", TextRange(4)),
         Selection("a separator the model added at the caret, not in the Swift tables", TextRange(2), "12", "12/", TextRange(3)),
         Selection("a reversed selection stays reversed, not in the Swift tables", TextRange(4, 1), "a1bc", "abc", TextRange(3, 1)),
-        Selection("text added right after a selection stays outside it, not in the Swift tables", TextRange(0, 2), "ab", "abc", TextRange(0, 2)),
-        Selection("text added right before a selection stays outside it, not in the Swift tables", TextRange(1, 2), "ab", "aXb", TextRange(2, 3)),
+        Selection("text added right after a selection stays outside it", TextRange(0, 2), "ab", "abc", TextRange(0, 2)),
+        Selection("text added right before a selection stays outside it", TextRange(1, 2), "ab", "aXb", TextRange(2, 3)),
         Selection("a reversed selection with text added after it, not in the Swift tables", TextRange(2, 0), "ab", "abc", TextRange(2, 0)),
     )
 
