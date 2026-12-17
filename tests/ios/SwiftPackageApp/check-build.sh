@@ -16,10 +16,12 @@ set -Eeuo pipefail
 # 8. a Swift compile error: the build fails with the error at its file and line;
 # 9. a cold build for both of the simulator's architectures at once: the generator runs once, each architecture's app
 #    embeds the three frameworks of its own architecture and the resource bundle, and the merged app has both of each;
-# 10. that build again with only the app's C# changed: neither architecture archives the Swift package again;
+# 10. that build again with only the app's C# changed: neither architecture archives the Swift package again, and the
+#     merged app keeps its copy of the framework;
+# 11. that build again with a resource removed: neither architecture's app holds it, nor does the merged one;
 # and last builds the app as it is checked in, for the simulator run: from the checkout, or, given PACKAGE_FOLDER, cold
 # from the packed packages, as an app that installs them is built, with the generated Swift written again.
-# Steps 1 to 10 build without ReadyToRun, which compiles .NET to native code again in each build that changes the C# and
+# Steps 1 to 11 build without ReadyToRun, which compiles .NET to native code again in each build that changes the C# and
 # took most of the script's time, and which no check of theirs reads. The last build has it, as an app's own build does.
 #
 # Usage: check-build.sh RUNTIME_FOLDER COPY_FOLDER [PACKAGE_FOLDER]. RUNTIME_FOLDER is build-xcframeworks.sh's output.
@@ -210,8 +212,8 @@ if build "-p:CustomAfterMicrosoftCommonTargets=$copy/fail-after-archive.targets"
     fail 'The build made to fail after the archive succeeded.'
 fi
 grep -qF 'A failure after the archive, before the SDK copies the frameworks.' "$log" || fail 'The build failed before the archive.'
-[[ ! -e $(echo "$framework"/ios-*-simulator/Screens.framework)/Screens_Screens.bundle/note.txt ]] ||
-    fail 'The failed build did not archive the package without note.txt.'
+archived=$(echo "$framework"/ios-*-simulator/Screens.framework)/Screens_Screens.bundle
+[[ -d $archived && ! -e $archived/note.txt ]] || fail 'The failed build did not archive the package without note.txt.'
 log=$copy/logs/resource-removed.log
 build || fail 'The build after a resource was removed failed.'
 grep -qF 'Skipping target "_OahuArchiveSwiftPackage" because all output files are up-to-date' "$log" ||
@@ -294,7 +296,21 @@ skipped=$(grep -cF 'Skipping target "_OahuArchiveSwiftPackage" because all outpu
 [[ $(stat -f %m "$intermediate/iossimulator-arm64/oahu/swift/Screens.xcframework/Info.plist") == "$built_arm64" &&
     $(stat -f %m "$intermediate/iossimulator-x64/oahu/swift/Screens.xcframework/Info.plist") == "$built_x64" ]] ||
     fail 'The incremental build rewrote a framework.'
+grep -qF 'Skipping target "_OahuRemoveMergedSwiftFramework" because all output files are up-to-date' "$log" ||
+    fail "The incremental build removed the merged app's copy of the framework."
 architectures "$products/SwiftPackageApp.app" 'x86_64 arm64'
+resources "$products/SwiftPackageApp.app" "$note_text"
+sync_sources
+
+step '11. A resource removed, for both architectures' universal-resource-removed
+rm "$note"
+build_universal || fail 'The build for both architectures after a resource was removed failed.'
+architectures "$products/SwiftPackageApp.app" 'x86_64 arm64'
+for each in iossimulator-arm64/SwiftPackageApp.app iossimulator-x64/SwiftPackageApp.app SwiftPackageApp.app; do
+    holder=$products/$each/Frameworks/Screens.framework/Screens_Screens.bundle
+    [[ -f $holder/Assets.car && ! -e $holder/note.txt ]] ||
+        fail "After note.txt was removed, $holder still holds it, or is not the package's bundle."
+done
 sync_sources
 
 ready_to_run=true

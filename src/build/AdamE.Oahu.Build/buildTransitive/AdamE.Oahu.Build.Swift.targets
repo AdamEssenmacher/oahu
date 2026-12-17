@@ -203,11 +203,25 @@ let package = Package(
             Inputs="$(_OahuSwiftFramework)/Info.plist"
             Outputs="$(_OahuSwiftWork)embedded.stamp">
         <RemoveDir Directories="%(_DirectoriesToPublish.TargetDirectory)"
-                   Condition="$([System.String]::Copy('%(_DirectoriesToPublish.SourceDirectory)').StartsWith('$(_OahuSwiftFramework)'))" />
+                   Condition="$([System.String]::Copy('%(_DirectoriesToPublish.SourceDirectory)').StartsWith('$(_OahuSwiftFramework)/', StringComparison.Ordinal))" />
         <Touch Files="$(_OahuSwiftWork)embedded.stamp" AlwaysCreate="true" />
         <ItemGroup>
             <FileWrites Include="$(_OahuSwiftWork)embedded.stamp" />
         </ItemGroup>
+    </Target>
+
+    <!--
+        In the outer build of an app built for several runtime identifiers, after the builds for each: the SDK merges
+        their apps by adding and replacing files, so the merged app's copy of the framework is removed when it is older
+        than an app's, and the merge writes it whole. The inputs are among the merge's own, and the output is the stamp
+        the merge writes, so the merge runs whenever this does, and a merge that fails leaves both to the next build.
+    -->
+    <Target Name="_OahuRemoveMergedSwiftFramework"
+            BeforeTargets="_CreateMergedAppBundle"
+            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and '@(OahuSwiftPackage)' != '' and $([MSBuild]::IsOSPlatform('OSX'))"
+            Inputs="@(_AssemblyPublishDirectories->'%(Identity)/Frameworks/$(OahuSwiftModule).framework/Info.plist')"
+            Outputs="$(DeviceSpecificIntermediateOutputPath)$(_AppBundleName).mergestamp">
+        <RemoveDir Directories="$(_AppBundlePath)/Frameworks/$(OahuSwiftModule).framework" />
     </Target>
 
     <Target Name="_OahuNoteNativeReferencesExpanded" AfterTargets="_ExpandNativeReferences">

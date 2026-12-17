@@ -47,7 +47,7 @@ public sealed class SwiftBuildScriptTests : IDisposable
                         mkdir -p "$bundle" "$build/BuildProductsPath/$configuration-$platform"
                         touch "$bundle/Info.plist"
                         for file in $files; do touch "$bundle/$file"; done
-                        ln -sfh "$bundle" "$build/BuildProductsPath/$configuration-$platform/$name.bundle"
+                        ln -sfn "$bundle" "$build/BuildProductsPath/$configuration-$platform/$name.bundle"
                     done < "$(dirname "$0")/bundles"
                 fi
             else
@@ -185,6 +185,25 @@ public sealed class SwiftBuildScriptTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(Framework, "Local_Local.bundle")));
         Assert.False(Directory.Exists(Path.Combine(Products("iphonesimulator"), "Local_Local.bundle")));
         Assert.False(Directory.Exists(Path.Combine(Intermediate("iphonesimulator"), "Local_Local.bundle")));
+    }
+
+    [Fact]
+    public void A_leftover_link_to_a_folder_elsewhere_is_removed_and_the_folder_is_kept()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "The script runs on macOS.");
+        var elsewhere = _directory.CreateSubdirectory("elsewhere");
+        var kept = Path.Combine(elsewhere.FullName, "kept.txt");
+        File.WriteAllText(kept, "kept");
+        Directory.CreateDirectory(Products("iphonesimulator"));
+        var link = Path.Combine(Products("iphonesimulator"), "Old_Old.bundle");
+        Directory.CreateSymbolicLink(link, elsewhere.FullName);
+
+        var (exitCode, output) = Run();
+
+        Assert.True(exitCode == 0, output);
+        Assert.True(File.Exists(kept));
+        Assert.Null(new DirectoryInfo(link).LinkTarget);
+        Assert.False(Directory.Exists(Path.Combine(Framework, "Old_Old.bundle")));
     }
 
     [Fact]

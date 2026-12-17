@@ -32,17 +32,18 @@ fail() {
 mkdir -p "$work" || fail "Could not make $work." 2
 rm -rf "$archive" || fail "Could not remove the earlier archive, $archive." 2
 # The archive's products for its configuration and platform, where it builds each resource bundle, as a link to the
-# bundle in its intermediate folder. Both are removed first, so that the folder holds only the bundles this archive
-# builds, which xcodebuild builds again, and none of a target that has no resources now.
+# bundle in its intermediate folder. Both are removed first, each by its own path in WORK, so that the folder holds only
+# the bundles this archive builds, which xcodebuild builds again, and none of a target that has no resources now. A link
+# is removed and never followed, so nothing it names is.
 case $destination in
     *Simulator*) platform=iphonesimulator ;;
     *) platform=iphoneos ;;
 esac
-products=$work/DerivedData/Build/Intermediates.noindex/ArchiveIntermediates/$module/BuildProductsPath/$configuration-$platform
+intermediates=$work/DerivedData/Build/Intermediates.noindex/ArchiveIntermediates/$module
+products=$intermediates/BuildProductsPath/$configuration-$platform
 shopt -s nullglob
-for bundle in "$products"/*.bundle; do
-    target=$(cd "$bundle" 2> /dev/null && pwd -P) || target=
-    rm -rf "$bundle" ${target:+"$target"} || fail "Could not remove the earlier resource bundle, $bundle." 2
+for bundle in "$products"/*.bundle "$intermediates/IntermediateBuildFilesPath/UninstalledProducts/$platform"/*.bundle; do
+    rm -rf "$bundle" || fail "Could not remove the earlier resource bundle, $bundle." 2
 done
 cd "$package" || fail "Could not enter the package's folder, $package." 2
 xcodebuild archive -scheme "$module" -destination "$destination" -configuration "$configuration" \
