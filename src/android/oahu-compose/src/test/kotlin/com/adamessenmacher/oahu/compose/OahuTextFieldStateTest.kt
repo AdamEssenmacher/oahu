@@ -59,6 +59,8 @@ private val noDigits = { c: String, p: String -> if (p.any(Char::isDigit)) c els
 private val atMostFive = { _: String, p: String -> p.take(5) }
 private val notEmpty = { c: String, p: String -> p.ifEmpty { c } }
 private val refuseAll = { c: String, _: String -> c }
+private val atMostFour = { _: String, p: String -> p.take(4) }
+private val slashAfterTwoDigits = { _: String, p: String -> if (p.length == 2 && p.all(Char::isDigit)) "$p/" else p }
 
 /**
  * A bound field driven as an input method drives it, through the [InputConnection] the field's view creates. Each
@@ -96,6 +98,8 @@ class OahuTextFieldStateTest {
     private fun type(vararg texts: String) = texts.forEach { text -> ui.runOnIdle { input.commitText(text, 1) } }
 
     private fun backspace() = ui.runOnIdle { input.deleteSurroundingText(1, 0) }
+
+    private fun forwardDelete() = ui.runOnIdle { input.deleteSurroundingText(0, 1) }
 
     private fun select(start: Int, end: Int = start) = ui.runOnIdle { input.setSelection(start, end) }
 
@@ -140,7 +144,7 @@ class OahuTextFieldStateTest {
     }
 
     @Test
-    fun aRefusedKeyIsRemovedAndTheCaretStaysWhereItWas() {
+    fun aRefusedDigitIsRemovedAndTheCaretStaysWhereItWas() {
         val model = Model("abc", noDigits)
         show(model)
         select(2)
@@ -191,6 +195,418 @@ class OahuTextFieldStateTest {
         backspace()
         assertShows("A", TextRange(1))
         assertEquals(listOf("a", "Ab", "A"), model.proposals)
+    }
+
+    // An edit the model settles back on the text from before it, as a refusal does: the field shows that text with the
+    // caret at the end of the selection from before the edit, collapsed, rather than a caret mapped from the typed
+    // text.
+
+    @Test
+    fun aRefusedBackspaceAtTheEndLeavesTheCaretAtTheEnd() {
+        val model = Model("abc", refuseAll)
+        show(model)
+        select(3)
+        backspace()
+        assertShows("abc", TextRange(3))
+        assertEquals(listOf("ab"), model.proposals)
+    }
+
+    @Test
+    fun aRefusedBackspaceInTheMiddleLeavesTheCaretWhereItWas() {
+        val model = Model("abc", refuseAll)
+        show(model)
+        select(2)
+        backspace()
+        assertShows("abc", TextRange(2))
+        assertEquals(listOf("ac"), model.proposals)
+    }
+
+    @Test
+    fun threeRefusedBackspacesInARowLeaveTheCaretWhereItWas() {
+        val model = Model("abc", refuseAll)
+        show(model)
+        select(3)
+        backspace()
+        backspace()
+        backspace()
+        assertShows("abc", TextRange(3))
+        assertEquals(listOf("ab", "ab", "ab"), model.proposals)
+    }
+
+    @Test
+    fun aRefusedForwardDeleteInTheMiddleLeavesTheCaretWhereItWas() {
+        val model = Model("abc", refuseAll)
+        show(model)
+        select(1)
+        forwardDelete()
+        assertShows("abc", TextRange(1))
+        assertEquals(listOf("ac"), model.proposals)
+    }
+
+    @Test
+    fun aRefusedForwardDeleteAtTheStartLeavesTheCaretAtTheStart() {
+        val model = Model("abc", refuseAll)
+        show(model)
+        select(0)
+        forwardDelete()
+        assertShows("abc", TextRange(0))
+        assertEquals(listOf("bc"), model.proposals)
+    }
+
+    @Test
+    fun aRefusedDigitTypedOverASelectionPutsTheCaretAfterIt() {
+        val model = Model("abc", noDigits)
+        show(model)
+        select(1, 3)
+        type("1")
+        assertShows("abc", TextRange(3))
+        assertEquals(listOf("a1"), model.proposals)
+    }
+
+    @Test
+    fun aRefusedDigitTypedOverAReversedSelectionPutsTheCaretAfterIt() {
+        val model = Model("abc", noDigits)
+        show(model)
+        // Only the selection changes, so nothing is proposed.
+        ui.runOnIdle { field.state.edit { selection = TextRange(3, 1) } }
+        assertShows("abc", TextRange(3, 1))
+        type("1")
+        assertShows("abc", TextRange(3))
+        assertEquals(listOf("a1"), model.proposals)
+    }
+
+    /** The caret rule would map the start of "ab", where the deletion leaves the caret, to 0. */
+    @Test
+    fun aRefusedDeletionOfARepeatedRunPutsTheCaretAfterIt() {
+        val model = Model("abab", refuseAll)
+        show(model)
+        select(0, 2)
+        // A keyboard deletes a selection by committing an empty text over it.
+        type("")
+        assertShows("abab", TextRange(2))
+        assertEquals(listOf("ab"), model.proposals)
+    }
+
+    /** A key the model normalizes back to the text it replaced is not told from a refusal, and is not overwritten. */
+    @Test
+    fun aKeyTheModelNormalizesBackToTheSelectedTextPutsTheCaretAfterIt() {
+        val model = Model("A", upper)
+        show(model)
+        select(0, 1)
+        type("a")
+        assertShows("A", TextRange(1))
+        type("b")
+        assertShows("AB", TextRange(2))
+        assertEquals(listOf("a", "Ab"), model.proposals)
+    }
+
+    @Test
+    fun aRefusedEditNextToAnEmojiOfSeveralCodePointsKeepsTheCaretAfterIt() {
+        val model = Model("a👍🏽b", refuseAll)
+        show(model)
+        select(5)
+        type("1")
+        assertShows("a👍🏽b", TextRange(5))
+        backspace()
+        assertShows("a👍🏽b", TextRange(5))
+        forwardDelete()
+        assertShows("a👍🏽b", TextRange(5))
+        assertEquals(3, model.proposals.size)
+    }
+
+    @Test
+    fun aRefusedKeyDuringACompositionEndsItAndRestoresTheCaret() {
+        val model = Model("ab", noDigits)
+        show(model)
+        select(2)
+        ui.runOnIdle { input.setComposingText("n", 1) }
+        ui.runOnIdle { assertEquals(TextRange(2, 3), field.state.composition) }
+        ui.runOnIdle { input.setComposingText("n1", 1) }
+        ui.runOnIdle {
+            assertEquals("abn", field.state.text.toString())
+            assertNull(field.state.composition)
+            assertEquals(TextRange(3), field.state.selection)
+            assertEquals(listOf("abn", "abn1"), model.proposals)
+        }
+    }
+
+    // An edit the model settles back on the text from before it, where the typed text up to the caret starts that
+    // text: the caret stays where the edit put it, so a key a length limit cuts moves it over the character it equals.
+
+    /** raf:b29fe5bdc7. Each key moves the caret, so the next one lands after it. */
+    @Test
+    fun keysTypedOverAFieldAtItsLengthLimitEachMoveTheCaret() {
+        val model = Model("0000", atMostFour)
+        show(model)
+        select(0)
+        type("0")
+        assertShows("0000", TextRange(1))
+        type("9", "3", "0")
+        assertShows("0930", TextRange(4))
+        assertEquals(listOf("00000", "09000", "09300", "09300"), model.proposals)
+    }
+
+    @Test
+    fun aKeyTypedInTheMiddleOfARunAtTheLengthLimitMovesTheCaretOverIt() {
+        val model = Model("0000", atMostFour)
+        show(model)
+        select(2)
+        type("0")
+        assertShows("0000", TextRange(3))
+    }
+
+    @Test
+    fun aRefusedKeyEqualToTheNextCharacterStepsOverIt() {
+        val model = Model("abc", refuseAll)
+        show(model)
+        select(1)
+        type("b")
+        assertShows("abc", TextRange(2))
+        assertEquals(listOf("abbc"), model.proposals)
+    }
+
+    @Test
+    fun aRefusedKeyOtherThanTheNextCharacterLeavesTheCaret() {
+        val model = Model("abc", refuseAll)
+        show(model)
+        select(1)
+        type("x")
+        assertShows("abc", TextRange(1))
+    }
+
+    @Test
+    fun aRefusedPasteThatStartsWithTheNextCharacterLeavesTheCaret() {
+        val model = Model("abc", refuseAll)
+        show(model)
+        select(1)
+        type("bz")
+        assertShows("abc", TextRange(1))
+        assertEquals(listOf("abzbc"), model.proposals)
+    }
+
+    @Test
+    fun aRefusedKeyEqualToAnEmojiAfterTheCaretStepsOverItAndAPasteDoesNot() {
+        val model = Model("a👍🏽b", refuseAll)
+        show(model)
+        select(1)
+        type("👍🏽")
+        assertShows("a👍🏽b", TextRange(5))
+        select(1)
+        type("👍🏽z")
+        assertShows("a👍🏽b", TextRange(1))
+        assertEquals(listOf("a👍🏽👍🏽b", "a👍🏽z👍🏽b"), model.proposals)
+    }
+
+    /**
+     * A known limit: a paste the limit cuts back to the text from before it goes back to where it started, not to where
+     * the kept part of it ends, unless the pasted text is the text after the caret.
+     */
+    @Test
+    fun aPasteALengthLimitCutsBackToTheOldTextLeavesTheCaretWhereThePasteStarted() {
+        val model = Model("0000", atMostFour)
+        show(model)
+        select(3)
+        type("0a")
+        assertShows("0000", TextRange(3))
+        select(1)
+        type("00")
+        assertShows("0000", TextRange(3))
+    }
+
+    /** A paste the limit cuts to another text goes through the caret rule. */
+    @Test
+    fun aPasteALengthLimitCutsToAnotherTextIsMappedByTheCaretRule() {
+        val model = Model("0000", atMostFour)
+        show(model)
+        select(3)
+        type("12")
+        assertShows("0001", TextRange(4))
+    }
+
+    /** raf:d4fee50903. The typed text up to the caret starts the restored text, but the caret splits a grapheme. */
+    @Test
+    fun aRefusedKeyThatWouldEndInsideAGraphemeLeavesTheCaret() {
+        val model = Model("👍🏽b", refuseAll)
+        show(model)
+        select(0)
+        type("👍")
+        assertShows("👍🏽b", TextRange(0))
+        ui.runOnIdle { model.rule = { _, p -> p } }
+        type("x")
+        assertShows("x👍🏽b", TextRange(1))
+    }
+
+    @Test
+    fun aRefusedLetterBeforeTheSameLetterWithACombiningMarkLeavesTheCaret() {
+        val model = Model("e\u0301x", refuseAll)
+        show(model)
+        select(0)
+        type("e")
+        assertShows("e\u0301x", TextRange(0))
+    }
+
+    /** A refused key over a selection that the restored text starts with, up to the caret, keeps the caret there. */
+    @Test
+    fun aRefusedKeyOverASelectionThatTheTextStartsWithKeepsTheCaretAfterIt() {
+        val model = Model("abc", refuseAll)
+        show(model)
+        select(0, 2)
+        type("a")
+        assertShows("abc", TextRange(1))
+    }
+
+    /**
+     * Every text of up to 3 parts over "a", "👍", a skin tone and a combining acute, which join into graphemes, every
+     * caret between two graphemes and every single part typed there, under a model that refuses every edit and one
+     * that keeps the first 2 graphemes: where the model settled on another text than the typed one, the field's caret
+     * is between two graphemes of the text it shows. An edit settled as typed keeps the caret the field gave it, which
+     * can be inside a grapheme: "a" typed before a lone combining acute joins it, and the caret is between them.
+     */
+    @Test
+    fun eachKeyOverPartsThatJoinLeavesTheCaretBetweenGraphemes() {
+        val parts = listOf("a", "👍", "\uD83C\uDFFD", "\u0301")
+        val texts = mutableListOf("")
+        var level = listOf("")
+        repeat(3) {
+            level = level.flatMap { text -> parts.map { text + it } }
+            texts += level
+        }
+        val rules = listOf(refuseAll, { _: String, p: String -> graphemes(p).take(2).joinToString("") })
+        val model = Model("")
+        show(model)
+        val wrong = mutableListOf<String>()
+        for (rule in rules) for (text in texts) {
+            val boundaries = graphemes(text).runningFold(0) { at, unit -> at + unit.length }
+            for (caret in boundaries) for (key in parts) {
+                ui.runOnIdle {
+                    model.rule = { _, p -> p }
+                    model.change(text)
+                }
+                select(caret)
+                ui.runOnIdle { model.rule = rule }
+                type(key)
+                val (shown, selection) = ui.runOnIdle { field.state.text.toString() to field.state.selection }
+                if (shown == text.substring(0, caret) + key + text.substring(caret)) continue
+                val shownBoundaries = graphemes(shown).runningFold(0) { at, unit -> at + unit.length }
+                if (!selection.collapsed || selection.start !in shownBoundaries) {
+                    wrong += "${codes(text)} at $caret, ${codes(key)}: ${codes(shown)} $selection"
+                }
+            }
+        }
+        assertEquals(emptyList<String>(), wrong)
+    }
+
+    private fun codes(text: String) = text.codePoints().toArray().joinToString(" ", "[", "]") { "%X".format(it) }
+
+    /** A known limit: a model that changes a key and cuts the text in one step settles on a third text, mapped. */
+    @Test
+    fun aKeyTheModelChangesAndCutsInOneStepCanMisplaceTheCaret() {
+        val model = Model("00A") { _, p -> p.uppercase().take(3) }
+        show(model)
+        select(0)
+        type("a")
+        assertShows("A00", TextRange(3))
+    }
+
+    /**
+     * Every text of up to 4 characters over "01", every caret and every single key, under a model that keeps the first
+     * 4 characters: the caret is where the kept part of the typed text up to it ends.
+     */
+    @Test
+    fun eachKeyUnderALengthLimitPutsTheCaretAfterWhatItKept() {
+        val model = Model("", atMostFour)
+        show(model)
+        val texts = (0..4).flatMap { length ->
+            (0 until (1 shl length)).map { bits ->
+                (0 until length).joinToString("") { if (bits shr it and 1 == 1) "1" else "0" }
+            }
+        }
+        val wrong = mutableListOf<String>()
+        for (text in texts) for (caret in 0..text.length) for (key in listOf("0", "1")) {
+            ui.runOnIdle { model.change(text) }
+            select(caret)
+            type(key)
+            val typed = text.substring(0, caret) + key + text.substring(caret)
+            val expected = TextRange(minOf(caret + 1, 4))
+            val shown = ui.runOnIdle { field.state.text.toString() to field.state.selection }
+            if (shown != (typed.take(4) to expected)) wrong += "\"$text\" at $caret, $key: $shown"
+        }
+        assertEquals(emptyList<String>(), wrong)
+    }
+
+    // Text the model adds exactly at the caret comes before it: the caret's offset is in the common suffix, and that
+    // wins over the prefix.
+
+    @Test
+    fun digitsTheModelAddsAtTheCaretComeBeforeIt() {
+        val model = Model("") { _, p -> if (p.isNotEmpty() && '.' !in p) "$p.00" else p }
+        show(model)
+        type("5")
+        assertShows("5.00", TextRange(4))
+        assertEquals(listOf("5"), model.proposals)
+    }
+
+    @Test
+    fun aSeparatorTheModelAddsAtTheCaretComesBeforeIt() {
+        val model = Model("1", slashAfterTwoDigits)
+        show(model)
+        select(1)
+        type("2")
+        assertShows("12/", TextRange(3))
+        assertEquals(listOf("12"), model.proposals)
+    }
+
+    // The known limit: a backspace after text the model adds back at once settles back on the text from before it, as
+    // a refused backspace does, so it changes nothing. Such a model handles that deletion itself, or adds the text only
+    // with the next key.
+
+    @Test
+    fun aBackspaceAfterASeparatorTheModelAddsBackDoesNothing() {
+        val model = Model("1", slashAfterTwoDigits)
+        show(model)
+        select(1)
+        type("2")
+        backspace()
+        backspace()
+        assertShows("12/", TextRange(3))
+        assertEquals(listOf("12", "12", "12"), model.proposals)
+    }
+
+    @Test
+    fun aModelThatHandlesTheDeletionOfItsSeparatorLetsABackspaceThroughIt() {
+        val model = Model("1") { c, p -> if (c == "$p/") p.dropLast(1) else slashAfterTwoDigits(c, p) }
+        show(model)
+        select(1)
+        type("2")
+        assertShows("12/", TextRange(3))
+        backspace()
+        assertShows("1", TextRange(1))
+        assertEquals(listOf("12", "12"), model.proposals)
+    }
+
+    @Test
+    fun aModelThatAddsItsSeparatorWithTheNextDigitLetsABackspaceThroughIt() {
+        val model = Model("") { _, p -> if (p.length == 3 && p.all(Char::isDigit)) p.take(2) + "/" + p.drop(2) else p }
+        show(model)
+        type("1", "2")
+        assertShows("12", TextRange(2))
+        type("3")
+        assertShows("12/3", TextRange(4))
+        backspace()
+        assertShows("12/", TextRange(3))
+        backspace()
+        assertShows("12", TextRange(2))
+        assertEquals(listOf("1", "12", "123", "12/", "12"), model.proposals)
+    }
+
+    @Test
+    fun aKeyTheModelChangesToAThirdTextPutsTheCaretAfterWhatReplacedIt() {
+        val model = Model("abcd") { c, p -> if (p == "abXcd") "abYYcd" else c }
+        show(model)
+        select(2)
+        type("X")
+        assertShows("abYYcd", TextRange(4))
+        assertEquals(listOf("abXcd"), model.proposals)
     }
 
     @Test
@@ -343,8 +759,9 @@ class OahuTextFieldStateTest {
         val model = Model("abc", notEmpty)
         show(model)
         ui.runOnIdle { field.state.clearText() }
-        // The caret rule maps the end of "" to the start of "abc".
-        assertShows("abc", TextRange(0))
+        // A clear is written past the input transformation, so there is no selection from before it to restore: the
+        // caret rule maps the end of "", which is in the common suffix, to the end of "abc".
+        assertShows("abc", TextRange(3))
         assertEquals("abc", model.text)
         assertEquals(listOf(""), model.proposals)
     }
@@ -408,8 +825,9 @@ class OahuTextFieldStateTest {
         type("a", "b")
         ui.runOnIdle { model.rule = refuseAll }
         ui.runOnIdle { field.state.undoState.undo() }
-        // Compose undoes both keys as one; the caret rule maps the end of "" to the start of "ab".
-        assertShows("ab", TextRange(0))
+        // Compose undoes both keys as one. An undo is written past the input transformation, so the caret rule maps
+        // the end of "", which is in the common suffix, to the end of "ab".
+        assertShows("ab", TextRange(2))
         assertEquals("ab", model.text)
         assertEquals(listOf("a", "ab", ""), model.proposals)
     }
@@ -505,7 +923,7 @@ class OahuTextFieldStateTest {
             field.state.clearText()
             model.change("zz")
         }
-        assertShows("zz", TextRange(0))
+        assertShows("zz", TextRange(2))
         assertEquals(emptyList<String>(), model.proposals)
     }
 
@@ -517,7 +935,7 @@ class OahuTextFieldStateTest {
             model.change("zz")
             field.state.clearText()
         }
-        assertShows("zz", TextRange(0))
+        assertShows("zz", TextRange(2))
         assertEquals(emptyList<String>(), model.proposals)
     }
 
