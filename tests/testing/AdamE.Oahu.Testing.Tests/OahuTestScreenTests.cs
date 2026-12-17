@@ -268,8 +268,8 @@ public sealed class OahuTestScreenTests
         test.Run(() => screen.Model.Fail());
 
         Assert.Collection(test.TakeFailures(),
-            failure => Assert.Equal("The save broke.", failure.Message),
-            failure => Assert.Equal("The board broke.", failure.Message));
+            failure => Assert.Equal("The save broke.", failure.Exception.Message),
+            failure => Assert.Equal("The board broke.", failure.Exception.Message));
         screen.Close();
         test.Finish();
     }
@@ -373,8 +373,8 @@ public sealed class OahuTestScreenTests
         });
 
         Assert.Collection(test.TakeFailures(),
-            failure => Assert.Equal("The board broke.", failure.Message),
-            failure => Assert.Equal("The board refused.", failure.Message));
+            failure => Assert.Equal("The board broke.", failure.Exception.Message),
+            failure => Assert.Equal("The board refused.", failure.Exception.Message));
         screen.Close();
         test.Finish();
     }

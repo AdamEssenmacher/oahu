@@ -29,7 +29,7 @@ internal sealed unsafe partial class IosMainThreadHost : IOahuDispatcher, IOahuF
     private readonly IntPtr _mainQueue;
     private IntPtr _context;
 
-    private readonly Action<Exception> _onFailure;
+    private readonly Action<OahuFailure> _onFailure;
     private readonly Action<Exception> _onFault;
     private readonly Action<Exception> _endProcess;
     private readonly Action<string> _failFast;
@@ -79,13 +79,13 @@ internal sealed unsafe partial class IosMainThreadHost : IOahuDispatcher, IOahuF
     }
 
     // What the handler throws is a fault, as the core says.
-    public void ReportFailure(Exception exception) => _onFailure(exception);
+    public void ReportFailure(OahuFailure failure) => _onFailure(failure);
 
     /// <summary>
     /// Reports a failure of a cleanup the host runs outside the loop, as the loop reports one: what the failure
     /// handler throws is a fault, and if the fault handler throws too, the process ends with a fail-fast.
     /// </summary>
-    internal void ReportCleanupFailure(Exception failure)
+    internal void ReportCleanupFailure(OahuFailure failure)
     {
         try
         {
@@ -106,13 +106,12 @@ internal sealed unsafe partial class IosMainThreadHost : IOahuDispatcher, IOahuF
 
     // The defaults call no virtual member of the exception, which can be the app's code and could throw, block, or
     // raise another fault inside the failure or fault path, and format no stack trace, whose text reads the UI culture.
-    // They write the types of the exception and of its inner exceptions, and the message of an exception of Oahu's
-    // own, which Oahu wrote, as every host's defaults do. The fault default leaves the stack out: the process ends at
+    // They write where a failure came from, the types of the exception and of its inner exceptions, and the message of
+    // an exception of Oahu's own, which Oahu wrote, as every host's defaults do. The fault default leaves the stack out: the process ends at
     // once after it.
     // The unified log cuts an entry at about 1 KB, a third of the description's budget, so a longer one is written as
     // numbered entries.
-    internal static void LogFailure(Exception exception) =>
-        Log("An Oahu method failed: " + OahuExceptionDescription.Describe(exception));
+    internal static void LogFailure(OahuFailure failure) => Log(OahuExceptionDescription.DescribeFailure(failure));
 
     internal static void LogFault(Exception cause) =>
         Log("An Oahu fault ends the app: " + OahuExceptionDescription.Describe(cause));

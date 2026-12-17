@@ -424,7 +424,7 @@ public sealed class OahuTestLoopScopeTests
         }));
 
         Assert.Equal(1, disposals);
-        var failure = Assert.IsType<AggregateException>(Assert.Single(test.TakeFailures()));
+        var failure = Assert.IsType<AggregateException>(Assert.Single(test.TakeFailures()).Exception);
         Assert.Same(broke, Assert.Single(failure.InnerExceptions));
         Assert.IsType<FormatException>(Assert.Throws<OahuFaultException>(test.Finish).InnerException);
     }
@@ -443,7 +443,9 @@ public sealed class OahuTestLoopScopeTests
         }));
 
         Assert.Same(factoryBroke, thrown);
-        Assert.Same(broke, Assert.Single(test.TakeFailures()));
+        var failure = Assert.Single(test.TakeFailures());
+        Assert.Same(broke, failure.Exception);
+        Assert.Equal(("Child", null), (failure.ContractName, failure.MemberName));
         test.Finish();
     }
 

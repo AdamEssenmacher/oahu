@@ -31,7 +31,12 @@ public sealed class OahuTestLoopFailureTests
         });
 
         Assert.True(ranAfter);
-        Assert.Equal("Save broke.", Assert.Single(test.TakeFailures()).Message);
+        var failure = Assert.Single(test.TakeFailures());
+        Assert.Equal("Save broke.", failure.Exception.Message);
+
+        // A handwritten exporter that gives no names: the member is named by its number.
+        Assert.Equal("ScreenViewModel", failure.ContractName);
+        Assert.Equal("0", failure.MemberName);
         test.Finish();
     }
 
@@ -64,7 +69,7 @@ public sealed class OahuTestLoopFailureTests
 
         // The end posted the report before SetException returned: the next run runs it.
         test.RunPosted();
-        Assert.Same(failure, Assert.Single(test.TakeFailures()));
+        Assert.Same(failure, Assert.Single(test.TakeFailures()).Exception);
         test.Finish();
     }
 
@@ -81,7 +86,7 @@ public sealed class OahuTestLoopFailureTests
 
         test.Run(() => screen.ViewModel.Pending.SetException(failure));
 
-        Assert.Same(failure, Assert.Single(test.TakeFailures()));
+        Assert.Same(failure, Assert.Single(test.TakeFailures()).Exception);
         test.Finish();
     }
 
@@ -131,7 +136,7 @@ public sealed class OahuTestLoopFailureTests
         Assert.Null(OnAWorker(() => screen.ViewModel.Pending.SetException(failure)));
 
         test.RunPosted();
-        Assert.Same(failure, Assert.Single(test.TakeFailures()));
+        Assert.Same(failure, Assert.Single(test.TakeFailures()).Exception);
         test.Finish();
     }
 
@@ -144,7 +149,7 @@ public sealed class OahuTestLoopFailureTests
 
         var thrown = Assert.Throws<InvalidOperationException>(test.Finish);
 
-        Assert.StartsWith("The test loop finished with 1 failure(s) the test never took", thrown.Message);
+        Assert.StartsWith("The test loop finished with 1 failure(s) the test never took, from ScreenViewModel.0:", thrown.Message);
         Assert.Equal("Save broke.", thrown.InnerException!.Message);
 
         // Finish took them: the test loop is over, and nothing is thrown again.
@@ -347,8 +352,8 @@ public sealed class OahuTestLoopFailureTests
             var taken = test.TakeFailures();
             Assert.Equal(2, taken.Count);
             Assert.Collection(carried,
-                first => Assert.Same(taken[0], first),
-                second => Assert.Same(taken[1], second));
+                first => Assert.Same(taken[0].Exception, first),
+                second => Assert.Same(taken[1].Exception, second));
             test.Finish();
         });
 
@@ -436,7 +441,7 @@ public sealed class OahuTestLoopFailureTests
 
             var fault = Assert.Throws<OahuFaultException>(test.Finish);
             Assert.True(test.Loop.IsFirstFaultDiagnostic(fault));
-            Assert.Same(carried[1], Assert.Single(test.TakeFailures()));
+            Assert.Same(carried[1], Assert.Single(test.TakeFailures()).Exception);
         });
 
     // A refusal and the test loop's own thread taking the failures at the same time: the refusal carries some or all
@@ -463,9 +468,9 @@ public sealed class OahuTestLoopFailureTests
                 });
                 worker.Start();
                 start.SignalAndWait(CancellationToken.None);
-                taken.AddRange(test.TakeFailures());
+                taken.AddRange(test.TakeFailures().Select(failure => failure.Exception));
                 worker.Join();
-                taken.AddRange(test.TakeFailures());
+                taken.AddRange(test.TakeFailures().Select(failure => failure.Exception));
 
                 var inner = Assert.IsType<InvalidOperationException>(refusal).InnerException;
                 IReadOnlyList<Exception> carried = inner switch
@@ -531,7 +536,7 @@ public sealed class OahuTestLoopFailureTests
         using var test = new OahuTestLoop();
         var screen = new Screen();
         test.Run(() => screen.Run(Fails));
-        IReadOnlyList<Exception>? taken = null;
+        IReadOnlyList<OahuFailure>? taken = null;
 
         var worker = new Thread(() => taken = test.TakeFailures());
         worker.Start();

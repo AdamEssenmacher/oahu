@@ -207,11 +207,11 @@ internal sealed class RecordingFaultSink : IOahuFaultSink
     }
 }
 
-/// <summary>A failure sink that records each failure, with the thread it was reported on.</summary>
+/// <summary>A failure sink that records each failure, with where it came from and the thread it was reported on.</summary>
 internal sealed class RecordingFailureSink : IOahuFailureSink
 {
     private readonly Lock _gate = new();
-    private readonly List<(Exception Failure, int ThreadId)> _failures = [];
+    private readonly List<(OahuFailure Failure, int ThreadId)> _failures = [];
 
     /// <summary>When set, <see cref="ReportFailure"/> records the failure, then throws.</summary>
     public bool Throws { get; set; }
@@ -219,7 +219,18 @@ internal sealed class RecordingFailureSink : IOahuFailureSink
     /// <summary>Runs inside <see cref="ReportFailure"/>, after the failure is recorded.</summary>
     public Action<Exception>? Reporting { get; set; }
 
+    /// <summary>What each failure threw, in the order reported.</summary>
     public IReadOnlyList<Exception> Failures
+    {
+        get
+        {
+            lock (_gate)
+                return [.. _failures.Select(failure => failure.Failure.Exception)];
+        }
+    }
+
+    /// <summary>Each failure as the sink was given it, with its contract and member, in the order reported.</summary>
+    public IReadOnlyList<OahuFailure> Reports
     {
         get
         {
@@ -231,14 +242,14 @@ internal sealed class RecordingFailureSink : IOahuFailureSink
     public int ThreadOf(Exception failure)
     {
         lock (_gate)
-            return _failures.Single(reported => ReferenceEquals(reported.Failure, failure)).ThreadId;
+            return _failures.Single(reported => ReferenceEquals(reported.Failure.Exception, failure)).ThreadId;
     }
 
-    public void ReportFailure(Exception exception)
+    public void ReportFailure(OahuFailure failure)
     {
         lock (_gate)
-            _failures.Add((exception, Environment.CurrentManagedThreadId));
-        Reporting?.Invoke(exception);
+            _failures.Add((failure, Environment.CurrentManagedThreadId));
+        Reporting?.Invoke(failure.Exception);
         if (Throws)
             throw new InvalidOperationException("The failure log is gone.");
     }

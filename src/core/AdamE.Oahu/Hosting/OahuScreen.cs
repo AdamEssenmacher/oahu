@@ -298,6 +298,7 @@ public sealed class OahuScreen<TScreen> : IOahuMountedScreen where TScreen : cla
         }
 
         if (failures is not null)
-            _loop.ReportFailure(new AggregateException("Closing the hosted screen failed.", failures));
+            _loop.ReportFailure(
+                new AggregateException("Closing the hosted screen failed.", failures), exporter.ContractName, null);
     }
 }
