@@ -29,7 +29,6 @@ internal sealed class TestConnection : IOahuScreenProvider<TestConnection>, IOah
     private readonly Dictionary<long, Waiting> _waiting = [];
     private readonly Action _closed;
     private OahuExporter? _exporter;
-    private int? _subscribing;
     private bool _faulted;
     private long _lastCall;
 
@@ -63,16 +62,8 @@ internal sealed class TestConnection : IOahuScreenProvider<TestConnection>, IOah
             if (_faulted || _loop.Loop.GetFirstFault() is not null)
                 break;
 
-            _subscribing = stream.Number;
-            try
-            {
-                _subscribed.Add(stream.Number);
-                exporter.Subscribe(stream.Number);
-            }
-            finally
-            {
-                _subscribing = null;
-            }
+            _subscribed.Add(stream.Number);
+            exporter.Subscribe(stream.Number);
 
             if (stream.Kind != StreamKind.Events && !_received[stream.Number] && !_faulted &&
                 _loop.Loop.GetFirstFault() is null)
