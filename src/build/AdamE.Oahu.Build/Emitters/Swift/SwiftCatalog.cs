@@ -14,7 +14,8 @@ namespace AdamE.Oahu.Build.Emitters.Swift;
 /// The enum is <c>Swift.String</c>, <c>CaseIterable</c> and <c>Identifiable</c>: a case's raw value and <c>id</c> are its
 /// preview's ID, and <c>title</c> its title. A case is named after the preview's C# method, as a member is
 /// (<see cref="SwiftNames.Member"/>), in backticks when it is a keyword; the cases of one catalog are compared with letter
-/// case, and none may be a member the enum has, <see cref="Reserved"/>.
+/// case, and none may be a member the enum has, <see cref="Reserved"/>. Swift compares strings by canonical equivalence,
+/// so no two previews of the run's catalogs may have IDs of one canonical composition, NFC.
 /// </para>
 /// <para>
 /// <c>model(_:)</c> calls the model's <c>preview(…)</c> with each state, editable and keyed list's captured replay, the

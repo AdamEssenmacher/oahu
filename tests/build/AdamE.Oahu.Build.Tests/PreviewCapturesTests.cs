@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+using System.Text;
 using System.Text.Json.Nodes;
 using AdamE.Oahu.Analyzers.Model;
 using Xunit;
@@ -51,7 +53,7 @@ public sealed class PreviewCapturesTests : IDisposable
         return path;
     }
 
-    private static (System.Collections.Immutable.ImmutableArray<CapturedPreview> Previews, string[] Messages) Read(ContractSet set, params string[] paths)
+    private static (ImmutableArray<CapturedPreview> Previews, string[] Messages) Read(ContractSet set, params string[] paths)
     {
         var (previews, diagnostics) = PreviewCaptures.Read(paths, set, TestContext.Current.CancellationToken);
         Assert.All(diagnostics, diagnostic =>
@@ -197,5 +199,132 @@ public sealed class PreviewCapturesTests : IDisposable
         var (_, messages) = Read(set, File(Capture(preview)));
 
         Assert.Contains("has no title, no streams of the kind the format gives.", Assert.Single(messages), StringComparison.Ordinal);
+    }
+
+    // A field of the wrong kind, or a string whose escapes or bytes are not well-formed Unicode, is one diagnostic
+    // naming the capture, and the other previews, of this file and of the next, are still read.
+    [Theory]
+    [InlineData("id", "number", "has no id of the kind the format gives")]
+    [InlineData("title", "number", "has no title of the kind the format gives")]
+    [InlineData("name", "number", "has no name of the kind the format gives")]
+    [InlineData("source", "number", "has no source of the kind the format gives")]
+    [InlineData("contract", "number", "has no contract.name, no contract.assembly, no contract.hash of the kind the format gives")]
+    [InlineData("contract.name", "number", "has no contract.name of the kind the format gives")]
+    [InlineData("contract.assembly", "number", "has no contract.assembly of the kind the format gives")]
+    [InlineData("contract.hash", "number", "has no contract.hash of the kind the format gives")]
+    [InlineData("streams", "number", "has no streams of the kind the format gives")]
+    [InlineData("id", "surrogate", "has text that is not well-formed Unicode in id")]
+    [InlineData("title", "surrogate", "has text that is not well-formed Unicode in title")]
+    [InlineData("name", "surrogate", "has text that is not well-formed Unicode in name")]
+    [InlineData("source", "surrogate", "has text that is not well-formed Unicode in source")]
+    [InlineData("contract.name", "surrogate", "has text that is not well-formed Unicode in contract.name")]
+    [InlineData("contract.assembly", "surrogate", "has text that is not well-formed Unicode in contract.assembly")]
+    [InlineData("contract.hash", "surrogate", "has text that is not well-formed Unicode in contract.hash")]
+    [InlineData("title", "bytes", "has text that is not well-formed Unicode in title")]
+    [InlineData("stream.number", "string", "has a stream that is not a number and a value")]
+    [InlineData("stream.value", "number", "has a stream that is not a number and a value")]
+    [InlineData("stream.value", "surrogate", "has stream 0, whose value is not base64")]
+    [InlineData("stream.value", "bytes", "has stream 0, whose value is not base64")]
+    public void A_field_of_the_wrong_kind_or_not_well_formed_is_OAHU229_and_the_rest_is_read(string field, string mistake, string says)
+    {
+        var set = Set();
+        var broken = Preview(set, "tasks-broken", "Broken");
+        var (holder, property) = field switch
+        {
+            "stream.number" => ((JsonObject)broken["streams"]![0]!, "number"),
+            "stream.value" => ((JsonObject)broken["streams"]![0]!, "value"),
+            _ when field.StartsWith("contract.", StringComparison.Ordinal) => ((JsonObject)broken["contract"]!, field["contract.".Length..]),
+            _ => (broken, field),
+        };
+        holder[property] = mistake switch
+        {
+            "number" => 7,
+            "string" => "0",
+            _ => "MISTAKE",
+        };
+        var text = Capture(Preview(set, "tasks-a", "A"), broken, Preview(set, "tasks-c", "C"));
+        var bytes = Encoding.UTF8.GetBytes(text.Replace("\"MISTAKE\"", mistake == "surrogate" ? "\"x\\uD800\"" : "\"x\uFFFF\"", StringComparison.Ordinal));
+        if (mistake == "bytes")
+            bytes = [.. bytes.SelectMany<byte, byte>(each => each == 0xEF ? [0xFF] : [each])];
+        var first = Path.Combine(_directory.FullName, "a.json");
+        System.IO.File.WriteAllBytes(first, bytes);
+        var second = File(Capture(Preview(set, "tasks-d", "D")), "b.json");
+
+        var (previews, messages) = Read(set, first, second);
+
+        Assert.Equal(["tasks-a", "tasks-c", "tasks-d"], previews.Select(preview => preview.Id));
+        var message = Assert.Single(messages);
+        Assert.Contains(first, message, StringComparison.Ordinal);
+        Assert.Contains(says, message, StringComparison.Ordinal);
+    }
+
+    // A set with errors may have refused the contract, or not read the assembly that registers it, and its own error
+    // is the one problem: a preview of a contract it does not have is left out, and nothing is said of it. The other
+    // problems of a capture do not depend on the set, and are still reported.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_preview_of_a_contract_the_set_does_not_have_says_nothing_when_the_set_has_errors(bool unreadable)
+    {
+        const string Refused = "oahu 3 contract Refused\nstream 0 state X: Pet\ntype Pet = union {}";
+        var set = ContractSet.Read(
+            ["App.dll", "Broken.dll"],
+            path => path.EndsWith("Broken.dll", StringComparison.Ordinal)
+                ? unreadable
+                    ? new AssemblyStamps(
+                        path, null, ImmutableArray<StampedContract>.Empty,
+                        ImmutableArray.Create(new NativeDiagnostic(NativeRules.UnreadableAssembly, NativeSeverity.Error, "The assembly cannot be read.", path)))
+                    : new AssemblyStamps(
+                        path, Guid.NewGuid(), ImmutableArray.Create(new StampedContract("App.IRefused", "Broken", Refused, EmitContextTests.Parsed(Refused))),
+                        ImmutableArray<NativeDiagnostic>.Empty)
+                : new AssemblyStamps(
+                    path, Guid.Empty, ImmutableArray.Create(new StampedContract("App.ITasks", "App", Signature, EmitContextTests.Parsed(Signature))),
+                    ImmutableArray<NativeDiagnostic>.Empty),
+            TestContext.Current.CancellationToken);
+        var missing = Preview(set, "refused", "Refused", assembly: "Broken");
+        ((JsonObject)missing["contract"]!)["name"] = "App.IRefused";
+        var bad = Preview(set, "bad", "Bad");
+        bad["streams"] = new JsonArray(Stream(0, "AA="), Stream(2, "AQQ="));
+
+        var (previews, messages) = Read(set, File(Capture(Preview(set), missing, bad)));
+
+        Assert.True(set.HasErrors);
+        Assert.Equal(["tasks-empty"], previews.Select(preview => preview.Id));
+        Assert.Contains("stream 0, whose value is not base64", Assert.Single(messages), StringComparison.Ordinal);
+    }
+
+    // A capture OahuPreviews.Capture writes of the testing package's fixtures assembly, read back: each field as its
+    // fixture gave it, joined to the contract the assembly registers by its full metadata name, that of a contract
+    // nested in a class included, and checked against the hash the stamp reader reads.
+    [Fact]
+    public void A_capture_of_a_fixtures_assembly_reads_back_each_field()
+    {
+        var assembly = typeof(AdamE.Oahu.Testing.Previews.TasksPreviews).Assembly;
+        var path = Path.Combine(_directory.FullName, "capture.json");
+        using (var output = System.IO.File.Create(path))
+            AdamE.Oahu.Testing.OahuPreviews.Capture(assembly, output);
+        var set = ContractSet.Read([assembly.Location], TestContext.Current.CancellationToken);
+
+        var (previews, messages) = Read(set, path);
+
+        Assert.Empty(messages);
+        Assert.Equal(["TasksViewModel.Loaded", "TasksViewModel.Nothing_yet", "badge-new", "tasks-seeded"], previews.Select(preview => preview.Id));
+        Assert.All(previews, preview => Assert.Equal(path, preview.File));
+        var badge = previews[2];
+        Assert.Equal(("A new badge", "New_badge", "AdamE.Oahu.Testing.Previews.BadgePreviews.New_badge"), (badge.Title, badge.Name, badge.Source));
+        Assert.Same(set.Contracts.Single(contract => contract.Stamp.FullName == "AdamE.Oahu.Testing.Previews.Panels+IBadgeViewModel"), badge.Contract);
+        Assert.Equal("AdamE.Oahu.Testing.Previews", badge.Contract.Stamp.Assembly);
+        Assert.Equal([(0, Text("New"))], badge.Streams.Select(stream => (stream.Number, stream.Bytes.ToArray())));
+        var seeded = previews[3];
+        Assert.Equal(("Two tasks", "Seeded", "AdamE.Oahu.Testing.Previews.TasksPreviews.Seeded"), (seeded.Title, seeded.Name, seeded.Source));
+        Assert.Same(set.Contracts.Single(contract => contract.Stamp.FullName == "AdamE.Oahu.Testing.Previews.ITasksViewModel"), seeded.Contract);
+        // A nullable string is its presence byte and the string; a string its length and UTF-8 bytes; a keyed list one
+        // batch of a clear, tag 4, and an insert, tag 0, of each row at its index.
+        byte[] rows = [3, 4, 0, 0, .. Text("a"), .. Text("Write"), 0, 1, .. Text("b"), .. Text("Test")];
+        Assert.Equal(
+            [(0, [1, .. Text("Due today")]), (1, Text("Buy milk")), (3, rows)],
+            seeded.Streams.Select(stream => (stream.Number, stream.Bytes.ToArray())));
+
+        static byte[] Text(string value) => [(byte)Encoding.UTF8.GetByteCount(value), .. Encoding.UTF8.GetBytes(value)];
     }
 }

@@ -65,8 +65,9 @@ public sealed partial class CatalogEmitterTests
         Assert.Contains("rows: OahuRuntime._OahuCaptured.rows(\"AQQ=\", readRow: TaskRow._read)", text, StringComparison.Ordinal);
     }
 
-    // Two methods whose names differ only in their first letter's case are one Swift case, and one name in a Kotlin
-    // run's names table, which files on a disk that ignores case share; distinct in letter case otherwise.
+    // Two methods whose names differ only in their first letter's case are one Swift case, as a member's name starts
+    // with a lowercase letter. A Kotlin entry is the method's name as it is, compared ordinally, and the catalog is one
+    // file whatever its entries are: two methods of one name clash, and two that differ in letter case do not.
     [Fact]
     public void Two_previews_of_one_case_are_a_clash_naming_both_methods()
     {
@@ -74,11 +75,43 @@ public sealed partial class CatalogEmitterTests
 
         var swift = Swift(set, Preview(set, "Seeded", "a"), Preview(set, "seeded", "b"));
         var kotlin = Kotlin(set, Preview(set, "Seeded", "a"), Preview(set, "Seeded", "b"));
+        var kotlinCases = Kotlin(set, Preview(set, "Seeded", "a"), Preview(set, "seeded", "b"));
 
         var clash = Assert.Single(swift.Diagnostics);
         Assert.Equal(EmitRules.NameClash, clash.Id);
         Assert.Contains("the previews App.TaskPreviews.Seeded and App.TaskPreviews.seeded are both the case seeded of the preview catalog TasksPreviews: rename one of the methods", clash.Message, StringComparison.Ordinal);
         Assert.Equal(EmitRules.NameClash, Assert.Single(kotlin.Diagnostics).Id);
+        Assert.Empty(kotlinCases.Diagnostics);
+        var text = Assert.Single(kotlinCases.PreviewFiles).Text;
+        Assert.Matches(@"\bSeeded\(", text);
+        Assert.Matches(@"\bseeded\(", text);
+    }
+
+    // Swift compares strings by canonical equivalence: "\u00E9" and "e\u0301" are one Swift string, so two cases of
+    // those raw values would be one, in one catalog or in two. Kotlin compares them by code unit, as C# does.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Two_ids_of_one_swift_string_are_a_swift_clash_naming_both_and_kotlin_takes_them(bool twoCatalogs)
+    {
+        var set = EmitContextTests.Set(("App.ITasks", PreviewCapturesTests.Signature), ("App.IOthers", PreviewCapturesTests.Signature.Replace("contract Tasks", "contract Others", StringComparison.Ordinal)));
+        var tasks = set.Contracts.Single(contract => contract.Stamp.FullName == "App.ITasks");
+        var others = set.Contracts.Single(contract => contract.Stamp.FullName == "App.IOthers");
+        var composed = Preview(set, "Composed", "caf\u00E9") with { Contract = tasks };
+        var decomposed = Preview(set, "Decomposed", "cafe\u0301") with { Contract = twoCatalogs ? others : tasks };
+
+        var swift = Swift(set, decomposed, composed);
+        var kotlin = Kotlin(set, decomposed, composed);
+
+        var clash = Assert.Single(swift.Diagnostics);
+        Assert.Equal(EmitRules.NameClash, clash.Id);
+        Assert.Contains(
+            "the previews App.TaskPreviews.Decomposed, of ID \"cafe\\u{301}\", and App.TaskPreviews.Composed, of ID \"caf\\u{E9}\", have one Swift string as their IDs, as Swift compares strings by canonical equivalence: give one of them another ID",
+            clash.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(swift.Files, file => file.Path.Relative == "TasksPreviews.swift");
+        Assert.Equal(twoCatalogs, swift.Files.Any(file => file.Path.Relative == "OthersPreviews.swift"));
+        Assert.Empty(kotlin.Diagnostics);
+        Assert.Equal(twoCatalogs ? 2 : 1, kotlin.PreviewFiles.Length);
     }
 
     [Theory]

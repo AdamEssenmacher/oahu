@@ -25,6 +25,14 @@
         <ProjectReference Include="..\..\..\src\build\AdamE.Oahu.Build\AdamE.Oahu.Build.csproj" />
     </ItemGroup>
 
+    <!--
+        The testing package's fixtures assembly, which a test captures with OahuPreviews.Capture and reads back with the
+        tool's reader of captures, so that the two keep one format.
+    -->
+    <ItemGroup>
+        <ProjectReference Include="..\..\testing\AdamE.Oahu.Testing.Previews\AdamE.Oahu.Testing.Previews.csproj" />
+    </ItemGroup>
+
     <ItemGroup>
         <!--
             The Kotlin emitter's conformance test reads the wire format's vector file from the repository, and checks, or
