@@ -368,7 +368,7 @@ public sealed class OahuBytesTests
     }
 
     [Fact]
-    public void A_disposed_stream_of_OpenRead_reads_nothing_and_leaves_the_value_as_it_was()
+    public async Task A_disposed_stream_of_OpenRead_reads_nothing_and_leaves_the_value_as_it_was()
     {
         var value = OahuBytes.Create([1, 2, 3]);
         var stream = value.OpenRead();
@@ -386,6 +386,16 @@ public sealed class OahuBytesTests
         Assert.Throws<ObjectDisposedException>(() => stream.Read(new byte[1]));
         Assert.Throws<ObjectDisposedException>(() => stream.Seek(0, SeekOrigin.Begin));
         Assert.Throws<ObjectDisposedException>(() => stream.CopyTo(new MemoryStream()));
+
+        // A read that is started fails in its task, not at the call, so the call itself returns.
+        var memoryRead = stream.ReadAsync(new byte[1].AsMemory(), TestContext.Current.CancellationToken);
+        var arrayRead = stream.ReadAsync(new byte[1], 0, 1, TestContext.Current.CancellationToken);
+        Assert.True(memoryRead.IsFaulted);
+        Assert.True(arrayRead.IsFaulted);
+        await Assert.ThrowsAsync<ObjectDisposedException>(async () => _ = await memoryRead);
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => arrayRead);
+        await Assert.ThrowsAsync<ObjectDisposedException>(
+            () => stream.CopyToAsync(new MemoryStream(), TestContext.Current.CancellationToken));
 
         Assert.Equal([1, 2, 3], value.ToArray());
         using var again = value.OpenRead();
