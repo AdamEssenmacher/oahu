@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using System.Collections.Immutable;
+using System.Text;
 using AdamE.Oahu.Analyzers.Model;
 using AdamE.Oahu.Build.Emitters;
 using AdamE.Oahu.Build.Emitters.Kotlin;
@@ -88,7 +89,8 @@ public sealed partial class CatalogEmitterTests
     }
 
     // Swift compares strings by canonical equivalence: "\u00E9" and "e\u0301" are one Swift string, so two cases of
-    // those raw values would be one, in one catalog or in two. Kotlin compares them by code unit, as C# does.
+    // those raw values would be one, in one catalog or in two. Kotlin compares them by code unit, as C# does. With
+    // invariant globalization normalization does nothing, and Swift takes them too.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -103,6 +105,16 @@ public sealed partial class CatalogEmitterTests
         var swift = Swift(set, decomposed, composed);
         var kotlin = Kotlin(set, decomposed, composed);
 
+        Assert.Empty(kotlin.Diagnostics);
+        Assert.Equal(twoCatalogs ? 2 : 1, kotlin.PreviewFiles.Length);
+        if (decomposed.Id.Normalize(NormalizationForm.FormC) == decomposed.Id)
+        {
+            Assert.Empty(swift.Diagnostics);
+            Assert.Contains(swift.Files, file => file.Path.Relative == "TasksPreviews.swift");
+            Assert.Equal(twoCatalogs, swift.Files.Any(file => file.Path.Relative == "OthersPreviews.swift"));
+            return;
+        }
+
         var clash = Assert.Single(swift.Diagnostics);
         Assert.Equal(EmitRules.NameClash, clash.Id);
         Assert.Contains(
@@ -110,8 +122,18 @@ public sealed partial class CatalogEmitterTests
             clash.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(swift.Files, file => file.Path.Relative == "TasksPreviews.swift");
         Assert.Equal(twoCatalogs, swift.Files.Any(file => file.Path.Relative == "OthersPreviews.swift"));
-        Assert.Empty(kotlin.Diagnostics);
-        Assert.Equal(twoCatalogs ? 2 : 1, kotlin.PreviewFiles.Length);
+    }
+
+    // An ID .NET cannot normalize, as one with a noncharacter, is compared as it is.
+    [Fact]
+    public void A_swift_id_that_cannot_be_normalized_is_compared_ordinally()
+    {
+        var set = Tasks();
+
+        var swift = Swift(set, Preview(set, "Odd", "a\uFFFE"), Preview(set, "Plain", "a"));
+
+        Assert.Empty(swift.Diagnostics);
+        Assert.Contains(swift.Files, file => file.Path.Relative == "TasksPreviews.swift");
     }
 
     [Theory]
