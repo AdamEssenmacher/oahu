@@ -6,11 +6,12 @@ namespace AdamE.Oahu;
 /// Pass it to <see cref="OahuScreens.Initialize(OahuHostOptions)"/>. A handler left <see langword="null"/> keeps its
 /// default, which writes to the unified log at error level under the subsystem <c>com.adamessenmacher.oahu</c> and the
 /// category <c>host</c> the exception's type, the types of its inner exceptions, and the message of an exception of
-/// Oahu's own, in at most 3,000 bytes that say how many inner exceptions they leave out. For a failure the text starts
-/// with the contract and the member it came from, as <c>TasksViewModel.save failed: System.IO.IOException</c>; the
-/// exception's message stays out, as it can hold the user's data, and <see cref="OnFailure"/> has it. The unified log cuts an entry
-/// at about 1 KB, so a longer description is written as entries of at most 1,000 bytes, each starting with its number
-/// and the count, such as <c>1/3</c>, and split at the end of a line where one fits. The defaults call
+/// Oahu's own, in text whose description is at most 3,000 bytes and says how many inner exceptions it leaves out. For
+/// a failure the text starts with the contract and the member it came from, as
+/// <c>TasksViewModel.save failed: System.IO.IOException</c>; the exception's message stays out, as it can hold the
+/// user's data, and <see cref="OnFailure"/> has it. The unified log cuts an entry at about 1 KB, so longer text is
+/// written as entries of at most 1,000 bytes, each starting with its number and the count, such as <c>1/3</c>, and
+/// split at the end of a line where one fits. The defaults call
 /// no virtual member of an exception, such as its <see cref="Exception.Message"/>, <see cref="Exception.StackTrace"/> or
 /// <see cref="Exception.ToString"/>, because those can be the app's code and can throw or block, and format no stack
 /// trace, whose text reads the UI culture. To log more, such as stack traces, supply a handler.
