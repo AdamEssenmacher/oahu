@@ -950,6 +950,23 @@ final class TextEditingUITests: XCTestCase {
         XCTAssertEqual(typedProposals().map { $0.lowercased() }, ["a=a", "a=ab", "a=abc"])
     }
 
+    /// Under upper case, "b" typed into row a between the "A" and the "C" of "AC": the field shows "ABC" with the
+    /// caret after the "B", and the view model received each key once, in row a alone. The caret is kept because the
+    /// binding reads the row's settled value straight after the edit; a binding that read the row as drawn would
+    /// record the text from before the edit as the settled value, and the caret would go to the end.
+    func testAnUppercasedKeyInTheMiddleOfARowKeepsTheCaretAfterIt() {
+        launch("uppercase", ["-rows"])
+        focus(row("a"))
+        type("ac", into: row("a"))
+        waitForRows("field=AC caret=2", rows: "a:AC,b:,c:")
+        app.buttons["caret1"].tap()
+        waitForRows("field=AC caret=1", rows: "a:AC,b:,c:")
+        // Typed into the app, as the key lands inside the text, which `type` does not check.
+        app.typeText("b")
+        waitForRows("field=ABC caret=2", rows: "a:ABC,b:,c:")
+        XCTAssertEqual(typedProposals().map { $0.lowercased() }, ["a=a", "a=ac", "a=abc"])
+    }
+
     /// "1" typed after "ab" in row a is refused: the field shows "ab" while editing, and "c" after it gives "abc".
     func testARefusedEditShowsWhileEditingARow() {
         launch("refuseDigits", ["-rows"])
