@@ -34,7 +34,9 @@ public static class OahuPreviews
     /// <see cref="OahuExporter.Create{TContract}"/> finds it, and opened as a screen whose stand-in native side
     /// subscribes every stream once; the screen is closed, and then the view model is disposed if it is
     /// <see cref="IDisposable"/>, each inside a run; and the test loop ends. Work still posted and a task still
-    /// running then are allowed. A fault, a failure the loop reported, and anything thrown fail the fixture. Each
+    /// running then are allowed. A fault, a failure the loop reported, and anything thrown fail the fixture. After a
+    /// failure, the screen and then the view model are still closed and disposed, each once: inside a run, or directly
+    /// once the test loop has ended, with what is then posted dropped. Each
     /// fixture's test loop issues the same mount IDs, in the order of its mounts, so that a capture is the same each
     /// time.
     /// </para>
@@ -316,25 +318,75 @@ public static class OahuPreviews
         }
         finally
         {
-            // After a failure, what is left is closed in a run as far as the loop still runs. Its own exceptions are
-            // not reported over the failure's.
-            if (loop is not null && (screen is not null || viewModel is not null))
+            // After a failure, the screen and then the view model are each closed in an attempt of its own, so that
+            // one that throws, or a run of the first that ends the loop, still leaves the second its attempt. Their
+            // exceptions are not reported over the failure's.
+            if (loop is not null)
             {
-                try
+                if (screen is { } open)
                 {
-                    loop.Run(() =>
-                    {
-                        screen?.Dispose();
-                        (viewModel as IDisposable)?.Dispose();
-                    });
+                    screen = null;
+                    CleanUp(loop, open.Dispose);
                 }
-                catch (Exception)
-                {
-                }
-            }
 
-            loop?.Dispose();
+                if (viewModel is IDisposable disposable)
+                {
+                    viewModel = null;
+                    CleanUp(loop, disposable.Dispose);
+                }
+
+                loop.Dispose();
+            }
         }
+    }
+
+    // Calls the action once: inside a run, so that code after an await in it resumes on the loop, or, if the run was
+    // refused before it called the action, as it is once the loop has ended, directly, with a context that drops what
+    // is posted to it, as the ended test loop drops its later posts. So what async void work throws after an await is
+    // dropped too, and does not end the process from the thread pool. What either call throws is dropped.
+    private static void CleanUp(OahuTestLoop loop, Action action)
+    {
+        var called = false;
+        try
+        {
+            loop.Run(() =>
+            {
+                called = true;
+                action();
+            });
+        }
+        catch (Exception)
+        {
+        }
+
+        if (called)
+            return;
+
+        var callers = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(Dropping.Instance);
+        try
+        {
+            action();
+        }
+        catch (Exception)
+        {
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(callers);
+        }
+    }
+
+    // Drops what is posted to it. Send still calls on the calling thread.
+    private sealed class Dropping : SynchronizationContext
+    {
+        public static Dropping Instance { get; } = new();
+
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+        }
+
+        public override SynchronizationContext CreateCopy() => this;
     }
 
     [RequiresDynamicCode("Calls a fixture found by reflection.")]
