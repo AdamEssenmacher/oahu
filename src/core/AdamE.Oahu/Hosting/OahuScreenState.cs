@@ -7,8 +7,10 @@ public enum OahuScreenState
     Open,
 
     /// <summary>
-    /// A close was requested inside a native call and waits for a later pass of the UI thread. A screen that stays here
-    /// has a close that never ran: if the loop has ended, the host disposes its owner again on the UI thread.
+    /// A close was requested and has not begun. A close requested outside a native call begins once the
+    /// <see cref="OahuTraceKind.ScreenCloseRequested"/> handler returns; one requested inside a native call stays here
+    /// until a later pass of the UI thread. A screen that stays here has a close that never ran: if the loop has ended,
+    /// the host disposes its owner again on the UI thread.
     /// </summary>
     CloseRequested,
 

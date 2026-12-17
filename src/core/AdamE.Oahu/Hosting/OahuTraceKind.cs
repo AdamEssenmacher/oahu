@@ -17,14 +17,18 @@ public enum OahuTraceKind
     ScreenOpened,
 
     /// <summary>
-    /// Creating the screen failed and its exception is about to reach the caller: the hash check refused it, the provider
-    /// threw or returned no handle, or the exporter was disposed while the screen was being created.
+    /// Creating the screen failed and its exception is about to reach the caller, whatever the cause: the exporter was
+    /// disposed, already used for a screen or refused by an earlier hash check, the loop had ended, the hash check
+    /// refused the provider, the provider threw or returned no handle, or the exporter was disposed while the screen was
+    /// being created.
     /// </summary>
     ScreenOpenFailed,
 
     /// <summary>
-    /// The screen's close was requested, by its owner, its mount or its exporter. The close runs now, or, inside a native
-    /// call, on a later pass of the UI thread.
+    /// The screen's close was requested, by its owner, its mount or its exporter. Outside a native call the close runs
+    /// once the handler returns. Inside one it waits for a later pass of the UI thread: it is queued, and the mount reads
+    /// <see cref="OahuMountState.Closing"/>, before the handler is called, and a mount's unregister callback runs after
+    /// the handler.
     /// </summary>
     ScreenCloseRequested,
 

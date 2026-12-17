@@ -190,20 +190,24 @@ public sealed partial class OahuScreen<TScreen> : IOahuMountedScreen where TScre
         if (_handle is null)
             return;
 
-        TraceCloseRequested();
+        // The request is recorded and its close queued, then traced, then a mount's removal runs.
         if (_loop.InNativeCall)
         {
             if (!_closeRequested)
             {
                 _closeRequested = true;
                 _loop.DeferScreenClose(Close);
+                TraceCloseRequested();
                 ReleaseAtRequest();
             }
             return;
         }
 
         if (!_closeRequested || !_loop.TakesWork)
+        {
+            TraceCloseRequested();
             Close();
+        }
     }
 
     // A mount's unregister callback runs when its close is requested, so that once it has removed the registry entry no

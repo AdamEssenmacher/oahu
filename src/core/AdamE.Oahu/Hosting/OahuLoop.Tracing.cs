@@ -7,9 +7,10 @@ public sealed partial class OahuLoop
     // The last screen number issued. The loop's thread only.
     private long _lastScreenId;
 
-    // Each screen from its opening until its close has finished, by its number. Made at the first screen, and holding
-    // only names and numbers: nothing of the screen, its exporter or its view model. The loop's thread only.
-    private Dictionary<long, OahuOpenScreen>? _openScreens;
+    // Each screen from its opened event until its close has finished, in the order of those events. Made at the first
+    // screen, and holding only names and numbers: nothing of the screen, its exporter or its view model. The loop's
+    // thread only.
+    private List<OahuOpenScreen>? _openScreens;
 
     /// <summary>
     /// Receives each point in the life of a screen owned through <see cref="OahuExporter.CreateOwnedScreen{TScreen}"/>, or
@@ -23,15 +24,17 @@ public sealed partial class OahuLoop
     /// </para>
     /// <para>
     /// It must not throw: what it throws is a fault, as for the failure sink. It is called after the loop has ended too,
-    /// as failures are still reported then. It may open or close a screen: the loop has recorded each event's state
-    /// before the call, so a close it requests of the screen being traced is the one request, and is not raised twice.
+    /// as failures are still reported then. It may open or close a screen: the loop has recorded each event's state,
+    /// and queued a deferred close, before the call, so a close it requests of the screen being traced is the one
+    /// request, and is not raised twice.
     /// </para>
     /// </remarks>
     public Action<OahuTraceEvent>? OnTrace { get; init; }
 
     /// <summary>
     /// The screens owned through <see cref="OahuExporter.CreateOwnedScreen{TScreen}"/> that opened and whose close has not
-    /// finished, in the order they opened. Read it on the loop's thread, to find a screen that was never closed.
+    /// finished, in the order of their <see cref="OahuTraceKind.ScreenOpened"/> events, so a screen opened while another
+    /// was opening comes first. Read it on the loop's thread, to find a screen that was never closed.
     /// </summary>
     /// <remarks>
     /// It is a copy, made at the call. A screen is listed from <see cref="OahuTraceKind.ScreenOpened"/> until just
@@ -46,12 +49,7 @@ public sealed partial class OahuLoop
         {
             if (!_dispatcher.IsOnThread)
                 throw new InvalidOperationException("OahuLoop.OpenScreens must be read on the loop's thread.");
-            if (_openScreens is not { Count: > 0 } open)
-                return [];
-
-            var screens = open.Values.ToArray();
-            Array.Sort(screens, static (left, right) => left.ScreenId.CompareTo(right.ScreenId));
-            return screens;
+            return _openScreens is { Count: > 0 } open ? open.ToArray() : [];
         }
     }
 
@@ -74,14 +72,14 @@ public sealed partial class OahuLoop
     // can close the screen, and that close's elapsed time runs from it.
     internal void ScreenOpened(string contractName, long screenId, long openingAt, long openedAt)
     {
-        (_openScreens ??= []).Add(screenId, new OahuOpenScreen(contractName, screenId, null, OahuScreenState.Open));
+        (_openScreens ??= []).Add(new OahuOpenScreen(contractName, screenId, null, OahuScreenState.Open));
         TraceSince(OahuTraceKind.ScreenOpened, contractName, screenId, null, openingAt, openedAt);
     }
 
     internal void ScreenMounted(long screenId, long mountId)
     {
-        if (_openScreens is { } open && open.TryGetValue(screenId, out var entry))
-            open[screenId] = entry with { MountId = mountId };
+        if (IndexOf(screenId) is var index and >= 0)
+            _openScreens![index] = _openScreens[index] with { MountId = mountId };
     }
 
     // Marks the request, then raises ScreenCloseRequested. The caller has stored requestedAt, a reading of Now, first:
@@ -97,14 +95,28 @@ public sealed partial class OahuLoop
     // Takes the screen off the list, then raises ScreenClosed.
     internal void ScreenClosed(string contractName, long screenId, long? mountId, long requestedAt)
     {
-        _openScreens?.Remove(screenId);
+        if (IndexOf(screenId) is var index and >= 0)
+            _openScreens!.RemoveAt(index);
         TraceSince(OahuTraceKind.ScreenClosed, contractName, screenId, mountId, requestedAt, Now());
     }
 
     private void SetState(long screenId, OahuScreenState state)
     {
-        if (_openScreens is { } open && open.TryGetValue(screenId, out var entry))
-            open[screenId] = entry with { State = state };
+        if (IndexOf(screenId) is var index and >= 0)
+            _openScreens![index] = _openScreens[index] with { State = state };
+    }
+
+    // The screen's place in the list, or -1. The list holds only the screens still open, so a search is short.
+    private int IndexOf(long screenId)
+    {
+        if (_openScreens is not { } open)
+            return -1;
+        for (var index = 0; index < open.Count; index++)
+        {
+            if (open[index].ScreenId == screenId)
+                return index;
+        }
+        return -1;
     }
 
     // Raises an event whose elapsed time runs from one clock reading to another.
