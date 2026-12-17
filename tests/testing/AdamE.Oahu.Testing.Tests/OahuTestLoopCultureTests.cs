@@ -129,7 +129,7 @@ public sealed class OahuTestLoopCultureTests
                 if (call == "RunAsNativeCall")
                     test.RunAsNativeCall((Action)null!);
                 else
-                    test.Mount<IChild>(null!);
+                    test.Mount<IChild>((IChild)null!);
             });
 
             var refused = Assert.IsType<ArgumentNullException>(thrown);

@@ -317,3 +317,9 @@ AdamE.Oahu.Hosting.OahuFailure.MemberName.get -> string?
 AdamE.Oahu.Hosting.OahuFailure.OahuFailure(System.Exception! exception, string? contractName, string? memberName) -> void
 virtual AdamE.Oahu.Hosting.OahuExporter.MemberName(int member) -> string?
 virtual AdamE.Oahu.Hosting.OahuExporter.StreamName(int stream) -> string?
+AdamE.Oahu.Hosting.OahuScopeOwner
+AdamE.Oahu.Hosting.OahuScopeOwner.Build<TViewModel>(System.Func<AdamE.Oahu.OahuScope!, TViewModel!>! factory) -> TViewModel!
+AdamE.Oahu.Hosting.OahuScopeOwner.Dispose() -> void
+AdamE.Oahu.Hosting.OahuScopeOwner.OahuScopeOwner() -> void
+AdamE.Oahu.OahuScope
+AdamE.Oahu.OahuScope.Add<T>(T! resource) -> T!
