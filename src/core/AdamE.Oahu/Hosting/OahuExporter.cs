@@ -1537,8 +1537,17 @@ public abstract class OahuExporter : IDisposable
     // screen, and the screen, its sink and its view model are not kept for it. The source is the screen's, or an
     // awaited call's own, which the exporter's table holds while the call can be cancelled, and which holds nothing of
     // the exporter. Nor is the execution context of the call that started it, which holds whatever the app's async
-    // locals held then: UnsafeOnCompleted captures none, where ContinueWith and OnCompleted capture it for as long as
-    // the task runs. Nothing here needs one: the report runs on the loop's thread, as the dispatcher runs it.
+    // locals held then: ContinueWith captures it for as long as the task runs, so the continuation is attached with
+    // its flow suppressed, and captures none. Nothing here needs one: the report runs on the loop's thread, as the
+    // dispatcher runs it.
+    //
+    // The end is observed on the thread that ends the task, before the code that ended it goes on, unless the task
+    // runs its continuations asynchronously or that thread's stack is too deep, when the runtime runs it on a pool
+    // thread. All it does is post the report, which is safe on any thread. So a task that ends on the loop's thread,
+    // as one whose method awaits work of the loop's does, has its report queued when the code that ended it returns:
+    // a test loop's run that ends it, or the next one, runs the report. An awaiter does not do that: it runs no
+    // continuation inline on a thread with a synchronization context of its own, as the loop's thread has, and queues
+    // it to the pool, which posts the report some time later.
     //
     // A method the native side runs awaited holds the route as well, which the close empties, so that it then reaches
     // nothing of the screen either. One run as the native close runs, after the close has begun, is given a route that
@@ -1573,8 +1582,8 @@ public abstract class OahuExporter : IDisposable
             _completesLater = true;
 
         // A task that ends after the read above, before the continuation is attached, still runs the continuation, on
-        // whichever thread the runtime picks: it posts the report as for a task that ends later, and the report takes
-        // the call out of the table.
+        // this thread as it is attached: it posts the report as for a task that ends later, and the report takes the
+        // call out of the table.
         Action ended;
         if (_awaitedCall is not { } awaited || _disposed)
         {
@@ -1588,8 +1597,24 @@ public abstract class OahuExporter : IDisposable
             ended = new AwaitedMethod(_loop, task, tokenSource, cancellable, route, awaited).Ended;
         }
 
-        task.ConfigureAwait(false).GetAwaiter().UnsafeOnCompleted(ended);
+        // Only Ended runs in the continuation, and it does not throw, so the continuation's task never faults, and is
+        // never cancelled: nothing is left unobserved.
+        if (ExecutionContext.IsFlowSuppressed())
+        {
+            AttachEnded(task, ended);
+            return;
+        }
+
+        using (ExecutionContext.SuppressFlow())
+            AttachEnded(task, ended);
     }
+
+    private static void AttachEnded(Task task, Action ended) => task.ContinueWith(
+        static (_, ended) => ((Action)ended!)(),
+        ended,
+        CancellationToken.None,
+        TaskContinuationOptions.ExecuteSynchronously | TaskContinuationOptions.DenyChildAttach,
+        TaskScheduler.Default);
 
     // On the loop's thread. A failed task reports the first of its exceptions that is not a fault this loop already
     // reported, which the method let go, and once the method's token is cancelled, for a method that takes one, not a
@@ -1823,7 +1848,7 @@ public abstract class OahuExporter : IDisposable
     // What a method's task holds until it ends: the loop and its token's source, and nothing of the screen.
     private sealed class RunningMethod(OahuLoop loop, Task task, CancellationTokenSource? tokenSource)
     {
-        // On the thread that ended the task, or a pool thread.
+        // On the thread that ended the task, or that attached this to a task that had just ended, or a pool thread.
         public void Ended() => loop.Post(Report);
 
         private void Report() => ReportOutcome(loop, task, tokenSource);
@@ -1840,7 +1865,7 @@ public abstract class OahuExporter : IDisposable
         CompletionRoute route,
         long call)
     {
-        // On the thread that ended the task, or a pool thread.
+        // On the thread that ended the task, or that attached this to a task that had just ended, or a pool thread.
         public void Ended() => loop.Post(Report);
 
         // In a run of its own, posted work: the outcome first, as for a plain run, then the completion as the last
