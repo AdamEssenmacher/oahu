@@ -106,6 +106,10 @@ public sealed class OahuTestLoop : IDisposable
     private readonly Dictionary<long, string> _openScreens = [];
     private long _lastScreen;
 
+    // The screens whose close was requested and waited, or was refused: the end of the test loop drops a waiting
+    // close, and closes them itself. The test loop's thread only.
+    private readonly List<OahuScreen<TestConnection>> _closing = [];
+
     // Makes the calls of RunAsNativeCall. Bound to Loop.
     private readonly NativeCaller _nativeCaller;
 
@@ -517,8 +521,9 @@ public sealed class OahuTestLoop : IDisposable
     /// <para>
     /// Call it on the test loop's thread, inside or outside a run. The test loop keeps the screen as open until its native
     /// close runs, and <see cref="Finish"/> throws for one still open. If the loop faults as the screen is created, as
-    /// for a replay the exporter cannot write, Open closes the screen and throws the fault. If it throws,
-    /// <paramref name="owned"/> is untouched, and no screen is recorded as open.
+    /// for a replay the exporter cannot write, Open closes the screen and throws the fault: inside a native call, the
+    /// screen closes as the test loop ends. If it throws, <paramref name="owned"/> is untouched, and no screen is
+    /// recorded as open.
     /// </para>
     /// </remarks>
     /// <typeparam name="TContract">The contract interface, given as the type argument.</typeparam>
@@ -577,17 +582,30 @@ public sealed class OahuTestLoop : IDisposable
             throw;
         }
 
-        // Such as a replay the exporter could not write: the screen is closed, or its close queued, and owned untouched.
+        // Such as a replay the exporter could not write: the screen closes now or as the test loop ends, and owned is
+        // untouched.
         if (Loop.GetFirstFault() is { } fault)
         {
-            screen.Dispose();
+            CloseScreen(screen, connection);
             throw fault;
         }
 
         if (!connection.IsClosed)
             _openScreens.Add(id, contractName);
         slot?.Hold(owned!);
-        return new OahuTestScreen<TContract>(screen, connection, (TContract)connection.CreateModel(typeof(TContract)));
+        return new OahuTestScreen<TContract>(
+            this, screen, connection, (TContract)connection.CreateModel(typeof(TContract)));
+    }
+
+    /// <summary>
+    /// Requests the close of a screen of <see cref="Open{TContract}"/>. Inside a native call it waits for a later pass,
+    /// and the test loop's end closes the screen if that pass never comes.
+    /// </summary>
+    internal void CloseScreen(OahuScreen<TestConnection> screen, TestConnection connection)
+    {
+        screen.Dispose();
+        if (IsOnThread && !connection.IsClosed)
+            _closing.Add(screen);
     }
 
     // Posts work to the test loop's queue, from any thread.
@@ -612,8 +630,8 @@ public sealed class OahuTestLoop : IDisposable
     /// <summary>
     /// Ends the test loop, as <see cref="Dispose"/> does, then throws the loop's first fault if no run threw it, or
     /// throws if a failure was never taken, if work was still queued, if a mount from <see cref="Mount{TContract}"/>
-    /// was still open, or if a screen from <see cref="Open{TContract}"/> was. It runs no queued work and closes no mount
-    /// or screen.
+    /// was still open, or if a screen from <see cref="Open{TContract}"/> was. It runs no queued work and closes no mount,
+    /// and no screen but one whose close was requested.
     /// </summary>
     /// <remarks>
     /// A mount whose close was requested and still waits for a later pass has that close queued, so it is reported as
@@ -699,7 +717,8 @@ public sealed class OahuTestLoop : IDisposable
     /// the thread still records it. If you disposed <see cref="Loop"/> directly and created another test loop,
     /// dispose this instance explicitly on its creating thread outside a run.
     /// It closes no mount from <see cref="Mount{TContract}"/> and disposes no resource given with one. After the end, a
-    /// mount disposed on the test loop's thread closes at once, also one whose close was still waiting for a pass.
+    /// mount disposed on the test loop's thread closes at once, also one whose close was still waiting for a pass. A
+    /// screen from <see cref="Open{TContract}"/> whose close was still waiting is closed as the test loop ends.
     /// </remarks>
     /// <exception cref="InvalidOperationException">
     /// Called on another thread, or inside a run, on a test loop that has not ended. When refused on another thread,
@@ -785,6 +804,12 @@ public sealed class OahuTestLoop : IDisposable
         if (ReferenceEquals(CurrentOnThread, this))
             t_current = null;
         Loop.Dispose();
+
+        // The loop runs no more passes, so a close that waited for one is requested again, as a host does after its
+        // loop ends. It changes nothing for a screen that has closed. Inside a native call that is still running it waits
+        // again, for the next end of the test loop. A close can run code of the test's that closes another screen.
+        for (var index = 0; index < _closing.Count; index++)
+            _closing[index].Dispose();
     }
 
     private bool IsOnThread => _host.IsOnThread;

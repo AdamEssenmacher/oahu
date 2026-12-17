@@ -503,6 +503,73 @@ public sealed class OahuTestScreenTests
         Assert.Equal(0, owned.Disposals);
     }
 
+    // Inside a native call the close waits for a later pass, and the fault ends the test loop before it comes.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_open_that_faults_leaves_nothing_subscribed(bool inNativeCall)
+    {
+        using var test = new OahuTestLoop();
+        var viewModel = new BoardViewModel(new ScriptedCards(replays: false));
+        var owned = new Owned();
+        var cards = (ScriptedCards)((IBoardViewModel)viewModel).Cards;
+        void Open() => test.Open<IBoardViewModel>(viewModel, owned);
+
+        var fault = inNativeCall
+            ? Assert.Throws<OahuFaultException>(() => test.RunAsNativeCall(Open))
+            : Assert.Throws<OahuFaultException>(() => test.Run(Open));
+
+        Assert.Contains("Cards, sent no value", fault.ToString(), StringComparison.Ordinal);
+        Assert.False(cards.IsSubscribed);
+        Assert.Equal(0, owned.Disposals);
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_close_that_a_fault_overtakes_still_closes_the_screen()
+    {
+        using var test = new OahuTestLoop();
+        var viewModel = new BoardViewModel();
+        var owned = new Owned();
+        var screen = test.Open<IBoardViewModel>(viewModel, owned);
+        Task? load = null;
+        test.Run(() => { load = screen.Model.Load(CancellationToken.None); });
+
+        Assert.Throws<OahuFaultException>(() => test.RunAsNativeCall(() =>
+        {
+            screen.Close();
+            Assert.False(screen.IsClosed);
+            test.Open<IBoardViewModel>(new BoardViewModel(new ScriptedCards(replays: false)));
+        }));
+
+        Assert.True(screen.IsClosed);
+        Assert.True(load!.IsCompletedSuccessfully);
+        Assert.True(viewModel.LoadToken.IsCancellationRequested);
+        Assert.Equal(1, owned.Disposals);
+        test.Finish();
+        Assert.Equal(1, owned.Disposals);
+    }
+
+    // Changes cross as the outermost native call ends, whatever the calls inside it have returned.
+    [Fact]
+    public void Inside_a_native_call_changes_cross_once_that_call_returns()
+    {
+        using var test = new OahuTestLoop();
+        var screen = test.Open<IBoardViewModel>(new BoardViewModel());
+
+        test.RunAsNativeCall(() =>
+        {
+            screen.Model.Title.Edit("edited");
+            Assert.Equal("", screen.Model.Title.Current);
+            Assert.True(screen.Model.Rename("renamed").IsCompletedSuccessfully);
+            Assert.Equal("", screen.Model.Title.Current);
+        });
+
+        Assert.Equal("renamed", screen.Model.Title.Current);
+        screen.Close();
+        test.Finish();
+    }
+
     private sealed class Observer<T>(Action<T> next) : IObserver<T>
     {
         public void OnNext(T value) => next(value);

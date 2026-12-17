@@ -353,7 +353,7 @@ The test loop, `OahuTestLoop` in the `AdamE.Oahu.Testing` package, stands in for
 5. **`Finish()` checks.** It ends the test loop and runs no queued work. Then it throws the `OahuFaultException` of the loop's first fault, if no run threw it, such as one raised on another thread after the last run. Only the first fault reaches the test, as it ends the app; a later one is not thrown by a run or by `Finish()`. Otherwise, if a [failure](#failures-in-a-test) was never taken, it throws an `InvalidOperationException` with the failure inside, or an `AggregateException` of them if there were several. Otherwise, if work was still queued, it throws an `InvalidOperationException` that says work was queued and never run. Otherwise, if a mount from `Mount<TContract>` is still open, it throws an `InvalidOperationException` that gives their number and names their contracts: nothing requested their close. A mount whose close was requested inside a native call and still waits has that close queued, so it is reported as work never run. Otherwise, if a screen from `Open<TContract>` is still open, it throws in the same way for the screens, as [A screen in a test](#a-screen-in-a-test) says.
 
    A fault raised after `Finish()` or `Dispose()` completes on the owning thread stays on the old loop. A `Dispose()` already refused on another thread may still be collecting diagnostics at that point. Its exception can carry the late fault if it is the loop's first fault. A later test loop never receives it. Whether the caller sees an exception depends on the operation. Setting a bound state source on the wrong thread throws an `OahuFaultException` to the caller. Calling a retained exporter's `Run` on the wrong thread records a fault on the old loop and returns normally. So keep a test's async work inside a run, where its faults reach the test.
-6. **`Dispose()` ends without checking.** On the test's thread it drops queued work and disposes the loop without running any of `Finish()`'s checks. Like `Finish()`, it closes no mount from `Mount<TContract>` and disposes no `owned` given with one: after the end, a mount disposed on the test's thread closes at once. A failing test that disposes the test loop as it unwinds, as a `using` declaration does, keeps its own exception. After a run ends the test loop, the test can still call `Finish()` to check for failures until someone calls `Dispose()` on any thread. After `Finish()` or `Dispose()`, another `Dispose()` returns on any thread. Disposing a live test loop on another thread throws an `InvalidOperationException` and ends nothing.
+6. **`Dispose()` ends without checking.** On the test's thread it drops queued work and disposes the loop without running any of `Finish()`'s checks. Like `Finish()`, it closes no mount from `Mount<TContract>` and disposes no `owned` given with one: after the end, a mount disposed on the test's thread closes at once. Both close a screen from `Open<TContract>` only if its close was requested and still waited. A failing test that disposes the test loop as it unwinds, as a `using` declaration does, keeps its own exception. After a run ends the test loop, the test can still call `Finish()` to check for failures until someone calls `Dispose()` on any thread. After `Finish()` or `Dispose()`, another `Dispose()` returns on any thread. Disposing a live test loop on another thread throws an `InvalidOperationException` and ends nothing.
 
    So the test loop's lifetime stays on the thread that created it. A test method that is `async` and awaits outside a run can resume on another thread, and its `Dispose()` then throws there if the test loop has not ended: that exception takes the place of the test's own failure, which it hides. The refusal carries the loop's first fault, if recorded, and any untaken failures. A single exception becomes the inner exception. Several form an `AggregateException` with the fault first. A run on the owning thread may already be throwing that same fault.
 
@@ -376,9 +376,18 @@ A failure, a method or an edit called through an exporter that threw, or a metho
 The test loop is not a real host: a fault, or an exception from posted work, fails the test instead of ending the process, a post after the end is accepted and dropped, where a host refuses work it will not run, and its mounts have no screen behind them.
 
 ```csharp
-public sealed class Editor
+[OahuContract]
+public interface IEditorViewModel
+{
+    IOahuState<string> Title { get; }
+    Task SaveAsync();
+}
+
+public sealed class Editor : IEditorViewModel
 {
     public StateSource<string> Title { get; } = new("");
+
+    IOahuState<string> IEditorViewModel.Title => Title;
 
     public async Task SaveAsync()
     {
@@ -407,9 +416,9 @@ A test that calls the view model directly, as the one above does, tests the view
 The stand-in is the real exporter and screen with the bytes decoded: every value the test reads was decoded from what the exporter sent, and every argument is encoded inside the native call that runs the member. It is not a native runtime: it has no event buffering, change tracking or UI timing, which the native runtimes' own tests cover.
 
 - **What crossed.** `Model` is a `TContract`. A state, an editable and a keyed list hold what crossed last, from the replay on, so `Current` and `Items` have it as soon as the screen is open. `Received(model => model.Status)` returns everything that crossed on a stream since the open, in order: each value of a state or an editable from the replay on, each occurrence of events, each batch of a keyed list from the replay on. It still works after the close. The model's streams take no observers: `Subscribe` throws a `NotSupportedException`. For a callback, subscribe to the view model's own stream.
-- **Edits and methods.** Each runs its member through the exporter in a native call, so outside a run it is a run of its own. An edit returns once its settled value has crossed. A method that returns a `Task` is run awaited: its task ends, and never fails, once the call has completed, after what the method changed before it ended has crossed, or once the screen closes. The token passed to it cancels the call in a later pass. Give such a call to `Run(Func<Task>)`.
-- **Faults.** Each message is checked as it arrives. A keyed list's batch is checked against the rows as a native runtime checks it, and applied whole or refused whole as a fault. A message that cannot be read, a stream with no replay and an argument the wire format refuses are faults too, and the member does not run. If the loop faults as the screen is created, as for a replay the exporter cannot write, `Open` closes the screen and throws the fault, and leaves `owned` untouched.
-- **The close.** `Close()` or `Dispose()` closes the screen as a host does. It returns every call still waiting, and cancels the screen's token and each awaited call's token. After it the model keeps the last values that crossed, and a member called then runs nothing. `IsClosed` says whether it has closed. `Finish()` throws for a screen still open, and names its contract.
+- **Edits and methods.** Each runs its member through the exporter in a native call, so outside a run it is a run of its own. An edit returns once its settled value has crossed. A method that returns a `Task` is run awaited: its task ends, and never fails, once the call has completed, after what the method changed before it ended has crossed, or once the screen closes. The token passed to it cancels the call in a later pass. Give such a call to `Run(Func<Task>)`. What an edit or a method changed crosses as the outermost native call ends, as [The path of one change](architecture.md#the-path-of-one-change) says. So inside `RunAsNativeCall`, or in code the core is already running, an edit can return, and a method's task already be complete, before the change has crossed: read the model once that outer call has returned.
+- **Faults.** Each message is checked as it arrives. A keyed list's batch is checked against the rows as a native runtime checks it, and applied whole or refused whole as a fault. A message that cannot be read, a stream with no replay and an argument the wire format refuses are faults too, and the member does not run. If the loop faults as the screen is created, as for a replay the exporter cannot write, `Open` closes the screen and throws the fault, and leaves `owned` untouched. Inside a native call, the screen closes as the test loop ends.
+- **The close.** `Close()` or `Dispose()` closes the screen as a host does. It returns every call still waiting, and cancels the screen's token and each awaited call's token. Inside a native call the close waits for a later pass, and if the test loop ends first, as a fault ends it, its end closes the screen. After it the model keeps the last values that crossed, and a member called then runs nothing. `IsClosed` says whether it has closed. `Finish()` throws for a screen still open, and names its contract.
 
 ```csharp
 [Fact]
@@ -426,7 +435,7 @@ public void Saving_shows_the_saved_title()
 }
 ```
 
-Here `IEditorViewModel` is the contract of `Editor` above, with `IOahuState<string> Title` and `Task SaveAsync()`. `Open` reads a contract's types by reflection and builds a proxy of its interface, so it needs a JIT, as a test has. A view model's child screens are still given by `Mount`, below: a mount has no native side, and `Open` is for the screen under test.
+`Editor` and its contract, `IEditorViewModel`, are those of the example above. `Open` reads a contract's types by reflection and builds a proxy of its interface, so it needs a JIT, as a test has. A view model's child screens are still given by `Mount`, below: a mount has no native side, and `Open` is for the screen under test.
 
 ### Child screens in a test
 

@@ -22,11 +22,13 @@ namespace AdamE.Oahu.Testing;
 public sealed class OahuTestScreen<TContract> : IDisposable
     where TContract : class
 {
+    private readonly OahuTestLoop _loop;
     private readonly OahuScreen<TestConnection> _screen;
     private readonly TestConnection _connection;
 
-    internal OahuTestScreen(OahuScreen<TestConnection> screen, TestConnection connection, TContract model)
+    internal OahuTestScreen(OahuTestLoop loop, OahuScreen<TestConnection> screen, TestConnection connection, TContract model)
     {
+        _loop = loop;
         _screen = screen;
         _connection = connection;
         Model = model;
@@ -50,6 +52,11 @@ public sealed class OahuTestScreen<TContract> : IDisposable
     /// or once the screen closes. Its <see cref="CancellationToken"/>, if it takes one, cancels the call in a later pass
     /// of the test loop, and the task still ends when the call does. Give such a call to
     /// <see cref="OahuTestLoop.Run(Func{Task})"/>, which waits for it.
+    /// </para>
+    /// <para>
+    /// What an edit or a method changed crosses as the outermost native call ends. So one made inside
+    /// <see cref="OahuTestLoop.RunAsNativeCall(Action)"/>, or from code the core is already running, can return, and a
+    /// task already be complete, before its changes have crossed. Read the model once that outer call has returned.
     /// </para>
     /// <para>
     /// After the close, the model keeps the last values that crossed. A member called then runs nothing, and a method
@@ -81,10 +88,10 @@ public sealed class OahuTestScreen<TContract> : IDisposable
     /// <summary>Closes the screen as a host does: the native side, then the exporter, then the owned resource.</summary>
     /// <remarks>
     /// Call it on the test loop's thread. Inside a native call the close waits for a later pass of the test loop, as
-    /// any screen's does. The close cancels the screen's token and each awaited call's token, and returns every call
-    /// still waiting. A second call does nothing.
+    /// any screen's does; if the test loop ends first, its end closes the screen. The close cancels the screen's token
+    /// and each awaited call's token, and returns every call still waiting. A second call does nothing.
     /// </remarks>
-    public void Close() => _screen.Dispose();
+    public void Close() => _loop.CloseScreen(_screen, _connection);
 
     /// <summary>Closes the screen, as <see cref="Close"/> does.</summary>
     public void Dispose() => Close();

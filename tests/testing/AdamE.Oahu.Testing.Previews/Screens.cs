@@ -166,16 +166,19 @@ public sealed class BoardViewModel(IOahuKeyedList<CardRow>? cards = null) : IBoa
 }
 
 /// <summary>A keyed list that is not Oahu's own: it delivers what the test gives it, at once.</summary>
-public sealed class ScriptedCards : IOahuKeyedList<CardRow>
+public sealed class ScriptedCards(bool replays = true) : IOahuKeyedList<CardRow>
 {
     private IObserver<IReadOnlyList<ListOp<CardRow>>>? _observer;
 
     public IReadOnlyList<CardRow> Items { get; private set; } = [];
 
+    public bool IsSubscribed => _observer is not null;
+
     public IDisposable Subscribe(IObserver<IReadOnlyList<ListOp<CardRow>>> observer)
     {
         _observer = observer;
-        observer.OnNext([new ListOp<CardRow>.Clear()]);
+        if (replays)
+            observer.OnNext([new ListOp<CardRow>.Clear()]);
         return new Unsubscribe(() => _observer = null);
     }
 
