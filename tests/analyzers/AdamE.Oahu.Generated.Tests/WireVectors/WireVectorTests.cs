@@ -150,7 +150,9 @@ public sealed class WireVectorTests
             screen.Loop.Run(() => screen.Exporter.Run(member, Convert.FromHexString(vector.Hex!))));
 
         var fault = Assert.IsType<OahuFaultException>(thrown.InnerException);
-        Assert.StartsWith($"Member {member}'s argument is not its value in the wire format: ", fault.Message, StringComparison.Ordinal);
+        // The generated exporter names the member with its contract: "Member 4 (VectorsViewModel.name)'s", by the member's name.
+        Assert.StartsWith($"Member {member} (", fault.Message, StringComparison.Ordinal);
+        Assert.Contains(")'s argument is not its value in the wire format: ", fault.Message, StringComparison.Ordinal);
         Assert.IsType<OahuFormatException>(fault.InnerException);
         if (vector.Reason == "too-deep")
             Assert.EndsWith(TooDeep, fault.Message, StringComparison.Ordinal);

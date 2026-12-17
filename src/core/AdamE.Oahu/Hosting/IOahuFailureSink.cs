@@ -35,8 +35,9 @@ public interface IOahuFailureSink
     /// It must not throw. A sink that throws breaks a rule of the seam: what it threw is a fault, and ends the app.
     /// </para>
     /// </remarks>
-    /// <param name="exception">
-    /// What the method or the edit threw, or what awaiting the method's <see cref="Task"/> throws: for a
+    /// <param name="failure">
+    /// The failure, with the contract and the member it came from, as <see cref="OahuFailure"/> says. Its
+    /// <see cref="OahuFailure.Exception"/> is what the method or the edit threw, or what awaiting the method's <see cref="Task"/> throws: for a
     /// <see cref="Task"/> that failed with several exceptions, the first of them. A fault the loop has already
     /// reported, which the method let go, is not a failure, so the first exception that is not one is reported instead,
     /// if there is one. Once the method's token is cancelled, for a method that takes one, by the screen's close or,
@@ -53,5 +54,5 @@ public interface IOahuFailureSink
     /// when the exporter was disposed, as <see cref="OahuExporter.Dispose()"/> says, or, for the token of a call run
     /// awaited, inside <see cref="OahuExporter.Cancel"/>, under the same rules.
     /// </param>
-    void ReportFailure(Exception exception);
+    void ReportFailure(OahuFailure failure);
 }

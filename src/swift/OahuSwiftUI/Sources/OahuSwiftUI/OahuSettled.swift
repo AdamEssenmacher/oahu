@@ -27,27 +27,29 @@ import SwiftUI
 ///   record of P lasts only while the field is given P: once it is given another text (a settled value that
 ///   differs, a change from the view model, another binding's value), a set of P is a new edit. The truth table is
 ///   on `SettledText.set`.
-/// - SwiftUI sets T otherwise: T goes to the model, which runs the edit; the model settles on S before the set
-///   returns. If S equals T, nothing is held: the field shows T, which is the model's value, and the caret stays
-///   where it is. If S differs, the field is given T until the hold ends, 50 ms after the last set; then it is given
-///   S, and SwiftUI replaces the text, with the caret at the end. A set not proposed starts a new hold too when S
-///   differs, as the field has just drawn T. When a hold starts, or the text held changes, SwiftUI is told to read
-///   the binding again, so that it records T even from a model that does not notify when it settles on the value it
-///   held already, as a native `@Observable` model refusing an edit; without that, such a refusal showed at the second
-///   release, about 160 ms after the key, and with it at the first, 53 to 67 ms after (iOS 17.5, 18.6 and 27.2).
+/// - SwiftUI sets T otherwise: T goes to the model, which runs the edit; the model settles on S before the set returns.
+///   If S equals T, nothing is held: the field shows T, which is the model's value, and the caret stays where it is. If
+///   S differs, the field is given T until the hold ends, 50 ms after the last set; then it is given S, and SwiftUI
+///   replaces the text, and the view keeps the caret's place in the text that did not change (see the caret, below). A
+///   set not proposed starts a new hold too when S differs, as the field has just drawn T. When a hold starts, or the
+///   text held changes, SwiftUI is told to read the binding again, so that it records T even from a model that does not
+///   notify when it settles on the value it held already, as a native `@Observable` model refusing an edit; without
+///   that, such a refusal showed at the second release, about 160 ms after the key, and with it at the first, 53 to 67
+///   ms after (iOS 17.5, 18.6 and 27.2).
 /// - A second keystroke during a hold: the field shows the held text B, so SwiftUI sets B with the key, while the
 ///   model holds S. The view finds the user's change from B to that text, as one replacement, and makes it to the
 ///   model's value, read just before, which it proposes: after a refusal of "ab1" over "ab", a "c" proposes "abc", and
 ///   under upper case "a", "b", "c" typed fast propose "a", "Ab" and "ABc". The set itself is still the text recorded
 ///   as the last proposal. The field's whole text is proposed instead when it is B, as the user changed nothing of
 ///   the held text, and when an end of the change has no place in S: when it lies strictly inside the part where B
-///   and S differ, as a backspace under upper case of "ab" held over "AB" proposes "a"; and when that part of B is
-///   empty, as when S only added text to B, and the end is at it, where it cannot be told whether the change goes
-///   before or after the added text, so a key that brings a refused backspace of "abc" back to "abc" proposes "abc",
-///   not "abcc", and "5" typed into an empty field held over "$" proposes "5", not "5$". A change elsewhere is still
-///   made to S: "5" at the end of "1234" held over "1,234" proposes "1,2345". A key SwiftUI did not set, which the
-///   field reports (see below), is proposed as the field's text, so after a refusal such a key can still be refused
-///   with the refused text, and lost. Typed after the hold, a key is a new edit of the value the field shows.
+///   and S differ, as a backspace under upper case of "ab" held over "AB" proposes "a"; and when S only added text to B
+///   and the end is where it may have added it, as anywhere in a run of equal characters, where it cannot be told
+///   whether the change goes before or after the added text, so a key that brings a refused backspace of "abc" back to
+///   "abc" proposes "abc", not "abcc", and "5" typed into an empty field held over "$" proposes "5", not "5$". A change
+///   elsewhere is still made to S: "5" at the end of "1234" held over "1,234" proposes "1,2345". A key SwiftUI did not
+///   set, which the field reports (see below), is proposed as the field's text, so after a refusal such a key can still
+///   be refused with the refused text, and lost. Typed after the hold, a key is a new edit of the value the field
+///   shows.
 /// - The view model changes the value by itself: the field is given the new value at once, except during a hold,
 ///   which shows it when it ends, and during a composition.
 /// - The field has marked text (an input method is composing): it is given its own text, so no value, settled or
@@ -74,6 +76,43 @@ import SwiftUI
 ///
 /// Every path ends with the field showing the model's value: a hold ends by its timer unless the field composes, a
 /// composition ends by the user, by focus or with the view, and a release the field did not take is made again.
+///
+/// The caret. SwiftUI writes a value it gives the field through the field's own setter, and UIKit then puts the caret
+/// at the end of the text. So from each release until the check 50 ms after it, the next set or report, a reset or the
+/// field being forgotten, the view key-value observes its field's `text` and `attributedText`. Just before a write it
+/// records the field's text and selection; just after the outermost one (a `UITextView`'s `text` setter calls its
+/// `attributedText` setter, so that nothing the outer setter does after the inner one returns undoes it), if the field
+/// still has focus, does not compose, shows another text than before, and that text is the value the last edit settled
+/// on, it maps each end of the selection from the text before to the text after, and sets the selection there. An end
+/// in the common suffix keeps its distance from the end; one in the common prefix stays; one strictly inside the part
+/// that changed goes to the end of what replaced it. At the place where the view model only added text, which is in
+/// both, a caret or the start of a selection goes after the added text, and the end of a selection stays before it, so
+/// a selection never grows over text the user did not select: "ab" all selected, settled as "abc", stays "ab" selected.
+/// Where the edit was refused, the model settling on the value it held before, a caret also goes after it anywhere in
+/// a run of equal characters the text may have been added in: "bo|ok" giving "b|ok", settled as "book", puts it back
+/// between the two "o"s. An accepted edit keeps to the one place: "5|0" typed as "5.|0", settled as "5.00", leaves it
+/// after the ".".
+/// So a refused backspace of the "c" of "abc" puts the caret back after the "c", "" settled as "$" leaves it after the
+/// "$", "12" settled as "12/" after the "/", and a caret at the end of "5", settled as "5.00", goes to the end, as
+/// SwiftUI's write alone puts it. Two cases are wrong: a refused forward delete of the "c" of "abcd", with the caret
+/// after the "b", gives the same texts and the same caret as a refused backspace from after the "c", so the caret goes
+/// after the "c"; and one of the first "o" of "book" puts it between the two "o"s. Only the selection before the edit
+/// could tell the two apart, and the view first learns of an edit after it; the backspace is preferred, as it is the
+/// key the software keyboard has. And a model that settles "12" as "12/" makes a backspace after the "/" seem to do
+/// nothing, as it looks the same as a refused backspace; so it does without the view too. UIKit counts UTF-16 units and
+/// the mapping characters; an offset inside a character goes to its start. So "b" typed between the "A" and the "C" of
+/// "AC", settled as "ABC", leaves the caret after the "B", and "1" typed into the middle of "ab" and refused leaves it
+/// between the "a" and the "b". The observation saw SwiftUI's write of the settled value, and kept the caret, for
+/// `TextField`, `TextField(axis: .vertical)`, `SecureField`, `TextEditor` and `.searchable` on iOS 17.5, 18.6 and 27.2;
+/// the write came in the turn of the release or a frame later, inside Core Animation's commit. The next main-queue turn
+/// and a run-loop observer came before the write in some runs, and a transaction's completion came after the user's
+/// next tap; none is used. A write that comes another way, which no observation sees, sets nothing, and the caret goes
+/// to the end; nothing else is tried. The value the last edit settled on is recorded when the edit reads it, and not
+/// taken from the binding's last read, which a rebound binding replaces. So a write of any other text in the window
+/// sets nothing, and replaces the text with the caret at the end, as without the view: a value the view model changes
+/// to by itself during the hold or the window, another binding's value when the view is reused for it, and the value
+/// left by an apply that finishes after the edit. Outside the window nothing is observed, so a value the view model
+/// changes by itself at another time does the same; and a view with no field observes nothing.
 ///
 /// Which field is this view's. A binding does not know its field, but when SwiftUI sets the binding because the user
 /// changed the text, the field being edited is UIKit's first responder at that moment, and UIKit reports the change:

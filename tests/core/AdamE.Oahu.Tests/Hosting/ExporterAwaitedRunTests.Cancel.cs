@@ -310,6 +310,30 @@ public sealed partial class ExporterAwaitedRunTests
         Assert.Empty(host.Sink.Faults);
     }
 
+    // The close runs on the loop's thread, which has a synchronization context of its platform's. A task that the
+    // close's cancel ends there has its end posted before the close returns, so the next pass runs it, and nothing is
+    // left posted.
+    [Fact]
+    public void A_task_that_the_close_cancels_has_its_end_posted_before_the_close_returns()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen(host);
+        var (_, tasks) = Waiting(screen.ViewModel, endsWhenCancelled: true);
+        Assert.False(screen.Exporter.RunAwaited(Refresh, 5, NoValue));
+        host.Dispatcher.RunPosted();
+        var posting = new PostingThreads(host.Dispatcher);
+
+        UIThreadContext.Run(screen.Exporter.Dispose);
+
+        Assert.True(tasks[0].Task.IsCanceled);
+        Assert.Equal([Environment.CurrentManagedThreadId], posting.Threads);
+        host.Dispatcher.RunPosted();
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Empty(screen.Log);
+        Assert.Empty(host.Failures.Failures);
+        Assert.Empty(host.Sink.Faults);
+    }
+
     // The native close can run a member, as the screen goes, after the close began. Its token is cancelled by the end
     // of that close, as the screen's is.
     [Fact]
@@ -657,7 +681,7 @@ public sealed partial class ExporterAwaitedRunTests
 
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
         Assert.Equal(
-            $"Member {second} was run awaited as call 4, the id of a call that has not completed and can still be " +
+            $"Member {second} of AwaitedViewModel was run awaited as call 4, the id of a call that has not completed and can still be " +
             "cancelled. The native side gives each call an id of its own.",
             fault.Message);
         Assert.Single(tokens);

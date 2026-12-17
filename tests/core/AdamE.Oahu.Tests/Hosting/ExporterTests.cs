@@ -513,19 +513,19 @@ public sealed class ExporterTests
         // contract's exporter does not know, and a stream it opens nothing for, are both a null from OpenStream.
         var expected = rule switch
         {
-            "twice" => $"Stream {Count} is subscribed already.",
-            "unknown" => "OpenStream returned null for stream 99: the contract has no stream with that number, or the " +
+            "twice" => $"Stream {Count} of SampleViewModel is subscribed already.",
+            "unknown" => "OpenStream returned null for stream 99 of SampleViewModel: the contract has no stream with that number, or the " +
                 "exporter opened nothing for it.",
-            "null" => $"OpenStream returned null for stream {Null}: the contract has no stream with that number, or " +
+            "null" => $"OpenStream returned null for stream {Null} of SampleViewModel: the contract has no stream with that number, or " +
                 "the exporter opened nothing for it.",
-            "no source" => $"Stream {NoSource} has no source: the view model's stream is null. A stream of a contract " +
+            "no source" => $"Stream {NoSource} of SampleViewModel has no source: the view model's stream is null. A stream of a contract " +
                 "is never null.",
-            "no list" => $"Stream {NoList} has no source: the view model's keyed list is null. A stream of a contract " +
+            "no list" => $"Stream {NoList} of SampleViewModel has no source: the view model's keyed list is null. A stream of a contract " +
                 "is never null.",
-            "no writer" => $"Stream {NoWriter} has no writer: the exporter gave Forward a null one.",
-            "no row writer" => $"Stream {NoRowWriter} has no writer: the exporter gave ForwardList a null one.",
+            "no writer" => $"Stream {NoWriter} of SampleViewModel has no writer: the exporter gave Forward a null one.",
+            "no row writer" => $"Stream {NoRowWriter} of SampleViewModel has no writer: the exporter gave ForwardList a null one.",
             "before connect" => "The exporter has no sink yet. Connect it before subscribing.",
-            "after dispose" => $"Stream {Count} was subscribed after the exporter was disposed.",
+            "after dispose" => $"Stream {Count} of SampleViewModel was subscribed after the exporter was disposed.",
             "connect twice" => "The exporter already has its sink. A screen has one sink.",
             "connect null" => "The exporter was connected with a null sink. A screen has one sink.",
             "connect after dispose" => "The exporter was connected after it was disposed.",
@@ -576,18 +576,18 @@ public sealed class ExporterTests
         Assert.Null(escaped);
         var expected = rule switch
         {
-            "twice" => "Stream -9 is subscribed already.",
-            "unknown" => "OpenStream returned null for stream -9: the contract has no stream with that number, or the " +
+            "twice" => "Stream -9 of AnyNumberViewModel is subscribed already.",
+            "unknown" => "OpenStream returned null for stream -9 of AnyNumberViewModel: the contract has no stream with that number, or the " +
                 "exporter opened nothing for it.",
-            "no source" => "Stream -9 has no source: the view model's stream is null. A stream of a contract is never " +
+            "no source" => "Stream -9 of AnyNumberViewModel has no source: the view model's stream is null. A stream of a contract is never " +
                 "null.",
-            "no list" => "Stream -9 has no source: the view model's keyed list is null. A stream of a contract is " +
+            "no list" => "Stream -9 of AnyNumberViewModel has no source: the view model's keyed list is null. A stream of a contract is " +
                 "never null.",
-            "no writer" => "Stream -9 has no writer: the exporter gave Forward a null one.",
-            "no row writer" => "Stream -9 has no writer: the exporter gave ForwardList a null one.",
-            "after dispose" => "Stream -9 was subscribed after the exporter was disposed.",
-            "completes" => "Stream -9 completed. A stream of a contract never completes.",
-            "fails" => "Stream -9 failed. A stream of a contract never fails.",
+            "no writer" => "Stream -9 of AnyNumberViewModel has no writer: the exporter gave Forward a null one.",
+            "no row writer" => "Stream -9 of AnyNumberViewModel has no writer: the exporter gave ForwardList a null one.",
+            "after dispose" => "Stream -9 of AnyNumberViewModel was subscribed after the exporter was disposed.",
+            "completes" => "Stream -9 of AnyNumberViewModel completed. A stream of a contract never completes.",
+            "fails" => "Stream -9 of AnyNumberViewModel failed. A stream of a contract never fails.",
             _ => throw new ArgumentOutOfRangeException(nameof(rule)),
         };
         Assert.Equal(expected, Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults)).Message);
@@ -629,7 +629,7 @@ public sealed class ExporterTests
 
         Assert.Equal(
             [
-                $"An Oahu fault ended the app: AdamE.Oahu.OahuFaultException: Stream {Count} is subscribed already. " +
+                $"An Oahu fault ended the app: AdamE.Oahu.OahuFaultException: Stream {Count} of SampleViewModel is subscribed already. " +
                 "The fault sink threw System.InvalidOperationException as it handled it.",
             ],
             host.FailFasts);
@@ -732,7 +732,7 @@ public sealed class ExporterTests
             screen.ViewModel.Custom.Complete();
 
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
-        Assert.Contains("Stream 7", fault.Message, StringComparison.Ordinal);
+        Assert.Contains("Stream 7 of SampleViewModel", fault.Message, StringComparison.Ordinal);
         if (fails)
             Assert.Same(error, fault.InnerException);
     }
@@ -794,8 +794,8 @@ public sealed class ExporterTests
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
         Assert.Equal(
             fails
-                ? "Stream 7 failed. A stream of a contract never fails."
-                : "Stream 7 completed. A stream of a contract never completes.",
+                ? "Stream 7 of SampleViewModel failed. A stream of a contract never fails."
+                : "Stream 7 of SampleViewModel completed. A stream of a contract never completes.",
             fault.Message);
         if (fails)
             Assert.Same(error, fault.InnerException);

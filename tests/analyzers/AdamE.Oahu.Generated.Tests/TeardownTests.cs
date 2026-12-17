@@ -128,9 +128,9 @@ public sealed class TeardownTests
 
         var fault = Assert.IsType<OahuFaultException>(thrown);
         if (laterEdits == 0)
-            Assert.Contains("The edit of stream 2 was given a different object", fault.Message);
+            Assert.Contains("The edit of stream 2 (TeardownViewModel.draft) was given a different object", fault.Message);
         else
-            Assert.Contains("Edits of stream 2 used different objects during one delivery", fault.Message);
+            Assert.Contains("Edits of stream 2 (TeardownViewModel.draft) used different objects during one delivery", fault.Message);
     }
 
     [Theory]
@@ -166,7 +166,7 @@ public sealed class TeardownTests
         {
             Assert.Equal("first edit", first.Current.Text);
             var fault = Assert.IsType<OahuFaultException>(thrown);
-            Assert.Contains("Edits of stream 2 used different objects during one delivery", fault.Message);
+            Assert.Contains("Edits of stream 2 (TeardownViewModel.draft) used different objects during one delivery", fault.Message);
         }
         else
         {

@@ -433,6 +433,30 @@ public sealed class ExampleExporterTests
     }
 
     [Fact]
+    public void A_failure_names_the_contract_and_the_member_by_the_names_the_generator_gives_them()
+    {
+        using var screen = new Screen();
+        var broke = new IOException("The save broke.");
+        screen.ViewModel.SaveFailure = broke;
+
+        screen.Loop.Run(() => screen.Exporter.Run(SaveTo, Bytes(writer =>
+        {
+            writer.EnterNested();
+            writer.WriteString("Desktop");
+            writer.WriteBool(false);
+            writer.WritePresence(false);
+            writer.WritePresence(false);
+            writer.ExitNested();
+        })));
+
+        var failure = Assert.Single(screen.Loop.TakeFailures());
+        Assert.Same(broke, failure.Exception);
+        Assert.Equal("DownloadViewModel", failure.ContractName);
+        Assert.Equal("saveTo", failure.MemberName);
+        screen.Loop.Finish();
+    }
+
+    [Fact]
     public void The_methods_reach_the_view_model_with_the_record_read_present_values_and_absent_ones()
     {
         using var screen = new Screen();
@@ -528,10 +552,12 @@ public sealed class ExampleExporterTests
 
         public void Cancel() => Calls.Add("Cancel");
 
+        public Exception? SaveFailure { get; set; }
+
         public Task SaveTo(Destination destination, CancellationToken cancellation)
         {
             Calls.Add(destination + (cancellation.CanBeCanceled ? " with a token" : " with no token"));
-            return Task.CompletedTask;
+            return SaveFailure is { } failure ? Task.FromException(failure) : Task.CompletedTask;
         }
     }
 }

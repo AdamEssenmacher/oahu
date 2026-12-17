@@ -1,5 +1,6 @@
 package com.adamessenmacher.oahu.compose.abi
 
+import android.util.Log
 import androidx.compose.runtime.Composable
 import com.adamessenmacher.oahu.compose.OahuComposeScreen
 import com.adamessenmacher.oahu.compose.checkScreenThread
@@ -47,5 +48,46 @@ public object OahuMounts {
     internal fun resolve(id: Long): Entry? {
         checkScreenThread()
         return entries[id]
+    }
+
+    /** The IDs a new placement found not registered that logcat has named. */
+    internal val unresolved = LoggedIds()
+
+    /** Names [id] in logcat, the first time a new placement finds it not registered. */
+    internal fun reportUnresolved(id: Long) {
+        if (unresolved.add(id)) Log.w(LOG_TAG, unresolvedMessage(id))
+    }
+
+    /** The line logcat gets for an ID that a new placement found not registered. */
+    internal fun unresolvedMessage(id: Long): String =
+        "No screen is registered under mount ID $id, so the mount view draws nothing. Either the screen's close was " +
+            "requested, which unregisters its ID, or this process never issued the ID, as with one kept from an " +
+            "earlier process."
+
+    /** The tag the .NET host logs under too. */
+    internal const val LOG_TAG: String = "Oahu"
+}
+
+/**
+ * IDs already named in the log, so that each is named once. It holds at most [CAPACITY]: when it is
+ * full, the next ID empties it first, so an ID can be named again after that many others.
+ */
+internal class LoggedIds {
+    private val ids = HashSet<Long>()
+
+    val size: Int get() = ids.size
+
+    operator fun contains(id: Long): Boolean = id in ids
+
+    /** Records [id] and returns whether it is new. */
+    fun add(id: Long): Boolean {
+        if (id in ids) return false
+        if (ids.size == CAPACITY) ids.clear()
+        ids += id
+        return true
+    }
+
+    companion object {
+        const val CAPACITY: Int = 64
     }
 }

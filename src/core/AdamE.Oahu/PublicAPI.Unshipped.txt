@@ -3,7 +3,7 @@ AdamE.Oahu.Hosting.IOahuDispatcher
 AdamE.Oahu.Hosting.IOahuDispatcher.IsOnThread.get -> bool
 AdamE.Oahu.Hosting.IOahuDispatcher.TryPost(System.Action! action) -> bool
 AdamE.Oahu.Hosting.IOahuFailureSink
-AdamE.Oahu.Hosting.IOahuFailureSink.ReportFailure(System.Exception! exception) -> void
+AdamE.Oahu.Hosting.IOahuFailureSink.ReportFailure(AdamE.Oahu.Hosting.OahuFailure! failure) -> void
 AdamE.Oahu.Hosting.IOahuFaultSink
 AdamE.Oahu.Hosting.IOahuFaultSink.HandleFatalFault(System.Exception! cause) -> void
 AdamE.Oahu.Hosting.IOahuScreenProvider<TScreen>
@@ -310,3 +310,16 @@ AdamE.Oahu.KeyedListSource<T>.Connection.Apply(System.Collections.Generic.IReadO
 AdamE.Oahu.KeyedListSource<T>.Connection.IsConnected.get -> bool
 AdamE.Oahu.KeyedListSource<T>.Connection.Items.get -> System.Collections.Generic.IReadOnlyList<T>!
 AdamE.Oahu.KeyedListSource<T>.Connection.Reconcile(System.Collections.Generic.IEnumerable<T>! rows) -> void
+AdamE.Oahu.Hosting.OahuFailure
+AdamE.Oahu.Hosting.OahuFailure.ContractName.get -> string?
+AdamE.Oahu.Hosting.OahuFailure.Exception.get -> System.Exception!
+AdamE.Oahu.Hosting.OahuFailure.MemberName.get -> string?
+AdamE.Oahu.Hosting.OahuFailure.OahuFailure(System.Exception! exception, string? contractName, string? memberName) -> void
+virtual AdamE.Oahu.Hosting.OahuExporter.MemberName(int member) -> string?
+virtual AdamE.Oahu.Hosting.OahuExporter.StreamName(int stream) -> string?
+AdamE.Oahu.Hosting.OahuScopeOwner
+AdamE.Oahu.Hosting.OahuScopeOwner.Build<TViewModel>(System.Func<AdamE.Oahu.OahuScope!, TViewModel!>! factory) -> TViewModel!
+AdamE.Oahu.Hosting.OahuScopeOwner.Dispose() -> void
+AdamE.Oahu.Hosting.OahuScopeOwner.OahuScopeOwner() -> void
+AdamE.Oahu.OahuScope
+AdamE.Oahu.OahuScope.Add<T>(T! resource) -> T!

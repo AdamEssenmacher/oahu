@@ -29,7 +29,7 @@ internal static class HostLoopChecks
     }
 
     /// <summary>What the process loop's failure handler received, and whether on the main thread.</summary>
-    internal static List<(Exception Failure, bool OnMain)> Failures { get; } = [];
+    internal static List<(Exception Failure, string? Contract, bool OnMain)> Failures { get; } = [];
 
     /// <summary>Creates the process's loop, and checks it.</summary>
     internal static async Task VerifyProcessLoopAsync()
@@ -37,7 +37,7 @@ internal static class HostLoopChecks
         var failures = Failures;
         var options = new OahuHostOptions
         {
-            OnFailure = failure => failures.Add((failure, OnMainThread)),
+            OnFailure = failure => failures.Add((failure.Exception, failure.ContractName, OnMainThread)),
             OnFault = static fault => throw new InvalidOperationException("Unexpected fault.", fault),
         };
         OahuScreens.Initialize(options);
@@ -57,18 +57,31 @@ internal static class HostLoopChecks
 
     // Code that installed a loop of its own on the main thread keeps it: Initialize throws, and works once it is gone.
     // CreateContainer, which initializes first, throws Initialize's exception, even when the owned it then disposes
-    // throws too, and disposes it once. With no host yet, what owned threw goes to logcat.
+    // throws too, and disposes it once. With no host yet, what owned threw goes to logcat. The overloads that take a
+    // factory throw Initialize's exception too, and never run the factory.
     private static void VerifyOwnLoopBlocksInitialize(global::Android.Content.Context context)
     {
         var own = new AndroidMainThreadHost(null, static _ => { }, NoFailFast);
         var log = new List<string>();
         var ownedFailure = new NotSupportedException("owned threw");
         Exception? creation;
+        Exception? initialization;
+        Exception? container;
+        Exception? mount;
+        var factoryRan = false;
+        Func<OahuScope, ISmokeGreeting> factory = _ =>
+        {
+            factoryRan = true;
+            return new ContainerChecks.GreetingModel(log, "Hello");
+        };
         using (new OahuLoop(own, own, own))
         {
             Expect<InvalidOperationException>(OahuScreens.Initialize, "a loop the app created");
             creation = ContainerChecks.Catch(() => OahuScreens.CreateContainer<ISmokeGreeting>(
                 context, new ContainerChecks.GreetingModel(log, "Hello"), new ContainerChecks.Owned(log, ownedFailure)));
+            initialization = ContainerChecks.Catch(OahuScreens.Initialize);
+            container = ContainerChecks.Catch(() => OahuScreens.CreateContainer(context, factory));
+            mount = ContainerChecks.Catch(() => OahuScreens.Mount(factory));
         }
         if (creation is not InvalidOperationException || string.Join('|', log) != "owned")
         {
@@ -76,6 +89,19 @@ internal static class HostLoopChecks
                 "CreateContainer on a thread with the app's own loop did not keep Initialize's exception and dispose " +
                 "owned once: " + string.Join('|', log), creation);
         }
+
+        // The overloads that take a factory initialize before they create the scope, so they throw Initialize's
+        // exception and never run the factory.
+        if (initialization is not InvalidOperationException ||
+            container?.GetType() != initialization.GetType() || container.Message != initialization.Message ||
+            mount?.GetType() != initialization.GetType() || mount.Message != initialization.Message)
+        {
+            throw new InvalidOperationException(
+                "A factory overload on a thread with the app's own loop did not throw Initialize's exception: " +
+                $"{container?.Message} / {mount?.Message} / {initialization?.Message}", container ?? mount);
+        }
+        if (factoryRan || string.Join('|', log) != "owned")
+            throw new InvalidOperationException("A factory overload ran its factory when Initialize failed: " + string.Join('|', log));
         if (OahuScreens.Host is not null)
             throw new InvalidOperationException("A refused Initialize kept a host.");
     }
@@ -89,7 +115,7 @@ internal static class HostLoopChecks
         var host = new AndroidMainThreadHost(
             new OahuHostOptions
             {
-                OnFailure = failure => { steps.Add("failure " + failure.Message); throw thrown; },
+                OnFailure = failure => { steps.Add("failure " + failure.Exception.Message); throw thrown; },
                 OnFault = fault => { faulted = fault; steps.Add("fault " + OnMainThread); },
             },
             endProcess: fault => steps.Add("end " + ReferenceEquals(fault, faulted)),
@@ -132,7 +158,7 @@ internal static class HostLoopChecks
         var host = new AndroidMainThreadHost(null, _ => Interlocked.Increment(ref ends), NoFailFast);
         var described = await Within(Task.Run(() =>
         {
-            ((IOahuFailureSink)host).ReportFailure(hostile);
+            ((IOahuFailureSink)host).ReportFailure(new OahuFailure(hostile, "ProbeViewModel", "save"));
             ((IOahuFaultSink)host).HandleFatalFault(hostile);
             return OahuExceptionDescription.Describe(new AggregateException(new ArgumentException("inner"), hostile));
         }));
@@ -348,7 +374,7 @@ internal static class HostLoopChecks
 
     // A method that throws reaches OnFailure on the main thread, inside the call; one that throws after an await of a
     // worker's task resumes on the main thread first, and its failure arrives there later.
-    private static async Task VerifyFailuresAsync(List<(Exception Failure, bool OnMain)> failures)
+    private static async Task VerifyFailuresAsync(List<(Exception Failure, string? Contract, bool OnMain)> failures)
     {
         var exporter = new HostProbeExporter();
         exporter.Run(HostProbeExporter.Throws, []);
