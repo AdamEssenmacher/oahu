@@ -336,6 +336,49 @@ public sealed class ExporterMemberTests
         Assert.Empty(host.Sink.Faults);
     }
 
+    // The loop's thread has a synchronization context of its platform's. A task that ends on it, as one whose method
+    // awaited the loop's own work does, has its report posted from it before the code that ended it goes on, and not
+    // later from the thread pool: the next pass runs it.
+    [Fact]
+    public void A_task_that_fails_later_on_the_loops_thread_has_its_report_posted_before_the_code_that_ended_it_goes_on()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var pending = new TaskCompletionSource();
+        screen.ViewModel.SaveTask = () => pending.Task;
+        screen.Exporter.Run(Save, NoValue);
+        var posting = new PostingThreads(host.Dispatcher);
+        var broken = new InvalidOperationException("Broken later.");
+
+        UIThreadContext.Run(() => pending.SetException(broken));
+
+        Assert.Equal([Environment.CurrentManagedThreadId], posting.Threads);
+        host.Dispatcher.RunPosted();
+        Assert.Same(broken, Assert.Single(host.Failures.Failures));
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    // A task that runs its continuations asynchronously has its end observed on a pool thread, which posts the report.
+    [Fact]
+    public void A_task_that_runs_its_continuations_asynchronously_and_fails_later_is_reported_from_the_pool()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        screen.ViewModel.SaveTask = () => pending.Task;
+        screen.Exporter.Run(Save, NoValue);
+        var posting = new PostingThreads(host.Dispatcher);
+        var broken = new InvalidOperationException("Broken later.");
+
+        CompleteAndWaitForPost(host, () => UIThreadContext.Run(() => pending.SetException(broken)));
+
+        Assert.DoesNotContain(Environment.CurrentManagedThreadId, posting.Threads);
+        host.Dispatcher.RunPosted();
+        Assert.Same(broken, Assert.Single(host.Failures.Failures));
+        Assert.Empty(host.Sink.Faults);
+    }
+
     [Fact]
     public void A_task_that_ends_well_reports_nothing()
     {

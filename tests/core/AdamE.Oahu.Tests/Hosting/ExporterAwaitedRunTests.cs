@@ -189,6 +189,29 @@ public sealed partial class ExporterAwaitedRunTests
         Assert.Empty(host.Sink.Faults);
     }
 
+    // The loop's thread has a synchronization context of its platform's. A task that ends on it has its report posted
+    // from it before the code that ended it goes on, not later from the thread pool, so the next pass sends the
+    // completion.
+    [Fact]
+    public void A_task_that_ends_on_the_loops_thread_has_its_report_posted_before_the_code_that_ended_it_goes_on()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen(host);
+        var pending = screen.ViewModel.Pending();
+        Assert.False(screen.Exporter.RunAwaited(Load, 3, NoValue));
+        host.Dispatcher.RunPosted();
+        var posting = new PostingThreads(host.Dispatcher);
+
+        UIThreadContext.Run(pending.SetResult);
+
+        Assert.Equal([Environment.CurrentManagedThreadId], posting.Threads);
+        host.Dispatcher.RunPosted();
+        Assert.Equal(["complete 3"], screen.Log);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Empty(host.Failures.Failures);
+        Assert.Empty(host.Sink.Faults);
+    }
+
     [Fact]
     public void What_the_method_changed_before_its_task_ended_reaches_the_sink_before_the_completion()
     {
