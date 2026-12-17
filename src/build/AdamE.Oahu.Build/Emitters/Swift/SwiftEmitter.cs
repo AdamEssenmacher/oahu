@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text;
 using AdamE.Oahu.Analyzers.Model;
 
 namespace AdamE.Oahu.Build.Emitters.Swift;
@@ -185,9 +186,8 @@ internal sealed class SwiftEmitter : INativeEmitter
     // Swift compares strings by canonical equivalence, so two IDs that C# tells apart, as "\u00E9" and "e\u0301", can be
     // one Swift string: two cases of one raw value, of which init(rawValue:) finds the first, or two catalogs' previews
     // that the app cannot tell apart by ID. Each preview whose ID, composed (NFC), is an earlier one's, in ordinal order,
-    // is a clash naming both, and its catalog is not generated. Without the composition, as with invariant
-    // globalization, whose normalization does nothing, an ID that is not ASCII cannot be compared, which is said once.
-    // Returns the contracts whose catalogs are not generated.
+    // is a clash naming both, and its catalog is not generated. With invariant globalization .NET's normalization does
+    // nothing, so the comparison is then ordinal only. Returns the contracts whose catalogs are not generated.
     private static HashSet<SetContract> SameIds(EmitContext context, List<(SetContract Contract, ModelRef Origin)> models)
     {
         var origins = new Dictionary<SetContract, ModelRef>(ReferenceEqualityComparer.Instance);
@@ -198,20 +198,7 @@ internal sealed class SwiftEmitter : INativeEmitter
         var first = new Dictionary<string, CapturedPreview>(StringComparer.Ordinal);
         foreach (var preview in previews)
         {
-            if (SwiftCatalog.Composed(preview.Id) is not { } composed)
-            {
-                if (previews.Count > 1)
-                {
-                    context.Report(EmitRules.NameClash, origins[preview.Contract],
-                        $"the preview {preview.Source} has the ID {SwiftCatalog.Literal(preview.Id)}, which is not ASCII, and Swift compares " +
-                        "IDs by canonical equivalence, which this run cannot, as its .NET has no Unicode normalization, as with " +
-                        "invariant globalization: run the build with ICU, or give the preview an ASCII ID");
-                    clashing.Add(preview.Contract);
-                }
-
-                continue;
-            }
-
+            var composed = preview.Id.Normalize(NormalizationForm.FormC);
             if (first.TryGetValue(composed, out var earlier))
             {
                 context.Report(EmitRules.NameClash, origins[preview.Contract],

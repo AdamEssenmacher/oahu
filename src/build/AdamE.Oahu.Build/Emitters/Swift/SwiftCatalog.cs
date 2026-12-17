@@ -15,7 +15,7 @@ namespace AdamE.Oahu.Build.Emitters.Swift;
 /// preview's ID, and <c>title</c> its title. A case is named after the preview's C# method, as a member is
 /// (<see cref="SwiftNames.Member"/>), in backticks when it is a keyword; the cases of one catalog are compared with letter
 /// case, and none may be a member the enum has, <see cref="Reserved"/>. Swift compares strings by canonical equivalence,
-/// so no two previews of the run's catalogs may have IDs of one composition (<see cref="Composed"/>).
+/// so no two previews of the run's catalogs may have IDs of one canonical composition, NFC.
 /// </para>
 /// <para>
 /// <c>model(_:)</c> calls the model's <c>preview(…)</c> with each state, editable and keyed list's captured replay, the
@@ -145,17 +145,6 @@ internal sealed class SwiftCatalog(ContractModel model, IReadOnlyList<(CapturedP
         });
         W.Line(")");
     }
-
-    // Whether this run's .NET composes text, which it does not with invariant globalization: its normalization then
-    // gives the text as it is.
-    private static readonly bool Composes = "e\u0301".Normalize(NormalizationForm.FormC) == "\u00E9";
-
-    /// <summary>
-    /// The text in its canonical composition, NFC, which two strings Swift compares as equal share: ASCII as it is; or
-    /// null when the run cannot compose it, as with invariant globalization, and the text is not ASCII.
-    /// </summary>
-    internal static string? Composed(string text) =>
-        Ascii.IsValid(text) ? text : Composes ? text.Normalize(NormalizationForm.FormC) : null;
 
     /// <summary>
     /// The text as a Swift string literal: printable ASCII as it is, but for the backslash and the double quote, which are
