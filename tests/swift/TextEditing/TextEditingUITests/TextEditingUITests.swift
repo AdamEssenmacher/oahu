@@ -977,7 +977,7 @@ final class TextEditingUITests: XCTestCase {
     }
 
     /// Row a is removed while its field has focus: no field has focus after it, and the view model receives nothing
-    /// more. A row added back with the key a starts from the view model's text, "New", and takes edits again.
+    /// more. A row added back with the key a starts from the view model's text, "New", and typing goes on from it.
     func testARowRemovedWhileFocusedSendsNothingMoreAndOneAddedBackStartsFromTheModel() {
         launch("accept", ["-rows"])
         focus(row("a"))
@@ -991,7 +991,9 @@ final class TextEditingUITests: XCTestCase {
         focus(row("a"))
         app.typeText("x")
         waitForRows("field=Newx caret=4", rows: "a:Newx,b:,c:")
-        XCTAssertEqual(typedProposals(), ["a=a", "a=ab", "a=Newx"])
+        // On iOS 17.5 the tap that focuses the new row's field sets its binding with the text it shows, "New", which
+        // changes nothing; on 27.2 it did not.
+        XCTAssertEqual(typedProposals().filter { $0 != "a=New" }, ["a=a", "a=ab", "a=Newx"])
     }
 
     /// Under upper case, "abc" typed into row a in one go, and row a removed one main-queue turn after the "a", inside
