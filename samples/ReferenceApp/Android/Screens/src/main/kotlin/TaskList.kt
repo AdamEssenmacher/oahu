@@ -56,10 +56,11 @@ internal fun TaskList(model: GalleryViewModel, drafts: MutableMap<Workspace, Str
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             if (editing) {
+                val selected = tasks.mapNotNull { it.key.takeIf(marked::contains) }
                 TextButton(
-                    enabled = marked.isNotEmpty(),
+                    enabled = selected.isNotEmpty(),
                     onClick = {
-                        model.deleteTasks(marked)
+                        model.deleteTasks(selected)
                         marked = emptyList()
                         editing = false
                     },

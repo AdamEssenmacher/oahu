@@ -18,6 +18,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.adamessenmacher.oahu.compose.OahuMount
 
@@ -65,19 +67,27 @@ fun GalleryViewModelScreen(model: GalleryViewModel) {
     }
     // Save only domain keys. A new activity owns a new gallery and fresh registrations.
     var workspace by rememberSaveable { mutableStateOf(model.selection.name) }
-    var taskKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var activeTab by rememberSaveable { mutableStateOf(Tab.Explore.name) }
+    var projectTask by rememberSaveable { mutableStateOf<String?>(null) }
+    var projectSchedule by rememberSaveable { mutableStateOf(false) }
+    var favoriteTask by rememberSaveable { mutableStateOf<String?>(null) }
+    var favoriteSchedule by rememberSaveable { mutableStateOf(false) }
     val link = model.pendingLink
     var restored by remember(model) { mutableStateOf(false) }
     LaunchedEffect(model) {
         if (model.pendingLink == null) {
             select(Workspace.valueOf(workspace))
-            taskKey?.let { key ->
-                tab = Tab.Projects
-                stacks.getValue(Tab.Projects).apply {
-                    add(Page.Tasks(model.project))
+            tab = Tab.valueOf(activeTab)
+            fun restoreTask(owner: Tab, key: String?, schedule: Boolean) {
+                if (key == null) return
+                stacks.getValue(owner).apply {
+                    if (owner == Tab.Projects) add(Page.Tasks(model.project))
                     add(Page.Task(key, request = 0L))
+                    if (schedule) add(Page.Task(key, schedule = true))
                 }
             }
+            restoreTask(Tab.Projects, projectTask, projectSchedule)
+            restoreTask(Tab.Favorites, favoriteTask, favoriteSchedule)
         }
         restored = true
     }
@@ -85,7 +95,13 @@ fun GalleryViewModelScreen(model: GalleryViewModel) {
     SideEffect {
         if (restored) {
             workspace = model.selection.name
-            taskKey = (page as? Page.Task)?.key
+            activeTab = tab.name
+            val project = stacks.getValue(Tab.Projects).lastOrNull() as? Page.Task
+            val favorite = stacks.getValue(Tab.Favorites).lastOrNull() as? Page.Task
+            projectTask = project?.key
+            projectSchedule = project?.schedule == true
+            favoriteTask = favorite?.key
+            favoriteSchedule = favorite?.schedule == true
         }
     }
     LaunchedEffect(link?.request) {
@@ -249,7 +265,7 @@ private fun Gallery(model: GalleryViewModel, tab: Tab, open: (Page) -> Unit) {
 
 @Composable
 private fun Section(title: String) {
-    Text(title, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall,
+    Text(title, Modifier.padding(top = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.primary)
 }
 

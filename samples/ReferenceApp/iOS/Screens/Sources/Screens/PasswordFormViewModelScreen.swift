@@ -26,7 +26,8 @@ struct PasswordFormViewModelScreen: View {
                     .onSubmit { focus = .confirmation }
                 }
                 OahuSettled($model.confirmation) { text in
-                    SecureField("Confirm password", text: text)
+                    SecureField("Confirm", text: text)
+                        .accessibilityLabel("Confirm password")
                         .focused($focus, equals: .confirmation)
                         .submitLabel(.done)
                         .onSubmit { focus = nil }
@@ -55,6 +56,7 @@ struct PasswordFormViewModelScreen: View {
             }
         }
         .navigationTitle("Password form")
+        .navigationBarTitleDisplayMode(.inline)
         .onDisappear {
             model.reset()
             revealed = false

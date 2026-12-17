@@ -62,8 +62,16 @@ public sealed partial class ProjectTask
         _phase.Set(EditPhase.Saving);
 
         // Simulate an asynchronous store. Keep the saved task untouched until it accepts the draft.
-        await Task.Delay(500, cancellation);
-        cancellation.ThrowIfCancellationRequested();
+        try
+        {
+            await Task.Delay(500, cancellation);
+            cancellation.ThrowIfCancellationRequested();
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            _phase.Set(EditPhase.Editing);
+            throw;
+        }
         if (simulateFailure)
         {
             _phase.Set(EditPhase.Failed);

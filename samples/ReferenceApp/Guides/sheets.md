@@ -6,7 +6,7 @@ Reopen the editor, add 15 minutes and swipe down from medium. Choose **Keep edit
 
 ## Share the decision
 
-[The task contract](../Contracts/Gallery.cs) exposes draft fields separately from the saved title and schedule. [TaskEditor.cs](../Contracts/TaskEditor.cs) copies saved values when editing begins. It derives whether the draft differs and whether it is valid. An empty title can be dirty even though saving it is disabled. Save checks the decision again before starting an asynchronous write. The sheet stays open until the model reports success. Try [a failed save and retry](journey.md) to see how it preserves the draft. Discard restores the saved values. Save calls back into [TaskBoard](../Contracts/TaskBoard.cs), which replaces the row if its title changed. A draft never appears in search results.
+[The task contract](../Contracts/Gallery.cs) exposes draft fields separately from the saved title and schedule. [TaskEditor.cs](../Contracts/TaskEditor.cs) copies saved values when editing begins. It derives whether the draft differs and whether it is valid. An empty title can be dirty even though saving it is disabled. Save checks the decision again before starting an asynchronous write. The sheet stays open until the model reports success. Try [a failed save and retry](journey.md) to see how it preserves the draft. Discard restores the saved values. [TaskBoard](../Contracts/TaskBoard.cs) uses `OahuState.Derive` to build each row from the saved title and favorite flag. Saving a changed title updates that row. A draft never appears in search results.
 
 ## Guard a Material bottom sheet
 
@@ -27,3 +27,5 @@ Choose **Rename in place**, type a new title and switch tabs. Keep editing leave
 ## When native state is enough
 
 Go back to **Projects → Field guide → Filters**. Turn on Favorites only and tap Cancel. The list stays unchanged. Reopen Filters, turn on Favorites only and tap Done. If nothing is starred the list is empty. Turn the filter off and the task returns. [TaskList.swift](../iOS/Screens/Sources/Screens/TaskList.swift) and [TaskSheets.kt](../Android/Screens/src/main/kotlin/TaskSheets.kt) use native sheets and local filter state. The sheet copies the filter value when it opens. Only Done applies that local draft. Cancel and swipe dismissal leave the list unchanged.
+
+If a caller cancels an in-flight save, the model returns to Editing and rethrows cancellation. The draft remains available for retry. The saved task changes only after a successful write.
