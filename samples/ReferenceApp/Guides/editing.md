@@ -41,3 +41,7 @@ The sample makes Title single-line. Both the keyboard's **Done** action and **Sa
 - Try Notes with a multiline paste under **Uppercase**. Check that line breaks survive. With **Refuse**, try deleting a line.
 - With **Uppercase**, open Search and type `map` in one burst. The native search field and Query should show `MAP`. Only Pocket map remains. On iOS the wrapper encloses the view that applies `searchable`.
 - On a keyboard with composition, begin composing in Title. Check that marked text survives until commit. Compare the field and Managed after committing.
+
+## Let the native controls wrap
+
+At accessibility text sizes SwiftUI replaces the segmented policy control with a menu and stacks Save title and Replace vertically. Replace uses the same managed method as Replace from C#. The [picker](../iOS/Screens/Sources/Screens/GalleryViewModelScreen.swift) takes the same binding in both layouts. In Compose, a FlowRow wraps the policy chips between words. Every chip reads its checked state from the same policy, so changing the layout needs no extra state in C#.

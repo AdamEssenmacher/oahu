@@ -2,6 +2,7 @@ package com.adamessenmacher.referenceapp
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.material3.*
@@ -26,14 +27,13 @@ fun EditingViewModelScreen(model: EditingViewModel) {
     val keyboard = KeyboardOptions(autoCorrectEnabled = false)
 
     Text("Edit policy", style = MaterialTheme.typography.titleSmall)
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-        EditPolicy.entries.forEachIndexed { index, policy ->
-            SegmentedButton(
+    FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (policy in EditPolicy.entries) {
+            FilterChip(
                 selected = model.policy == policy,
                 onClick = { model.policy = policy },
-                shape = SegmentedButtonDefaults.itemShape(index, EditPolicy.entries.size),
-                icon = {},
-            ) { Text(policy.name) }
+                label = { Text(policy.name) },
+            )
         }
     }
     OutlinedTextField(

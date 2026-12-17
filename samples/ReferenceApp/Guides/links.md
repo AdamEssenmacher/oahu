@@ -57,3 +57,5 @@ Open **Edit task**, increase the duration and turn on **Fail next save**. Send t
 Delete Check the proof and create another task with that title. Open the old link again. You should see **Task unavailable**. Back returns to the list, where the new task still opens. [TaskBoard.cs](../Contracts/TaskBoard.cs) retires the deleted task’s mount and gives new tasks distinct keys.
 
 The sample stores changes in memory. [Seeded tasks](../Shared/Gallery.cs) have fixed keys and are recreated on launch. A newly created task’s link works for the lifetime of that data. For links across devices or launches, load the task from persistent storage by its domain key before resolving a mount.
+
+An applied link closes New task or Filters. The project list has a separate identity per workspace, so a search in Field guide cannot hide tasks when a link takes you to Garden. The two tabs can each show a detail for the same model. SwiftUI identifies the inline editor by its tab and model so replacing the navigation stack during a layout change keeps the correct editor.

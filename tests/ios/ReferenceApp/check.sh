@@ -43,6 +43,8 @@ for name in AdamE.Oahu AdamE.Oahu.Build AdamE.Oahu.iOS; do
     cp "$feed/$name.$version.nupkg" "$work/feed-source/"
 done
 
+cp "$repo/tests/ReferenceApp/ContractChecks.cs" .
+dotnet run --file ContractChecks.cs -c Debug "-p:OahuVersion=$version"
 dotnet build iOS -c Release -r iossimulator-arm64 "-p:OahuVersion=$version"
 dotnet publish iOS -c Release -r ios-arm64 "-p:OahuVersion=$version" -p:EnableCodeSigning=false -p:BuildIpa=false
 [[ -s iOS/obj/Release/net11.0-ios/ios-arm64/native/ReferenceApp.o ]] || {

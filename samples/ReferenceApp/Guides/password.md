@@ -20,3 +20,7 @@
 The gallery retains the model between visits. SwiftUI calls `reset()` on disappearance, including tab switches. Compose calls it from `DisposableEffect` when the form leaves composition. Return to Explore with the password visible and reopen the form to check that both entries are empty and hidden.
 
 The values cross the seam as strings. Clearing the form is a UI reset and gives no guarantee of erasing string copies from memory. For flows where shared code only needs the outcome, keep the input native and pass back the result.
+
+## Keep the secure fields distinguishable
+
+The iOS confirmation prompt reads Confirm to fit large text. Its accessibility label remains Confirm password. On both platforms, check that Show password affects only the first entry and that an empty form still exposes Submit as disabled. Use sample text when testing with a screen reader.

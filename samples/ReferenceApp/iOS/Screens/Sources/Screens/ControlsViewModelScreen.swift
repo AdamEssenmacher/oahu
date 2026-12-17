@@ -16,11 +16,9 @@ struct ControlsViewModelScreen: View {
 
             if model.enabled {
                 Section("Delivery") {
-                    Picker("Frequency", selection: $model.frequency) {
-                        Text("Daily").tag(Delivery.daily)
-                        Text("Weekly").tag(Delivery.weekly)
-                    }
-                    .pickerStyle(.segmented)
+                    AdaptivePicker(title: "Frequency", selection: $model.frequency, choices: [
+                        ("Daily", .daily), ("Weekly", .weekly),
+                    ])
                     Stepper("Plays: \(model.repeats)", value: $model.repeats, in: 1...5)
                 }
 
