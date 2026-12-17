@@ -189,7 +189,7 @@ public void SetText(AnswerText edit) =>
 
 A method that edits a row must replace it before it returns, as this one does. What a method the screen calls changes before it returns reaches the screen before the outermost native call returns, as [the path of one change](architecture.md#the-path-of-one-change) says, so the screen has the answer when the call returns. A row replaced later, by work posted to the loop, reaches the screen in a later turn, and until then the screen shows the row as it was.
 
-While it works out or checks a batch, a keyed-list source runs the rows' own `Key` and `Equals`. An `Apply`, a `Reconcile`, an `Update` or a subscribe on that source from that code throws an `InvalidOperationException` and does nothing: a change made then would be lost when the batch is applied, while observers still received it.
+While it works out or checks a batch or an update, a keyed-list source runs the rows' own `Key` and `Equals`. An `Apply`, a `Reconcile`, an `Update` or a subscribe on that source from that code throws an `InvalidOperationException` and does nothing: a change made then would be lost when the batch is applied, while observers still received it.
 
 `IndexOf` gives the index of the row with a key, for the operations that take an index. The rows are kept in a list that shares what a batch does not change with the list before it, so a list `Items` returned stays as it was.
 

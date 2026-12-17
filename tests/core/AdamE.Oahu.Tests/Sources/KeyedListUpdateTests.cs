@@ -112,8 +112,10 @@ public sealed class KeyedListUpdateTests
     [Fact]
     public void An_update_on_a_thread_with_a_loop_binds_the_source()
     {
-        using var host = new LoopHarness();
+        // Filled before this thread has a loop, so the source is unbound until the update.
         var source = Filled(A);
+        using var host = new LoopHarness();
+        Assert.Null(source.Loop);
 
         source.Update(A.Key, row => row with { Text = "A2" });
         var thrown = OtherThread.Catch(() => source.Apply([new Op.Insert(1, B)]));
@@ -182,9 +184,13 @@ public sealed class KeyedListUpdateTests
     }
 
     // Update starts on a thread with no loop while the source is unbound, and the loop's thread binds it by subscribing
-    // while change runs: the fault comes after change, and the update applies nothing.
-    [Fact]
-    public void A_source_bound_to_another_threads_loop_while_change_runs_is_a_fault_after_it()
+    // while change runs: the fault comes after change, whatever it returned, and the update applies nothing.
+    [Theory]
+    [InlineData("changed")]
+    [InlineData("equal")]
+    [InlineData("null")]
+    [InlineData("another key")]
+    public void A_source_bound_to_another_threads_loop_while_change_runs_is_a_fault_after_it(string returned)
     {
         // Filled before this thread has a loop, so the source is unbound.
         var source = Filled(A);
@@ -199,7 +205,13 @@ public sealed class KeyedListUpdateTests
             calls++;
             inChange.Set();
             bound.Wait(TestContext.Current.CancellationToken);
-            return row with { Text = "A2" };
+            return returned switch
+            {
+                "changed" => row with { Text = "A2" },
+                "equal" => row,
+                "null" => null!,
+                _ => row with { Key = "key-other" },
+            };
         })));
 
         worker.Start();
@@ -215,6 +227,96 @@ public sealed class KeyedListUpdateTests
         Assert.Equal([A], source.Items);
         host.Dispatcher.RunPosted();
         Assert.Single(observer.Values);
+    }
+
+    // Rows changed while change ran and a row change returned that is not valid: the rows are checked first.
+    [Fact]
+    public void Rows_changed_while_change_ran_are_reported_before_a_row_that_is_not_valid()
+    {
+        var source = Filled(A, B);
+
+        var thrown = Assert.Throws<InvalidOperationException>(() => source.Update(B.Key, _ =>
+        {
+            source.Apply([new Op.Remove(0)]);
+            return null!;
+        }));
+
+        Assert.StartsWith(RowsChanged, thrown.Message, StringComparison.Ordinal);
+        Assert.Equal([B], source.Items);
+    }
+
+    [Fact]
+    public void An_unknown_key_reads_no_rows_Key()
+    {
+        var reads = 0;
+        var source = new KeyedListSource<CodeRow>();
+        source.Apply([new ListOp<CodeRow>.Insert(0, new CodeRow("key-a", "A", onKey: () => reads++))]);
+        reads = 0;
+
+        Assert.False(source.Update("key-z", row => row));
+
+        Assert.Equal(0, reads);
+    }
+
+    // A row's own code that Update runs, its Key as Update finds the row and its Key and Equals as Update checks the row
+    // change returned, cannot update the source: each try is refused, the outer update is the only change, and the
+    // source is not left busy.
+    [Theory]
+    [InlineData("Key", false)]
+    [InlineData("Key", true)]
+    [InlineData("Equals", false)]
+    [InlineData("Equals", true)]
+    public void A_rows_own_code_that_calls_Update_while_Update_runs_it_is_refused(string code, bool bound)
+    {
+        var armed = false;
+        var depth = 0;
+        var refusals = new List<Exception?>();
+        KeyedListSource<CodeRow>? source = null;
+        void Meddle()
+        {
+            if (!armed)
+                return;
+
+            // Stops a recursion, should the source let the row's code in.
+            if (++depth > 3)
+                throw new InsufficientExecutionStackException("Update ran the row's code again.");
+            try
+            {
+                refusals.Add(Record.Exception(() => source!.Update("key-a", row => row.With("Inner"))));
+            }
+            finally
+            {
+                depth--;
+            }
+        }
+
+        source = new KeyedListSource<CodeRow>();
+        var kept = new CodeRow("key-a", "A", onKey: code == "Key" ? Meddle : null, onEquals: code == "Equals" ? Meddle : null);
+        source.Apply([new ListOp<CodeRow>.Insert(0, kept)]);
+        using var host = new LoopHarness();
+        var observer = new RecordingObserver<IReadOnlyList<ListOp<CodeRow>>>();
+        using var subscription = bound ? source.Subscribe(observer) : null;
+
+        armed = true;
+        var found = source.Update("key-a", row => row.With("Outer"));
+        armed = false;
+
+        Assert.True(found);
+        Assert.NotEmpty(refusals);
+        Assert.All(refusals, refusal => Assert.StartsWith(
+            "A keyed-list source was changed or subscribed to by a row's own code",
+            Assert.IsType<InvalidOperationException>(refusal).Message,
+            StringComparison.Ordinal));
+        Assert.Equal("Outer", Assert.Single(source.Items).Text);
+        if (bound)
+        {
+            host.Dispatcher.RunPosted();
+            Assert.Equal(2, observer.Values.Count);
+        }
+
+        // Not left busy.
+        Assert.True(source.Update("key-a", row => row.With("After")));
+        Assert.Equal("After", Assert.Single(source.Items).Text);
     }
 
     [Fact]
@@ -455,6 +557,36 @@ public sealed class KeyedListUpdateTests
     }
 
     public sealed record Row(string Key, string Text) : IOahuKeyed;
+
+    // A row that runs an action when its key is read and when it is compared. Its actions take no part in equality.
+    private sealed class CodeRow(string name, string text, Action? onKey = null, Action? onEquals = null)
+        : IOahuKeyed, IEquatable<CodeRow>
+    {
+        public string Text { get; } = text;
+
+        public string Key
+        {
+            get
+            {
+                onKey?.Invoke();
+                return name;
+            }
+        }
+
+        public CodeRow With(string newText) => new(name, newText, onKey, onEquals);
+
+        public bool Equals(CodeRow? other)
+        {
+            onEquals?.Invoke();
+            return other is not null && other.Name == name && other.Text == Text;
+        }
+
+        public override bool Equals(object? obj) => Equals(obj as CodeRow);
+
+        public override int GetHashCode() => HashCode.Combine(name, Text);
+
+        private string Name => name;
+    }
 
     // A row that runs an action when its key is read.
     private sealed record HookRow(string Name, string Text, Action? WhenKeyRead) : IOahuKeyed
