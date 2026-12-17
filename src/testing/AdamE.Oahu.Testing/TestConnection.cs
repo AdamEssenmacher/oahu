@@ -144,17 +144,20 @@ internal sealed class TestConnection : IOahuScreenProvider<TestConnection>, IOah
             return null;
         }
 
-        // Waiting before the call, as the native side registers it before it calls the port.
-        var call = ++_lastCall;
+        long? waitingCall = null;
         var waiting = new Waiting();
-        _waiting.Add(call, waiting);
         var completesLater = false;
         try
         {
-            // The token is watched in the native call: outside a run, queued work runs before RunAsNativeCall returns,
-            // and a method that always has some would never be cancelled.
+            // RunAsNativeCall refuses a call on another thread, so nothing of this connection changes before it runs
+            // this. The call waits before it is made, as the native side registers it before it calls the port. The
+            // token is watched in here: outside a run, queued work runs before RunAsNativeCall returns, and a method
+            // that always has some would never be cancelled.
             _loop.RunAsNativeCall(() =>
             {
+                var call = ++_lastCall;
+                _waiting.Add(call, waiting);
+                waitingCall = call;
                 completesLater = Encode(member, value) is { } argument && !exporter.RunAwaited(number, call, argument);
                 if (completesLater && token.CanBeCanceled && _waiting.ContainsKey(call))
                     waiting.Cancellation = token.Register(() => _loop.Post(() => Cancel(call)));
@@ -162,12 +165,13 @@ internal sealed class TestConnection : IOahuScreenProvider<TestConnection>, IOah
         }
         catch
         {
-            Return(call);
+            if (waitingCall is { } made)
+                Return(made);
             throw;
         }
 
         if (!completesLater)
-            Return(call);
+            Return(waitingCall!.Value);
 
         return waiting.Completion.Task;
     }

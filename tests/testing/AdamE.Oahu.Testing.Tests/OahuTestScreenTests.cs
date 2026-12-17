@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using AdamE.Oahu.Testing.Previews;
 using Xunit;
@@ -411,6 +412,38 @@ public sealed class OahuTestScreenTests
 
         Assert.True(load.IsCompletedSuccessfully);
         Assert.True(viewModel.LoadCancelled);
+        Assert.Empty(test.TakeFailures());
+        screen.Close();
+        test.Finish();
+    }
+
+    // The test's thread calls while others do, and each of theirs is refused before it touches the waiting calls.
+    [Fact]
+    public void Awaited_calls_on_other_threads_are_refused_and_leave_the_waiting_calls_alone()
+    {
+        using var test = new OahuTestLoop();
+        var viewModel = new BoardViewModel();
+        using var screen = test.Open<IBoardViewModel>(viewModel);
+        using var cancellation = new CancellationTokenSource();
+        var load = screen.Model.Load(cancellation.Token);
+
+        var thrown = new ConcurrentQueue<Exception?>();
+        var threads = Enumerable.Range(0, 4).Select(worker => new Thread(() =>
+        {
+            for (var index = 0; index < 200; index++)
+                thrown.Enqueue(Record.Exception(() => { _ = screen.Model.Save(); }));
+        })).ToList();
+        threads.ForEach(thread => thread.Start());
+        for (var index = 0; index < 200; index++)
+            Assert.True(screen.Model.Save().IsCompletedSuccessfully);
+        threads.ForEach(thread => thread.Join());
+
+        Assert.Equal(800, thrown.Count);
+        Assert.All(thrown, refused => Assert.IsType<InvalidOperationException>(refused));
+        Assert.False(load.IsCompleted);
+        cancellation.Cancel();
+        test.RunPosted();
+        Assert.True(load.IsCompletedSuccessfully);
         Assert.Empty(test.TakeFailures());
         screen.Close();
         test.Finish();
