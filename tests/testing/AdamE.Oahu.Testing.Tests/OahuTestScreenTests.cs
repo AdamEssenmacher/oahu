@@ -348,7 +348,7 @@ public sealed class OahuTestScreenTests
     {
         using var test = new OahuTestLoop();
         using var hidden = test.Open<IHiddenViewModel>(new HiddenViewModel());
-        using var panel = test.Open<Panels.IPanelViewModel>(new Panels.PanelViewModel());
+        using var panel = test.Open<HiddenPanels.IPanelViewModel>(new HiddenPanels.PanelViewModel());
 
         test.Run(() => hidden.Model.Increment());
 
