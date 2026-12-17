@@ -29,3 +29,11 @@ The drawer example uses `ModalNavigationDrawer` and shares its list of `Navigati
 All three controls read `model.selection`. A different choice updates the generated editable and clears the Projects and Favorites histories, including their saved visits. Choosing the current workspace closes the picker without popping a page. Explore keeps its own history. The [managed gallery](../Shared/Gallery.cs) retains each workspace’s tasks, stars and inbox. Removing the inbox from composition cancels its pending request.
 
 [MainActivity.cs](../Android/MainActivity.cs) handles size and orientation changes in place. Compose measures the new window without rebuilding the gallery. The sample keeps this state in memory for the activity lifetime. Process death starts a fresh gallery.
+
+## Rotate and resume a live workspace
+
+Open **Projects**, select **Home** and open **Garden → Choose seedlings**. Star the task. In **Edit task**, add 15 minutes and append ` draft` to the title. Rotate to landscape, send the app to the background and return. Rotate back to portrait. Choose **Cancel → Keep editing** and save. The title and 75-minute duration should survive. Open the same task from Favorites, rotate the other way and return to Projects. Back should lead to Garden.
+
+In **Task inbox**, choose **Hold next reply** and rotate. On a short screen, scroll to see the refresh status. Go Home, return to the app and release the reply. The completion count should increase once. Leaving the inbox for another tab or workspace ends that placement and cancels its in-flight request.
+
+On iOS, [the scene delegate](../iOS/Main.cs) creates a gallery per scene connection. iPhone supports portrait and both landscape orientations. iPad also supports upside-down portrait. The sidebar and compact menu share the same workspace selection. On Android, the activity keeps the same gallery as the window changes size. A backgrounded app can resume the same session. A new scene connection, a replacement activity or a fresh launch starts again with Studio and the seed tasks. The sample has no persistent store.

@@ -87,8 +87,9 @@ Open **Counter** and increment 41 to 42. Press Android Back, reopen Counter and 
 | Deferred task links during editing and saving | `python3 tests/android/ReferenceApp/check_task_deferred.py emulator-5554` |
 | Inbox refresh, import, cancellation and tab history | `python3 tests/android/ReferenceApp/check_inbox.py emulator-5554` |
 | Workspace menu, drawer and favorites | `python3 tests/android/ReferenceApp/check_workspaces.py emulator-5554` |
+| [Rotation, backgrounding and activity replacement](Guides/workspaces.md#rotate-and-resume-a-live-workspace) | `python3 tests/android/ReferenceApp/check_adaptive.py emulator-5554` |
 | Sidebar and resizing | `python3 tests/android/ReferenceApp/check_workspace_resize.py emulator-5554` |
 
-Start the workspace checks on a portrait phone emulator. The resize check temporarily changes the emulated display size and restores it on exit.
+Start the workspace checks on a portrait phone emulator. The resize and rotation checks temporarily change the emulated display and restore its original settings on exit.
 
 The gallery belongs to the activity. Rotation and window resizing update the Compose layout in place. Recreating the activity starts a new gallery with fresh example data.
