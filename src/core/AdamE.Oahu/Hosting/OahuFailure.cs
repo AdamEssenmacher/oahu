@@ -35,9 +35,9 @@ public sealed class OahuFailure
     public Exception Exception { get; }
 
     /// <summary>
-    /// The native name of the contract whose screen the failure came from. A loop always gives it. It is null only for a
-    /// failure a host reports before it has an exporter, such as disposing what a screen would have owned after the
-    /// screen could not be created.
+    /// The native name of the contract whose screen the failure came from. A loop always gives it, and so do Oahu's
+    /// hosts, which name the contract that was asked for when disposing what a screen would have owned throws after
+    /// the screen could not be created. It is null only for a failure reported with no contract known.
     /// </summary>
     public string? ContractName { get; }
 

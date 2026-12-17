@@ -16,7 +16,7 @@ internal static class MountChecks
     // delegate and stays free of iOS types. This must compile.
     private static readonly Func<ISmokeGreeting, OahuMount> s_mountChild = OahuScreens.Mount<ISmokeGreeting>;
 
-    internal static async Task<bool> RunAsync(List<(Exception Failure, bool OnMain)> failures)
+    internal static async Task<bool> RunAsync(List<(Exception Failure, string? Contract, bool OnMain)> failures)
     {
         var passed = await HostLoopChecks.Check("Mount refuses a null argument or a worker and leaves owned", VerifyArgumentsLeaveOwnedAsync);
         passed &= await HostLoopChecks.Check("a mount's ID draws its screen in the window, and disposing unregisters it and closes in order", VerifyMountAsync);
@@ -203,7 +203,7 @@ internal static class MountChecks
 
     // What owned throws as the host disposes it after a failure goes to OnFailure; the caller gets the creation's
     // exception.
-    private static void VerifyThrowingOwnedIsReported(List<(Exception Failure, bool OnMain)> failures)
+    private static void VerifyThrowingOwnedIsReported(List<(Exception Failure, string? Contract, bool OnMain)> failures)
     {
         var failuresBefore = failures.Count;
         var thrown = new InvalidOperationException("owned threw");
@@ -213,13 +213,16 @@ internal static class MountChecks
             throw new InvalidOperationException("A throwing owned replaced the mount's exception.", failure);
         if (failures.Count != failuresBefore + 1 || !ReferenceEquals(failures[^1].Failure, thrown) || !failures[^1].OnMain)
             throw new InvalidOperationException("What owned threw after a failed mount did not reach OnFailure once.");
+        // The exporter was created, and the lookup after it failed: the failure names the contract that was asked for.
+        if (failures[^1].Contract != "SmokeMissing")
+            throw new InvalidOperationException($"What owned threw after a failed mount was reported for the contract {failures[^1].Contract ?? "null"}, not SmokeMissing.");
         ExpectLog(log, "owned", "after owned threw for a mount");
     }
 
     // In an app without OAHUMounts, the one failure after the screen exists, the core closes the created screen in
     // teardown order before the exception leaves: the screen closes once, the port and the handle are released, and
     // owned is disposed last. The host keeps no provider, and once the registry is back a mount works.
-    private static async Task VerifyMissingRegistryClosesScreenAsync(List<(Exception Failure, bool OnMain)> failures)
+    private static async Task VerifyMissingRegistryClosesScreenAsync(List<(Exception Failure, string? Contract, bool OnMain)> failures)
     {
         Screens.Reset();
         var failuresBefore = failures.Count;

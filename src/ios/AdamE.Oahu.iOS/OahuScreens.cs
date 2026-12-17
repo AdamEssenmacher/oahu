@@ -233,15 +233,17 @@ public static class OahuScreens
 
     private static OahuContainer Contain<TContract>(TContract viewModel, IDisposable? owned) where TContract : class
     {
+        // The contract that was asked for, named as the generator names it until the exporter gives its own name.
+        var contractName = NativeName(typeof(TContract).Name);
         OahuScreen<IosScreen> screen;
         try
         {
             Initialize();
-            screen = IosScreen.Open(viewModel, owned);
+            screen = IosScreen.Open(viewModel, owned, ref contractName);
         }
         catch
         {
-            DisposeAfterFailure(owned);
+            DisposeAfterFailure(owned, contractName);
             throw;
         }
 
@@ -253,15 +255,17 @@ public static class OahuScreens
 
     private static OahuMount Register<TContract>(TContract viewModel, IDisposable? owned) where TContract : class
     {
+        // The contract that was asked for, named as the generator names it until the exporter gives its own name.
+        var contractName = NativeName(typeof(TContract).Name);
         OahuScreen<IosScreen> screen;
         try
         {
             Initialize();
-            screen = IosScreen.Open(viewModel, owned);
+            screen = IosScreen.Open(viewModel, owned, ref contractName);
         }
         catch
         {
-            DisposeAfterFailure(owned);
+            DisposeAfterFailure(owned, contractName);
             throw;
         }
 
@@ -270,7 +274,7 @@ public static class OahuScreens
         return screen.RegisterMount(static screen => screen.Register(), static id => IosScreen.Unregister(id));
     }
 
-    private static void DisposeAfterFailure(IDisposable? owned)
+    private static void DisposeAfterFailure(IDisposable? owned, string contractName)
     {
         try
         {
@@ -281,14 +285,20 @@ public static class OahuScreens
             // The creation's exception is the one that leaves. What owned threw is reported as the core reports what
             // an owner's resource throws as it closes: to the failure handler, or, when creating the loop is what
             // failed and there is none, to the unified log as the default handler would.
-            // No exporter is known here, so the failure names no contract.
-            var reported = new OahuFailure(failure, contractName: null, memberName: null);
+            var reported = new OahuFailure(failure, contractName, memberName: null);
             if (s_host is { } host)
                 host.ReportCleanupFailure(reported);
             else
                 IosMainThreadHost.LogFailure(reported);
         }
     }
+
+    // A generated exporter's name for the contract: the interface's name without a leading I that an upper-case
+    // letter follows, as the contract model gives it. A handwritten exporter may give another.
+    private static string NativeName(string interfaceName) =>
+        interfaceName.Length > 1 && interfaceName[0] == 'I' && char.IsAsciiLetterUpper(interfaceName[1])
+            ? interfaceName[1..]
+            : interfaceName;
 
     private static void CheckMainThread([CallerMemberName] string caller = "")
     {

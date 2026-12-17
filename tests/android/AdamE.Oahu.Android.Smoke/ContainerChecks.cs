@@ -291,6 +291,9 @@ internal static class ContainerChecks
         var failures = HostLoopChecks.Failures;
         if (failures.Count != failuresBefore + 1 || !ReferenceEquals(failures[^1].Failure, thrown) || !failures[^1].OnMain)
             throw new InvalidOperationException("What owned threw did not reach OnFailure once.");
+        // The exporter was created, and the lookup after it failed: the failure names the contract that was asked for.
+        if (failures[^1].Contract != "SmokeMissing")
+            throw new InvalidOperationException($"What owned threw was reported for the contract {failures[^1].Contract ?? "null"}, not SmokeMissing.");
         ExpectLog(log, "owned", "after owned threw");
     }
 
