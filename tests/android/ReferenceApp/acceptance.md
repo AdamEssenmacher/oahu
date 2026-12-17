@@ -27,6 +27,10 @@
 | [Workspace sidebar](../../../samples/ReferenceApp/Guides/workspaces.md) | [check_workspace_resize.py](check_workspace_resize.py) | Widen a portrait phone emulator during an inbox request, change workspaces and restore the original display size. |
 | [Recreation](../../../samples/ReferenceApp/Guides/links.md) | [check_restore.py](check_restore.py) | Reopen a backgrounded task after process death using fresh mounts. |
 
+## Minimum Android version
+
+On API 28, use a JDK 21 installation with `JAVA_HOME` set and an Android SDK with platform 37.0 and Build Tools 36.0.0 under `ANDROID_HOME`. The shell hierarchy dump waits for a second of inactivity and times out while the insertion cursor blinks. The [test reader](reader/Snapshot.java) runs in a separate instrumentation APK on that emulator. It samples only the gallery window, waiting briefly for idle, and never enters the release APK. The suite removes it when finished. API 36 uses the regular shell dump.
+
 ## December 16, 2026 · API 36 · arm64
 
 The isolated Release build restored the following locally packed archives byte for byte. On the Pixel emulator, typing `abc` under Uppercase and immediately tapping Save showed `ABC` in the field and both labels. Two refused edits left it intact. Replace from C# changed the field and managed label while Saved stayed at `ABC`. In Accept, typing in the middle preserved the insertion position and Enter saved the title.
