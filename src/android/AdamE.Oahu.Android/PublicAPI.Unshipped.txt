@@ -11,7 +11,9 @@ AdamE.Oahu.OahuHostOptions.OnFault.init -> void
 AdamE.Oahu.OahuScreens
 static AdamE.Oahu.OahuScreens.CreateContainer<TContract>(Android.Content.Context! context, TContract! viewModel) -> AdamE.Oahu.OahuContainer!
 static AdamE.Oahu.OahuScreens.CreateContainer<TContract>(Android.Content.Context! context, TContract! viewModel, System.IDisposable! owned) -> AdamE.Oahu.OahuContainer!
+static AdamE.Oahu.OahuScreens.CreateContainer<TContract>(Android.Content.Context! context, System.Func<AdamE.Oahu.OahuScope!, TContract!>! factory) -> AdamE.Oahu.OahuContainer!
 static AdamE.Oahu.OahuScreens.Initialize() -> void
 static AdamE.Oahu.OahuScreens.Initialize(AdamE.Oahu.OahuHostOptions! options) -> void
 static AdamE.Oahu.OahuScreens.Mount<TContract>(TContract! viewModel) -> AdamE.Oahu.OahuMount!
 static AdamE.Oahu.OahuScreens.Mount<TContract>(TContract! viewModel, System.IDisposable! owned) -> AdamE.Oahu.OahuMount!
+static AdamE.Oahu.OahuScreens.Mount<TContract>(System.Func<AdamE.Oahu.OahuScope!, TContract!>! factory) -> AdamE.Oahu.OahuMount!

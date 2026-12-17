@@ -141,6 +141,43 @@ public static class OahuScreens
     }
 
     /// <summary>
+    /// Shows the screen of a view model that <paramref name="factory"/> builds with a scope, in a view controller for
+    /// the app to present, and closes the scope once the screen has closed.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// As <see cref="CreateContainer{TContract}(TContract, IDisposable)"/>, with the scope's owner as
+    /// <c>owned</c>. After the argument and thread checks, this calls <see cref="Initialize()"/> and builds the view
+    /// model with <see cref="OahuScopeOwner.Build{TViewModel}"/>, which runs <paramref name="factory"/> on the main
+    /// thread with a new <see cref="OahuScope"/>, to which the view model adds its child mounts and other resources. If
+    /// the factory throws or returns null, the scope closes before the exception leaves, and what the close throws is
+    /// reported to <see cref="OahuHostOptions.OnFailure"/>. From then on the scope is closed as that overload closes
+    /// <c>owned</c>. The close disposes the view model first, if it is <see cref="IDisposable"/>, and then each
+    /// resource once, newest first, those added after the factory returned included.
+    /// </para>
+    /// </remarks>
+    /// <typeparam name="TContract">The contract interface to present.</typeparam>
+    /// <param name="factory">Builds the view model with the scope that the screen closes.</param>
+    /// <returns>
+    /// The container, whose <see cref="OahuContainer.ViewController"/> the app presents. Dispose it to close the screen.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="factory"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The caller is not on the main thread; the factory returned null; the contract has no exporter registration; the
+    /// app has no screen provider for the contract, as when its Swift package was not generated or not built into the
+    /// app; or the provider was generated from another version of the contract. Another exception is one the factory
+    /// threw.
+    /// </exception>
+    public static OahuContainer CreateContainer<[OahuContractLookup] TContract>(Func<OahuScope, TContract> factory)
+        where TContract : class
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+        CheckMainThread();
+        var (viewModel, owner) = Build(factory);
+        return Contain(viewModel, owner);
+    }
+
+    /// <summary>
     /// Registers a view model's screen as a mount, which the app's SwiftUI hierarchy draws with
     /// <c>OahuMountView(id:)</c>.
     /// </summary>
@@ -229,6 +266,59 @@ public static class OahuScreens
         ArgumentNullException.ThrowIfNull(owned);
         CheckMainThread();
         return Register(viewModel, owned);
+    }
+
+    /// <summary>
+    /// Registers the screen of a view model that <paramref name="factory"/> builds with a scope, as a mount, which the
+    /// app's SwiftUI hierarchy draws with <c>OahuMountView(id:)</c>, and closes the scope once the screen has closed.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// As <see cref="Mount{TContract}(TContract, IDisposable)"/>, with the scope's owner as <c>owned</c>. After the
+    /// argument and thread checks, this calls <see cref="Initialize()"/> and builds the view model with
+    /// <see cref="OahuScopeOwner.Build{TViewModel}"/>, which runs <paramref name="factory"/> on the main thread with a
+    /// new <see cref="OahuScope"/>, to which the view model adds its child mounts and other resources. If the factory
+    /// throws or returns null, the scope closes before the exception leaves, and what the close throws is reported to
+    /// <see cref="OahuHostOptions.OnFailure"/>. From then on the scope is closed as that overload closes <c>owned</c>.
+    /// The close disposes the view model first, if it is <see cref="IDisposable"/>, and then each resource once, newest
+    /// first, those added after the factory returned included.
+    /// </para>
+    /// </remarks>
+    /// <typeparam name="TContract">The contract interface to present.</typeparam>
+    /// <param name="factory">Builds the view model with the scope that the screen closes.</param>
+    /// <returns>The mount. Dispose it to close the screen.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="factory"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The caller is not on the main thread; the factory returned null; the contract has no exporter registration; the
+    /// app has no screen provider for the contract, as when its Swift package was not generated or not built into the
+    /// app; or the provider was generated from another version of the contract; or the app has no mount registry, as
+    /// when Oahu's SwiftUI library is not built into it. Another exception is one the factory threw.
+    /// </exception>
+    public static OahuMount Mount<[OahuContractLookup] TContract>(Func<OahuScope, TContract> factory)
+        where TContract : class
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+        CheckMainThread();
+        var (viewModel, owner) = Build(factory);
+        return Register(viewModel, owner);
+    }
+
+    // Initializes, then builds the view model with a new scope. If the factory throws or returns null, the scope closes
+    // before the exception leaves.
+    private static (TContract ViewModel, OahuScopeOwner Owner) Build<TContract>(Func<OahuScope, TContract> factory)
+        where TContract : class
+    {
+        Initialize();
+        var owner = new OahuScopeOwner();
+        try
+        {
+            return (owner.Build(factory), owner);
+        }
+        catch
+        {
+            DisposeAfterFailure(owner, NativeName(typeof(TContract).Name));
+            throw;
+        }
     }
 
     private static OahuContainer Contain<TContract>(TContract viewModel, IDisposable? owned) where TContract : class

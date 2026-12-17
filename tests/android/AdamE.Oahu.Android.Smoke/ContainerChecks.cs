@@ -68,8 +68,12 @@ internal static class ContainerChecks
     {
         var failures = HostLoopChecks.Failures.Count;
         await VerifyArgumentsLeaveOwnedAsync(context);
+        await VerifyFactoryArgumentsRunNothingAsync(context);
         await VerifyContainerAsync(context);
+        VerifyScopeClosesLast(context);
+        VerifyDisposableParentClosesFirst(context);
         VerifyMissingProvider(context);
+        VerifyFailedContainerClosesScope(context);
         VerifyHashMismatch(context);
         VerifyUnconstructedProvider(context);
         VerifyConstructorThrows(context);
@@ -89,12 +93,32 @@ internal static class ContainerChecks
         Expect<ArgumentNullException>(() => OahuScreens.CreateContainer<ISmokeGreeting>(context, null!, owned), "a null view model");
         Expect<ArgumentNullException>(() => OahuScreens.CreateContainer<ISmokeGreeting>(context, viewModel, null!), "a null owned");
         Expect<ArgumentNullException>(() => OahuScreens.CreateContainer<ISmokeGreeting>(null!, viewModel), "a null context without owned");
-        Expect<ArgumentNullException>(() => OahuScreens.CreateContainer<ISmokeGreeting>(context, null!), "a null view model without owned");
+        Expect<ArgumentNullException>(() => OahuScreens.CreateContainer<ISmokeGreeting>(context, (ISmokeGreeting)null!), "a null view model without owned");
         var offThread = await Task.Run(() => Catch(() => OahuScreens.CreateContainer<ISmokeGreeting>(context, viewModel, owned)));
         if (offThread is not InvalidOperationException || !offThread.Message.Contains("main thread", StringComparison.Ordinal))
             throw new InvalidOperationException("A call from a worker did not throw InvalidOperationException.", offThread);
         if (log.Count != 0)
             throw new InvalidOperationException("A refused call took something: " + string.Join('|', log));
+    }
+
+    // A null argument or the wrong thread throws before anything is created: the factory does not run.
+    private static async Task VerifyFactoryArgumentsRunNothingAsync(Context context)
+    {
+        var ran = false;
+        Func<OahuScope, ISmokeGreeting> factory = _ =>
+        {
+            ran = true;
+            return new GreetingModel([], "Hello");
+        };
+        if (Catch(() => OahuScreens.CreateContainer<ISmokeGreeting>(null!, factory)) is not ArgumentNullException { ParamName: "context" })
+            throw new InvalidOperationException("A null context with a factory did not throw for the context.");
+        if (Catch(() => OahuScreens.CreateContainer<ISmokeGreeting>(context, (Func<OahuScope, ISmokeGreeting>)null!)) is not ArgumentNullException { ParamName: "factory" })
+            throw new InvalidOperationException("A null factory did not throw for the factory.");
+        var offThread = await Task.Run(() => Catch(() => OahuScreens.CreateContainer<ISmokeGreeting>(context, factory)));
+        if (offThread is not InvalidOperationException || !offThread.Message.Contains("main thread", StringComparison.Ordinal))
+            throw new InvalidOperationException("A call with a factory from a worker did not throw InvalidOperationException.", offThread);
+        if (ran)
+            throw new InvalidOperationException("A refused call ran its factory.");
     }
 
     // A screen found by name returns its view, with the model connected; a member call reaches the view model; and
@@ -146,6 +170,68 @@ internal static class ContainerChecks
         }
     }
 
+    // A parent that a factory builds with a scope, and that is not IDisposable, adds a child mount and a plain resource.
+    // Disposing the container closes the parent's own screen first, then the scope, newest first.
+    private static void VerifyScopeClosesLast(Context context)
+    {
+        KotlinProbes.Screens.Reset();
+        var log = new List<string>();
+        OahuMount? child = null;
+        var container = OahuScreens.CreateContainer<ISmokeGreeting>(context, scope =>
+        {
+            child = scope.Add(OahuScreens.Mount<ISmokeGreeting>(new GreetingModel([], "Child"), new Owned(log, name: "child")));
+            scope.Add(new Owned(log, name: "plain"));
+            return new GreetingModel(log, "Parent");
+        });
+        try
+        {
+            if (child?.State != OahuMountState.Open)
+                throw new InvalidOperationException("The child is not open while its parent is.");
+            ExpectLog(log, "subscribe", "while the parent is open");
+            container.Dispose();
+            ExpectLog(log, "subscribe|unsubscribe|plain|child", "after the parent closed");
+            if (child.State != OahuMountState.Closed || KotlinProbes.Screens.Closes() != 2)
+                throw new InvalidOperationException($"The parent's close did not close its child: {child.State}, {KotlinProbes.Screens.Closes()}.");
+        }
+        finally
+        {
+            container.Dispose();
+            child?.Dispose();
+            KotlinProbes.Screens.Reset();
+        }
+    }
+
+    // A disposable parent that a factory builds is disposed first by its scope's close, so disposing the container
+    // disposes it once, after its own screen closes and before the child mount and the plain resource it added.
+    private static void VerifyDisposableParentClosesFirst(Context context)
+    {
+        KotlinProbes.Screens.Reset();
+        var log = new List<string>();
+        OahuMount? child = null;
+        var container = OahuScreens.CreateContainer<ISmokeGreeting>(context, scope =>
+        {
+            child = scope.Add(OahuScreens.Mount<ISmokeGreeting>(new GreetingModel([], "Child"), new Owned(log, name: "child")));
+            scope.Add(new Owned(log, name: "plain"));
+            return new DisposableModel(log, "Parent");
+        });
+        try
+        {
+            ExpectLog(log, "subscribe", "while the disposable parent is open");
+            container.Dispose();
+            ExpectLog(log, "subscribe|unsubscribe|view model|plain|child", "after the disposable parent closed");
+            container.Dispose();
+            ExpectLog(log, "subscribe|unsubscribe|view model|plain|child", "after a second dispose of the disposable parent");
+            if (child?.State != OahuMountState.Closed)
+                throw new InvalidOperationException($"The disposable parent's close did not close its child: {child?.State}.");
+        }
+        finally
+        {
+            container.Dispose();
+            child?.Dispose();
+            KotlinProbes.Screens.Reset();
+        }
+    }
+
     // A contract with no provider class in the app: the message names the contract, the class and the likely cause,
     // before anything native was created, and owned is disposed once. A missing class is not kept, since an on-demand
     // feature module can add it later, so the second lookup looks again and carries a new ClassNotFoundException.
@@ -169,6 +255,20 @@ internal static class ContainerChecks
             ExpectLog(log, "owned", $"after the {attempt} lookup of a missing provider");
             previous = failure;
         }
+    }
+
+    // A contract that cannot be shown, after its factory ran: the lookup's exception leaves, and the scope is closed.
+    private static void VerifyFailedContainerClosesScope(Context context)
+    {
+        var log = new List<string>();
+        var failure = Catch(() => OahuScreens.CreateContainer<ISmokeMissing>(context, scope =>
+        {
+            scope.Add(new Owned(log, name: "plain"));
+            return new Counter(log);
+        }));
+        if (failure is not InvalidOperationException || !failure.Message.Contains("Contract SmokeMissing", StringComparison.Ordinal))
+            throw new InvalidOperationException("A container with a factory and a missing provider did not throw the lookup's exception.", failure);
+        ExpectLog(log, "plain", "after a container with a factory and a missing provider");
     }
 
     // A provider generated from another version of the contract: the core's exception, with both hashes, and the
@@ -356,6 +456,33 @@ internal static class ContainerChecks
         }
     }
 
+    // A view model that logs its disposal, which its scope disposes first when a factory returns it. It keeps the scope
+    // it is given, as a view model that adds resources later does, and adds itself to it if asked.
+    internal sealed class DisposableModel : ISmokeGreeting, ISmokeMissing, IDisposable
+    {
+        private readonly List<string> _log;
+        private readonly GreetingModel _model;
+
+        public DisposableModel(List<string> log, string greeting, OahuScope? scope = null, bool addSelf = false)
+        {
+            _log = log;
+            _model = new GreetingModel(log, greeting);
+            Scope = scope;
+            if (addSelf)
+                scope!.Add(this);
+        }
+
+        public OahuScope? Scope { get; }
+
+        public IOahuState<string> Greeting => _model.Greeting;
+
+        public IOahuState<int> Count { get; } = new StateSource<int>(1);
+
+        public Task Hold(CancellationToken cancellation) => _model.Hold(cancellation);
+
+        public void Dispose() => _log.Add("view model");
+    }
+
     internal sealed class Counter(List<string> log) : ISmokeMismatch, ISmokeThrowing, ISmokeMissing, ISmokeUnconstructed,
         ISmokeConstructorThrows, ISmokeStaticInitFails, ISmokeUnmountable
     {
@@ -384,11 +511,11 @@ internal static class ContainerChecks
         public void Dispose() => end();
     }
 
-    internal sealed class Owned(List<string> log, Exception? failure = null) : IDisposable
+    internal sealed class Owned(List<string> log, Exception? failure = null, string name = "owned") : IDisposable
     {
         public void Dispose()
         {
-            log.Add("owned");
+            log.Add(name);
             if (failure is not null)
                 throw failure;
         }
