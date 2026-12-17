@@ -271,6 +271,8 @@ final class ReferenceAppTests: XCTestCase {
         XCTAssertLessThan(portrait.width, portrait.height)
         app.buttons["Projects"].firstMatch.tap()
         app.buttons["Task inbox"].tap()
+        app.buttons["Refresh inbox"].tap()
+        XCTAssertTrue(app.staticTexts["inbox.completions"].wait(for: \.label, toEqual: "Completed refreshes: 1", timeout: 5))
         app.buttons["Hold next reply"].tap()
         XCTAssertTrue(app.buttons["Release reply"].waitForExistence(timeout: 5))
         device.orientation = .landscapeRight
@@ -282,8 +284,8 @@ final class ReferenceAppTests: XCTestCase {
         device.orientation = .portrait
         XCTAssertTrue(app.wait(for: \.frame, toEqual: portrait, timeout: 8))
         app.buttons["Release reply"].tap()
-        XCTAssertTrue(app.staticTexts["Review delivery 1"].waitForExistence(timeout: 5))
-        XCTAssertEqual(app.staticTexts["inbox.completions"].label, "Completed refreshes: 1")
+        XCTAssertTrue(app.staticTexts["Review delivery 2"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["inbox.completions"].label, "Completed refreshes: 2")
         XCTAssertEqual(app.staticTexts["inbox.heldReturns"].label, "Held calls returned: 1")
     }
 
@@ -407,8 +409,8 @@ final class ReferenceAppTests: XCTestCase {
         XCTAssertEqual(title.value as? String, "abc")
     }
 
-    // Only a complete sequence of UIKit prefixes with matching settled values
-    // justifies typing a missing suffix. A stale notification alone proves nothing.
+    // Only matching traces and settled values identify a missing suffix.
+    // A stale notification alone proves nothing.
     private enum SearchResult: Equatable {
         case complete, missing(String), settlement, inconclusive
     }
@@ -444,11 +446,11 @@ final class ReferenceAppTests: XCTestCase {
     @MainActor
     func testSearchDeliveryRecovery() {
         // Deliberately supply just the prefix to exercise the one suffix attempt.
-        checkSearch(burst: "m")
+        checkSearch(burst: "m", expectedMissingSuffix: "ap")
     }
 
     @MainActor
-    private func checkSearch(burst: String) {
+    private func checkSearch(burst: String, expectedMissingSuffix: String? = nil) {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
         app.launchEnvironment["OAHU_CHECK_SEARCH"] = "1"
@@ -471,8 +473,12 @@ final class ReferenceAppTests: XCTestCase {
         let evidence = "\(changes), field=\(field), \(label)"
         switch classify(changes, field, label) {
         case .complete:
-            XCTAssertEqual(burst, "map", "The recovery control must exercise a missing suffix")
+            XCTAssertNil(expectedMissingSuffix, "The recovery control must exercise a missing suffix")
         case .missing(let suffix):
+            guard suffix == expectedMissingSuffix else {
+                XCTFail("Search input delivery failure (\(evidence)). Missing \(suffix). No retry.")
+                return
+            }
             XCTContext.runActivity(named: "Input delivery (\(evidence)). Type only \(suffix) once") { _ in
                 search.typeText(suffix)
             }

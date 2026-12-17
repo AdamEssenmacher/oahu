@@ -12,8 +12,20 @@ enum ProjectRoute: Hashable {
 @MainActor @Observable
 final class ProjectNavigation {
     var listSheet: TaskList.Sheet?
-    var tab = GalleryTab.explore
-    var path: [ProjectRoute] = []
+    private(set) var inbox = InboxVisit()
+    var tab = GalleryTab.explore {
+        didSet {
+            if oldValue == .projects && tab != .projects { inbox.model?.cancel() }
+        }
+    }
+    var path: [ProjectRoute] = [] {
+        didSet {
+            if case .inbox = oldValue.last, oldValue.last != path.last {
+                inbox.model?.cancel()
+                inbox = InboxVisit()
+            }
+        }
+    }
     var newTitles: [Workspace: String] = [:]
     // Projects and Favorites can have separate placements of the same model.
     var inlineEditor: (visit: GalleryTab, model: TaskDetailViewModel)?

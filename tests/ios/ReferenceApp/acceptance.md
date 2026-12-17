@@ -163,6 +163,8 @@ The phone target now declares both landscape orientations alongside portrait. Th
 
 The Home workspace and dirty title survived landscape, backgrounding and return to portrait. Keep editing and Save retained the 75-minute duration. The Favorites and Projects visits showed the same updated task after rotating the other way. Relaunching started in Studio with the original Home task and favorite state. A held inbox request returned once after rotation and resume. On iPad the split view kept Home selected when hiding and showing its sidebar.
 
+On the iPhone 15 Pro Max (17.5), the original inbox check failed at **Refreshing inbox** after the stack changed to a split view. After moving cancellation and counters to the navigation visit, the strengthened check passed on that device and the iPhone 18 Pro (27.2). It completes one refresh before holding the next, then verifies delivery 2, two completions and one held return after rotation, backgrounding and release. The Max also passed explicit cancellation, tab changes, Back and refresh ordering. The iPad Pro passed workspace replacement with a held reply.
+
 The first SE run checked Save before the rotation transition settled. The final checks wait for the window bounds and a hittable Save button, and accept background or suspended before reactivation. These checks cover app relaunch and foreground transitions. They do not simulate scene eviction under memory pressure or dragging an iPad window divider.
 
 ## Accessibility and large text · December 17, 2026
@@ -192,10 +194,10 @@ The packaged check also runs [contract checks](../../ReferenceApp/ContractChecks
 | Evidence after the original burst | Action |
 | --- | --- |
 | Field and managed query both show `MAP` | Check the filtered results. |
-| Both traces show only `m`, or both show `m` then `ma`, and both outputs show exactly the corresponding uppercase prefix | Record an **Input delivery** activity and type just the missing suffix once. Check both outputs and filtering again. |
+| Both traces show only `m`, or both show `m` then `ma`, and both outputs show exactly the corresponding uppercase prefix | Fail as **Search input delivery failure** with the missing suffix. Do not retry. |
 | Either trace saw `map` but settlement is wrong, or the outputs disagree | Fail as a settlement mismatch without typing again. |
 | Evidence for a short result is missing, duplicated or ambiguous | Fail as inconclusive without typing again. |
 
-`testSearchDeliveryClassification` exercises the decisions. `testSearchDeliveryRecovery` deliberately supplies just `m` and must take the recovery path. The original burst remains independent. The [contract checks](../../ReferenceApp/ContractChecks.cs) also supply the proposals for `MAP` and `MMAP` without a keyboard, including a legitimate repeated letter.
+`testSearchDeliveryClassification` exercises the decisions. `testSearchDeliveryRecovery` deliberately supplies just `m`. Only this control types `ap` once after confirming the expected prefix, then checks both outputs and filtering. A short burst does not establish whether the cause was automation or an app stall. The [contract checks](../../ReferenceApp/ContractChecks.cs) also supply the proposals for `MAP` and `MMAP` without a keyboard, including a legitimate repeated letter.
 
-On the same packed feed, the six focused cases passed on the iPhone SE (17.5) and iPhone 18 Pro (27.2). They cover classification, recovery, the original search burst, immediate Save, selective refusal and large text. The unsigned Native AOT publish passed. In a temporary 17.5 build with an 80 ms pause after the first UIKit edit, three of three bursts delivered only `m`. Each recovered with one `ap` and passed the final checks. In a separate temporary build, deliberately settling `map` as `MA` failed without recovery. Neither fault is in the sample.
+On the same packed feed, the six focused cases passed on the iPhone SE (17.5) and iPhone 18 Pro (27.2). They cover classification, recovery, the original search burst, immediate Save, selective refusal and large text. The unsigned Native AOT publish passed. In a temporary 17.5 build with an 80 ms pause after the first UIKit edit, the earlier harness recovered three of three short bursts and passed. Against that same fixture, the strict test failed with `UIKit m / Binding m, field=M, Query: M` and reported missing `ap` without retrying. The separate recovery control passed. In a separate temporary build, deliberately settling `map` as `MA` failed without recovery. Neither fault is in the sample.
