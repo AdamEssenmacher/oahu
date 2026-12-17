@@ -3,7 +3,7 @@ using Xunit;
 
 namespace AdamE.Oahu.Generated.Tests;
 
-/// <summary>The example of docs/contracts.md, "A stack of child screens". Keep the two the same.</summary>
+/// <summary>The example of docs/child-screens.md. Keep the two the same.</summary>
 public sealed class ChildStackTests
 {
     [Fact]
