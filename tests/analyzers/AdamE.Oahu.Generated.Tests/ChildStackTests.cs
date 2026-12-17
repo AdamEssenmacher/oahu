@@ -1,11 +1,34 @@
+using System.Reflection;
+using System.Text.RegularExpressions;
 using AdamE.Oahu.Testing;
 using Xunit;
 
 namespace AdamE.Oahu.Generated.Tests;
 
-/// <summary>The example of docs/child-screens.md. Keep the two the same.</summary>
-public sealed class ChildStackTests
+/// <summary>The example of docs/child-screens.md, whose first test fails when the two differ.</summary>
+public sealed partial class ChildStackTests
 {
+    [Fact]
+    public void Each_code_block_of_the_page_but_the_hosts_call_is_compiled_here_as_it_is_written()
+    {
+        var root = typeof(ChildStackTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .Single(attribute => attribute.Key == "RepositoryRoot").Value!;
+        var page = Normalized(File.ReadAllText(Path.Combine(root, "docs", "child-screens.md")));
+        var compiled = Normalized(File.ReadAllText(
+            Path.Combine(root, "tests", "analyzers", "AdamE.Oahu.Generated.Tests", "ChildStackTests.cs")));
+        var blocks = CodeBlock().Matches(page).Select(match => match.Groups[1].Value).ToList();
+
+        // The host's call is not compiled here: OahuScreens belongs to the iOS and Android hosts, which this project
+        // does not build. It is the one block left out, so a second block that names OahuScreens fails the count.
+        var here = blocks.Where(block => !block.Contains("OahuScreens.", StringComparison.Ordinal)).ToList();
+
+        Assert.Equal(blocks.Count - 1, here.Count);
+        Assert.NotEmpty(here);
+        Assert.All(here, block => Assert.True(
+            compiled.Contains(block, StringComparison.Ordinal),
+            "The page's block is not in ChildStackTests.cs as it is written:\n" + block));
+    }
+
     [Fact]
     public void A_pop_of_several_screens_closes_them_top_first_and_keeps_the_rest()
     {
@@ -107,6 +130,11 @@ public sealed class ChildStackTests
     {
         public void Dispose() => action();
     }
+
+    private static string Normalized(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal);
+
+    [GeneratedRegex("```csharp\\n(.*?)```", RegexOptions.Singleline)]
+    private static partial Regex CodeBlock();
 }
 
 [OahuContract]
