@@ -1,4 +1,4 @@
-oahu 2 contract RenameViewModel
+oahu 3 contract RenameViewModel
 stream 0 editable Title: string
 stream 1 state Busy: bool
 stream 2 editable Count: int

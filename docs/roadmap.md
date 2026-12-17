@@ -27,6 +27,7 @@ The core is the `AdamE.Oahu` package. Its milestones are the first seven [layers
 - [x] **1. Wire format.** The reader and writer for every value kind: booleans, `int`, `long`, `double`, strings, instants, durations, enums, records, unions, nullable values and lists, and the limit on nesting depth. The format's test vectors, which every later implementation must pass. The first test project.
 - [x] **2. Contract vocabulary.** `[OahuContract]`; the four stream interfaces, including the editable stream `IOahuEditable<T>`; keyed rows and list operations, and the encoding of a keyed-list batch; the no-value type `OahuUnit`; the list type `OahuList<T>` and structural equality for contract values; methods, what one may return and take and what calling one means; and the written rules a contract follows, for the interface, its members and their names, and its values, which the analyzer enforces.
 - [x] **Color value.** Added to milestones 1 and 2 after they closed: the color type `OahuColor`, its four-byte encoding, `WriteColor` and `ReadColor`, and its test vectors.
+- [x] **Day and time-of-day values.** Added to milestones 1, 2, 5, 6, 8 and 9 after they closed, and to the Kotlin runtime and emitter of milestones 15 and 16: `DateOnly` and `TimeOnly` as contract values, written `day` and `time` in a contract's signature, whose version went to 3; their encodings, `WriteDay`, `ReadDay`, `WriteTime` and `ReadTime`, and their test vectors; the Swift types `OahuDay` and `OahuTime`, and `java.time.LocalDate` and `java.time.LocalTime` in Kotlin. [Days and times of day](contracts.md#days-and-times-of-day) describes them.
 - [x] **3. Loop and sources.** `OahuLoop` and delivery turns; the state, editable, event and keyed-list sources; the option for an event source to hold what is published before its first observer, up to its capacity, dropping the oldest, and deliver it to that observer after a release in a later pass of the run loop; derived state; delivery order and what each stream kind delivers in a turn; the rule against changes off the UI thread; the test loop.
 - [x] **4. Exporter.** Subscription and replay; forwarding to a sink; member dispatch; the delivery turn before an outermost native call returns; edit settlement; method failures and faults; cancellation when a screen closes.
 - [x] **5. Contract model.** The model of a contract read from C# symbols; the canonical signature and the contract hash, with test vectors shared by everything that computes it.
@@ -68,15 +69,15 @@ These milestones add the Swift side and the iOS host. The first preview packages
 
 ## Android
 
-The Kotlin runtime starts alongside the core and iOS work. Its wire tests run on the JVM against the same vectors as C#. Android host integration and the Android release gate still follow the shared hosting and build work.
+The Kotlin runtime, the Kotlin emitter and the Android host build on the shared hosting and build work. The runtime's wire tests run on the JVM against the same vectors as C#. The Android release gate remains.
 
-- [ ] **15. Kotlin runtime.** The Kotlin reader and writer, passing the format's test vectors; the fixed interface over JNI; the connection; events and keyed lists; the preview port; the Compose container and mount, with a mount registry that issues each mount a positive `long` ID that it never issues again within the process, and a mount view. A new placement of an ID that is not registered, never or no longer, draws nothing; a placement that already resolved its ID keeps what it resolved, so an outgoing destination can finish its exit. Checks the same atomic rejection and fault report for an invalid keyed-list batch as the Swift runtime. Adds Gradle builds to continuous integration.
+- [x] **15. Kotlin runtime.** The Kotlin reader and writer, passing the format's test vectors; the fixed interface over JNI; the connection; events and keyed lists; the preview port; the Compose container and mount, with a mount registry that issues each mount a positive `long` ID that it never issues again within the process, and a mount view. A new placement of an ID that is not registered, never or no longer, draws nothing; a placement that already resolved its ID keeps what it resolved, so an outgoing destination can finish its exit. Checks the same atomic rejection and fault report for an invalid keyed-list batch as the Swift runtime. Adds Gradle builds to continuous integration.
 
   The [Kotlin reader and writer](../src/android/oahu-runtime) cover every value kind and keyed-list batch. CI runs the [shared wire vectors](../tests/conformance/wire-format/README.md) on the JVM. See [Build and test](../CONTRIBUTING.md#build-and-test) to run them locally.
 
   The [Kotlin connection](architecture.md#the-kotlin-connection) routes messages by stream number and calls members through a port. JVM tests cover synchronous state and list replay, edits, nested calls, close and atomic rejection of a keyed-list batch. [Native event flows](architecture.md#collecting-events-in-kotlin) support late and concurrent collectors. The [preview port](architecture.md#previewing-a-kotlin-screen-without-net) exercises the same connection and codecs with no managed host. The [Compose container and mount](architecture.md#presenting-a-screen-in-compose) support presentation in an Android view or a parent composition. The Compose library's [text-field binding](architecture.md#text-fields-in-compose) shows the settled value as the user types and keeps the caret in place, tested through the input connection a keyboard uses on the JVM. The [Android JNI smoke test](../tests/android/README.md) runs the port and sink against a managed exporter on an emulator.
 
-- [ ] **16. Kotlin emitter.** The generated Kotlin for a contract, and its conformance suite. The suite checks [generated type names](contracts.md#names) in their Kotlin scopes. It verifies that references to runtime, platform and generated types resolve to the intended declarations, including through package qualifiers, and checks diagnostics for reserved names and unresolved clashes.
+- [x] **16. Kotlin emitter.** The generated Kotlin for a contract, and its conformance suite. The suite checks [generated type names](contracts.md#names) in their Kotlin scopes. It verifies that references to runtime, platform and generated types resolve to the intended declarations, including through package qualifiers, and checks diagnostics for reserved names and unresolved clashes.
 
   The emitter checks the [source filename length](contracts.md#names) before writing sources. Where the build writes loose class files, check the class filename lengths too, including a long union and case whose combined class filename is too long even though the union's source filename fits. The conformance suite checks both the longest accepted filenames and diagnostics at the first rejected lengths.
 
@@ -84,9 +85,19 @@ The Kotlin runtime starts alongside the core and iOS work. Its wire tests run on
 
   The emitter's own output at the [longest names it accepts](../tests/conformance/kotlin/longest-names/README.md) is compiled to loose class files and each class is loaded and used from them, on Linux and on each supported Windows build platform, where the sources are checked out at paths of at least 260 characters: a record, an enum and a union whose source file stems are 200 characters, two union cases whose class files have names of 255 characters, and a model of 186 characters, the longest its screen provider's source file stem allows. The fixture neither writes nor compiles the provider's file at its 200-character stem: `KotlinLongestNamesFixture` checks only the length of its name, and its longest class file, of 221 characters, is under the limit of 255.
 
-- [ ] **17. Android host.** The binding, the port, screen lookup, and showing a container or a mount in a .NET Android app; the build targets for the app's Gradle module; the `AdamE.Oahu.Android` package.
-- [ ] **Awaiting a method in Kotlin.** A `suspend` form `awaitX` of each `Task` method beside the form that returns at once; cancelling its coroutine cancels the token of a method that takes one, and does not end the wait.
+- [x] **17. Android host.** The binding, the port, screen lookup, and showing a container or a mount in a .NET Android app; the build targets for the app's Gradle module; the `AdamE.Oahu.Android` package. A small sample app, built from the packed packages and run on an emulator in continuous integration. The same job builds and runs the Android variant of the [registration probe](../tests/analyzers/RegistrationProbe), which checks that exporter lookup survives trimming.
+- [x] **Awaiting a method in Kotlin.** A `suspend` form `awaitX` of each `Task` method beside the form that returns at once; cancelling its coroutine cancels the token of a method that takes one, and does not end the wait. [Awaiting a call](contracts.md#awaiting-a-call) describes it.
 - [ ] **18. Android release gate.** The checks of milestone 13 for Android, and the first preview package of `AdamE.Oahu.Android`.
+
+## Building and diagnosing an app's screens
+
+These need no new platform. Each starts in C# and covers iOS and Android together.
+
+- [ ] **Previews from C# fixtures.** A preview's state written once, in C#, as a method that returns a view model. A build runs it through the generated exporter, captures what its screen would first receive, and generates a catalog of named previews for SwiftUI and for Compose, in debug builds only. The [capture](previews.md) exists.
+- [ ] **A test screen.** A stand-in for the native side of a contract in a C# test: it shows what crossed the seam, in the contract's own types, and edits and calls through the exporter.
+- [ ] **Failures and faults that say where they came from.** The contract and the member or stream of each, and why a screen could not show.
+- [ ] **Tracing.** Events for a screen's opening and closing, and a list of the screens that are open.
+- [ ] **Builds at scale.** Generation and the native builds measured with the contracts of a large app, and a check that a change rebuilds only what it must.
 
 ## Not scheduled
 
@@ -97,13 +108,10 @@ These are expected to follow, with no commitment and no place in the order yet. 
 - Navigation paths that keep a native stack of mounts in step with a view model
 - Recording and playing back sessions
 - Localization and culture
-- Previews generated from C# fixtures
 - Text fields inside keyed-list rows
 - An `oahu` command for setting up and diagnosing a project, and a project template
 - Hosts for other platforms, including macOS
 - Larger sample applications
-- A tracing sink for hosting events
-- A count of the screens that are open
 - A fault that the app raises itself
 - Exporter lookup by a `Type` rather than a type argument
 - Mount IDs that a host requests, or a mount path

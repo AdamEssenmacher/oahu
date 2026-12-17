@@ -242,6 +242,8 @@ internal static class KotlinLimits
             ValueKind.String => "Ljava/lang/String;",
             ValueKind.Instant => "Ljava/time/Instant;",
             ValueKind.Duration => "Ljava/time/Duration;",
+            ValueKind.Day => "Ljava/time/LocalDate;",
+            ValueKind.Time => "Ljava/time/LocalTime;",
             ValueKind.Color => $"L{KotlinSymbol.OahuColor.Package.Replace('.', '/')}/{KotlinSymbol.OahuColor.Name};",
             ValueKind.List => Signature(type),
             ValueKind.Named => $"L{package}/{type.Name};",

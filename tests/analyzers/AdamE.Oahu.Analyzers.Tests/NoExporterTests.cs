@@ -1027,8 +1027,8 @@ public sealed class NoExporterTests
         var reported = await Analyzed(run.Input);
 
         const string Rest = ": float is not a type a contract value may have. A value is a bool, an int, a long, a double, a " +
-            "string, a DateTimeOffset, a TimeSpan, an OahuColor, an enum, a record, a union, an OahuList<T> of values, or a " +
-            "nullable value of one of them.";
+            "string, a DateTimeOffset, a TimeSpan, a DateOnly, a TimeOnly, an OahuColor, an enum, a record, a union, an " +
+            "OahuList<T> of values, or a nullable value of one of them.";
         Assert.Equal(
             [
                 $"OAHU019 Lib.R.X, in Lib, Version=1.0.0.0, Culture=neutral, PublicKeyToken=65b97b136e6cba54{Rest}",
@@ -1069,8 +1069,8 @@ public sealed class NoExporterTests
         const string One = "Lib, Version=1.0.0.0, Culture=neutral, PublicKeyToken=65b97b136e6cba54";
         const string Two = "Lib, Version=2.0.0.0, Culture=neutral, PublicKeyToken=65b97b136e6cba54";
         const string Rest = ": float is not a type a contract value may have. A value is a bool, an int, a long, a double, a " +
-            "string, a DateTimeOffset, a TimeSpan, an OahuColor, an enum, a record, a union, an OahuList<T> of values, or a " +
-            "nullable value of one of them.";
+            "string, a DateTimeOffset, a TimeSpan, a DateOnly, a TimeOnly, an OahuColor, an enum, a record, a union, an " +
+            "OahuList<T> of values, or a nullable value of one of them.";
         Assert.Equal(
             [
                 $"OAHU019 Lib.R.X, in {One}{Rest}",
@@ -1137,8 +1137,9 @@ public sealed class NoExporterTests
 
         Assert.Contains(
             "OAHU019 Lib.R.X, in Lib, Version=1.0.0.0, Culture=neutral, PublicKeyToken=65b97b136e6cba54: float is not a type a " +
-            "contract value may have. A value is a bool, an int, a long, a double, a string, a DateTimeOffset, a TimeSpan, an " +
-            "OahuColor, an enum, a record, a union, an OahuList<T> of values, or a nullable value of one of them.",
+            "contract value may have. A value is a bool, an int, a long, a double, a string, a DateTimeOffset, a TimeSpan, a " +
+            "DateOnly, a TimeOnly, an OahuColor, an enum, a record, a union, an OahuList<T> of values, or a nullable value " +
+            "of one of them.",
             diagnostics.Select(diagnostic => $"{diagnostic.Id} {diagnostic.GetMessage(CultureInfo.InvariantCulture)}"));
         Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU019");
     }
@@ -1157,8 +1158,8 @@ public sealed class NoExporterTests
             [
                 "OAHU019 L.R.X, in the referenced assembly Contracts, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null: " +
                 "float is not a type a contract value may have. A value is a bool, an int, a long, a double, a string, a " +
-                "DateTimeOffset, a TimeSpan, an OahuColor, an enum, a record, a union, an OahuList<T> of values, or a " +
-                "nullable value of one of them.",
+                "DateTimeOffset, a TimeSpan, a DateOnly, a TimeOnly, an OahuColor, an enum, a record, a union, an OahuList<T> " +
+                "of values, or a nullable value of one of them.",
             ],
             diagnostics.Select(diagnostic => $"{diagnostic.Id} {diagnostic.GetMessage(CultureInfo.InvariantCulture)}"));
     }

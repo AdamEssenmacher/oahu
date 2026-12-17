@@ -33,7 +33,7 @@ public sealed partial class ContractModelTests
 
     private static string Chain(string contract, int records)
     {
-        var text = new StringBuilder($"oahu 2 contract {contract}\nstream 0 state Shown: R0");
+        var text = new StringBuilder($"oahu 3 contract {contract}\nstream 0 state Shown: R0");
         for (var record = 0; record < records - 1; record++)
             text.Append(CultureInfo.InvariantCulture, $"\ntype R{record} = record {{Next: R{record + 1}?}}");
         return text.Append(CultureInfo.InvariantCulture, $"\ntype R{records - 1} = record {{N: int}}").ToString();

@@ -30,6 +30,10 @@ conformance/names/Limits$_Value.class
 conformance/names/Limits.class
 conformance/names/List.class
 conformance/names/ListCodec.class
+conformance/names/LocalDate.class
+conformance/names/LocalDateCodec.class
+conformance/names/LocalTime.class
+conformance/names/LocalTimeCodec.class
 conformance/names/Members$Companion.class
 conformance/names/Members$Preview.class
 conformance/names/Members$_Editable.class
@@ -140,6 +144,8 @@ conformance/values/Row.class
 conformance/values/RowCodec.class
 conformance/values/Sampler.class
 conformance/values/SamplerCodec.class
+conformance/values/Schedule.class
+conformance/values/ScheduleCodec.class
 conformance/values/Screen$Failed.class
 conformance/values/Screen$Loading.class
 conformance/values/Screen$Ready.class

@@ -36,6 +36,8 @@ public sealed record Reading(
     string Label,
     System.DateTimeOffset At,
     System.TimeSpan Took,
+    System.DateOnly Due,
+    System.TimeOnly Opens,
     OahuColor Tint,
     bool On,
     Shade? Shade,
