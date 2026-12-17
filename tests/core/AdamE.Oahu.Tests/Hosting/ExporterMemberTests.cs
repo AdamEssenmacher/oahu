@@ -12,6 +12,7 @@ namespace AdamE.Oahu.Tests.Hosting;
 public sealed class ExporterMemberTests
 {
     private const int Count = 0;
+    private const int Lines = 1;
 
     private const int Increment = 0;
     private const int Add = 1;
@@ -25,6 +26,7 @@ public sealed class ExporterMemberTests
     private const int NegativeAdd = -9;
     private const int NegativeUnknown = -8;
     private const int NullMember = 10;
+    private const int Rename = 11;
 
     private static readonly byte[] NoValue = [];
 
@@ -45,6 +47,26 @@ public sealed class ExporterMemberTests
         // The turn the change posted finds nothing left to deliver.
         host.Dispatcher.RunPosted();
         Assert.Equal([1, 2], screen.Sink.Ints(Count));
+        AssertNothingWentWrong(host);
+    }
+
+    [Fact]
+    public void A_row_a_method_updates_reaches_the_screen_before_the_call_returns()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.ViewModel.Lines.Apply([new ListOp<Line>.Insert(0, new Line("a", "first")), new ListOp<Line>.Insert(1, new Line("b", "second"))]);
+        screen.Exporter.Subscribe(Lines);
+
+        screen.Exporter.Run(Rename, StringBytes("renamed"));
+
+        var batches = screen.Sink.Batches(Lines);
+        Assert.Equal(2, batches.Count);
+        Assert.Equal([new ListOp<Line>.Replace(1, new Line("b", "renamed"))], batches[1]);
+
+        // The turn the change posted finds nothing left to deliver.
+        host.Dispatcher.RunPosted();
+        Assert.Equal(2, screen.Sink.Batches(Lines).Count);
         AssertNothingWentWrong(host);
     }
 
@@ -1852,6 +1874,8 @@ public sealed class ExporterMemberTests
     {
         public StateSource<int> Count { get; } = new(1);
 
+        public KeyedListSource<Line> Lines { get; } = new();
+
         public List<string> Calls { get; } = [];
 
         public Action? AfterIncrement { get; set; }
@@ -1872,6 +1896,8 @@ public sealed class ExporterMemberTests
             Calls.Add(nameof(Add));
             Count.Set(Count.Current + value);
         }
+
+        public void RenameSecond(string text) => Lines.Update("b", row => row with { Text = text });
 
         public Task Save()
         {
@@ -1905,6 +1931,7 @@ public sealed class ExporterMemberTests
         protected override IDisposable? OpenStream(int stream) => stream switch
         {
             Count => Forward(stream, viewModel.Count, static (writer, value) => writer.WriteInt(value)),
+            Lines => ForwardList(stream, viewModel.Lines, WriteLine),
             _ => null,
         };
 
@@ -1914,6 +1941,9 @@ public sealed class ExporterMemberTests
             {
                 case Increment:
                     Call(argument, viewModel.Increment);
+                    break;
+                case Rename:
+                    Call(argument, static (ref OahuReader reader) => reader.ReadString(), viewModel.RenameSecond);
                     break;
                 case Add:
                     Call(argument, static (ref OahuReader reader) => reader.ReadInt(), viewModel.Add);
@@ -2017,5 +2047,18 @@ public sealed class ExporterMemberTests
 
         public List<int> Ints(int stream) =>
             [.. Messages.Where(message => message.Stream == stream).Select(message => new OahuReader(message.Bytes).ReadInt())];
+
+        public List<IReadOnlyList<ListOp<Line>>> Batches(int stream) =>
+            [.. Messages.Where(message => message.Stream == stream).Select(message => new OahuReader(message.Bytes).ReadBatch(ReadLine))];
     }
+
+    private sealed record Line(string Key, string Text) : IOahuKeyed;
+
+    private static void WriteLine(OahuWriter writer, Line line)
+    {
+        writer.WriteString(line.Key);
+        writer.WriteString(line.Text);
+    }
+
+    private static Line ReadLine(ref OahuReader reader) => new(reader.ReadString(), reader.ReadString());
 }

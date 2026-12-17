@@ -294,7 +294,7 @@ public sealed class ConnectedKeyedListTests
 
         static void AssertRefused(Action change) =>
             Assert.StartsWith(
-                "A keyed-list source made with KeyedListSource<T>.FromConnection was changed through Apply or Reconcile of the source itself",
+                "A keyed-list source made with KeyedListSource<T>.FromConnection was changed through Apply, Reconcile or Update of the source itself",
                 Assert.Throws<InvalidOperationException>(change).Message, StringComparison.Ordinal);
     }
 
