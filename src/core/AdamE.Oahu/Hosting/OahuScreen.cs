@@ -194,20 +194,21 @@ public sealed partial class OahuScreen<TScreen> : IOahuMountedScreen where TScre
         {
             if (!_closeRequested)
             {
-                // The request is recorded, its close queued and a mount removed before it is traced, so the handler
-                // finds the mount Closing and its ID no longer resolving.
-                var requestedAt = _loop.Now();
+                // The request is recorded and its close queued before any code of the host's runs, and a mount is
+                // removed before the request is traced, so the handler finds its ID no longer resolving.
                 _closeRequested = true;
+                RecordCloseRequested();
                 _loop.DeferScreenClose(Close);
                 ReleaseAtRequest();
-                TraceCloseRequested(requestedAt);
+                TraceCloseRequested();
             }
             return;
         }
 
         if (!_closeRequested || !_loop.TakesWork)
         {
-            TraceCloseRequested(_loop.Now());
+            RecordCloseRequested();
+            TraceCloseRequested();
             Close();
         }
     }

@@ -82,13 +82,12 @@ public sealed partial class OahuLoop
             _openScreens![index] = _openScreens[index] with { MountId = mountId };
     }
 
-    // Marks the request, then raises ScreenCloseRequested. The caller has stored requestedAt, a reading of Now, first:
+    internal void ScreenCloseRecorded(long screenId) => SetState(screenId, OahuScreenState.CloseRequested);
+
+    // Raises ScreenCloseRequested. The caller has recorded the request and stored requestedAt, a reading of Now, first:
     // the handler can finish the close, and ScreenClosed's elapsed time runs from it.
-    internal void ScreenCloseRequested(string contractName, long screenId, long? mountId, long openedAt, long requestedAt)
-    {
-        SetState(screenId, OahuScreenState.CloseRequested);
+    internal void ScreenCloseRequested(string contractName, long screenId, long? mountId, long openedAt, long requestedAt) =>
         TraceSince(OahuTraceKind.ScreenCloseRequested, contractName, screenId, mountId, openedAt, requestedAt);
-    }
 
     internal void ScreenClosing(long screenId) => SetState(screenId, OahuScreenState.Closing);
 

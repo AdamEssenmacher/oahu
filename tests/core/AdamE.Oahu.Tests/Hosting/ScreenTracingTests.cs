@@ -237,7 +237,7 @@ public sealed class ScreenTracingTests
         });
         var exporter = new Exporter();
         var screen = exporter.CreateOwnedScreen(new Provider(), _ => _log.Add("native close"));
-        mount = screen.RegisterMount(_ => 7, _ => _log.Add("unregister"));
+        mount = screen.RegisterMount(_ => 7, _ => _log.Add("unregister " + mount!.State + " " + harness.Loop.OpenScreens.Single().State));
         exporter.Action = () => mount.Dispose();
 
         exporter.Run(0, []);
@@ -245,8 +245,8 @@ public sealed class ScreenTracingTests
 
         Assert.Equal(
             [
-                "ScreenOpening Screen 1 -", "ScreenOpened Screen 1 -", "unregister", "ScreenCloseRequested Screen 1 7",
-                "handler Closing CloseRequested", "handler returns", "native close", "ScreenClosed Screen 1 7",
+                "ScreenOpening Screen 1 -", "ScreenOpened Screen 1 -", "unregister Closing CloseRequested",
+                "ScreenCloseRequested Screen 1 7", "handler Closing CloseRequested", "handler returns", "native close", "ScreenClosed Screen 1 7",
             ],
             _log);
         Assert.Empty(host.Sink.Faults);
