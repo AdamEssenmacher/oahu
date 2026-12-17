@@ -192,32 +192,32 @@ let package = Package(
 
     <!--
         The SDK copies each framework into the app with ditto, which adds and replaces files and removes none, so a
-        resource removed from the package would stay in the app's copy of the framework. When the XCFramework is newer
-        than the stamp this target writes after it, that copy is removed, and the SDK copies the new framework whole, as
-        it does into a new app. The stamp is a file, so a build that archived and failed before the copy leaves the
-        removal to the next build.
+        resource removed from the package would stay in the app's copy of the framework. So the app's copy is removed
+        just before the SDK copies the framework in, which then copies it whole, as it does into a new app. The inputs
+        and outputs are those of the SDK's _CopyDirectoriesToBundle, whose items its own dependencies set before this
+        runs: the output is the stamp the SDK writes for each framework and destination after a copy that succeeds. So
+        this runs exactly when the copy does, for the same frameworks, and a copy that fails leaves both to the next
+        build.
     -->
     <Target Name="_OahuRemoveEmbeddedSwiftFramework"
             BeforeTargets="_CopyDirectoriesToBundle"
             Condition="'$(_OahuSwiftBuildHere)' == 'true'"
-            Inputs="$(_OahuSwiftFramework)/Info.plist"
-            Outputs="$(_OahuSwiftWork)embedded.stamp">
+            Inputs="@(_DirectoriesToPublish);@(_DirectoriesToPublishInfoPlist);$(_CopyDirectoriesToBundleInputFile)"
+            Outputs="@(_DirectoriesToPublish -> '%(StampLocation)')">
         <RemoveDir Directories="%(_DirectoriesToPublish.TargetDirectory)"
                    Condition="$([System.String]::Copy('%(_DirectoriesToPublish.SourceDirectory)').StartsWith('$(_OahuSwiftFramework)/', StringComparison.Ordinal))" />
-        <Touch Files="$(_OahuSwiftWork)embedded.stamp" AlwaysCreate="true" />
-        <ItemGroup>
-            <FileWrites Include="$(_OahuSwiftWork)embedded.stamp" />
-        </ItemGroup>
     </Target>
 
     <!--
-        In the outer build of an app built for several runtime identifiers, after the builds for each: the SDK merges
-        their apps by adding and replacing files, so the merged app's copy of the framework is removed when it is older
-        than an app's, and the merge writes it whole. The inputs are among the merge's own, and the output is the stamp
-        the merge writes, so the merge runs whenever this does, and a merge that fails leaves both to the next build.
+        In the outer build of an app built for several runtime identifiers, after the builds for each, and after
+        _OahuSwiftLanguage, which names the module: the SDK merges their apps by adding and replacing files, so the
+        merged app's copy of the framework is removed when it is older than an app's, and the merge writes it whole.
+        The inputs are among the merge's own, and the output is the stamp the merge writes, so the merge runs whenever
+        this does, and a merge that fails leaves both to the next build.
     -->
     <Target Name="_OahuRemoveMergedSwiftFramework"
             BeforeTargets="_CreateMergedAppBundle"
+            DependsOnTargets="_OahuSwiftLanguage"
             Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and '@(OahuSwiftPackage)' != '' and $([MSBuild]::IsOSPlatform('OSX'))"
             Inputs="@(_AssemblyPublishDirectories->'%(Identity)/Frameworks/$(OahuSwiftModule).framework/Info.plist')"
             Outputs="$(DeviceSpecificIntermediateOutputPath)$(_AppBundleName).mergestamp">

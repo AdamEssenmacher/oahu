@@ -8,8 +8,9 @@ set -Eeuo pipefail
 # 2. incremental: only the app's C# changed, so the Swift archive is skipped and the framework is not rewritten, and
 #    the app, linked again, still embeds and links the three;
 # 3. a resource changed: the framework is built again, and the app holds the new file;
-# 4. a resource removed, archived in a build that then fails before the SDK copies the frameworks: the next build
-#    archives nothing, and the app's bundle no longer holds it;
+# 4. a resource removed, archived in a build that then fails before the SDK copies the frameworks: the next build,
+#    to an app in another folder with the same intermediate folder, archives nothing, and that app does not hold it;
+#    then the build to the first app again, and neither does it;
 # 5. a runtime framework's slice changed in place, its Info.plist not: the framework is built again;
 # 6. a renamed contract: the framework is built again, with the new provider class and without the old one;
 # 7. a generation error: the build fails with the generator's error, runs no xcodebuild and leaves the framework;
@@ -196,8 +197,9 @@ build || fail 'The build after a resource changed failed.'
 [[ $(stat -f %m "$framework/Info.plist") != "$built" ]] || fail 'The build after a resource changed left the framework.'
 resources "$bundle" 'A changed plain file'
 
-# First in a build that archives and then fails before the SDK copies the frameworks into the app, so that the next
-# build, which archives nothing, is the one that must remove the app's earlier copy.
+# First in a build that archives and then fails before the SDK copies the frameworks into the app, so that a later
+# build, which archives nothing, is the one that must remove the app's earlier copy. The next is to another app, so
+# that the build to the first one after it must still remove that app's copy.
 step '4. A resource removed' resource-removed
 rm "$note"
 log=$copy/logs/resource-removed-failed.log
@@ -214,11 +216,16 @@ fi
 grep -qF 'A failure after the archive, before the SDK copies the frameworks.' "$log" || fail 'The build failed before the archive.'
 archived=$(echo "$framework"/ios-*-simulator/Screens.framework)/Screens_Screens.bundle
 [[ -d $archived && ! -e $archived/note.txt ]] || fail 'The failed build did not archive the package without note.txt.'
+log=$copy/logs/resource-removed-other.log
+other=$copy/other/SwiftPackageApp.app
+build "-p:AppBundleDir=$other" || fail 'The build to another app after a resource was removed failed.'
+grep -qF 'Skipping target "_OahuArchiveSwiftPackage" because all output files are up-to-date' "$log" ||
+    fail 'The build after the failed one archived the Swift package again.'
 log=$copy/logs/resource-removed.log
 build || fail 'The build after a resource was removed failed.'
 grep -qF 'Skipping target "_OahuArchiveSwiftPackage" because all output files are up-to-date' "$log" ||
-    fail 'The build after the failed one archived the Swift package again.'
-for holder in "$framework"/ios-*-simulator/Screens.framework "$bundle/Frameworks/Screens.framework"; do
+    fail 'The build after the one to another app archived the Swift package again.'
+for holder in "$framework"/ios-*-simulator/Screens.framework "$other/Frameworks/Screens.framework" "$bundle/Frameworks/Screens.framework"; do
     [[ -d $holder/Screens_Screens.bundle && ! -e $holder/Screens_Screens.bundle/note.txt ]] ||
         fail "After note.txt was removed, $holder still holds it, or holds no package bundle."
 done
