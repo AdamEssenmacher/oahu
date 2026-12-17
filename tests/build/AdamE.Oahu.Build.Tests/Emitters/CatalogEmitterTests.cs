@@ -81,6 +81,33 @@ public sealed partial class CatalogEmitterTests
         Assert.Equal(EmitRules.NameClash, Assert.Single(kotlin.Diagnostics).Id);
     }
 
+    // Swift compares strings by canonical equivalence: "\u00E9" and "e\u0301" are one Swift string, so two cases of
+    // those raw values would be one, in one catalog or in two. Kotlin compares them by code unit, as C# does.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Two_ids_of_one_swift_string_are_a_swift_clash_naming_both_and_kotlin_takes_them(bool twoCatalogs)
+    {
+        var set = EmitContextTests.Set(("App.ITasks", PreviewCapturesTests.Signature), ("App.IOthers", PreviewCapturesTests.Signature.Replace("contract Tasks", "contract Others", StringComparison.Ordinal)));
+        var tasks = set.Contracts.Single(contract => contract.Stamp.FullName == "App.ITasks");
+        var others = set.Contracts.Single(contract => contract.Stamp.FullName == "App.IOthers");
+        var composed = Preview(set, "Composed", "caf\u00E9") with { Contract = tasks };
+        var decomposed = Preview(set, "Decomposed", "cafe\u0301") with { Contract = twoCatalogs ? others : tasks };
+
+        var swift = Swift(set, decomposed, composed);
+        var kotlin = Kotlin(set, decomposed, composed);
+
+        var clash = Assert.Single(swift.Diagnostics);
+        Assert.Equal(EmitRules.NameClash, clash.Id);
+        Assert.Contains(
+            "the previews App.TaskPreviews.Decomposed, of ID \"cafe\\u{301}\", and App.TaskPreviews.Composed, of ID \"caf\\u{E9}\", have one Swift string as their IDs, as Swift compares strings by canonical equivalence: give one of them another ID",
+            clash.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(swift.Files, file => file.Path.Relative == "TasksPreviews.swift");
+        Assert.Equal(twoCatalogs, swift.Files.Any(file => file.Path.Relative == "OthersPreviews.swift"));
+        Assert.Empty(kotlin.Diagnostics);
+        Assert.Equal(twoCatalogs ? 2 : 1, kotlin.PreviewFiles.Length);
+    }
+
     [Theory]
     [InlineData("Id", "id")]
     [InlineData("Title", "title")]

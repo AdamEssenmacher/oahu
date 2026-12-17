@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using System.Text.Json.Nodes;
+using AdamE.Oahu.Analyzers.Model;
 using Xunit;
 
 namespace AdamE.Oahu.Build.Tests;
@@ -87,5 +90,68 @@ public sealed class NativeToolSwiftTests : IDisposable
         Assert.Equal("", output);
         Assert.Equal($"oahu-native : error OAHU300: [swift] the option module cannot be \"{module}\": {reason}.\n", error);
         Assert.False(Directory.Exists(Out));
+    }
+
+    // Swift compares IDs by canonical equivalence, which the tool composes them for. With invariant globalization .NET
+    // composes nothing, so an ID that is not ASCII cannot be compared with another: the run refuses it, and says why.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Without_unicode_normalization_an_id_that_is_not_ascii_is_refused(bool invariant)
+    {
+        var set = ContractSet.Read([Assembly], TestContext.Current.CancellationToken);
+        var screen = Assert.Single(set.Contracts);
+        JsonObject Preview(string id, string name) => new()
+        {
+            ["id"] = id,
+            ["title"] = name,
+            ["name"] = name,
+            ["source"] = $"App.ScreenPreviews.{name}",
+            ["contract"] = new JsonObject { ["name"] = screen.Stamp.FullName, ["assembly"] = screen.Stamp.Assembly, ["hash"] = ContractSignature.HashText(screen.Stamp.Model.Hash) },
+            ["streams"] = new JsonArray([.. screen.Stamp.Model.Streams.Where(stream => stream.Kind != StreamKind.Events).Select(stream => PreviewCapturesTests.Stream(stream.Number, "AA=="))]),
+        };
+        var capture = Path.Combine(_directory.FullName, "previews.json");
+        File.WriteAllText(capture, PreviewCapturesTests.Capture(Preview("caf\u00E9", "Composed"), Preview("plain", "Plain")));
+
+        var (exit, output, error) = Exec(invariant, "--assembly", Assembly, "--previews", capture, "--swift-out", Out, "--swift-module", "AppScreens");
+
+        if (!invariant)
+        {
+            Assert.Equal((0, ""), (exit, error));
+            Assert.Contains("swift: 5 written", output, StringComparison.Ordinal);
+            return;
+        }
+
+        Assert.Equal((2, ""), (exit, output));
+        Assert.StartsWith($"{Assembly} : error OAHU231: [swift] contract App.IScreenViewModel", error, StringComparison.Ordinal);
+        Assert.EndsWith(
+            ": the preview App.ScreenPreviews.Composed has the ID \"caf\\u{E9}\", which is not ASCII, and Swift compares IDs by " +
+            "canonical equivalence, which this run cannot, as its .NET has no Unicode normalization, as with invariant globalization: " +
+            "run the build with ICU, or give the preview an ASCII ID\n",
+            error,
+            StringComparison.Ordinal);
+        Assert.Single(error, '\n');
+    }
+
+    // The built tool as a process, with invariant globalization or without.
+    private static (int Exit, string Output, string Error) Exec(bool invariant, params string[] args)
+    {
+        var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        start.Environment["DOTNET_SYSTEM_GLOBALIZATION_INVARIANT"] = invariant ? "1" : "0";
+        start.ArgumentList.Add("exec");
+        start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "AdamE.Oahu.Build.dll"));
+        foreach (var arg in args)
+            start.ArgumentList.Add(arg);
+
+        using var process = Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+        var error = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+        Assert.True(process.WaitForExit(TimeSpan.FromSeconds(60)), "the tool ends");
+        return (process.ExitCode, output.Result, error.Result);
     }
 }

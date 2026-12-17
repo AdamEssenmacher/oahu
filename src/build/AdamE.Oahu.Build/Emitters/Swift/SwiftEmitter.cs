@@ -157,15 +157,18 @@ internal sealed class SwiftEmitter : INativeEmitter
 
     // The preview catalog of each generated model whose contract has previews: its name, in the scope of the module, and
     // its cases, each a preview's method's name as a member's, which two previews of the contract cannot share and which
-    // cannot be a member the enum has. A catalog with any of these problems is not generated.
+    // cannot be a member the enum has; and its IDs, which no other preview of the catalogs may have as Swift compares
+    // strings. A catalog with any of these problems is not generated.
     private static List<(SwiftCatalog Catalog, SetContract Contract, ModelRef Origin)> Catalogs(
         EmitContext context, IEnumerable<(SetContract Contract, ModelRef Origin)> models)
     {
+        var generated = models.ToList();
+        var clashing = SameIds(context, generated);
         var catalogs = new List<(SwiftCatalog Catalog, SetContract Contract, ModelRef Origin)>();
-        foreach (var (contract, origin) in models)
+        foreach (var (contract, origin) in generated)
         {
             var previews = context.Previews.Where(preview => ReferenceEquals(preview.Contract, contract)).ToList();
-            if (previews.Count == 0)
+            if (previews.Count == 0 || clashing.Contains(contract))
                 continue;
 
             var name = SwiftCatalog.Name(contract.Stamp.Model.NativeName);
@@ -177,6 +180,53 @@ internal sealed class SwiftEmitter : INativeEmitter
         }
 
         return catalogs;
+    }
+
+    // Swift compares strings by canonical equivalence, so two IDs that C# tells apart, as "\u00E9" and "e\u0301", can be
+    // one Swift string: two cases of one raw value, of which init(rawValue:) finds the first, or two catalogs' previews
+    // that the app cannot tell apart by ID. Each preview whose ID, composed (NFC), is an earlier one's, in ordinal order,
+    // is a clash naming both, and its catalog is not generated. Without the composition, as with invariant
+    // globalization, whose normalization does nothing, an ID that is not ASCII cannot be compared, which is said once.
+    // Returns the contracts whose catalogs are not generated.
+    private static HashSet<SetContract> SameIds(EmitContext context, List<(SetContract Contract, ModelRef Origin)> models)
+    {
+        var origins = new Dictionary<SetContract, ModelRef>(ReferenceEqualityComparer.Instance);
+        foreach (var (contract, origin) in models)
+            origins.Add(contract, origin);
+        var previews = context.Previews.Where(preview => origins.ContainsKey(preview.Contract)).ToList();
+        var clashing = new HashSet<SetContract>(ReferenceEqualityComparer.Instance);
+        var first = new Dictionary<string, CapturedPreview>(StringComparer.Ordinal);
+        foreach (var preview in previews)
+        {
+            if (SwiftCatalog.Composed(preview.Id) is not { } composed)
+            {
+                if (previews.Count > 1)
+                {
+                    context.Report(EmitRules.NameClash, origins[preview.Contract],
+                        $"the preview {preview.Source} has the ID {SwiftCatalog.Literal(preview.Id)}, which is not ASCII, and Swift compares " +
+                        "IDs by canonical equivalence, which this run cannot, as its .NET has no Unicode normalization, as with " +
+                        "invariant globalization: run the build with ICU, or give the preview an ASCII ID");
+                    clashing.Add(preview.Contract);
+                }
+
+                continue;
+            }
+
+            if (first.TryGetValue(composed, out var earlier))
+            {
+                context.Report(EmitRules.NameClash, origins[preview.Contract],
+                    $"the previews {earlier.Source}, of ID {SwiftCatalog.Literal(earlier.Id)}, and {preview.Source}, of ID " +
+                    $"{SwiftCatalog.Literal(preview.Id)}, have one Swift string as their IDs, as Swift compares strings by canonical " +
+                    "equivalence: give one of them another ID");
+                clashing.Add(preview.Contract);
+            }
+            else
+            {
+                first.Add(composed, preview);
+            }
+        }
+
+        return clashing;
     }
 
     // The model's streams and methods, in the scope of the model, and the names of its preview handle, in the scope of
