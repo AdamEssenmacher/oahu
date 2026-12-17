@@ -12,6 +12,7 @@ namespace AdamE.Oahu;
 /// <b>Rows.</b> <see cref="Items"/> is the rows now. <see cref="Apply"/> changes it at once, by its whole batch or not
 /// at all, and observers hear of the operations later, in a delivery turn of the source's loop.
 /// <see cref="Reconcile"/> works out the batch that leads to the rows it is given, and applies it the same way.
+/// <see cref="Update"/> replaces the row with a key by what a function returns for it, the same way.
 /// A valid batch that would exceed the loop's keyed-list operation limit still changes <see cref="Items"/> in full.
 /// The source skips queuing the batch. The loop drops the remaining deliveries and reports a limit fault if it
 /// still takes work. A list that <see cref="Items"/> returned never changes.
@@ -30,7 +31,7 @@ namespace AdamE.Oahu;
 /// <para>
 /// <b>The loop and threads.</b> On a thread with a loop, the first subscription or the first valid batch
 /// containing an operation binds the source. Clearing an empty list is such an operation. Before binding, a batch on a thread
-/// with no loop leaves the source unbound, and a subscribe there throws; once bound, <see cref="Apply"/>, <see cref="Reconcile"/>, <see cref="Subscribe"/> or
+/// with no loop leaves the source unbound, and a subscribe there throws; once bound, <see cref="Apply"/>, <see cref="Reconcile"/>, <see cref="Update"/>, <see cref="Subscribe"/> or
 /// disposing a subscription on another thread is a fault, whatever the batch holds or the rows are; and once its
 /// loop has stopped, faulted or been disposed, a
 /// batch still changes the rows, and the loop runs no further delivery turn. Reading <see cref="Items"/> or calling
@@ -66,9 +67,23 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
         "function, or by the disposal of what connect returned. They must not subscribe to the source.";
 
     private const string ChangedDirectlyMessage =
-        "A keyed-list source made with KeyedListSource<T>.FromConnection was changed through Apply or Reconcile of " +
-        "the source itself. Its rows are the other system's: change them through the KeyedListSource<T>.Connection " +
-        "that its connect function is given.";
+        "A keyed-list source made with KeyedListSource<T>.FromConnection was changed through Apply, Reconcile or " +
+        "Update of the source itself. Its rows are the other system's: change them through the " +
+        "KeyedListSource<T>.Connection that its connect function is given.";
+
+    private const string UpdateNullMessage =
+        "The change function given to KeyedListSource<T>.Update returned null. It must return the row, changed or " +
+        "not. Nothing was changed.";
+
+    private const string UpdateKeyMessage =
+        "The change function given to KeyedListSource<T>.Update returned a row with another key. It must keep the " +
+        "row's key: to give a row another key, remove the row and insert a new one. Nothing was changed.";
+
+    private const string UpdateRowsChangedMessage =
+        "The rows of a keyed-list source changed while the change function given to KeyedListSource<T>.Update ran: " +
+        "that function changed the source, or, before the source was bound to a loop, another thread did. The update " +
+        "was not applied, and the other change stands. A change function only returns the new row; call Update again " +
+        "to update the row as it is now.";
 
     private const string ReadReenteredMessage =
         "A keyed-list source made with KeyedListSource<T>.FromConnection was read by its own read function. That " +
@@ -174,8 +189,8 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     /// it. A screen checks its loop, as it does for any keyed-list source.
     /// </para>
     /// <para>
-    /// <b>Changed only through its connection.</b> Its rows are the other system's, so <see cref="Apply"/> and
-    /// <see cref="Reconcile"/> of the source itself always refuse with an <see cref="InvalidOperationException"/>, before
+    /// <b>Changed only through its connection.</b> Its rows are the other system's, so <see cref="Apply"/>,
+    /// <see cref="Reconcile"/> and <see cref="Update"/> of the source itself always refuse with an <see cref="InvalidOperationException"/>, before
     /// they check or bind anything. A change goes through the <see cref="Connection"/>, which applies it while it is
     /// connected and ignores it once it is dead: a change on its way as the source disconnected, such as work posted to
     /// the loop before then, does not reach a later connection, whose rows were read afresh and may hold it already.
@@ -466,6 +481,78 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
         Change(default, rows);
     }
 
+    /// <summary>
+    /// Replaces the row with <paramref name="key"/> by what <paramref name="change"/> returns for it, by one
+    /// <see cref="ListOp{T}.Replace"/> that it applies as <see cref="Apply"/> does.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// If no row has <paramref name="key"/>, it returns false, does not call <paramref name="change"/>, and changes,
+    /// queues and binds nothing. If <paramref name="change"/> returns a row equal to the one it was given, as
+    /// <see cref="EqualityComparer{T}.Default"/> compares them, it returns true and changes, queues and binds nothing.
+    /// Otherwise it applies the replace and returns true: <see cref="Items"/> changes at once, and observers receive the
+    /// replace in a later delivery turn.
+    /// </para>
+    /// <para>
+    /// <paramref name="change"/> is called once, with no lock held. It must only return the new row, and must not
+    /// change this source. If the rows changed while it ran, the update throws an
+    /// <see cref="InvalidOperationException"/> and applies nothing, and the other change stands: whether
+    /// <paramref name="change"/> changed the source, or, before the source is bound to a loop, another thread did.
+    /// Once the source is bound, only its loop's thread changes it.
+    /// </para>
+    /// </remarks>
+    /// <param name="key">The key of the row to replace. Keys compare ordinally.</param>
+    /// <param name="change">Gives the new row for the row as it is now. It keeps the row's key.</param>
+    /// <returns>Whether the list has a row with <paramref name="key"/>.</returns>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="change"/> returned null, or a row with another key. Nothing changes.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// The rows changed while <paramref name="change"/> ran; it was called by a row's own code, its Key or Equals,
+    /// while this source was working out or checking a batch; or the source was made with
+    /// <see cref="FromConnection"/>, whose rows change only through its <see cref="Connection"/>. Nothing changes.
+    /// </exception>
+    /// <exception cref="OverflowException">
+    /// Queuing the replace would exceed <see cref="int.MaxValue"/> pending operations. Nothing changes.
+    /// </exception>
+    /// <exception cref="OahuFaultException">
+    /// The source is bound and the caller is not on its loop's thread, whatever the key. The fault is reported too,
+    /// <paramref name="change"/> is not called, and nothing changes.
+    /// </exception>
+    public bool Update(string key, Func<T, T> change)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        ArgumentNullException.ThrowIfNull(change);
+        CheckCanChange();
+        ThrowIfBusy();
+
+        // The rows as change sees them. A change since then, by change itself or by another thread while the source
+        // is unbound, gives _items another list: Commit compares it, inside Change's exclusion, before it applies.
+        var items = _items;
+        var index = IndexIn(items, key);
+        if (index < 0)
+            return false;
+
+        var row = items[index];
+        var updated = change(row);
+        if (updated is null)
+            throw new ArgumentException(UpdateNullMessage, nameof(change));
+        if (!string.Equals(updated.Key, key, StringComparison.Ordinal))
+            throw new ArgumentException(UpdateKeyMessage, nameof(change));
+
+        if (EqualityComparer<T>.Default.Equals(updated, row))
+        {
+            // Nothing to apply, so the check Commit makes is made here.
+            if (!ReferenceEquals(_items, items))
+                throw new InvalidOperationException(UpdateRowsChangedMessage);
+            return true;
+        }
+
+        Change([new ListOp<T>.Replace(index, updated)], rows: null, expected: items);
+        return true;
+    }
+
     // A bound source is changed on its loop's thread only, so the thread check comes first. A source made with
     // FromConnection is changed only through its connection.
     private void CheckCanChange()
@@ -478,8 +565,9 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     // Changes the rows by the operations, or, when rows is given, by the batch that leads to those rows. The path is
     // chosen once. While the source is unbound, the batch is worked out, checked and applied under the binding lock,
     // which a bind and every change to an unbound source take, so the source stays unbound, and its rows as they are,
-    // until the batch is applied. Once it is bound, all of that happens on the loop's thread.
-    private void Change(ImmutableArray<ListOp<T>> operations, List<T>? rows)
+    // until the batch is applied. Once it is bound, all of that happens on the loop's thread. When expected is given,
+    // the batch applies only to those rows: Update's, read before its change function ran.
+    private void Change(ImmutableArray<ListOp<T>> operations, List<T>? rows, ImmutableList<T>? expected = null)
     {
         var loop = Volatile.Read(ref _loop);
         if (loop is null)
@@ -491,7 +579,7 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
                 {
                     // No one has subscribed to an unbound source, so there is nothing to queue. A valid nonempty
                     // batch on a thread that has a loop binds the source to it.
-                    if (Commit(operations, rows, loop: null) && OahuLoop.ForCurrentThread is { } here)
+                    if (Commit(operations, rows, loop: null, expected) && OahuLoop.ForCurrentThread is { } here)
                         Volatile.Write(ref _loop, here);
                     return;
                 }
@@ -499,13 +587,17 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
         }
 
         loop.CheckThread(AppliedOffThreadMessage);
-        Commit(operations, rows, loop);
+        Commit(operations, rows, loop, expected);
     }
 
     // Works out the batch if rows is given, validates it, and commits a nonempty batch. While validating, the rows'
     // own code cannot change or subscribe to this source. Change excludes changes from other threads.
-    private bool Commit(ImmutableArray<ListOp<T>> operations, List<T>? rows, OahuLoop? loop)
+    private bool Commit(ImmutableArray<ListOp<T>> operations, List<T>? rows, OahuLoop? loop, ImmutableList<T>? expected)
     {
+        // A list _items held is never changed, so the same list means the same rows.
+        if (expected is not null && !ReferenceEquals(_items, expected))
+            throw new InvalidOperationException(UpdateRowsChangedMessage);
+
         ImmutableList<T> items;
         ImmutableHashSet<string> keys;
         _busyThread = Environment.CurrentManagedThreadId;
