@@ -214,7 +214,7 @@ public sealed class OahuTestLoopScopeTests
             }));
 
             Assert.Equal(
-                "The test loop's loop was disposed directly. Mount and RunAsNativeCall are refused, as they would " +
+                "The test loop's loop was disposed directly. Mount, Open and RunAsNativeCall are refused, as they would " +
                 "reach the thread's other loop, if it has one.",
                 Assert.IsType<ObjectDisposedException>(thrown).Message);
             Assert.Null(child.Exporter);

@@ -33,3 +33,10 @@ AdamE.Oahu.Testing.OahuPreviewAttribute.Title.get -> string?
 AdamE.Oahu.Testing.OahuPreviewAttribute.Title.init -> void
 AdamE.Oahu.Testing.OahuPreviews
 static AdamE.Oahu.Testing.OahuPreviews.Capture(System.Reflection.Assembly! fixtures, System.IO.Stream! output) -> void
+AdamE.Oahu.Testing.OahuTestLoop.Open<TContract>(TContract! viewModel, System.IDisposable? owned = null) -> AdamE.Oahu.Testing.OahuTestScreen<TContract!>!
+AdamE.Oahu.Testing.OahuTestScreen<TContract>
+AdamE.Oahu.Testing.OahuTestScreen<TContract>.Close() -> void
+AdamE.Oahu.Testing.OahuTestScreen<TContract>.Dispose() -> void
+AdamE.Oahu.Testing.OahuTestScreen<TContract>.IsClosed.get -> bool
+AdamE.Oahu.Testing.OahuTestScreen<TContract>.Model.get -> TContract!
+AdamE.Oahu.Testing.OahuTestScreen<TContract>.Received<T>(System.Func<TContract!, System.IObservable<T>!>! stream) -> System.Collections.Generic.IReadOnlyList<T>!
