@@ -98,33 +98,37 @@ fi
 # Prints the runtime for the selected Xcode: the one of its simulator SDK's version, or, when the machine does not have
 # it, the newest older one of the same major version. An image can have an Xcode before it has that Xcode's simulator
 # runtime, and an app built with the newer SDK runs on the older runtime. A runtime newer than the SDK may be a beta, and
-# one whose ID ends in more than its version is for one device, so neither is taken.
+# one whose ID ends in more than its version is for one device, so neither is taken. After the runtime's ID and a space it
+# prints the type of the newest iPhone that runtime supports: Xcode lists them newest first.
 selected_runtime() {
-    local sdk_version runtimes runtime
+    local sdk_version runtimes chosen
     sdk_version=$(xcrun --sdk iphonesimulator --show-sdk-version) || return 1
     if [[ ! $sdk_version =~ ^([0-9]+)\.([0-9]+) ]]; then
         echo "Unexpected iOS simulator SDK version '$sdk_version'." >&2
         return 1
     fi
     runtimes=$(xcrun simctl list runtimes -j) || return 1
-    runtime=$(jq -r --argjson major "${BASH_REMATCH[1]}" --argjson minor "${BASH_REMATCH[2]}" '
+    chosen=$(jq -r --argjson major "${BASH_REMATCH[1]}" --argjson minor "${BASH_REMATCH[2]}" '
         [.runtimes[]
-            | select(.isAvailable and any(.supportedDeviceTypes[]?; .productFamily == "iPhone"))
+            | select(.isAvailable)
+            | .iphone = first(.supportedDeviceTypes[]? | select(.productFamily == "iPhone") | .identifier)
             | . + (.identifier | capture("SimRuntime\\.iOS-(?<major>[0-9]+)-(?<minor>[0-9]+)$") | map_values(tonumber))
             | select(.major == $major and .minor <= $minor)]
-        | max_by(.minor).identifier // empty' <<< "$runtimes") || return 1
-    if [[ -z $runtime ]]; then
+        | max_by(.minor) // empty
+        | "\(.identifier) \(.iphone)"' <<< "$runtimes") || return 1
+    if [[ -z $chosen ]]; then
         echo "No available iOS ${BASH_REMATCH[1]} simulator runtime with an iPhone, of version $sdk_version or older. Installed runtimes:" >&2
         jq -r '.runtimes[] | "  \(.identifier) \(.version) available=\(.isAvailable)"' <<< "$runtimes" >&2
         return 1
     fi
-    if [[ $runtime != *.iOS-${BASH_REMATCH[1]}-${BASH_REMATCH[2]} ]]; then
-        echo "No simulator runtime of the SDK's version, $sdk_version, so $runtime is used." >&2
+    if [[ ${chosen% *} != *.iOS-${BASH_REMATCH[1]}-${BASH_REMATCH[2]} ]]; then
+        echo "No simulator runtime of the SDK's version, $sdk_version, so ${chosen% *} is used." >&2
     fi
-    echo "$runtime"
+    echo "$chosen"
 }
 if [[ $mode == find ]]; then
     runtime=$(selected_runtime) || exit 1
+    runtime=${runtime% *}
     devices=$(xcrun simctl list devices available -j) || exit 1
     found=$(jq -r --arg id "$runtime" 'first(.devices[$id][]? | select(.name | startswith("iPhone")) | .udid) // empty' <<< "$devices") || exit 1
     if ! is_simulator_id "$found"; then
@@ -139,13 +143,10 @@ fi
 # Creates a simulator and prints its ID. It is called in a command substitution, where a failed command does not
 # end the script, so each step returns its own failure.
 create_simulator() {
-    local runtime runtimes device_type created
-    runtime=$(selected_runtime) || return 1
-    runtimes=$(xcrun simctl list runtimes -j) || return 1
-    # Xcode lists the device types newest first; the first iPhone is the newest one the runtime supports.
-    device_type=$(jq -r --arg id "$runtime" \
-        'first(.runtimes[] | select(.identifier == $id) | .supportedDeviceTypes[] | select(.productFamily == "iPhone") | .identifier)' \
-        <<< "$runtimes") || return 1
+    local chosen runtime device_type created
+    chosen=$(selected_runtime) || return 1
+    runtime=${chosen% *}
+    device_type=${chosen#* }
     created=$(xcrun simctl create "oahu-probe-$$" "$device_type" "$runtime") || return 1
     if ! is_simulator_id "$created"; then
         echo "simctl create printed '$created', which is not a simulator ID." >&2
