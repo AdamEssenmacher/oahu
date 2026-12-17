@@ -10,7 +10,6 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
@@ -184,10 +183,12 @@ public fun rememberOahuTextFieldState(property: KMutableProperty0<String>): Oahu
  * until the next one its text is that from before the edit, which the state would take for a refusal of it.
  *
  * Once the list has no row of that key, the field shows the text of [row] as last composed, and an edit is proposed to
- * nothing, so nothing typed reaches the view model or a row the list gains later with the same key. The state belongs to
- * the key of [row]: a row of another key gets a state of its own in the composition that gives it, as for the property
- * overload, even in a list the app does not key. The latest [rows], [key], [text] and [propose] are used. Each read
- * searches [rows] from the start.
+ * nothing. A row the list gains later with the key is shown with its own text once the state has seen it; a key typed
+ * in the same turn as the row's return is made to the text still shown, as for any change of the model's just before a
+ * key. The state belongs to the key of [row] alone: a row of another key gets a state of its own in the composition that
+ * gives it, as for the property overload, even in a list the app does not key, and rows of another model with the same
+ * keys share it, so its undo history would reach that model: give each model its own with `key(model)` around the list.
+ * The latest [rows], [key], [text] and [propose] are used. Each read searches [rows] from the start.
  */
 @Composable
 public fun <T> rememberOahuTextFieldState(
@@ -200,15 +201,12 @@ public fun <T> rememberOahuTextFieldState(
     val rowKey = key(row)
     // The parameter named key hides Compose's key, so the call names it in full.
     return androidx.compose.runtime.key(rowKey) {
-        // Snapshot state, so a gone row's field shows the row as last composed even when only that composition
-        // changed it: the state's effect reads the row through value only while the list has no row of this key.
-        val drawn by rememberUpdatedState(row)
         val find = { now: List<T> -> now.indexOfFirst { key(it) == rowKey } }
         rememberOahuTextFieldState(
             {
                 val now = rows()
                 val index = find(now)
-                text(if (index >= 0) now[index] else drawn)
+                text(if (index >= 0) now[index] else row)
             },
             { if (find(rows()) >= 0) propose(it) },
         )

@@ -202,6 +202,28 @@ class OahuRowTextFieldStateTest {
         assertShows("c", "C", TextRange(1))
     }
 
+    @Test
+    fun aCompositionSurvivesTheFocusedRowMoving() {
+        val model = Answers(Answer("a", "A"), Answer("b", "B"))
+        showLazy(model)
+        focus("b")
+        select(1)
+        ui.runOnIdle { input.setComposingText("n", 1) }
+        val kept = field("b")
+        ui.runOnIdle { model.rows = model.rows.reversed() }
+        ui.onNodeWithTag("b").assertIsFocused()
+        ui.runOnIdle {
+            assertSame(kept, fields["b"])
+            assertEquals("Bn", kept.state.text.toString())
+            assertEquals(TextRange(1, 2), kept.state.composition)
+        }
+        ui.runOnIdle { input.commitText("m", 1) }
+        ui.runOnIdle { assertEquals(null, kept.state.composition) }
+        assertShows("b", "Bm", TextRange(2))
+        assertEquals(listOf("b" to "Bn", "b" to "Bm"), model.proposals)
+        assertShows("a", "A", TextRange(1))
+    }
+
     /** Without keys a position keeps its field, and the row now there gets a state of its own, with no history. */
     @OptIn(ExperimentalFoundationApi::class)
     @Test
@@ -247,6 +269,22 @@ class OahuRowTextFieldStateTest {
         assertShows("a", "new", TextRange(3))
         assertEquals(listOf("a" to "A1"), model.proposals)
         assertEquals("new", model.text("a"))
+    }
+
+    /** A composition alone gives a newer row while the list has none of its key: the field shows the newer text. */
+    @Test
+    fun aNewerRowComposedWhileTheListHasNoneOfItsKeyIsShown() {
+        val model = Answers(Answer("a", "A"), Answer("b", "B"))
+        var shown by mutableStateOf(model.rows[0])
+        ui.setContent { AnswerField(model, shown) }
+        focus("a")
+        ui.runOnIdle { model.rows = model.rows.drop(1) }
+        assertShows("a", "A", TextRange(1))
+        ui.runOnIdle { shown = Answer("a", "newer") }
+        assertShows("a", "newer", TextRange(5))
+        type("1")
+        assertShows("a", "newer", TextRange(5))
+        assertEquals(emptyList<Pair<String, String>>(), model.proposals)
     }
 
     @Test
