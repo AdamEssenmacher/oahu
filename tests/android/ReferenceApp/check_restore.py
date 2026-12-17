@@ -24,8 +24,9 @@ while time.monotonic() < deadline:
 else:
     raise AssertionError("Activity never went into the background")
 
+activity = adb("shell", "cmd", "package", "resolve-activity", "--brief", package).splitlines()[-1]
 adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN", "-c",
-    "android.intent.category.LAUNCHER", "-f", "0x10200000", "-p", package)
+    "android.intent.category.LAUNCHER", "-f", "0x10200000", "-n", activity)
 wait_for("Choose seedlings")
 if adb("shell", "pidof", package).strip() == pid:
     raise AssertionError("Expected a new gallery process")
