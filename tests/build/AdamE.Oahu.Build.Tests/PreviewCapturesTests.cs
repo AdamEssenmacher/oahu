@@ -307,4 +307,39 @@ public sealed class PreviewCapturesTests : IDisposable
         Assert.Equal(["tasks-empty"], previews.Select(preview => preview.Id));
         Assert.Empty(messages);
     }
+
+    // A capture OahuPreviews.Capture writes of the testing package's fixtures assembly, read back: each field as its
+    // fixture gave it, joined to the contract the assembly registers by its full metadata name, that of a contract
+    // nested in a class included, and checked against the hash the stamp reader reads.
+    [Fact]
+    public void A_capture_of_a_fixtures_assembly_reads_back_each_field()
+    {
+        var assembly = typeof(AdamE.Oahu.Testing.Previews.TasksPreviews).Assembly;
+        var path = Path.Combine(_directory.FullName, "capture.json");
+        using (var output = System.IO.File.Create(path))
+            AdamE.Oahu.Testing.OahuPreviews.Capture(assembly, output);
+        var set = ContractSet.Read([assembly.Location], TestContext.Current.CancellationToken);
+
+        var (previews, messages) = Read(set, path);
+
+        Assert.Empty(messages);
+        Assert.Equal(["TasksViewModel.Loaded", "TasksViewModel.Nothing_yet", "badge-new", "tasks-seeded"], previews.Select(preview => preview.Id));
+        Assert.All(previews, preview => Assert.Equal(path, preview.File));
+        var badge = previews[2];
+        Assert.Equal(("A new badge", "New_badge", "AdamE.Oahu.Testing.Previews.BadgePreviews.New_badge"), (badge.Title, badge.Name, badge.Source));
+        Assert.Same(set.Contracts.Single(contract => contract.Stamp.FullName == "AdamE.Oahu.Testing.Previews.Panels+IBadgeViewModel"), badge.Contract);
+        Assert.Equal("AdamE.Oahu.Testing.Previews", badge.Contract.Stamp.Assembly);
+        Assert.Equal([(0, Text("New"))], badge.Streams.Select(stream => (stream.Number, stream.Bytes.ToArray())));
+        var seeded = previews[3];
+        Assert.Equal(("Two tasks", "Seeded", "AdamE.Oahu.Testing.Previews.TasksPreviews.Seeded"), (seeded.Title, seeded.Name, seeded.Source));
+        Assert.Same(set.Contracts.Single(contract => contract.Stamp.FullName == "AdamE.Oahu.Testing.Previews.ITasksViewModel"), seeded.Contract);
+        // A nullable string is its presence byte and the string; a string its length and UTF-8 bytes; a keyed list one
+        // batch of a clear, tag 4, and an insert, tag 0, of each row at its index.
+        byte[] rows = [3, 4, 0, 0, .. Text("a"), .. Text("Write"), 0, 1, .. Text("b"), .. Text("Test")];
+        Assert.Equal(
+            [(0, [1, .. Text("Due today")]), (1, Text("Buy milk")), (3, rows)],
+            seeded.Streams.Select(stream => (stream.Number, stream.Bytes.ToArray())));
+
+        static byte[] Text(string value) => [(byte)Encoding.UTF8.GetByteCount(value), .. Encoding.UTF8.GetBytes(value)];
+    }
 }
