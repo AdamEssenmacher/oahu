@@ -43,7 +43,7 @@ public sealed class ExporterEditTests
     private const int EditMixedInt = 14;
     private const int EditMixedString = 15;
 
-    private const string LateMessage = "The edit of stream 1 returned before its value settled";
+    private const string LateMessage = "The edit of stream 1 of EditsViewModel returned before its value settled";
 
     [Fact]
     public void An_accepted_edit_reaches_the_screen_before_the_call_returns()
@@ -345,7 +345,7 @@ public sealed class ExporterEditTests
 
         // The fault names the member, and carries what the reader found wrong with the bytes.
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
-        Assert.StartsWith($"Member {EditCustom}'s argument is not its value in the wire format: ", fault.Message);
+        Assert.StartsWith($"Member {EditCustom} of EditsViewModel's argument is not its value in the wire format: ", fault.Message);
         Assert.IsType<OahuFormatException>(fault.InnerException);
         Assert.Equal(0, screen.ViewModel.Custom.Edits);
     }
@@ -636,7 +636,7 @@ public sealed class ExporterEditTests
         else
         {
             // Never delivered: the turn's end still checks it.
-            Assert.StartsWith("The edit of stream 4 returned", Assert.Single(host.Sink.Faults).Message, StringComparison.Ordinal);
+            Assert.StartsWith("The edit of stream 4 of EditsViewModel returned", Assert.Single(host.Sink.Faults).Message, StringComparison.Ordinal);
         }
     }
 
@@ -695,7 +695,7 @@ public sealed class ExporterEditTests
         Assert.Empty(host.Sink.Faults);
         Assert.True(host.Dispatcher.PostedCount > 0);
         screen.Exporter.Subscribe(Title);
-        Assert.StartsWith("The edit of stream 4 returned", Assert.Single(host.Sink.Faults).Message, StringComparison.Ordinal);
+        Assert.StartsWith("The edit of stream 4 of EditsViewModel returned", Assert.Single(host.Sink.Faults).Message, StringComparison.Ordinal);
         Assert.Empty(host.Failures.Failures);
     }
 
@@ -1260,7 +1260,7 @@ public sealed class ExporterEditTests
 
         screen.Exporter.Run(EditCustom, IntBytes(5));
 
-        Assert.StartsWith("The edit of stream 4 returned", Assert.Single(host.Sink.Faults).Message);
+        Assert.StartsWith("The edit of stream 4 of EditsViewModel returned", Assert.Single(host.Sink.Faults).Message);
     }
 
     [Fact]
@@ -1419,7 +1419,7 @@ public sealed class ExporterEditTests
         screen.Exporter.Run(EditNames, StringBytes("Plan"));
 
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
-        Assert.Equal("Stream 6 is not an editable of System.String, so it is not the one edited.", fault.Message);
+        Assert.Equal("Stream 6 of EditsViewModel is not an editable of System.String, so it is not the one edited.", fault.Message);
         Assert.Equal(0, screen.ViewModel.Names.Edits);
         Assert.Empty(host.Failures.Failures);
     }
@@ -1461,7 +1461,7 @@ public sealed class ExporterEditTests
 
         Assert.Equal(2, screen.ViewModel.FreshEdits);
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
-        Assert.Contains("Edits of stream 5 used different objects during one delivery", fault.Message);
+        Assert.Contains("Edits of stream 5 of EditsViewModel used different objects during one delivery", fault.Message);
         Assert.Contains("a property that makes a new editable at each read", fault.Message);
         Assert.Empty(host.Failures.Failures);
     }
@@ -1492,7 +1492,7 @@ public sealed class ExporterEditTests
         Assert.Equal(5, ((IOahuState<int>)screen.ViewModel.Mixed).Current);
         Assert.Equal(2, screen.ViewModel.Mixed.Edits);
         if (subscribed)
-            Assert.Contains("Edits of stream 9 used different value types", Assert.Single(host.Sink.Faults).Message);
+            Assert.Contains("Edits of stream 9 of EditsViewModel used different value types", Assert.Single(host.Sink.Faults).Message);
         else
             Assert.Empty(host.Sink.Faults);
         Assert.Empty(host.Failures.Failures);
@@ -1508,7 +1508,7 @@ public sealed class ExporterEditTests
 
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
         Assert.Equal(
-            "Stream 7 has no source: the view model's editable is null. A stream of a contract is never null.",
+            "Stream 7 of EditsViewModel has no source: the view model's editable is null. A stream of a contract is never null.",
             fault.Message);
         Assert.Empty(host.Failures.Failures);
     }
@@ -1524,7 +1524,7 @@ public sealed class ExporterEditTests
 
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
         Assert.Equal(
-            "Stream 7 has no source: the view model's editable is null. A stream of a contract is never null.",
+            "Stream 7 of EditsViewModel has no source: the view model's editable is null. A stream of a contract is never null.",
             fault.Message);
     }
 
@@ -1540,7 +1540,7 @@ public sealed class ExporterEditTests
         // Oahu's own type, so the default end of the app prints the message, as for a null method given to Call.
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
         Assert.Equal(
-            $"Member {EditCustomWithoutReader} has no argument reader: the exporter gave CallEdit a null one.",
+            $"Member {EditCustomWithoutReader} of EditsViewModel has no argument reader: the exporter gave CallEdit a null one.",
             fault.Message);
         Assert.Equal(held, screen.ViewModel.Custom.Current);
         Assert.Empty(host.Failures.Failures);
@@ -1592,17 +1592,17 @@ public sealed class ExporterEditTests
         switch (rule)
         {
             case "settles late":
-                Assert.StartsWith("The edit of stream -9 returned before its value settled", message);
+                Assert.StartsWith("The edit of stream -9 of EditsViewModel returned before its value settled", message);
                 break;
             case "is given another object":
                 Assert.Equal(OtherObject("-8"), message);
                 break;
             case "is forwarded as another type":
-                Assert.Equal("Stream -7 is not an editable of System.String, so it is not the one edited.", message);
+                Assert.Equal("Stream -7 of EditsViewModel is not an editable of System.String, so it is not the one edited.", message);
                 break;
             default:
                 Assert.Equal(
-                    "Stream -6 has no source: the view model's editable is null. A stream of a contract is never null.",
+                    "Stream -6 of EditsViewModel has no source: the view model's editable is null. A stream of a contract is never null.",
                     message);
                 break;
         }
@@ -1662,7 +1662,7 @@ public sealed class ExporterEditTests
 
     // The fault for an edit given another object than its stream forwards.
     private static string OtherObject(string stream) =>
-        $"The edit of stream {stream} was given a different object from the one the stream forwards to the screen. " +
+        $"The edit of stream {stream} of EditsViewModel was given a different object from the one the stream forwards to the screen. " +
         "A stream's property returns the same object each time it is read: the likely cause is a property that makes " +
         "a new editable at each read.";
 

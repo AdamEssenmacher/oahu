@@ -32,7 +32,7 @@ internal static class HostLoopChecks
         passed &= await Check("a throwing fault handler fails fast naming both types", VerifyThrowingFaultHandlerFailsFastAsync);
 
         // Creates the process's loop, so it comes after every check that creates a loop of its own on the main thread.
-        var failures = new List<(Exception Failure, bool OnMain)>();
+        var failures = new List<(Exception Failure, string? Contract, bool OnMain)>();
         IosMainThreadHost? host = null;
         passed &= await Check("options are taken only by the call that creates the loop", () => VerifyInitialize(failures, out host));
         if (host is null)
@@ -68,12 +68,12 @@ internal static class HostLoopChecks
     }
 
     // The process's loop: the parameterless call is then a no-op, and options after initialization are refused.
-    private static void VerifyInitialize(List<(Exception Failure, bool OnMain)> failures, out IosMainThreadHost? created)
+    private static void VerifyInitialize(List<(Exception Failure, string? Contract, bool OnMain)> failures, out IosMainThreadHost? created)
     {
         created = null;
         var options = new OahuHostOptions
         {
-            OnFailure = failure => failures.Add((failure, OnMainThread)),
+            OnFailure = failure => failures.Add((failure.Exception, failure.ContractName, OnMainThread)),
             OnFault = static fault => throw new InvalidOperationException("Unexpected fault.", fault),
         };
         OahuScreens.Initialize(options);
@@ -138,7 +138,7 @@ internal static class HostLoopChecks
         var host = new IosMainThreadHost(
             new OahuHostOptions
             {
-                OnFailure = failure => { steps.Add("failure " + failure.Message); throw thrown; },
+                OnFailure = failure => { steps.Add("failure " + failure.Exception.Message); throw thrown; },
                 OnFault = fault => { faulted = fault; steps.Add("fault " + OnMainThread); },
             },
             endProcess: fault => steps.Add("end " + ReferenceEquals(fault, faulted)),
@@ -181,7 +181,7 @@ internal static class HostLoopChecks
         var host = new IosMainThreadHost(null, _ => Interlocked.Increment(ref ends), NoFailFast);
         var described = await Within(Task.Run(() =>
         {
-            ((IOahuFailureSink)host).ReportFailure(hostile);
+            ((IOahuFailureSink)host).ReportFailure(new OahuFailure(hostile, "ProbeViewModel", "save"));
             ((IOahuFaultSink)host).HandleFatalFault(hostile);
             return OahuExceptionDescription.Describe(new AggregateException(new ArgumentException("inner"), hostile));
         }), "the default handlers on a worker");
@@ -204,7 +204,7 @@ internal static class HostLoopChecks
         // The description lists 16 inner exceptions of each and stops near its budget with a notice of the rest.
         var aggregate = new AggregateException(Enumerable.Range(0, 16).Select(static _ =>
             (Exception)new AggregateException(Enumerable.Range(0, 16).Select(static _ => new ArgumentOutOfRangeException()))));
-        var expected = "An Oahu method failed: " + OahuExceptionDescription.Describe(aggregate);
+        var expected = "ProbeViewModel.save failed: " + OahuExceptionDescription.Describe(aggregate);
         if (System.Text.Encoding.UTF8.GetByteCount(expected) < 2500 ||
             !expected.EndsWith("more inner exceptions not listed", StringComparison.Ordinal))
             throw new InvalidOperationException("The description is too short to need several entries: " + expected.Length);
@@ -212,7 +212,7 @@ internal static class HostLoopChecks
         using var store = OSLog.OSLogStore.CreateStore(OSLog.OSLogStoreScope.CurrentProcessIdentifier, out var error) ??
             throw new InvalidOperationException("The log store did not open: " + error?.LocalizedDescription);
         using var start = store.GetPosition(NSDate.Now.AddSeconds(-1));
-        IosMainThreadHost.LogFailure(aggregate);
+        IosMainThreadHost.LogFailure(new OahuFailure(aggregate, "ProbeViewModel", "save"));
 
         // A timeout says how many reads finished and what the last one held, which tells entries that never came
         // from a read that never returned.
@@ -377,7 +377,7 @@ internal static class HostLoopChecks
 
     // A method that throws reaches OnFailure on the main thread, inside the call; one that throws after an await of a
     // worker's task resumes on the main thread first, and its failure arrives there later.
-    private static async Task VerifyFailuresAsync(List<(Exception Failure, bool OnMain)> failures)
+    private static async Task VerifyFailuresAsync(List<(Exception Failure, string? Contract, bool OnMain)> failures)
     {
         var exporter = new HostProbeExporter();
         exporter.Run(HostProbeExporter.Throws, []);

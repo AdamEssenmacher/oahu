@@ -34,6 +34,22 @@ public sealed class ExceptionDescriptionTests
     }
 
     [Fact]
+    public void AFailureSaysWhereItCameFromAndLeavesTheMessageOut()
+    {
+        var thrown = new IOException("The user's file name.");
+
+        Assert.Equal(
+            "TasksViewModel.save failed: System.IO.IOException",
+            OahuExceptionDescription.DescribeFailure(new AdamE.Oahu.Hosting.OahuFailure(thrown, "TasksViewModel", "save")));
+        Assert.Equal(
+            "TasksViewModel failed: System.IO.IOException",
+            OahuExceptionDescription.DescribeFailure(new AdamE.Oahu.Hosting.OahuFailure(thrown, "TasksViewModel", null)));
+        Assert.Equal(
+            "An Oahu screen failed: System.IO.IOException",
+            OahuExceptionDescription.DescribeFailure(new AdamE.Oahu.Hosting.OahuFailure(thrown, null, null)));
+    }
+
+    [Fact]
     public void WritesTheMessageOfOahusOwnExceptionsOnly()
     {
         Assert.Equal(

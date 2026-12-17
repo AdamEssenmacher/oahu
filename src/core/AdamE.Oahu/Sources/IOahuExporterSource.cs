@@ -8,13 +8,15 @@ internal interface IOahuExporterSource<out T>
     IDisposable SubscribeToExporter(IObserver<T> observer, ExporterStream stream);
 }
 
-internal readonly record struct ExporterStream(OahuLoop Loop, int Number)
+// The exporter names the stream in a fault's message. It is held only while the subscription is made.
+internal readonly record struct ExporterStream(OahuLoop Loop, int Number, OahuExporter? Exporter = null)
 {
     internal void CheckLoop(OahuLoop sourceLoop)
     {
         if (sourceLoop != Loop)
             throw new OahuFaultException(
-                FormattableString.Invariant($"Stream {Number} cannot subscribe to a source bound to a different loop.") +
+                (Exporter?.StreamText(Number) ?? FormattableString.Invariant($"Stream {Number}")) +
+                " cannot subscribe to a source bound to a different loop." +
                 " A source stays bound to its first loop. " +
                 "For the new screen, create the view model again with fresh sources.");
     }

@@ -52,7 +52,7 @@ internal static partial class ContainerChecks
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
-    internal static async Task<bool> RunAsync(List<(Exception Failure, bool OnMain)> failures)
+    internal static async Task<bool> RunAsync(List<(Exception Failure, string? Contract, bool OnMain)> failures)
     {
         var passed = await HostLoopChecks.Check("CreateContainer refuses a null argument or a worker and leaves owned", VerifyArgumentsLeaveOwnedAsync);
         passed &= await HostLoopChecks.Check("CreateContainer with a factory refuses a null factory or a worker and runs nothing", VerifyFactoryArgumentsRunNothingAsync);
@@ -114,7 +114,7 @@ internal static partial class ContainerChecks
     // cancels it, and its cancellation sets a last greeting, which must reach no sink, nor fault. No completion is sent
     // once the close has begun, so what returns the awaited call is the Swift connection's close, which the handle's
     // close runs before the host releases the port.
-    private static async Task VerifyContainerAsync(List<(Exception Failure, bool OnMain)> failures)
+    private static async Task VerifyContainerAsync(List<(Exception Failure, string? Contract, bool OnMain)> failures)
     {
         Screens.Reset();
         var failuresBefore = failures.Count;
@@ -341,7 +341,7 @@ internal static partial class ContainerChecks
 
     // What owned throws as the host disposes it after a failure goes to OnFailure; the caller gets the creation's
     // exception.
-    private static void VerifyThrowingOwnedIsReported(List<(Exception Failure, bool OnMain)> failures)
+    private static void VerifyThrowingOwnedIsReported(List<(Exception Failure, string? Contract, bool OnMain)> failures)
     {
         var before = failures.Count;
         var thrown = new InvalidOperationException("owned threw");
@@ -351,6 +351,9 @@ internal static partial class ContainerChecks
             throw new InvalidOperationException("A throwing owned replaced the creation's exception.", failure);
         if (failures.Count != before + 1 || !ReferenceEquals(failures[^1].Failure, thrown) || !failures[^1].OnMain)
             throw new InvalidOperationException("What owned threw did not reach OnFailure once.");
+        // The exporter was created, and the lookup after it failed: the failure names the contract that was asked for.
+        if (failures[^1].Contract != "SmokeMissing")
+            throw new InvalidOperationException($"What owned threw was reported for the contract {failures[^1].Contract ?? "null"}, not SmokeMissing.");
         ExpectLog(log, "owned", "after owned threw");
     }
 

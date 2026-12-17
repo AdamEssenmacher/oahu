@@ -19,7 +19,7 @@ public sealed class AppDelegate : UIApplicationDelegate
     {
         OahuScreens.Initialize(new OahuHostOptions
         {
-            OnFailure = failure => Exit("FAIL " + failure),
+            OnFailure = failure => Exit("FAIL " + failure.ContractName + "." + failure.MemberName + ": " + failure.Exception),
             OnFault = fault => Exit("FAIL " + fault),
         });
         return true;
