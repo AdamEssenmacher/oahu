@@ -39,6 +39,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
         with:
           name: candidate
@@ -112,5 +115,6 @@ jobs:
           VERSION: ${{ needs.verify.outputs.version }}
           REVISION: ${{ needs.verify.outputs.revision }}
         run: |
-          gh release create "v$VERSION" --target "$REVISION" --prerelease --title "Oahu $VERSION" \
+          python3 -B tests/release/release_tag.py "$VERSION" "$REVISION"
+          gh release create "v$VERSION" --verify-tag --prerelease --title "Oahu $VERSION" \
             --notes-file "docs/releases/$VERSION.md"

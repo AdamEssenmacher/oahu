@@ -5,6 +5,9 @@ on:
       version:
         type: string
         required: true
+      digest:
+        type: string
+        required: false
       candidate:
         type: boolean
         required: true
@@ -27,6 +30,7 @@ jobs:
             runner: xcode-27
     env:
       VERSION: ${{ inputs.version }}
+      DIGEST: ${{ inputs.digest }}
       PLATFORM: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -51,7 +55,7 @@ jobs:
           CANDIDATE: ${{ inputs.candidate }}
         run: |
           args=()
-          if [[ $CANDIDATE == true ]]; then args=(--feed artifacts/feed); fi
+          if [[ $CANDIDATE == true ]]; then args=(--feed artifacts/feed --digest "$DIGEST"); fi
           if [[ $PLATFORM == Android ]]; then args+=(--output Guide.apk); fi
           if [[ $PLATFORM == iOS ]]; then args+=(--output Guide.app); fi
           python3 -B tests/release/consumer.py "$PLATFORM" "$VERSION" "${args[@]}"
@@ -75,7 +79,7 @@ jobs:
         run: |
           bash tests/android/package/check-maven-consumer.sh "artifacts/feed/AdamE.Oahu.Android.$VERSION.nupkg"
           bash tests/android/package/check-java-dependencies.sh artifacts/feed
-          python3 -B tests/release/consumer.py Android "$VERSION" --feed artifacts/feed --gallery
+          python3 -B tests/release/consumer.py Android "$VERSION" --feed artifacts/feed --digest "$DIGEST" --gallery
       - name: Publish the unsigned Native AOT app and archive the simulator build
         if: inputs.candidate && matrix.platform == 'iOS'
         run: |

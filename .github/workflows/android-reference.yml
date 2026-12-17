@@ -7,6 +7,8 @@ on:
       - 'tests/android/ReferenceApp/**'
       - 'tests/release/setup-android.sh'
       - 'tests/ios/ReferenceApp/check_guides.py'
+      - 'tests/ios/ReferenceApp/acceptance.md'
+      - 'tests/ios/ReferenceApp/ReferenceAppTests.swift'
       - 'src/**'
       - 'Directory.*.props'
       - 'global.json'
@@ -15,6 +17,9 @@ on:
   workflow_dispatch:
   workflow_call:
     inputs:
+      digest:
+        type: string
+        required: true
       version:
         type: string
         required: true
@@ -46,6 +51,14 @@ jobs:
         with:
           name: candidate
           path: artifacts/feed
+      - name: Verify the downloaded feed
+        if: inputs.version != ''
+        env:
+          DIGEST: ${{ inputs.digest }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          actual=$(python3 -B tests/release/candidate.py artifacts/feed verify "$DIGEST")
+          test "$actual" = "$VERSION"
       - name: Run the packaged consumer
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         env:
@@ -65,7 +78,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: results-android-${{ matrix.api }}
+          name: results-android-${{ matrix.api }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/results.txt
           retention-days: 90
-          if-no-files-found: error
+          if-no-files-found: warn

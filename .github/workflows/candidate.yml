@@ -79,7 +79,10 @@ jobs:
           retention-days: 7
 
   assemble:
+    name: Assemble candidate
     needs: pack
+    outputs:
+      digest: ${{ steps.manifest.outputs.digest }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -93,6 +96,7 @@ jobs:
           pattern: pack-*
           path: artifacts/pack
       - name: Check every archive before combining the feed
+        id: manifest
         run: |
           mkdir artifacts/feed
           for file in artifacts/pack/*/feed/*; do
@@ -100,7 +104,9 @@ jobs:
             cp "$file" artifacts/feed/
           done
           python3 tests/release/candidate.py artifacts/feed create "$VERSION" "$GITHUB_SHA" artifacts/pack/*/*.txt
-          sha256sum artifacts/feed/manifest.json | tee -a "$GITHUB_STEP_SUMMARY"
+          digest=$(sha256sum artifacts/feed/manifest.json | cut -d' ' -f1)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "Candidate manifest SHA-256 $digest" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: candidate
@@ -113,12 +119,14 @@ jobs:
     uses: ./.github/workflows/android-reference.yml
     with:
       version: ${{ inputs.version }}
+      digest: ${{ needs.assemble.outputs.digest }}
 
   guides:
     needs: assemble
     uses: ./.github/workflows/installation.yml
     with:
       version: ${{ inputs.version }}
+      digest: ${{ needs.assemble.outputs.digest }}
       candidate: true
 
   simulator:
@@ -153,10 +161,10 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: results-${{ matrix.device }}-${{ matrix.runtime }}
+          name: results-${{ matrix.device }}-${{ matrix.runtime }}-${{ github.run_attempt }}
           path: artifacts/results.txt
           retention-days: 90
-          if-no-files-found: error
+          if-no-files-found: warn
 
   qualified:
     name: Qualified preview

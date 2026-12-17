@@ -39,14 +39,14 @@ On the intended main revision, run **Qualify a coordinated preview** with `0.1.0
 
 The ordinary CI, Compose and filename jobs test the source. The three release pack jobs separately produce the five release archives and four symbol packages. The Build tool embeds its symbols. The assemble job records the source revision, tools, run and attempt in the manifest. Only these archives go to the installation and reference app jobs.
 
-Require a successful **Qualified preview**, every job completed successfully, and no missing runtime. Inspect the package and build logs for trim, native linkage and AOT warnings. Download the candidate using the successful run ID. Use an empty directory.
+Require a successful **Qualified preview**, every job completed successfully, and no missing runtime. Inspect the package and build logs for trim, native linkage and AOT warnings. Copy the manifest SHA-256 from the **Assemble candidate** job summary into `DIGEST`. Download the candidate using the successful run ID. Use an empty directory.
 
 ```sh
 gh run download "$RUN_ID" -n candidate -D "$FEED"
 version=$(python3 tests/release/candidate.py "$FEED" verify "$DIGEST")
 ```
 
-Start a fresh run if main changes before the evidence lands. Only the evidence file may differ from the candidate revision at approval. A rerun that changes the manifest requires fresh evidence. For an artifact or source change, start a complete new run. Use a new version once any different bytes have been published. Keep the candidate and sanitized results for 90 days. Do not attach raw Xcode results, screenshots, video, secure input, device IDs or signing material to an issue, PR or release.
+Start a fresh run if main changes before the evidence lands. Only the evidence file may differ from the candidate revision at approval. You can rerun failed jobs if the latest successful assembly still matches the manifest attempt and digest. A new assembly requires fresh evidence. For an artifact or source change, start a complete new run. Use a new version once any different bytes have been published. Keep the candidate and sanitized results for 90 days. Do not attach raw Xcode results, screenshots, video, secure input, device IDs or signing material to an issue, PR or release.
 
 ## Exercise both phones
 
@@ -59,7 +59,7 @@ python3 -B tests/release/consumer.py Android "$version" --feed "$FEED" --digest 
 python3 -B tests/release/evidence.py "$DIGEST" > "docs/releases/$version.json"
 ```
 
-Keep both phone records together. Enter the date (YYYY-MM-DD), model and OS version. Set `physical` to true only for actual hardware. For every check, write the observed result and set `pass` to true only after seeing the expected behavior. Record unresolved problems in `defects`. A failure blocks publication until corrected and retested. Use disposable data throughout.
+Keep both phone records together. Enter the tester’s local date (YYYY-MM-DD), model and OS version. Set `physical` to true only for actual hardware. For every check, write the observed result and set `pass` to true only after seeing the expected behavior. Record unresolved problems in `defects`. A failure blocks publication until corrected and retested. Use disposable data throughout.
 
 | Check | Expected result on each phone |
 | --- | --- |
@@ -78,6 +78,6 @@ Merge only the reviewed evidence record into main. Never add signing values or a
 
 Configure [NuGet trusted publishing](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing) for owner `AdamEssenmacher`, repository `oahu`, workflow `publish.yml` and environment `nuget`. The GitHub `nuget` environment uses the `NUGET_USER` variable for the NuGet profile name. Grant new-package and new-version access only for the five package IDs. Confirm the policy is active before approval. The environment is restricted to main and requires the maintainer's approval.
 
-Review the manifest again in GitHub. Approval releases all five packages. The publication job obtains a short-lived credential and pushes the original archives. NuGet.org [repository-signs packages](https://learn.microsoft.com/en-us/nuget/reference/signed-packages-reference). Verification compares every entry except the repository signature. On a partial push, wait for indexing and repeat promotion with the original run and digest. Different public contents stop all remaining uploads. A failed consumer restore after publication requires investigation before closure.
+Review the manifest again in GitHub. After approval, the job checks that live main still matches the reviewed checkout and any existing release tag resolves to the candidate commit. A new main revision requires another dispatch. Investigate a conflicting tag before publishing. The publication job obtains a short-lived credential and pushes the original archives. NuGet.org [repository-signs packages](https://learn.microsoft.com/en-us/nuget/reference/signed-packages-reference). Verification compares every entry except the repository signature. On a partial push, wait for indexing and repeat promotion with the original run and digest. Different public contents stop all remaining uploads. A failed consumer restore after publication requires investigation before closure.
 
-Verify public package listings and symbols, three public installations and the GitHub prerelease tag at the manifest commit. Only then check off 12A, 13 and 18 in the roadmap, link the release from the README and documentation index and update the supported versions in SECURITY.md. Leave the gates open on failure.
+Once the public installations pass, the release job creates the tag if missing and checks its commit again before publishing notes. Verify public package listings and symbols, three public installations and the GitHub prerelease tag at the manifest commit. Only then check off 12A, 13 and 18 in the roadmap, link the release from the README and documentation index and update the supported versions in SECURITY.md. Leave the gates open on failure.
