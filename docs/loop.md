@@ -454,9 +454,9 @@ public interface IBookViewModel
     IOahuState<string> Title { get; }
 }
 
-public sealed class Book : IBookViewModel
+public sealed class Book(string title) : IBookViewModel
 {
-    public IOahuState<string> Title { get; } = new StateSource<string>("");
+    public IOahuState<string> Title { get; } = new StateSource<string>(title);
 }
 
 [OahuContract]
@@ -488,9 +488,9 @@ public void Opening_a_book_closes_the_one_before()
     var shelfMount = test.Mount<IShelfViewModel>(scope =>
         shelf = new Shelf(scope, book => test.Mount<IBookViewModel>(book)));
 
-    test.RunAsNativeCall(() => shelf!.Open(new Book()));
+    test.RunAsNativeCall(() => shelf!.Open(new Book("Emma")));
     var first = shelf!.OpenBook.Current;
-    test.RunAsNativeCall(() => shelf.Open(new Book()));
+    test.RunAsNativeCall(() => shelf.Open(new Book("Persuasion")));
 
     Assert.NotEqual(first, shelf.OpenBook.Current);
     shelfMount.Dispose();
