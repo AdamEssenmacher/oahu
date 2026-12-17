@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using AdamE.Oahu.Testing.Previews;
 using Xunit;
 
@@ -397,6 +398,48 @@ public sealed class OahuTestScreenTests
     }
 
     // The close.
+
+    // Outside a run the call runs queued work before it returns, so the token is watched before that work runs.
+    [Fact]
+    public void A_token_cancelled_before_a_call_outside_a_run_reaches_a_method_that_always_has_work_queued()
+    {
+        using var test = new OahuTestLoop { RunTimeout = TimeSpan.FromSeconds(5) };
+        var viewModel = new BoardViewModel { LoadPolls = true };
+        using var screen = test.Open<IBoardViewModel>(viewModel);
+
+        var load = screen.Model.Load(new CancellationToken(true));
+
+        Assert.True(load.IsCompletedSuccessfully);
+        Assert.True(viewModel.LoadCancelled);
+        Assert.Empty(test.TakeFailures());
+        screen.Close();
+        test.Finish();
+    }
+
+    [Fact]
+    public void The_model_of_a_closed_screen_keeps_what_crossed_and_not_the_view_model()
+    {
+        using var test = new OahuTestLoop();
+        var (model, viewModel) = OpenAndClose(test);
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.False(viewModel.IsAlive);
+        Assert.Equal(1, model.Count.Current);
+        test.Finish();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (IBoardViewModel Model, WeakReference ViewModel) OpenAndClose(OahuTestLoop test)
+    {
+        var viewModel = new BoardViewModel();
+        var screen = test.Open<IBoardViewModel>(viewModel);
+        screen.Model.Increment();
+        screen.Close();
+        return (screen.Model, new WeakReference(viewModel));
+    }
 
     [Fact]
     public void Closing_cancels_the_tokens_returns_waiting_calls_and_runs_nothing_after()

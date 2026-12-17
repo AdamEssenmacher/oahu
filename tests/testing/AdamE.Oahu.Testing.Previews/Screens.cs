@@ -112,6 +112,9 @@ public sealed class BoardViewModel(IOahuKeyedList<CardRow>? cards = null) : IBoa
     public CancellationToken LoadToken { get; private set; }
     public bool LoadCancelled { get; private set; }
 
+    // Whether Load looks for its cancel in each pass, and so always has work queued, and does not wait to be told of it.
+    public bool LoadPolls { get; init; }
+
     IOahuState<int> IBoardViewModel.Count => Count;
     IOahuEditable<string> IBoardViewModel.Title => Title;
     IOahuEvents<string> IBoardViewModel.Messages => Messages;
@@ -155,6 +158,12 @@ public sealed class BoardViewModel(IOahuKeyedList<CardRow>? cards = null) : IBoa
         LoadToken = cancellation;
         try
         {
+            while (LoadPolls)
+            {
+                await Task.Yield();
+                cancellation.ThrowIfCancellationRequested();
+            }
+
             await Task.Delay(Timeout.Infinite, cancellation);
         }
         catch (OperationCanceledException)

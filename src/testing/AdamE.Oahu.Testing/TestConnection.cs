@@ -75,7 +75,10 @@ internal sealed class TestConnection : IOahuScreenProvider<TestConnection>, IOah
         return this;
     }
 
-    /// <summary>The native close: unsubscribes the streams and returns waiting calls.</summary>
+    /// <summary>
+    /// The native close: unsubscribes the streams, lets go of the exporter, and with it the view model, and returns
+    /// waiting calls.
+    /// </summary>
     public void Close()
     {
         if (IsClosed)
@@ -89,6 +92,7 @@ internal sealed class TestConnection : IOahuScreenProvider<TestConnection>, IOah
         }
         finally
         {
+            _exporter = null;
             try
             {
                 ReturnAll();
@@ -147,8 +151,14 @@ internal sealed class TestConnection : IOahuScreenProvider<TestConnection>, IOah
         var completesLater = false;
         try
         {
+            // The token is watched in the native call: outside a run, queued work runs before RunAsNativeCall returns,
+            // and a method that always has some would never be cancelled.
             _loop.RunAsNativeCall(() =>
-                completesLater = Encode(member, value) is { } argument && !exporter.RunAwaited(number, call, argument));
+            {
+                completesLater = Encode(member, value) is { } argument && !exporter.RunAwaited(number, call, argument);
+                if (completesLater && token.CanBeCanceled && _waiting.ContainsKey(call))
+                    waiting.Cancellation = token.Register(() => _loop.Post(() => Cancel(call)));
+            });
         }
         catch
         {
@@ -158,8 +168,6 @@ internal sealed class TestConnection : IOahuScreenProvider<TestConnection>, IOah
 
         if (!completesLater)
             Return(call);
-        else if (token.CanBeCanceled && _waiting.ContainsKey(call))
-            waiting.Cancellation = token.Register(() => _loop.Post(() => Cancel(call)));
 
         return waiting.Completion.Task;
     }
