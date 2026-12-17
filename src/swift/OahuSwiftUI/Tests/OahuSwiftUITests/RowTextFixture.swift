@@ -103,8 +103,8 @@ final class RowsModel<Row: FixtureRow> {
 }
 
 /// Plays the C# view model: each edit names its row by key, and the row is replaced, before the edit returns, by
-/// what `answer` makes of it, unless that equals the row there, as `KeyedListSource.Update` sends nothing then. An
-/// edit for a key no row has changes nothing. It can also change the rows on its own, as a server would.
+/// what `answer` makes of it, unless that equals the row there, as `KeyedListSource.Reconcile` changes nothing
+/// then. An edit for a key no row has changes nothing. It can also change the rows on its own, as a server would.
 @available(macOS 14, iOS 17, *)
 @MainActor
 final class RowsViewModel<Row: FixtureRow> {

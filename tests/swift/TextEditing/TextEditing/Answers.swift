@@ -66,7 +66,7 @@ final class AnswersExporter {
             guard let index = index(of: edit.key) else { return }
             let current = rows[index].text
             let settled = answer.settle(edit.text, current: current, refusals: 0)
-            // As `KeyedListSource.Update` does: a row equal to the one there sends nothing.
+            // As `KeyedListSource.Reconcile` does, a row equal to the one there changes nothing.
             if settled != current { apply(.replace(index: index, item: AnswerRow(key: edit.key, text: settled))) }
         }
     }
