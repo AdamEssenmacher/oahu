@@ -1,0 +1,528 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using System.Reflection;
+using System.Runtime.ExceptionServices;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using AdamE.Oahu.Analyzers.Model;
+using AdamE.Oahu.Hosting;
+
+namespace AdamE.Oahu.Testing;
+
+/// <summary>Captures what the screen of each preview fixture of an assembly first receives.</summary>
+public static class OahuPreviews
+{
+    private const string NoId = "no ID";
+
+    // Each fixture's test loop issues mount IDs from here, so that a capture is the same bytes each time. Above the
+    // random start of the Swift and Kotlin registries, below 2^62, so a captured ID names no screen of an app.
+    private const long LastMountIdBeforeCapture = 3L << 61;
+
+    private static readonly MethodInfo CreateExporter =
+        typeof(OahuExporter).GetMethod(nameof(OahuExporter.Create), BindingFlags.Public | BindingFlags.Static)!;
+
+    /// <summary>
+    /// Calls each method marked <see cref="OahuPreviewAttribute"/> in <paramref name="fixtures"/>, opens a screen of
+    /// the view model it returns, and writes the value each state, editable and keyed list replays to that screen, as
+    /// UTF-8 JSON, to <paramref name="output"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The fixtures run one after another on the calling thread, which must have no loop, in ordinal order of their
+    /// IDs. Each has a new <see cref="OahuTestLoop"/>. The fixture is called, inside a run when it takes no parameter;
+    /// the posted work is run; the exporter registered for the method's return type is created, as
+    /// <see cref="OahuExporter.Create{TContract}"/> finds it, and opened as a screen whose stand-in native side
+    /// subscribes every stream once; the screen is closed, and then the view model is disposed if it is
+    /// <see cref="IDisposable"/>, each inside a run; and the test loop ends. Work still posted and a task still
+    /// running then are allowed. A fault, a failure the loop reported, and anything thrown fail the fixture. After a
+    /// failure, the screen and then the view model are still closed and disposed, each once: inside a run, or directly
+    /// once the test loop has ended, with what is then posted dropped. Each
+    /// fixture's test loop issues the same mount IDs, in the order of its mounts, so that a capture is the same each
+    /// time.
+    /// </para>
+    /// <para>
+    /// The streams' numbers and kinds are those of the signature the registration records. Each state, editable and
+    /// keyed list is kept as the bytes of the message it replays when subscribed. An event stream replays nothing, and
+    /// is left out.
+    /// </para>
+    /// <para>
+    /// The culture and the time zone are the caller's. Nothing is written unless every fixture is captured.
+    /// </para>
+    /// </remarks>
+    /// <param name="fixtures">The assembly whose fixtures are captured.</param>
+    /// <param name="output">Where the capture is written.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="fixtures"/> or <paramref name="output"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The calling thread has a loop. Or one fixture or more could not be captured: the message names each, by its
+    /// type and method and its ID when known, and says why: its shape, a signature that cannot be read, its contract,
+    /// an ID another fixture has, or what went wrong as it ran. What each threw is the inner exception, or in an
+    /// <see cref="AggregateException"/> if several threw.
+    /// </exception>
+    [RequiresDynamicCode("Calls fixtures and creates exporters for contracts found by reflection.")]
+    [RequiresUnreferencedCode("Finds fixtures and contracts' registrations by reflection.")]
+    public static void Capture(Assembly fixtures, Stream output)
+    {
+        ArgumentNullException.ThrowIfNull(fixtures);
+        ArgumentNullException.ThrowIfNull(output);
+
+        Type[] types;
+        try
+        {
+            types = fixtures.GetTypes();
+        }
+        catch (ReflectionTypeLoadException notLoaded)
+        {
+            throw new InvalidOperationException(
+                $"The types of assembly '{fixtures.GetName().Name}' could not all be loaded, so its previews were " +
+                "not captured.",
+                notLoaded);
+        }
+
+        Capture(types, output);
+    }
+
+    /// <summary>Captures the fixtures the types declare, as <see cref="Capture(Assembly, Stream)"/> does.</summary>
+    [RequiresDynamicCode("Calls fixtures and creates exporters for contracts found by reflection.")]
+    [RequiresUnreferencedCode("Finds fixtures and contracts' registrations by reflection.")]
+    internal static void Capture(IEnumerable<Type> types, Stream output)
+    {
+        CheckThread();
+
+        var fixtures = new List<Fixture>();
+        foreach (var type in types)
+        {
+            const BindingFlags Declared = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static |
+                BindingFlags.Instance | BindingFlags.DeclaredOnly;
+            foreach (var method in type.GetMethods(Declared))
+            {
+                OahuPreviewAttribute? preview;
+                try
+                {
+                    preview = method.GetCustomAttribute<OahuPreviewAttribute>();
+                }
+                catch (Exception unreadable)
+                {
+                    // Such as an attribute of a type whose assembly is missing: the method may be a fixture.
+                    var unknown = new Fixture(method, SourceOf(method)) { Title = method.Name };
+                    unknown.Fail(
+                        "its attributes could not be read, so it may be a fixture: " +
+                        $"{unreadable.GetType()}: {unreadable.Message}",
+                        unreadable);
+                    fixtures.Add(unknown);
+                    continue;
+                }
+
+                if (preview is not null)
+                    fixtures.Add(Read(method, preview));
+            }
+        }
+
+        // Every fixture whose ID is known takes part, whatever else is wrong with it.
+        foreach (var same in fixtures.Where(fixture => fixture.Id is not null)
+                     .GroupBy(fixture => fixture.Id, StringComparer.Ordinal).Where(group => group.Count() > 1))
+        {
+            foreach (var fixture in same)
+            {
+                var others = same.Where(other => other != fixture).Select(other => other.Source)
+                    .Order(StringComparer.Ordinal);
+                fixture.Fail($"its ID is also the ID of {string.Join(", ", others)}");
+            }
+        }
+
+        foreach (var fixture in fixtures.Where(each => each.Reasons.Count == 0).OrderBy(each => each.Id, StringComparer.Ordinal))
+            Run(fixture);
+
+        if (fixtures.Any(fixture => fixture.Reasons.Count > 0))
+            throw Failed(fixtures.Where(fixture => fixture.Reasons.Count > 0));
+
+        Write(fixtures.OrderBy(fixture => fixture.Id, StringComparer.Ordinal), output);
+    }
+
+    // Each fixture creates a loop on this thread, so the thread must have none. Checked once, before anything runs.
+    private static void CheckThread()
+    {
+        try
+        {
+            new OahuTestLoop().Dispose();
+        }
+        catch (InvalidOperationException hasALoop)
+        {
+            throw new InvalidOperationException(
+                "Previews cannot be captured on this thread, because it already has an Oahu loop or is creating one. " +
+                "Capture them on a thread that has no loop.",
+                hasALoop);
+        }
+    }
+
+    // Checks the method's shape and reads its contract and its ID. Each reason it cannot run is the fixture's.
+    [RequiresDynamicCode("Reads a contract's registration by a generic type made at run time.")]
+    [RequiresUnreferencedCode("Reads a contract's registration and its signature by reflection.")]
+    private static Fixture Read(MethodInfo method, OahuPreviewAttribute preview)
+    {
+        var fixture = new Fixture(method, SourceOf(method))
+        {
+            Id = preview.Id is "" ? null : preview.Id,
+            Title = preview.Title ?? method.Name.Replace('_', ' '),
+        };
+        if (!method.IsPublic)
+            fixture.Fail("it is not public");
+        if (!method.IsStatic)
+            fixture.Fail("it is not static");
+
+        Type? contract = null;
+        try
+        {
+            // The types the signature names are loaded here, and one whose assembly is missing throws.
+            if (method.ContainsGenericParameters)
+                fixture.Fail("it is generic or declared in a generic type");
+
+            var parameters = method.GetParameters();
+            fixture.TakesLoop = parameters is [{ ParameterType: var only }] && only == typeof(OahuTestLoop);
+            if (parameters.Length > 0 && !fixture.TakesLoop)
+                fixture.Fail("it takes parameters other than none or one OahuTestLoop");
+
+            contract = method.ReturnType;
+        }
+        catch (Exception unreadable)
+        {
+            fixture.Fail($"its signature could not be read: {unreadable.GetType()}: {unreadable.Message}", unreadable);
+        }
+
+        if (contract is null)
+        {
+            // The signature could not be read, so neither can its contract.
+        }
+        else if (!contract.IsInterface || contract.ContainsGenericParameters)
+        {
+            fixture.Fail($"it returns '{contract}', which is not a contract interface");
+        }
+        else
+        {
+            try
+            {
+                fixture.Contract = RegisteredContract.Read(contract);
+                if (preview.Id is null)
+                    fixture.Id = fixture.Contract.Model.NativeName + "." + method.Name;
+            }
+            catch (InvalidOperationException notRegistered)
+            {
+                fixture.Fail(notRegistered.Message, notRegistered.InnerException);
+            }
+        }
+
+        if (preview.Id is "")
+            fixture.Fail("its ID is empty");
+
+        return fixture;
+    }
+
+    private static string SourceOf(MethodInfo method) => method.DeclaringType!.FullName + "." + method.Name;
+
+    // Runs one fixture on its own test loop, and keeps the replays of its streams or the reason it failed.
+    [RequiresDynamicCode("Creates the exporter of a contract found by reflection.")]
+    [RequiresUnreferencedCode("Creates the exporter of a contract found by reflection.")]
+    private static void Run(Fixture fixture)
+    {
+        OahuTestLoop? loop = null;
+        object? viewModel = null;
+        OahuScreen<StandIn>? screen = null;
+        var step = "its test loop was created";
+        try
+        {
+            loop = new OahuTestLoop(LastMountIdBeforeCapture);
+            step = "it was called";
+            if (fixture.TakesLoop)
+                viewModel = Call(fixture, loop);
+            else
+                loop.Run(() => viewModel = Call(fixture, null));
+
+            if (viewModel is null)
+            {
+                fixture.Fail("it returned null");
+                return;
+            }
+
+            step = "its posted work ran";
+            loop.RunPosted();
+
+            step = "its screen was opened";
+            var model = fixture.Contract!.Model;
+            StandIn? standIn = null;
+            loop.Run(() =>
+            {
+                var exporter = (OahuExporter)CreateExporter.MakeGenericMethod(fixture.Contract.Contract)
+                    .Invoke(null, BindingFlags.DoNotWrapExceptions, null, [viewModel], CultureInfo.InvariantCulture)!;
+                if (exporter.ContractHash != model.Hash)
+                {
+                    exporter.Dispose();
+                    throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture,
+                        $"Its exporter has hash {exporter.ContractHash:x16}, and the signature its registration records has hash {model.Hash:x16}."));
+                }
+
+                standIn = new StandIn(exporter.ContractHash);
+                screen = exporter.CreateOwnedScreen(standIn, static _ => { });
+                foreach (var stream in model.Streams)
+                    standIn.Subscribe(exporter, stream.Number);
+            });
+
+            var replays = new List<(int, byte[])>();
+            foreach (var stream in model.Streams.Where(each => each.Kind != StreamKind.Events))
+            {
+                if (!standIn!.Replays.TryGetValue(stream.Number, out var replay))
+                {
+                    fixture.Fail(string.Create(CultureInfo.InvariantCulture,
+                        $"its stream {stream.Number}, {stream.Name}, sent no value when it was subscribed"));
+                    return;
+                }
+
+                replays.Add((stream.Number, replay));
+            }
+
+            // Inside runs, so that code after an await in a close or a disposal resumes on the loop.
+            step = "its screen was closed";
+            loop.Run(() =>
+            {
+                var opened = screen!;
+                screen = null;
+                opened.Dispose();
+            });
+
+            step = "its view model was disposed";
+            loop.Run(() =>
+            {
+                var disposable = viewModel as IDisposable;
+                viewModel = null;
+                disposable?.Dispose();
+            });
+
+            if (loop.Loop.GetFirstFault() is { } fault)
+            {
+                fixture.Fail($"the loop faulted: {fault.Message}", fault);
+                return;
+            }
+
+            if (loop.TakeFailures() is { Count: > 0 } failures)
+            {
+                fixture.Fail(
+                    "the loop reported a failure: a method or a close threw, or a task failed. " +
+                    string.Join(" ", failures.Select(failure => $"{failure.GetType()}: {failure.Message}")),
+                    failures.Count == 1 ? failures[0] : new AggregateException(failures));
+                return;
+            }
+
+            fixture.Streams = replays;
+        }
+        catch (Exception thrown)
+        {
+            fixture.Fail($"it threw {thrown.GetType()} as {step}: {thrown.Message}", thrown);
+        }
+        finally
+        {
+            // After a failure, the screen and then the view model are each closed in an attempt of its own, so that
+            // one that throws, or a run of the first that ends the loop, still leaves the second its attempt. Their
+            // exceptions are not reported over the failure's.
+            if (loop is not null)
+            {
+                if (screen is { } open)
+                {
+                    screen = null;
+                    CleanUp(loop, open.Dispose);
+                }
+
+                if (viewModel is IDisposable disposable)
+                {
+                    viewModel = null;
+                    CleanUp(loop, disposable.Dispose);
+                }
+
+                loop.Dispose();
+            }
+        }
+    }
+
+    // Calls the action once: inside a run, so that code after an await in it resumes on the loop, or, if the run was
+    // refused before it called the action, as it is once the loop has ended, directly, with a context that drops what
+    // is posted to it, as the ended test loop drops its later posts. So what async void work throws after an await is
+    // dropped too, and does not end the process from the thread pool. What either call throws is dropped.
+    private static void CleanUp(OahuTestLoop loop, Action action)
+    {
+        var called = false;
+        try
+        {
+            loop.Run(() =>
+            {
+                called = true;
+                action();
+            });
+        }
+        catch (Exception)
+        {
+        }
+
+        if (called)
+            return;
+
+        var callers = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(Dropping.Instance);
+        try
+        {
+            action();
+        }
+        catch (Exception)
+        {
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(callers);
+        }
+    }
+
+    // Drops what is posted to it. Send still calls on the calling thread.
+    private sealed class Dropping : SynchronizationContext
+    {
+        public static Dropping Instance { get; } = new();
+
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+        }
+
+        public override SynchronizationContext CreateCopy() => this;
+    }
+
+    [RequiresDynamicCode("Calls a fixture found by reflection.")]
+    private static object? Call(Fixture fixture, OahuTestLoop? loop) =>
+        fixture.Method.Invoke(null, BindingFlags.DoNotWrapExceptions, null, loop is null ? [] : [loop],
+            CultureInfo.InvariantCulture);
+
+    // One line for each fixture, with all its reasons, in ordinal order of the fixture. What was thrown is in the
+    // same order.
+    private static InvalidOperationException Failed(IEnumerable<Fixture> failed)
+    {
+        var sorted = failed.OrderBy(fixture => fixture.Source, StringComparer.Ordinal)
+            .ThenBy(fixture => fixture.Id ?? NoId, StringComparer.Ordinal).ToList();
+        var lines = sorted.Select(fixture => $"{fixture.Source} ({fixture.Id ?? NoId}): {string.Join("; ", fixture.Reasons)}.");
+        var message = string.Create(CultureInfo.InvariantCulture, $"{sorted.Count} preview fixture(s) could not be captured:") +
+            "\n" + string.Join("\n", lines);
+        var thrown = sorted.SelectMany(fixture => fixture.Exceptions).ToList();
+        return thrown.Count switch
+        {
+            0 => new InvalidOperationException(message),
+            1 => new InvalidOperationException(message, thrown[0]),
+            _ => new InvalidOperationException(message, new AggregateException(thrown)),
+        };
+    }
+
+    private static void Write(IEnumerable<Fixture> captured, Stream output)
+    {
+        var options = new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+        using (var json = new Utf8JsonWriter(output, options))
+        {
+            json.WriteStartObject();
+            json.WriteNumber("version", 1);
+            json.WriteStartArray("previews");
+            foreach (var fixture in captured)
+            {
+                var contract = fixture.Contract!.Contract;
+                json.WriteStartObject();
+                json.WriteString("id", fixture.Id);
+                json.WriteString("title", fixture.Title);
+                json.WriteString("name", fixture.Method.Name);
+                json.WriteString("source", fixture.Source);
+                json.WriteStartObject("contract");
+                json.WriteString("name", contract.FullName);
+                json.WriteString("assembly", contract.Assembly.GetName().Name);
+                json.WriteString("hash", ContractSignature.HashText(fixture.Contract.Model.Hash));
+                json.WriteEndObject();
+                json.WriteStartArray("streams");
+                foreach (var (number, value) in fixture.Streams!)
+                {
+                    json.WriteStartObject();
+                    json.WriteNumber("number", number);
+                    json.WriteBase64String("value", value);
+                    json.WriteEndObject();
+                }
+
+                json.WriteEndArray();
+                json.WriteEndObject();
+            }
+
+            json.WriteEndArray();
+            json.WriteEndObject();
+        }
+
+        output.WriteByte((byte)'\n');
+    }
+
+    // A fixture and what is known of it: its ID, null until known, and each reason it cannot be captured, as the end
+    // of a sentence that starts with the fixture, with what was thrown for it.
+    private sealed class Fixture(MethodInfo method, string source)
+    {
+        public MethodInfo Method => method;
+
+        public string Source => source;
+
+        public string? Id { get; set; }
+
+        public required string Title { get; init; }
+
+        public bool TakesLoop { get; set; }
+
+        public RegisteredContract? Contract { get; set; }
+
+        public List<(int Number, byte[] Value)>? Streams { get; set; }
+
+        public List<string> Reasons { get; } = [];
+
+        public List<Exception> Exceptions { get; } = [];
+
+        // The reason on one line, as a message can have several, with its first letter in lower case and no full
+        // stop at its end: the line has one.
+        public void Fail(string reason, Exception? exception = null)
+        {
+            reason = reason.ReplaceLineEndings(" ").Trim();
+            Reasons.Add(reason.Length == 0 ? reason : char.ToLowerInvariant(reason[0]) + reason[1..].TrimEnd('.'));
+            if (exception is not null)
+                Exceptions.Add(exception);
+        }
+    }
+
+    // The native side of a captured screen: it connects its sink as the screen is created, subscribes each stream in
+    // its own native call, and keeps the first message a stream sends while it is subscribed, which is its replay.
+    private sealed class StandIn(ulong hash) : IOahuScreenProvider<StandIn>, IOahuSink
+    {
+        private int? _subscribing;
+
+        public Dictionary<int, byte[]> Replays { get; } = [];
+
+        ulong IOahuScreenProvider<StandIn>.ContractHash => hash;
+
+        public void Subscribe(OahuExporter exporter, int stream)
+        {
+            _subscribing = stream;
+            try
+            {
+                exporter.Subscribe(stream);
+            }
+            finally
+            {
+                _subscribing = null;
+            }
+        }
+
+        StandIn IOahuScreenProvider<StandIn>.CreateScreen(OahuExporter exporter)
+        {
+            exporter.Connect(this);
+            return this;
+        }
+
+        void IOahuSink.Receive(int stream, ReadOnlySpan<byte> message)
+        {
+            if (stream == _subscribing && !Replays.ContainsKey(stream))
+                Replays.Add(stream, message.ToArray());
+        }
+
+        void IOahuSink.Complete(long call)
+        {
+        }
+    }
+}

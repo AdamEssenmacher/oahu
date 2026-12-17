@@ -6,7 +6,8 @@ import SwiftUI
 /// simulator's keyboard and reads what the field holds back from a label.
 ///
 /// Launch arguments: `-answer <name>` picks how the exporter answers an edit (see `Answer`); `-vertical` makes the
-/// field a multi-line one (`axis: .vertical`).
+/// field a multi-line one (`axis: .vertical`); `-native` binds the title and the subtitle to a native model that
+/// answers the same way, with no Oahu runtime under it (see `NativeNote`).
 @main
 struct TextEditingApp: App {
     @State private var mount = Mount(arguments: ProcessInfo.processInfo.arguments)
@@ -31,13 +32,14 @@ final class Mount {
         } ?? .accept
         let exporter = Exporter(answer: answer, title: "")
         let model = exporter.makeModel()
+        let native = arguments.contains("-native") ? NativeNote(answer: answer, title: "") : nil
         let vertical = arguments.contains("-vertical")
         // Recording starts before the screen shows, so no edit goes unrecorded.
         _ = KeyLog.shared
         _ = Trace.shared
         self.exporter = exporter
         screen = OahuScreen(onClose: model.close) {
-            NoteScreen(model: model, exporter: exporter, vertical: vertical)
+            NoteScreen(model: model, native: native, exporter: exporter, vertical: vertical)
         }
         id = OahuMounts.register(screen)
     }
