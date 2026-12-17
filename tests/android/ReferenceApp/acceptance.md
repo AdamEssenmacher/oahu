@@ -219,3 +219,25 @@ In a separate cold launch the scoped host opened the proof link. Starring it, op
 b79445da903b5a239ec6ed457be19754b45628f4fce9dc0c4a9e26f1e71996ce  AdamE.Oahu.Build.0.0.0-local.nupkg
 7579d9f74514c01a8a6171cfb91cacdcd3f35530c8fc76b76d06afc72f66afd8  AdamE.Oahu.Android.0.0.0-local.nupkg
 ```
+
+## Full regression
+
+### December 17, 2026 · 31726e33 · API 36 · arm64
+
+All 19 scripts passed on the first run. Four Pixel 8 emulator instances ran disjoint sets of checks against the same signed Release APK. Each started at 1080 × 2400. The resize check restored that size. The planner journey kept the same process through creation, a failed save, retry, rename and deletion. The deferred navigation check covered both successful saves and cancellation of a pending destination after a failed write.
+
+The [iOS acceptance record](../../ios/ReferenceApp/acceptance.md) lists the SHA-256 hashes of the single four-package feed shared by both platforms. The Android consumer restored AdamE.Oahu, AdamE.Oahu.Build and AdamE.Oahu.Android byte for byte from that feed.
+
+To repeat all Android checks on one unlocked portrait emulator, install the candidate once with `run.sh` and run this from the repository root with the appropriate serial. The loop continues after a failed script and exits with a failure if any check failed.
+
+```sh
+(
+    serial=emulator-5554
+    status=0
+    for check in tests/android/ReferenceApp/check_*.py; do
+        echo "$check"
+        python3 "$check" "$serial" || status=1
+    done
+    exit "$status"
+)
+```

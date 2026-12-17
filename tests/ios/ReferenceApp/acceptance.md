@@ -132,3 +132,21 @@ The isolated Release consumer used the factory overload of CreateContainer from 
 b79445da903b5a239ec6ed457be19754b45628f4fce9dc0c4a9e26f1e71996ce  AdamE.Oahu.Build.0.0.0-local.nupkg
 df2a073066f677ed6d224e6d7ab17acf60d70c59716ffebd3f7a0ee536992706  AdamE.Oahu.iOS.0.0.0-local.nupkg
 ```
+
+## Full regression · December 17, 2026 · 31726e33
+
+One build of the fully trimmed Release app ran on both arm64 simulators. All 23 cases passed on the first run on each simulator, including the planner journey, cold and warm links, deferred navigation, date and time settlement, and selective text refusal. The unsigned ios-arm64 publish produced the Native AOT object. Both outputs contained Screens, OahuRuntime and OahuSwiftUI. No physical device was exercised.
+
+| Simulator | Passed | Failed | Suite time |
+| --- | ---: | ---: | ---: |
+| iPhone 15 Pro, iOS 17.5 | 23 | 0 | 344 s |
+| OAHU Preview, iOS 27.2 | 23 | 0 | 503 s |
+
+The [Android run](../../android/ReferenceApp/acceptance.md#full-regression) used the same feed, packed once with .NET 11.0.100 and Xcode 27.2. Both isolated consumers used fresh NuGet caches and locally cached third-party dependencies. Each restored Oahu archive matched the feed byte for byte. Both consumer builds had zero warnings and errors. Swift framework packaging emitted Sendable capture warnings in SettledText.swift and Xcode diagnostics about commands with exit code 0 and no further output.
+
+```text
+6b52b39e23cb820d3779d20a6e9223a8f2e7f77c75ef68a64df6391d82d9f662  AdamE.Oahu.0.0.0-local.nupkg
+d51f7f97881479b7abe9dba383213dc61ee4a9353eace1240079b8f857057dfc  AdamE.Oahu.Android.0.0.0-local.nupkg
+8c8c3da4c7f56c203b9fd52fd57f8c1215efd03b3eda08f45d7f268165e23367  AdamE.Oahu.Build.0.0.0-local.nupkg
+63e148c8f5ef483d5c24682e4c5dfa1c76aa32ced6680b4dc6b4914e1bbe9478  AdamE.Oahu.iOS.0.0.0-local.nupkg
+```
