@@ -39,6 +39,7 @@ A vector's type is a `whole`; a field's type is a `type`. There is no whitespace
 | `instant`, `duration` | Instants and durations |
 | `day`, `time` | Days and times of day |
 | `color` | Colors |
+| `bytes` | Bytes |
 | `varuint` | Variable-length integers: an unsigned 64-bit integer |
 | `count` | Counts |
 | `unit` | The no-value type |
@@ -68,6 +69,7 @@ A value is written in JSON by its type:
 | `varuint` | A decimal string, such as `"18446744073709551615"` |
 | `double` | Its IEEE 754 bit pattern as a string of 16 lowercase hex digits, most significant first, such as `"3ff8000000000000"` for 1.5 |
 | `color` | An object of its four components, in the order they are written, each a JSON integer from 0 to 255, such as `{"red": 255, "green": 0, "blue": 0, "alpha": 128}` for red at half opacity |
+| `bytes` | A string of the bytes in lowercase hex, two digits for each and no separators, such as `"deadbeef"`. The empty value is `""`. |
 | `string` | A JSON string when the string is well-formed UTF-16. Otherwise, an array of its UTF-16 code units as integers, such as `[97, 55296]` for `a` and a lone U+D800. |
 | `unit` | `null`, the type's one value |
 | `T?` | `null` when absent; otherwise the value of `T` |
@@ -79,7 +81,7 @@ A value is written in JSON by its type:
 
 Large integers are strings and doubles are bit patterns so that every JSON parser reads them exactly. The no-value type's value is `null`, JSON's own value that carries nothing; it cannot be mistaken for an absent value, because `unit` is never nullable, and `{}` would look like a record with no fields, which is a different type. A string is an array of code units only when it holds a lone surrogate, which a JSON string cannot carry safely. A color names its components rather than repeating its bytes as hex digits, so each vector says which byte is which component.
 
-Two values are equal when they have the same type and the same value: doubles by their bits, so a NaN equals a NaN with the same bits and 0 does not equal -0; strings by their code units; instants by their milliseconds; days by their days and times of day by their ticks; colors by their four components.
+Two values are equal when they have the same type and the same value: doubles by their bits, so a NaN equals a NaN with the same bits and 0 does not equal -0; strings by their code units; instants by their milliseconds; days by their days and times of day by their ticks; colors by their four components; bytes values by their bytes.
 
 ## Vectors
 
@@ -125,7 +127,7 @@ These parts of the page are left to each implementation's own tests, because a v
 
 - An instant with a fraction of a millisecond, which a writer rounds down, and an instant's offset. The file's instants are whole milliseconds with no offset.
 - An enum value that is not exactly one declared value, which a writer refuses. The file names enum values, so it cannot hold one.
-- A string's length of three bytes or more, from 16,384 bytes, and the writer's limit on a message's size.
+- A string's or a bytes value's length of three bytes or more, from 16,384 bytes, and the writer's limit on a message's size.
 - A writer refusing an instant outside the valid range. A C# `DateTimeOffset` is always in the range, so the C# writer cannot be given one, and a value of the file is the milliseconds the writer would write.
 - A writer refusing a day outside the valid range, and a writer rounding down a time of day that has a part of a tick. A C# `DateOnly` and a C# `TimeOnly` are always in the range and hold whole ticks, and a value of the file is the days or the ticks the writer would write.
 - Writing a signalling NaN, which a runtime may quieten before the writer sees it. The file only reads one.

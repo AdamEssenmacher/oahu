@@ -434,6 +434,42 @@ public ref struct OahuReader
     }
 
     /// <summary>
+    /// Reads a bytes value: its length, written as a count, followed by that many bytes of any content.
+    /// </summary>
+    /// <remarks>
+    /// The bytes are not checked: every run of bytes is a valid value, and the value has exactly the bytes read. They are
+    /// copied into a new array of their length, which the value returned owns, so the value does not keep the input and
+    /// changing the input afterwards does not change it. A length of 0 gives the empty value and allocates nothing.
+    /// </remarks>
+    /// <returns>The value read.</returns>
+    /// <exception cref="OahuFormatException">
+    /// The length is malformed, as for <see cref="ReadCount"/>, or it is larger than the bytes that remain after it.
+    /// </exception>
+    public OahuBytes ReadBytes()
+    {
+        var start = _offset;
+        var length = ReadCount();
+        var bytesStart = _offset;
+        var available = _input.Length - bytesStart;
+        if (length > available)
+        {
+            _offset = start;
+            throw new OahuFormatException(
+                $"The bytes value at byte offset {start} is {length} byte(s) long, but only {available} byte(s) " +
+                "remain after its length.",
+                start);
+        }
+
+        if (length == 0)
+            return default;
+
+        // The copy is made before the reader moves, so a failed allocation leaves the reader at the length.
+        var value = OahuBytes.Own(_input.Slice(bytesStart, length).ToArray());
+        _offset = bytesStart + length;
+        return value;
+    }
+
+    /// <summary>
     /// Reads the presence byte of a nullable value: 0 when the value is absent, 1 when it is present.
     /// </summary>
     /// <remarks>
