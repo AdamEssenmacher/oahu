@@ -105,7 +105,6 @@ These are expected to follow, with no commitment and no place in the order yet. 
 
 - Adapters for Rx and DynamicData view models, as packages of their own over the adapter seam
 - Services, by which C# calls native code that the app writes
-- Navigation paths that keep a native stack of mounts in step with a view model
 - Recording and playing back sessions
 - Localization and culture
 - Text fields inside keyed-list rows
@@ -114,4 +113,3 @@ These are expected to follow, with no commitment and no place in the order yet. 
 - Larger sample applications
 - A fault that the app raises itself
 - Exporter lookup by a `Type` rather than a type argument
-- Mount IDs that a host requests, or a mount path
