@@ -488,6 +488,29 @@ A proposal that throws is not caught, and where it is raised depends on the path
 
 The [binding's tests](../src/android/oahu-compose/src/test/kotlin/com/adamessenmacher/oahu/compose/OahuTextFieldStateTest.kt) drive a bound field through the `InputConnection` its view creates, as a keyboard does, on the JVM under Robolectric, on API levels 28 and 36. No keyboard app is driven in CI. The Swift binding's [text-editing harness](../tests/swift/TextEditing) differs: it types with the simulator's keyboard.
 
+#### Text fields in Compose rows
+
+A text field in a row of a keyed list uses the row form of `rememberOahuTextFieldState`. Pass it the row, a function that reads the list's rows, one that gives a row's key, one that gives a row's text, and one that proposes a text by calling the view model's method that replaces the row. The edit is an ordinary method of the contract:
+
+```kotlin
+items(model.answers, key = { it.key }) { answer ->
+    val text = rememberOahuTextFieldState(answer, { model.answers }, { it.key }, { it.text }) {
+        model.setText(AnswerText(answer.key, it))
+    }
+    OutlinedTextField(state = text.state, inputTransformation = text.inputTransformation)
+}
+```
+
+The binding finds the row by its key in the rows each time it reads the text, so straight after a proposal it reads the text the view model settled on. The row the composition gives, `answer`, is not read for that: until the next composition its text is the one from before the edit, which the binding would take for a refusal. Two keys committed in one turn of the UI thread, "x" then "y", would then leave only "y" in the field and in the model.
+
+The view model must replace the row before the method returns. A view model that replaces it later, after an `await` for example, gives the binding the old text, so the edit is shown as refused and the later replacement as a change of the model's own. Oahu cannot detect such a view model.
+
+The state belongs to the row's key. A row of another key gets a state of its own, as for the property form, also in a list the app does not key: in a `Column` whose rows change places, each field takes the state of the row now drawn in it, with no undo history. In a lazy list keyed by the row's key, the field moves with its row and keeps the focus, the caret and the composition. A change of another row leaves the field as it is. The latest functions are used.
+
+Once the rows have no row of the key, while the field is still composed, the field shows the text of the row as last composed, and proposes nothing: nothing typed reaches the view model or a row the list gains later with the same key. Such a row is shown with its own text.
+
+Each read searches the rows from the first, so it takes time in proportion to the row's place in the list. The [row binding's tests](../src/android/oahu-compose/src/test/kotlin/com/adamessenmacher/oahu/compose/OahuRowTextFieldStateTest.kt) drive row fields through the input connection, as the binding's tests do.
+
 ## The native code generator
 
 The native code generator turns an app's compiled contracts into native source, one folder for each language. It reads each contract's [canonical signature](contract-model.md#the-canonical-signature) from the assemblies, without loading them, and checks each contract again with the analyzer's rules, and the names across contracts with `OAHU043`. Each language's emitter then plans its files from the checked contracts. Before it writes any folder, the generator rehearses each language's write, up to its first change on the disk. The rehearsal looks at every path the write will make, write or rename through, and refuses one that what is on the disk would fail, such as a folder above the output that is a file, or a folder where a file is to be staged. Any error, of a contract, an emitter or a rehearsal, in any language, and no folder is touched; warnings do not stop a run. A write can still fail as it is written, such as on a locked file or a full disk, which no rehearsal can see. It reports the error and goes on with the rest, and the next run repairs what was written.

@@ -98,6 +98,7 @@ These need no new platform. Each starts in C# and covers iOS and Android togethe
 - [ ] **Failures and faults that say where they came from.** The contract and the member or stream of each, and why a screen could not show.
 - [ ] **Tracing.** Events for a screen's opening and closing, and a list of the screens that are open.
 - [ ] **Builds at scale.** Generation and the native builds measured with the contracts of a large app, and a check that a change rebuilds only what it must.
+- [x] **Text fields in keyed-list rows.** A text field in a row of a keyed list, on SwiftUI and Compose, bound to the row's text. The edit is an ordinary method of the contract, in which the view model replaces the row, in C# with `KeyedListSource<T>.Update(key, change)`. SwiftUI's `Binding.row(...)` and the row form of Compose's `rememberOahuTextFieldState` bind a field to the row by its key, so the field shows the settled text as the user types. [Text fields in Compose rows](architecture.md#text-fields-in-compose-rows) describes the Compose form.
 
 ## Not scheduled
 
@@ -108,7 +109,6 @@ These are expected to follow, with no commitment and no place in the order yet. 
 - Navigation paths that keep a native stack of mounts in step with a view model
 - Recording and playing back sessions
 - Localization and culture
-- Text fields inside keyed-list rows
 - An `oahu` command for setting up and diagnosing a project, and a project template
 - Hosts for other platforms, including macOS
 - Larger sample applications
