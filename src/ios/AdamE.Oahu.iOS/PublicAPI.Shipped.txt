@@ -17,3 +17,6 @@ static AdamE.Oahu.OahuScreens.Mount<TContract>(TContract! viewModel) -> AdamE.Oa
 static AdamE.Oahu.OahuScreens.Mount<TContract>(TContract! viewModel, System.IDisposable! owned) -> AdamE.Oahu.OahuMount!
 static AdamE.Oahu.OahuScreens.CreateContainer<TContract>(System.Func<AdamE.Oahu.OahuScope!, TContract!>! factory) -> AdamE.Oahu.OahuContainer!
 static AdamE.Oahu.OahuScreens.Mount<TContract>(System.Func<AdamE.Oahu.OahuScope!, TContract!>! factory) -> AdamE.Oahu.OahuMount!
+AdamE.Oahu.OahuHostOptions.OnTrace.get -> System.Action<AdamE.Oahu.Hosting.OahuTraceEvent>?
+AdamE.Oahu.OahuHostOptions.OnTrace.init -> void
+static AdamE.Oahu.OahuScreens.OpenScreens.get -> System.Collections.Generic.IReadOnlyList<AdamE.Oahu.Hosting.OahuOpenScreen>!
