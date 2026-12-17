@@ -24,7 +24,7 @@ private sealed class Page(val title: String) {
     object Drawer : Page("Workspace drawer")
     object Inbox : Page("Task inbox")
     class Tasks(project: String) : Page(project)
-    class Task(val key: String) : Page("Task")
+    class Task(val key: String, val schedule: Boolean = false) : Page(if (schedule) "Schedule" else "Task")
     class Screen(title: String, val mountId: Long) : Page(title)
 }
 
@@ -79,7 +79,11 @@ fun GalleryViewModelScreen(model: GalleryViewModel) {
                                     Page.Drawer -> DrawerExample(model.selection, show)
                                     Page.Inbox -> OahuMount(model.inboxId)
                                     is Page.Tasks -> TaskList(model, drafts, openTask)
-                                    is Page.Task -> Form { TaskDestination(model, page.key) }
+                                    is Page.Task -> Form {
+                                        TaskDestination(model, page.key, page.schedule) {
+                                            stack.add(Page.Task(page.key, schedule = true))
+                                        }
+                                    }
                                     is Page.Screen -> Form {
                                         OahuMount(page.mountId)
                                         if (page.mountId == model.digestId) DigestDemoActions(model)

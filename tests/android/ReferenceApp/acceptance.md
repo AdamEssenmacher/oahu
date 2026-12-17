@@ -15,6 +15,7 @@
 | [Task list](../../../samples/ReferenceApp/Guides/collections.md) | [check_task_list.py](check_task_list.py) | Move a task with another visit open, delete two tasks together, undo and reuse the restored detail. |
 | [Task identity](../../../samples/ReferenceApp/Guides/collections.md) | [check_task_identity.py](check_task_identity.py) | Switch workspaces with a draft, add a duplicate title, delete one from Favorites and undo while its detail stays open. |
 | [Task editing](../../../samples/ReferenceApp/Guides/sheets.md) | [check_task_editor.py](check_task_editor.py) | Expand and dismiss, guard dirty drafts, discard, fail and retry, reject an empty title. |
+| [Scheduling](../../../samples/ReferenceApp/Guides/schedule.md) | [check_task_schedule.py](check_task_schedule.py) | On an English Pixel, drive both pickers, switch zones, check duration bounds and reopen across midnight. |
 | [Inline rename](../../../samples/ReferenceApp/Guides/sheets.md) | [check_task_rename.py](check_task_rename.py) | Protect Back, Up and tab changes, then save across visits. |
 | [Task inbox](../../../samples/ReferenceApp/Guides/refresh.md) | [check_inbox.py](check_inbox.py) | Check a late reply, offline retry, import, pull gesture, cancellation, tab retention and Back. |
 | [Workspace menu and drawer](../../../samples/ReferenceApp/Guides/workspaces.md) | [check_workspaces.py](check_workspaces.py) | Switch projects, verify favorites and visits, dismiss by gesture, Close, scrim and Back. |
@@ -144,4 +145,20 @@ The inline rename check kept the draft on Back and Up. Discard completed a pendi
 79cad6940c6de8eb217865f9bc33c068567db75088021a4a2963c7e9710c91d7  AdamE.Oahu.0.0.0-local.nupkg
 ca89d2a070e68957c2e4449571a238d57235a0520d977b170dcb81268cf8f1dd  AdamE.Oahu.Android.0.0.0-local.nupkg
 0dfd13d210cee036cae2310c4b4d9d9c8c75588ccf19cafc2a24c53f9c2d66c9  AdamE.Oahu.Build.0.0.0-local.nupkg
+```
+
+## Task scheduling and temporal controls · December 17, 2026 · API 36 · arm64
+
+The Pixel emulator ran the signed Release APK from an isolated consumer with a fresh NuGet cache and cached third-party dependencies. The build completed with zero warnings and errors. Each restored Oahu archive matched the freshly packed feed byte for byte.
+
+The scheduling check ran in consecutive sections on the same launch. The March 8 appointment displayed 01:30 → 03:30 in New York and 06:30 → 07:30 in London for the same 60 minutes. Increasing the duration moved the London end to 07:45. Setting End to Start settled at 15 minutes. Reopening reset the display to New York, retained the due day and allowed clearing it.
+
+The calendar and clock pickers set March 9 and 09:15. Both survived a zone change. Choosing 03:45 for the New York end gave 75 minutes. Choosing the following day for End settled at 480 minutes. Moving Start to March 10 at 23:45 carried End to March 11 at 07:45. Reopening preserved those dates, the due day and the reminder. Switching from keyboard to dial preserved a proposed hour. Cancelling the time and date dialogs kept the saved values.
+
+The task editor opened with 480 minutes. Saving a decrease to 465 minutes updated the same appointment in Favorites to end at 07:30.
+
+```text
+e45c2249f6712b651aa90658e57e632184f9a17910eb425355f26a1b30dc82e7  AdamE.Oahu.0.0.0-local.nupkg
+b099db89f5bf2be38ef674775cf5fb96fee3ba5817255655c8d9ed2e11eefc22  AdamE.Oahu.Android.0.0.0-local.nupkg
+b1fd87450733e2e9b5967cd3afababef39ca5946cfc6c28b27747acdc34c7d05  AdamE.Oahu.Build.0.0.0-local.nupkg
 ```

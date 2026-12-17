@@ -56,6 +56,7 @@ internal val LocalRename = staticCompositionLocalOf<InlineRename> { error("Missi
 
 @Composable
 fun TaskDetailViewModelScreen(model: TaskDetailViewModel) {
+    if (LocalSchedule.current) return TaskSchedule(model)
     val rename = LocalRename.current
     var sheet by remember(model) { mutableStateOf(false) }
     if (rename.task === model) {
@@ -165,16 +166,7 @@ private fun TaskEditor(model: TaskDetailViewModel, close: () -> Unit) {
                     Text("Saved: ${model.title} · ${model.duration.toMinutes()} min")
                 }
                 TitleField(model)
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Minutes: ${model.draftMinutes}", Modifier.weight(1f))
-                    IconButton(
-                        enabled = !saving && model.draftMinutes > 15, onClick = { model.draftMinutes -= 15 },
-                        modifier = Modifier.semantics { contentDescription = "Decrease minutes" },
-                    ) { Text("−", style = MaterialTheme.typography.headlineSmall) }
-                    IconButton(enabled = !saving && model.draftMinutes < 480, onClick = { model.draftMinutes += 15 }) {
-                        Icon(Icons.Default.Add, contentDescription = "Increase minutes")
-                    }
-                }
+                MinuteStepper(model.draftMinutes, enabled = !saving) { model.draftMinutes = it }
                 HorizontalDivider()
                 Text("Example controls", style = MaterialTheme.typography.titleSmall)
                 Row(
@@ -188,4 +180,18 @@ private fun TaskEditor(model: TaskDetailViewModel, close: () -> Unit) {
         }
     }
     if (confirming) DiscardChanges({ confirming = false }, ::discard)
+}
+
+@Composable
+internal fun MinuteStepper(minutes: Int, enabled: Boolean = true, change: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Minutes: ${minutes}", Modifier.weight(1f))
+        IconButton(
+            enabled = enabled && minutes > 15, onClick = { change(minutes - 15) },
+            modifier = Modifier.semantics { contentDescription = "Decrease minutes" },
+        ) { Text("−", style = MaterialTheme.typography.headlineSmall) }
+        IconButton(enabled = enabled && minutes < 480, onClick = { change(minutes + 15) }) {
+            Icon(Icons.Default.Add, contentDescription = "Increase minutes")
+        }
+    }
 }
