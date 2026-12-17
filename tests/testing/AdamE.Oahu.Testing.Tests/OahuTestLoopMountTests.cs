@@ -296,7 +296,7 @@ public sealed class OahuTestLoopMountTests
     {
         using var test = new OahuTestLoop();
 
-        var thrown = Assert.Throws<ArgumentNullException>(() => test.Mount<IChild>(null!));
+        var thrown = Assert.Throws<ArgumentNullException>(() => test.Mount<IChild>((IChild)null!));
 
         Assert.Equal("viewModel", thrown.ParamName);
         test.Finish();
@@ -311,8 +311,11 @@ public sealed class OahuTestLoopMountTests
 
         mount.Dispose();
 
-        var failure = Assert.IsType<AggregateException>(Assert.Single(test.TakeFailures()));
+        var taken = Assert.Single(test.TakeFailures());
+        var failure = Assert.IsType<AggregateException>(taken.Exception);
         Assert.Same(broke, Assert.Single(failure.InnerExceptions));
+        Assert.Equal(ChildExporter.ContractNativeName, taken.ContractName);
+        Assert.Null(taken.MemberName);
         Assert.Equal(OahuMountState.Closed, mount.State);
         test.Finish();
     }
@@ -927,7 +930,7 @@ public sealed class OahuTestLoopMountTests
         Assert.Empty(test.TakeFailures());
     }
 
-    // The example in docs/loop.md, with Child as the book and IChild as its contract.
+    // A view model that holds its child's mount itself, with Child as the book and IChild as its contract.
     [Fact]
     public void Opening_a_book_closes_the_one_before()
     {
@@ -953,7 +956,7 @@ public sealed class OahuTestLoopMountTests
     private const string SupersededMessage = NotInForceMessage;
 
     private const string NotInForceMessage =
-        "The test loop's loop was disposed directly. Mount and RunAsNativeCall are refused, as they would reach the " +
+        "The test loop's loop was disposed directly. Mount, Open and RunAsNativeCall are refused, as they would reach the " +
         "thread's other loop, if it has one.";
 
     /// <summary>
@@ -1000,7 +1003,7 @@ public sealed class OahuTestLoopMountTests
         return thrown;
     }
 
-    /// <summary>The view model of the example in docs/loop.md.</summary>
+    /// <summary>A view model that holds its child's mount itself and closes it as it is disposed.</summary>
     private sealed class Shelf(Func<Child, OahuMount> mountBook) : IDisposable
     {
         private OahuMount? _book;
@@ -1045,7 +1048,7 @@ public sealed class OahuTestLoopMountTests
 
         public void HandleFatalFault(Exception cause) => Failures.Add(cause);
 
-        public void ReportFailure(Exception exception) => Failures.Add(exception);
+        public void ReportFailure(OahuFailure failure) => Failures.Add(failure.Exception);
     }
 
     private sealed class Sink : IOahuSink

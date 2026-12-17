@@ -426,7 +426,7 @@ The analyzer reports each cause once, on the symbol that declares it, in words a
 
 ### Failures
 
-A method that throws, or whose `Task` fails or is cancelled, is a **failure**, as the [architecture](architecture.md#other-operations) says. It is reported to the host, and the app continues. The report is what the method threw, or what awaiting its `Task` throws, so for a `Task` that failed with several exceptions it is the first of them. Two kinds of exception are passed over in that search, and the report is the first exception of the `Task` that is neither, if there is one. One is a fault this loop has already reported, which the method let go, as the rule below on a fault the method lets go says; this holds before the close and after it. The other is a cancellation, once the method's token has been cancelled, for a method that takes a token, as the first rule below says. A `Task` whose exceptions are all passed over reports nothing. Looking past the first exception builds the `Task`'s `AggregateException`, whose message reads the UI culture: if that throws, as an app's culture whose name cannot be read does, the search stops there, and nothing more is reported. A `Task` cancelled without an exception of its own, as `Task.FromCanceled` makes, has one made for it by the runtime as it is awaited, with a message that reads the UI culture: if that throws, the report is a `TaskCanceledException` with what the culture threw inside. That report carries neither the `Task` nor its token: its `Task` is null and its `CancellationToken` is `CancellationToken.None`, as no public API gives a cancelled task's token, so a host that tells its own cancellation by its token cannot rely on it there. A culture that itself throws an `OperationCanceledException` cannot be told from the task's own cancellation, and is reported as it is. The report is made on the UI thread: inside the call, when the method threw or its `Task` had already ended when it returned, and otherwise in a later pass of the run loop, once the `Task` has ended. An outcome observed inside the call is reported even when the method has ended the loop. One left for a later pass goes through the loop, and a loop that has ended drops it: a `Task` that ends after its loop has ended, or that ended in time but whose outcome was still waiting for that pass when the loop ended, is not observed, and its exception is left to the runtime's `TaskScheduler.UnobservedTaskException`.
+A method that throws, or whose `Task` fails or is cancelled, is a **failure**, as the [architecture](architecture.md#other-operations) says. It is reported to the host, and the app continues. The host is given an `OahuFailure`: the exception, the contract's native name, and the native name of the member, as Swift and Kotlin spell it, for an edit its editable's, even when the report comes in a later pass. A screen's close and a callback on the screen's own token name no member. The report is what the method threw, or what awaiting its `Task` throws, so for a `Task` that failed with several exceptions it is the first of them. Two kinds of exception are passed over in that search, and the report is the first exception of the `Task` that is neither, if there is one. One is a fault this loop has already reported, which the method let go, as the rule below on a fault the method lets go says; this holds before the close and after it. The other is a cancellation, once the method's token has been cancelled, for a method that takes a token, as the first rule below says. A `Task` whose exceptions are all passed over reports nothing. Looking past the first exception builds the `Task`'s `AggregateException`, whose message reads the UI culture: if that throws, as an app's culture whose name cannot be read does, the search stops there, and nothing more is reported. A `Task` cancelled without an exception of its own, as `Task.FromCanceled` makes, has one made for it by the runtime as it is awaited, with a message that reads the UI culture: if that throws, the report is a `TaskCanceledException` with what the culture threw inside. That report carries neither the `Task` nor its token: its `Task` is null and its `CancellationToken` is `CancellationToken.None`, as no public API gives a cancelled task's token, so a host that tells its own cancellation by its token cannot rely on it there. A culture that itself throws an `OperationCanceledException` cannot be told from the task's own cancellation, and is reported as it is. The report is made on the UI thread: inside the call, when the method threw or its `Task` had already ended when it returned, and otherwise in a later pass of the run loop, once the `Task` has ended. An outcome observed inside the call is reported even when the method has ended the loop. One left for a later pass goes through the loop, and a loop that has ended drops it: a `Task` that ends after its loop has ended, or that ended in time but whose outcome was still waiting for that pass when the loop ended, is not observed, and its exception is left to the runtime's `TaskScheduler.UnobservedTaskException`.
 
 - **A cancellation after the close, or after a cancel of its call, is not reported.** Once a method's token is cancelled, because the screen that made the call closed or, for a call awaited in Swift or Kotlin, because the task or coroutine that awaits it was cancelled, an `OperationCanceledException` from the method is expected and is not reported, whether the method throws it or its `Task` ends cancelled, and whichever token the exception carries. Before then, a cancellation is a failure. A method that takes no token reports every cancellation, before the close or after it. This is decided when Oahu observes that the method has ended, on the UI thread, by looking at the method's token then: Oahu does not ask what cancelled the method or when. So a `Task` cancelled by a timeout of its own shortly before the close, and observed after it, is not reported either.
 - **Any other failure after the close is reported.** A method that throws something else, or whose `Task` fails, is a failure whether or not its screen has closed.
@@ -618,8 +618,8 @@ A stream carries values of these types. Each links to the section of the wire fo
 | [String](wire-format.md#strings) | `string` |
 | [Instant](wire-format.md#instants-and-durations) | `DateTimeOffset`, to the millisecond, without its offset |
 | [Duration](wire-format.md#instants-and-durations) | `TimeSpan` |
-| [Day](wire-format.md#days-and-times-of-day) | `DateOnly` |
-| [Time of day](wire-format.md#days-and-times-of-day) | `TimeOnly` |
+| [Day](wire-format.md#days-and-times-of-day) | `DateOnly`, as [Days and times of day](#days-and-times-of-day) says |
+| [Time of day](wire-format.md#days-and-times-of-day) | `TimeOnly`, as [Days and times of day](#days-and-times-of-day) says |
 | [Color](wire-format.md#colors) | `OahuColor`, as [Colors](#colors) says |
 | [Enum](wire-format.md#enums) | An enum |
 | [Record](wire-format.md#records) | A positional `sealed record` or `readonly record struct`, or one with no state and no parameter list, as **One primary constructor** in [Rules for values](#rules-for-values) says |
@@ -630,7 +630,7 @@ A stream carries values of these types. Each links to the section of the wire fo
 
 A keyed list's rows are records or unions, as [Rows and keys](#rows-and-keys) says, and its batches are written as [Keyed-list batches](wire-format.md#keyed-list-batches) says. No other numeric type can cross. Values are immutable: a contract value never changes once it is built, as **No setters** in [Rules for values](#rules-for-values) says. Records and unions nest at most 64 deep, as [Nesting depth](wire-format.md#nesting-depth) says.
 
-A view model that composes child screens can carry a child's mount ID, the `Id` of its `OahuMount`, as a `long` value, and the native screen draws a mount view for that ID. The ID is a plain value and closes nothing, as [Invariants](architecture.md#invariants) says. Because an ID is positive, zero never names a screen; a contract that may have no child carries a nullable `long`.
+A view model that composes child screens can carry a child's mount ID, the `Id` of its `OahuMount`, as a `long` value, and the native screen draws a mount view for that ID. The ID is a plain value and closes nothing, as [Invariants](architecture.md#invariants) says; a mount the view model adds to its [scope](architecture.md#other-operations) closes with the parent's screen. Because an ID is positive, zero never names a screen; a contract that may have no child carries a nullable `long`.
 
 ## Rules for values
 
@@ -799,6 +799,56 @@ Keep styling in the native screen. For example, the model can report a validatio
 - **On the wire**, a color is four bytes, its red, green, blue and alpha in that order, as [Colors](wire-format.md#colors) says.
 
 In Swift, generated code holds a color as the runtime's `OahuColor`, which compares by its four components as here and needs no SwiftUI. A SwiftUI screen converts it in one call, `Color(category.color)`, with the initializer the `OahuSwiftUI` library adds, exactly in sRGB with the alpha as the opacity. In Kotlin, generated code holds a color as the runtime's `OahuColor`, which compares by its four components in the same way and needs no Compose. A Compose screen converts it in one call, `category.color.toColor()`, with the extension the Compose library adds, exactly in sRGB with the alpha straight, as Compose's `Color(red, green, blue, alpha)` takes it.
+
+## Days and times of day
+
+A `DateOnly` is a calendar day and a `TimeOnly` is a reading of a clock. Neither has a time zone, and neither is a point in time.
+
+```csharp
+public sealed record Appointment(string Title, DateTimeOffset Start, DateOnly? Due, TimeOnly Reminder);
+```
+
+Choose the type by what must stay the same when the time zone changes:
+
+- **A day that is the same day everywhere** is a `DateOnly`: a due day, a birthday, a holiday. A task due on March 9 is due on March 9 in New York and in London.
+- **A clock reading that is the same reading everywhere** is a `TimeOnly`: a daily reminder at 09:15, a shop's opening time.
+- **A moment that is the same moment everywhere** is a `DateTimeOffset`, an [instant](wire-format.md#instants-and-durations): the start of a call. Its displayed hour changes with the zone, and its day can too.
+
+An instant cannot stand in for the other two. A due day sent as midnight UTC shows as the day before in every zone that is behind UTC. `DateTime` is not a contract value, because it does not say which of these it is.
+
+- **The calendar** is the proleptic Gregorian one, as `DateOnly`'s is: the Gregorian rule for leap years applies to every year, from 0001-01-01 to 9999-12-31.
+- **Resolution.** A `TimeOnly` counts ticks of 100 nanoseconds, and every tick crosses. Oahu never rounds one. A contract that means whole minutes says so where the value is accepted, as any rule of the model is:
+
+  ```csharp
+  public IOahuEditable<TimeOnly> Reminder { get; } = new EditableSource<TimeOnly>(
+      new TimeOnly(9, 0),
+      (current, proposed) => new TimeOnly(proposed.Hour, proposed.Minute));
+  ```
+
+- **Combining them.** Which instant a day and a time of day make depends on a time zone, and some local times happen twice or not at all when clocks change. That choice is the application's, in the model or in the screen. Oahu has no value for a zone.
+- **On the wire**, a day is its count of days from 1970-01-01 and a time of day is its ticks from midnight, as [Days and times of day](wire-format.md#days-and-times-of-day) says.
+
+In Swift, generated code holds a day as the runtime's `OahuDay` and a time of day as its `OahuTime`. Each holds only a valid value, compares and orders as the C# value does, and gives its parts: `year`, `month` and `day`, or `hour`, `minute`, `second` and `ticksSinceMidnight`. `OahuDay(year:month:day:)`, `OahuTime(hour:minute:second:)` and `OahuTime(ticksSinceMidnight:)` return nil for parts that name no value.
+
+Foundation has no type for either, so a screen converts at the control that needs a `Date`:
+
+- **From a `Date`**, `OahuDay(date, in: zone)` is the day that zone's clocks show at that instant, and `OahuTime(date, in: zone)` is the reading they show. Both are optional: the day is nil outside the years 0001 to 9999, and either is nil for a `Date` that is not finite. Today for the user is `OahuDay(.now, in: .current)`, unwrapped with `if let` or `guard let`.
+- **To a `Date`**, `gmtDate` is midnight GMT at the start of the day, or the reading on 2001-01-01 GMT. It is for a control or a format pinned to GMT, where no clock change can move it. Here `Due` is an editable `DateOnly` of the model, not a nullable one:
+
+  ```swift
+  DatePicker("Due", selection: Binding(
+      get: { model.due.gmtDate },
+      set: { if let day = OahuDay($0, in: .gmt) { model.due = day } }
+  ), displayedComponents: .date)
+  .environment(\.timeZone, .gmt)
+
+  Text(model.due.gmtDate, format: Date.FormatStyle(date: .long, time: .omitted, timeZone: .gmt))
+  ```
+
+  A time of day is the same with `OahuTime` and `.hourAndMinute`. A control or a format left in the user's zone shows the day before where that zone is behind UTC, and another hour wherever its offset is not zero. A control left so also hands back a wrong day or hour when the user picks one.
+- **Before 1582-10-15**, Foundation's Gregorian calendar follows the Julian one, so a `Date` made from an earlier day is labelled up to ten days off. Show such a day from its `year`, `month` and `day`.
+
+In Kotlin, generated code holds a day as a `java.time.LocalDate`, whose calendar is the same one, and a time of day as a `java.time.LocalTime`.
 
 ## Equality
 

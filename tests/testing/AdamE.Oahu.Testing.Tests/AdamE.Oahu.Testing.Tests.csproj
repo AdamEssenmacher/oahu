@@ -12,6 +12,7 @@
 
     <ItemGroup>
         <ProjectReference Include="..\..\..\src\testing\AdamE.Oahu.Testing\AdamE.Oahu.Testing.csproj" />
+        <ProjectReference Include="..\AdamE.Oahu.Testing.Previews\AdamE.Oahu.Testing.Previews.csproj" />
     </ItemGroup>
 
 </Project>

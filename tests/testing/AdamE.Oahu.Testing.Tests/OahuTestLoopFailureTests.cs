@@ -7,12 +7,15 @@ namespace AdamE.Oahu.Testing.Tests;
 
 /// <summary>
 /// Failures in the test loop: a method called through an exporter that threw, or whose task failed. The test loop
-/// records them, the test takes them, and <see cref="OahuTestLoop.Finish"/> checks that it did.
+/// records them, the test takes them, and <see cref="OahuTestLoop.Finish"/> checks that it did. A task that ends on the
+/// test loop's thread has its end reported in the run that ends it, as are the completion of a call run awaited and the
+/// end of one that the close cancels.
 /// </summary>
 public sealed class OahuTestLoopFailureTests
 {
     private const int Fails = 0;
     private const int FailsLater = 1;
+    private const int Waits = 2;
 
     [Fact]
     public void A_failure_does_not_end_the_run_and_the_test_takes_it()
@@ -28,7 +31,12 @@ public sealed class OahuTestLoopFailureTests
         });
 
         Assert.True(ranAfter);
-        Assert.Equal("Save broke.", Assert.Single(test.TakeFailures()).Message);
+        var failure = Assert.Single(test.TakeFailures());
+        Assert.Equal("Save broke.", failure.Exception.Message);
+
+        // A handwritten exporter that gives no names: the member is named by its number.
+        Assert.Equal("ScreenViewModel", failure.ContractName);
+        Assert.Equal("0", failure.MemberName);
         test.Finish();
     }
 
@@ -59,17 +67,76 @@ public sealed class OahuTestLoopFailureTests
         screen.ViewModel.Pending.SetException(failure);
         Assert.Empty(test.TakeFailures());
 
-        // The task is complete, but its continuation may still be waiting to post the report.
-        // RunPosted drains only work already queued. Keep pumping until the report arrives.
-        IReadOnlyList<Exception> failures = [];
-        Assert.True(SpinWait.SpinUntil(() =>
-        {
-            test.RunPosted();
-            failures = test.TakeFailures();
-            return failures.Count != 0;
-        }, test.RunTimeout), "The exporter did not report the completed task's failure.");
+        // The end posted the report before SetException returned: the next run runs it.
+        test.RunPosted();
+        Assert.Same(failure, Assert.Single(test.TakeFailures()).Exception);
+        test.Finish();
+    }
 
-        Assert.Same(failure, Assert.Single(failures));
+    // The thread has the test loop's synchronization context during a run, as a UI thread has its own. The end is
+    // still observed on it, at once, and not queued to the thread pool, which would post the report after the run had
+    // ended.
+    [Fact]
+    public void A_task_that_fails_in_a_run_is_reported_in_that_run()
+    {
+        using var test = new OahuTestLoop();
+        var screen = new Screen();
+        test.Run(() => screen.Run(FailsLater));
+        var failure = new InvalidOperationException("Load broke.");
+
+        test.Run(() => screen.ViewModel.Pending.SetException(failure));
+
+        Assert.Same(failure, Assert.Single(test.TakeFailures()).Exception);
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_task_run_awaited_that_ends_in_a_run_has_its_completion_sent_in_that_run()
+    {
+        using var test = new OahuTestLoop();
+        var screen = new Screen();
+        var sink = new CompletionSink();
+        screen.Exporter.Connect(sink);
+        var over = true;
+        test.Run(() => over = screen.Exporter.RunAwaited(FailsLater, 4, []));
+        Assert.False(over);
+
+        test.Run(screen.ViewModel.Pending.SetResult);
+
+        Assert.Equal([4L], sink.Completed);
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_task_run_awaited_that_the_close_cancels_has_its_end_run_in_the_run_of_the_close()
+    {
+        using var test = new OahuTestLoop();
+        var screen = new Screen();
+        var sink = new CompletionSink();
+        screen.Exporter.Connect(sink);
+        test.Run(() => screen.Exporter.RunAwaited(Waits, 4, []));
+
+        test.Run(screen.Exporter.Dispose);
+
+        Assert.True(screen.ViewModel.Waiting.Task.IsCanceled);
+        Assert.Empty(sink.Completed);
+        Assert.Empty(test.TakeFailures());
+        test.Finish();
+    }
+
+    // A task that ends on another thread, as a worker ends it, is reported too: its end is posted from that thread.
+    [Fact]
+    public void A_task_that_fails_on_another_thread_is_reported_in_a_later_run()
+    {
+        using var test = new OahuTestLoop();
+        var screen = new Screen();
+        test.Run(() => screen.Run(FailsLater));
+        var failure = new InvalidOperationException("Load broke.");
+
+        Assert.Null(OnAWorker(() => screen.ViewModel.Pending.SetException(failure)));
+
+        test.RunPosted();
+        Assert.Same(failure, Assert.Single(test.TakeFailures()).Exception);
         test.Finish();
     }
 
@@ -82,7 +149,7 @@ public sealed class OahuTestLoopFailureTests
 
         var thrown = Assert.Throws<InvalidOperationException>(test.Finish);
 
-        Assert.StartsWith("The test loop finished with 1 failure(s) the test never took", thrown.Message);
+        Assert.StartsWith("The test loop finished with 1 failure(s) the test never took, from ScreenViewModel.0:", thrown.Message);
         Assert.Equal("Save broke.", thrown.InnerException!.Message);
 
         // Finish took them: the test loop is over, and nothing is thrown again.
@@ -285,8 +352,8 @@ public sealed class OahuTestLoopFailureTests
             var taken = test.TakeFailures();
             Assert.Equal(2, taken.Count);
             Assert.Collection(carried,
-                first => Assert.Same(taken[0], first),
-                second => Assert.Same(taken[1], second));
+                first => Assert.Same(taken[0].Exception, first),
+                second => Assert.Same(taken[1].Exception, second));
             test.Finish();
         });
 
@@ -374,7 +441,7 @@ public sealed class OahuTestLoopFailureTests
 
             var fault = Assert.Throws<OahuFaultException>(test.Finish);
             Assert.True(test.Loop.IsFirstFaultDiagnostic(fault));
-            Assert.Same(carried[1], Assert.Single(test.TakeFailures()));
+            Assert.Same(carried[1], Assert.Single(test.TakeFailures()).Exception);
         });
 
     // A refusal and the test loop's own thread taking the failures at the same time: the refusal carries some or all
@@ -401,9 +468,9 @@ public sealed class OahuTestLoopFailureTests
                 });
                 worker.Start();
                 start.SignalAndWait(CancellationToken.None);
-                taken.AddRange(test.TakeFailures());
+                taken.AddRange(test.TakeFailures().Select(failure => failure.Exception));
                 worker.Join();
-                taken.AddRange(test.TakeFailures());
+                taken.AddRange(test.TakeFailures().Select(failure => failure.Exception));
 
                 var inner = Assert.IsType<InvalidOperationException>(refusal).InnerException;
                 IReadOnlyList<Exception> carried = inner switch
@@ -469,7 +536,7 @@ public sealed class OahuTestLoopFailureTests
         using var test = new OahuTestLoop();
         var screen = new Screen();
         test.Run(() => screen.Run(Fails));
-        IReadOnlyList<Exception>? taken = null;
+        IReadOnlyList<OahuFailure>? taken = null;
 
         var worker = new Thread(() => taken = test.TakeFailures());
         worker.Start();
@@ -563,6 +630,26 @@ public sealed class OahuTestLoopFailureTests
         }
 
         public Task Load() => Pending.Task;
+
+        // Ends cancelled when its token is cancelled, on the thread that cancels it: the close's.
+        public TaskCompletionSource Waiting { get; } = new();
+
+        public Task Wait(CancellationToken token)
+        {
+            token.Register(() => Waiting.TrySetCanceled(token));
+            return Waiting.Task;
+        }
+    }
+
+    private sealed class CompletionSink : IOahuSink
+    {
+        public List<long> Completed { get; } = [];
+
+        public void Receive(int stream, ReadOnlySpan<byte> message)
+        {
+        }
+
+        public void Complete(long call) => Completed.Add(call);
     }
 
     private sealed class ScreenExporter(ViewModel viewModel) : OahuExporter("ScreenViewModel", 0x53435245454E564DUL)
@@ -578,6 +665,9 @@ public sealed class OahuTestLoopFailureTests
                     break;
                 case FailsLater:
                     CallTask(argument, viewModel.Load);
+                    break;
+                case Waits:
+                    CallTask(argument, viewModel.Wait);
                     break;
                 default:
                     // No member has this number: nothing is called, and Run raises the fault.

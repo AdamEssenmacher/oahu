@@ -129,7 +129,7 @@ public sealed class OahuTestLoopCultureTests
                 if (call == "RunAsNativeCall")
                     test.RunAsNativeCall((Action)null!);
                 else
-                    test.Mount<IChild>(null!);
+                    test.Mount<IChild>((IChild)null!);
             });
 
             var refused = Assert.IsType<ArgumentNullException>(thrown);
@@ -239,8 +239,8 @@ public sealed class OahuTestLoopCultureTests
 
             Assert.IsType<ObjectDisposedException>(thrown);
             Assert.Equal(
-                "The test loop's loop was disposed directly. Mount and RunAsNativeCall are refused, as they would " +
-                "reach the thread's other loop, if it has one.",
+                "The test loop's loop was disposed directly. Mount, Open and RunAsNativeCall are refused, as they " +
+                "would reach the thread's other loop, if it has one.",
                 message);
             second?.Finish();
         });
@@ -256,8 +256,8 @@ public sealed class OahuTestLoopCultureTests
 
         public void HandleFatalFault(Exception cause) => throw new InvalidOperationException("No fault is raised.", cause);
 
-        public void ReportFailure(Exception exception) =>
-            throw new InvalidOperationException("No failure is reported.", exception);
+        public void ReportFailure(AdamE.Oahu.Hosting.OahuFailure failure) =>
+            throw new InvalidOperationException("No failure is reported.", failure.Exception);
     }
 
     // The count of open mounts is written with no culture.

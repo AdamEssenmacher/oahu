@@ -28,7 +28,9 @@ import java.util.UUID
 private object UseRegistrationKey
 
 /**
- * Render [id] in the caller's composition. A new registration starts with fresh state by default.
+ * Render [id] in the caller's composition. A new placement of an ID that is not registered draws
+ * nothing, and the first one of each ID writes one warning to logcat, under the tag `Oahu`, naming
+ * the ID. A new registration starts with fresh state by default.
  * To restore across registrations, supply a distinct, Bundle-saveable [destinationKey] that
  * compares equal when restored, such as a persisted navigation entry ID. With a key the parent
  * cannot save, state starts fresh after recreation and whenever the mount leaves composition.
@@ -39,8 +41,12 @@ private object UseRegistrationKey
  */
 @Composable
 public fun OahuMount(id: Long, destinationKey: Any = UseRegistrationKey) {
-    // An outgoing destination can finish its exit animation after its ID is unregistered.
-    val entry = remember(id, destinationKey) { OahuMounts.resolve(id) } ?: return
+    // An outgoing destination can finish its exit animation after its ID is unregistered. The lookup
+    // runs once per placement, so a placement that resolved its screen never logs, and one that found
+    // nothing logs once, not on each recomposition.
+    val entry = remember(id, destinationKey) {
+        OahuMounts.resolve(id).also { if (it == null) OahuMounts.reportUnresolved(id) }
+    } ?: return
     val registry = LocalSaveableStateRegistry.current
     val stateKey = when {
         destinationKey === UseRegistrationKey -> entry.stateKey

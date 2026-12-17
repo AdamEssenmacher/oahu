@@ -91,6 +91,21 @@ internal static class OahuExceptionDescription
     }
 
     /// <summary>
+    /// What a host's default failure handler logs: where the failure came from, then <see cref="Describe"/> of what was
+    /// thrown, as <c>TasksViewModel.save failed: System.IO.IOException</c>. The contract alone when it came from no
+    /// member, as a screen's close, and <c>An Oahu screen failed</c> when no contract is known. Each name is cut to
+    /// <see cref="MaxNameBytes"/> UTF-8 bytes. The exception's message is left out, as <see cref="Describe"/> says: it
+    /// can hold the user's data.
+    /// </summary>
+    internal static string DescribeFailure(Hosting.OahuFailure failure)
+    {
+        var where = failure.ContractName is { } contract
+            ? Bounded(contract, MaxNameBytes) + (failure.MemberName is { } member ? "." + Bounded(member, MaxNameBytes) : "")
+            : "An Oahu screen";
+        return where + " failed: " + Describe(failure.Exception);
+    }
+
+    /// <summary>
     /// The full name of the exception's type, or its name when it has no full name, uncut. Reads no virtual member.
     /// </summary>
     internal static string TypeName(Exception exception)

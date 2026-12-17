@@ -405,7 +405,7 @@ internal static class PortChecks
                 : new IosMainThreadHost(
                     new OahuHostOptions
                     {
-                        OnFailure = Failures.Add,
+                        OnFailure = failure => Failures.Add(failure.Exception),
                         OnFault = fault => { lock (Faults) Faults.Add((fault, NSThread.IsMain)); },
                     },
                     endProcess: static _ => { },

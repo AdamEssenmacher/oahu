@@ -98,6 +98,27 @@ internal static class ContractNames
             .Where(each => each.Key is not null)
             .GroupBy(each => each.Key!, each => each.Item, StringComparer.Ordinal);
 
+    /// <summary>
+    /// The name in lower camel case, as every native emitter spells a member, a parameter or a local value, and as the
+    /// generated exporter names a member or a stream in a failure or a fault: the leading run of upper-case letters is
+    /// lower-cased, all of it when a digit, an underscore or the end follows it, and all but its last letter when a
+    /// lower-case letter follows a run of more than one. <c>Save</c> is <c>save</c>, <c>ID</c> <c>id</c>,
+    /// <c>URLString</c> <c>urlString</c>, <c>URL2Path</c> <c>url2Path</c> and <c>IPv4Address</c> <c>iPv4Address</c>. A
+    /// name that starts with a lower-case letter or an underscore is as it is.
+    /// </summary>
+    /// <param name="name">An ASCII name.</param>
+    internal static string LowerCamel(string name)
+    {
+        var run = 0;
+        while (run < name.Length && name[run] is >= 'A' and <= 'Z')
+            run++;
+        if (run == 0)
+            return name;
+
+        var lowered = run > 1 && run < name.Length && name[run] is >= 'a' and <= 'z' ? run - 1 : run;
+        return name.Substring(0, lowered).ToLowerInvariant() + name.Substring(lowered);
+    }
+
     /// <summary>Whether two names are one name, compared ignoring letter case and underscores. A name with no key is none.</summary>
     internal static bool SameKey(string name, string other) => Key(name) is { } key && key == Key(other);
 

@@ -4,7 +4,8 @@ import XCTest
 /// against the text-editing promises of milestone 8. The fields are wrapped in `OahuSettled` unless a test launches
 /// the plain screen (`-plain`), and bound to the generated-style model unless it launches the native one (`-native`):
 /// 1. an edit settled as typed never resets the field, the caret or marked text;
-/// 2. an edit the view model changes or refuses shows the settled value while editing, the caret at the end;
+/// 2. an edit the view model changes or refuses shows the settled value while editing, the caret kept in the text the
+///    view model did not change;
 /// 3. a change from the view model shows at once, except during a composition, after which it shows;
 /// 4. a composition is never ended by a settled value or a view-model change;
 /// 5. one edit per distinct proposal.
@@ -426,6 +427,117 @@ final class TextEditingUITests: XCTestCase {
                     .map { String($0[$0.range(of: entry)!.upperBound...]) }
             }
             XCTAssertEqual(sample, "\"ab\"", "\(name): trace \(traceLabel.label)")
+        }
+    }
+
+    // MARK: The caret across a settled value that differs
+
+    /// Waits up to fifteen seconds for the focused field's state, read in the app (see `state`), to be `expected`, and
+    /// checks it on one reading after the wait. A `SecureField` shows dots, so the text and the caret are read from
+    /// the app's state line for every control alike.
+    private func waitForState(_ expected: String, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
+        let deadline = Date().addingTimeInterval(15)
+        while state() != expected, Date() < deadline { usleep(100_000) }
+        XCTAssertEqual(
+            state(), expected, "\(message); proposals \(app.staticTexts["proposals"].label); UIKit edits "
+                + "\(keysLabel.exists ? keysLabel.label : "not shown")", file: file, line: line)
+    }
+
+    /// In both wrapped forms, with `answer` and `arguments`: types `start` into the title's control, which `element`
+    /// finds, and waits for `started`; taps `caret` to put the caret inside the text; types `first`, which the view
+    /// model settles on another value, and waits for `afterFirst`, the caret where the key left it in the text the view
+    /// model did not change; then types `second`, which must land at that caret, and waits for `afterSecond`.
+    private func checkTheCaretInEachWrappedForm(
+        _ answer: String, _ arguments: [String] = [], in element: () -> XCUIElement, start: String, started: String,
+        caret: String, first: String, afterFirst: String, second: String, afterSecond: String,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        for (name, form) in Self.forms where name != "native plain" {
+            launch(answer, form + arguments)
+            focus(element())
+            type(start, into: element(), file: file, line: line)
+            waitForState(started, name, file: file, line: line)
+            app.buttons[caret].tap()
+            element().typeText(first)
+            waitForState(afterFirst, name, file: file, line: line)
+            element().typeText(second)
+            waitForState(afterSecond, name, file: file, line: line)
+        }
+    }
+
+    /// "b" typed between the "A" and the "C" of "AC" settles as "ABC": the caret stays after the "B", and a "d" typed
+    /// next lands there. Without the wrapper keeping it, SwiftUI's write of "ABC" put the caret at the end, and the
+    /// "d" gave "ABCD".
+    func testAnUppercasedKeyInTheMiddleKeepsTheCaretAfterItInEachWrappedForm() {
+        checkTheCaretInEachWrappedForm(
+            "uppercase", in: { field }, start: "ac", started: "field=AC caret=2 marked=false title=AC", caret: "caret1",
+            first: "b", afterFirst: "field=ABC caret=2 marked=false title=ABC",
+            second: "d", afterSecond: "field=ABDC caret=3 marked=false title=ABDC")
+    }
+
+    /// "1" typed between the "a" and the "b" of "ab" is refused: the caret goes back between them, and a "c" lands
+    /// there.
+    func testARefusedKeyInTheMiddlePutsTheCaretBackWhereItWasTypedInEachWrappedForm() {
+        checkTheCaretInEachWrappedForm(
+            "refuseDigits", in: { field }, start: "ab", started: "field=ab caret=2 marked=false title=ab",
+            caret: "caret1", first: "1", afterFirst: "field=ab caret=1 marked=false title=ab",
+            second: "c", afterSecond: "field=acb caret=2 marked=false title=acb")
+    }
+
+    /// "x" typed after the "b" of "abcde" under a cut to five: the cut takes the "e" at the end, the caret stays after
+    /// the "x", and a "y" lands there.
+    func testACutAtTheEndKeepsACaretBeforeItInEachWrappedForm() {
+        checkTheCaretInEachWrappedForm(
+            "cutToFive", in: { field }, start: "abcde", started: "field=abcde caret=5 marked=false title=abcde",
+            caret: "caret2", first: "x", afterFirst: "field=abxcd caret=3 marked=false title=abxcd",
+            second: "y", afterSecond: "field=abxyc caret=4 marked=false title=abxyc")
+    }
+
+    /// The upper-case case in each other control `OahuSettled` names: SwiftUI writes each through another setter of
+    /// another UIKit class (see `UIKitInput.watchWrites` in the library), and the caret is kept in each.
+    private func checkAnUppercasedKeyInTheMiddle(_ arguments: [String], in element: () -> XCUIElement) {
+        checkTheCaretInEachWrappedForm(
+            "uppercase", arguments, in: element, start: "ac", started: "field=AC caret=2 marked=false title=AC",
+            caret: "caret1", first: "b", afterFirst: "field=ABC caret=2 marked=false title=ABC",
+            second: "d", afterSecond: "field=ABDC caret=3 marked=false title=ABDC")
+    }
+
+    func testAnUppercasedKeyInTheMiddleOfAMultiLineFieldKeepsTheCaret() {
+        checkAnUppercasedKeyInTheMiddle(["-vertical"]) { field }
+    }
+
+    func testAnUppercasedKeyInTheMiddleOfASearchFieldKeepsTheCaret() {
+        checkAnUppercasedKeyInTheMiddle(["-search"]) { app.searchFields.firstMatch }
+    }
+
+    func testAnUppercasedKeyInTheMiddleOfASecureFieldKeepsTheCaret() {
+        checkAnUppercasedKeyInTheMiddle(["-secure"]) { app.secureTextFields["title"] }
+    }
+
+    func testAnUppercasedKeyInTheMiddleOfATextEditorKeepsTheCaret() {
+        checkAnUppercasedKeyInTheMiddle(["-editor"]) { field }
+    }
+
+    /// A backspace after the "b" of "abcd" is refused (`refuseDeletions`): in both wrapped forms the field shows "abcd"
+    /// again with the caret back after the "b", at 2, where it was before the key, and not at 1, where the key left
+    /// it, nor at the end, where SwiftUI's write alone puts it. The same after the first "o" of "book", where the "o"
+    /// the view model keeps could have been added on either side of the caret, which goes back between the two.
+    func testARefusedBackspaceInTheMiddleLeavesTheCaretWhereItWasInEachWrappedForm() {
+        for text in ["abcd", "book"] {
+            for (name, form) in Self.forms where name != "native plain" {
+                launch("refuseDeletions", form)
+                focus()
+                field.typeText(text)
+                app.buttons["caret2"].tap()
+                guard let before = Self.edits(in: keysLabel.label)?.count else {
+                    XCTFail("\(name): cannot read UIKit's edits from '\(keysLabel.label)'")
+                    continue
+                }
+                field.typeText(XCUIKeyboardKey.delete.rawValue)
+                waitForKeys(before + 1)
+                waitFor(field, toShow: text)
+                XCTAssertEqual(state(), "field=\(text) caret=2 marked=false title=\(text)", "\(name), \(text)")
+            }
         }
     }
 

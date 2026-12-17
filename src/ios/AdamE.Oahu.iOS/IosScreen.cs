@@ -93,14 +93,20 @@ internal sealed class IosScreen
     /// </remarks>
     /// <param name="viewModel">The view model.</param>
     /// <param name="owned">What the owner disposes last, or null.</param>
-    internal static OahuScreen<IosScreen> Open<[OahuContractLookup] TContract>(TContract viewModel, IDisposable? owned)
+    /// <param name="contractName">
+    /// The contract's name, which this sets to the exporter's once the exporter exists, so a caller that cleans up
+    /// after a failure can name the contract.
+    /// </param>
+    internal static OahuScreen<IosScreen> Open<[OahuContractLookup] TContract>(TContract viewModel, IDisposable? owned,
+        ref string contractName)
         where TContract : class
     {
         OahuExporter? exporter = null;
         try
         {
             exporter = OahuExporter.Create<TContract>(viewModel);
-            using var native = SwiftScreenProvider.Create(exporter.ContractName);
+            contractName = exporter.ContractName;
+            using var native = SwiftScreenProvider.Create(contractName);
             return exporter.CreateOwnedScreen(new Provider(native), static screen => screen.Close(), owned);
         }
         catch

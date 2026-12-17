@@ -10,7 +10,7 @@
     <PropertyGroup>
         <IsPackable>true</IsPackable>
         <PackageId>AdamE.Oahu.Testing</PackageId>
-        <Description>Oahu for .NET (One App, Host-native UIs): the test loop, which stands in for the UI thread in a unit test of a view model, with stand-in mounts and native calls for a view model that composes child screens, and a conformance check for keyed lists.</Description>
+        <Description>Oahu for .NET (One App, Host-native UIs): the test loop, which stands in for the UI thread in a unit test of a view model, with stand-in mounts and native calls for a view model that composes child screens, a conformance check for keyed lists, a test screen that gives a test what crosses the seam, and the capture of preview fixtures.</Description>
     </PropertyGroup>
 
     <ItemGroup>
@@ -25,6 +25,27 @@
     <ItemGroup>
         <!-- The rules of a keyed list's batch, one source compiled into the core and here, internal in both. -->
         <Compile Include="..\..\core\AdamE.Oahu\Sources\KeyedListBatchRules.cs" Link="KeyedListBatchRules.cs" />
+    </ItemGroup>
+
+    <!--
+        The contract model and the reader of its canonical signature: the analyzer's own files, compiled here as
+        internal code, as the native code generator compiles them, so that a preview's streams are numbered and kinded
+        by the one implementation that writes a signature.
+    -->
+    <PropertyGroup>
+        <ModelDirectory>$(MSBuildThisFileDirectory)../../analyzers/AdamE.Oahu.Analyzers/Model/</ModelDirectory>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <Compile Include="$(ModelDirectory)ContractModel.cs" Link="Model/%(Filename)%(Extension)" />
+        <Compile Include="$(ModelDirectory)ContractSignature.cs" Link="Model/%(Filename)%(Extension)" />
+        <Compile Include="$(ModelDirectory)ContractSignature.Parse.cs" Link="Model/%(Filename)%(Extension)" />
+        <Compile Include="$(ModelDirectory)CSharpOnlyAttribute.cs" Link="Model/%(Filename)%(Extension)" />
+        <Compile Include="$(ModelDirectory)EquatableArray.cs" Link="Model/%(Filename)%(Extension)" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="AdamE.Oahu.Testing.Tests" />
     </ItemGroup>
 
 </Project>

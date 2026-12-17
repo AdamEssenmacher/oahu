@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SwiftUI
 
 /// The process's mount registry: issues each mounted screen a positive ID and resolves it for ``OahuMountView``.
@@ -67,5 +68,42 @@ public final class OahuMounts: NSObject {
     /// The content registered under `id`, or nil when the ID is not registered, never or no longer.
     @MainActor static func resolve(_ id: Int64) -> AnyView? {
         entries[id]
+    }
+
+    private static let log = Logger(subsystem: "com.adamessenmacher.oahu", category: "mount")
+
+    /// The IDs a new placement found not registered that the log has named.
+    @MainActor static var unresolved = LoggedIDs()
+
+    /// Where a warning goes: the unified log, unless a test replaces it.
+    @MainActor static var warn: (String) -> Void = { log.warning("\($0, privacy: .public)") }
+
+    /// Names `id` in the unified log, the first time a new placement finds it not registered.
+    @MainActor static func reportUnresolved(_ id: Int64) {
+        if unresolved.insert(id) {
+            warn(unresolvedMessage(id))
+        }
+    }
+
+    /// The line the log gets for an ID that a new placement found not registered.
+    static func unresolvedMessage(_ id: Int64) -> String {
+        "No screen is registered under mount ID \(id), so the mount view draws nothing. Either the screen's close was "
+            + "requested, which unregisters its ID, or this process never issued the ID, as with one kept from an "
+            + "earlier process."
+    }
+}
+
+/// IDs already named in the log, so that each is named once. It holds at most ``capacity``: when it is full, the next
+/// ID empties it first, so an ID can be named again after that many others.
+struct LoggedIDs {
+    static let capacity = 64
+    private(set) var ids: Set<Int64> = []
+
+    /// Records `id` and returns whether it is new.
+    mutating func insert(_ id: Int64) -> Bool {
+        guard !ids.contains(id) else { return false }
+        if ids.count == Self.capacity { ids.removeAll() }
+        ids.insert(id)
+        return true
     }
 }
