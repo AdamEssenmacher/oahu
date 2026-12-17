@@ -68,18 +68,23 @@ internal sealed class OahuBytesStream(byte[] bytes) : Stream
         return _position < bytes.Length ? bytes[_position++] : -1;
     }
 
-    // The bytes are in memory, so a read completes before it returns.
-    public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
-        cancellationToken.IsCancellationRequested
-            ? ValueTask.FromCanceled<int>(cancellationToken)
-            : new(Read(buffer.Span));
+    // The bytes are in memory, so a read completes before it returns. A read of a disposed stream fails in the task it
+    // returns, as a MemoryStream's does, and not at the call.
+    public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+    {
+        if (cancellationToken.IsCancellationRequested)
+            return ValueTask.FromCanceled<int>(cancellationToken);
+
+        return _disposed ? ValueTask.FromException<int>(Disposed()) : new(Read(buffer.Span));
+    }
 
     public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
     {
         ValidateBufferArguments(buffer, offset, count);
-        return cancellationToken.IsCancellationRequested
-            ? Task.FromCanceled<int>(cancellationToken)
-            : Task.FromResult(Read(buffer.AsSpan(offset, count)));
+        if (cancellationToken.IsCancellationRequested)
+            return Task.FromCanceled<int>(cancellationToken);
+
+        return _disposed ? Task.FromException<int>(Disposed()) : Task.FromResult(Read(buffer.AsSpan(offset, count)));
     }
 
     public override long Seek(long offset, SeekOrigin origin)
@@ -113,6 +118,8 @@ internal sealed class OahuBytesStream(byte[] bytes) : Stream
 
     public override void Write(byte[] buffer, int offset, int count) =>
         throw new NotSupportedException("The stream is read-only.");
+
+    private ObjectDisposedException Disposed() => new(GetType().FullName);
 
     protected override void Dispose(bool disposing)
     {
