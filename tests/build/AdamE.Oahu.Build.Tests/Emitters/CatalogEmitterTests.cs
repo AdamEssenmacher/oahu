@@ -124,16 +124,32 @@ public sealed partial class CatalogEmitterTests
         Assert.Equal(twoCatalogs, swift.Files.Any(file => file.Path.Relative == "OthersPreviews.swift"));
     }
 
-    // An ID .NET cannot normalize, as one with a noncharacter, is compared as it is.
+    // .NET refuses to normalize a text with U+FFFE, so the runs between them are composed on their own: "\u00E9\uFFFE"
+    // and "e\u0301\uFFFE" are still one Swift string, and "a\uFFFE" is still not "a".
     [Fact]
-    public void A_swift_id_that_cannot_be_normalized_is_compared_ordinally()
+    public void A_swift_id_with_a_noncharacter_is_compared_by_canonical_equivalence()
     {
         var set = Tasks();
+        var decomposed = Preview(set, "Decomposed", "e\u0301\uFFFE");
 
-        var swift = Swift(set, Preview(set, "Odd", "a\uFFFE"), Preview(set, "Plain", "a"));
+        var swift = Swift(set, decomposed, Preview(set, "Composed", "\u00E9\uFFFE"));
+        var apart = Swift(set, Preview(set, "Odd", "a\uFFFE"), Preview(set, "Plain", "a"));
 
-        Assert.Empty(swift.Diagnostics);
-        Assert.Contains(swift.Files, file => file.Path.Relative == "TasksPreviews.swift");
+        Assert.Empty(apart.Diagnostics);
+        Assert.Contains(apart.Files, file => file.Path.Relative == "TasksPreviews.swift");
+        if ("e\u0301".Normalize(NormalizationForm.FormC) == "e\u0301")
+        {
+            Assert.Empty(swift.Diagnostics);
+            Assert.Contains(swift.Files, file => file.Path.Relative == "TasksPreviews.swift");
+            return;
+        }
+
+        var clash = Assert.Single(swift.Diagnostics);
+        Assert.Equal(EmitRules.NameClash, clash.Id);
+        Assert.Contains(
+            "the previews App.TaskPreviews.Decomposed, of ID \"e\\u{301}\\u{FFFE}\", and App.TaskPreviews.Composed, of ID \"\\u{E9}\\u{FFFE}\", have one Swift string as their IDs",
+            clash.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(swift.Files, file => file.Path.Relative == "TasksPreviews.swift");
     }
 
     [Theory]

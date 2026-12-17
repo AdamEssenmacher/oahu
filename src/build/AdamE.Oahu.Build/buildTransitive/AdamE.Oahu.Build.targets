@@ -284,10 +284,11 @@
         time zone .NET reads on macOS and Linux; and a capture that takes longer than OahuPreviewTimeout milliseconds,
         five minutes unless set, is ended.
 
-        It captures again only when an input is newer than the capture: an assembly or the dependencies file in the
-        fixtures' output folder, as a change to a project or package the fixtures use changes the assemblies copied
-        there and not the fixtures' own; the capture's settings file, which holds the fixtures' path and is written only
-        when it changes, so that another preview project of the same assembly name is a change; or the runner. The
+        It captures again only when an input is newer than the capture: any file of the fixtures' output folder, as a
+        change to a project or package the fixtures use changes the assemblies copied there and not the fixtures' own,
+        and a fixture may read a data file copied there; the capture's settings file, which holds the fixtures' path and
+        each file of their folder with its time and is written only when it changes, so that another preview project of
+        the same assembly name, or a file removed or replaced by an older one, is a change; or the runner. The
         runner writes the capture under a staged name and moves it into place only when every fixture was captured, and
         this deletes the capture before the run and both files after one that fails: a capture that fails or is ended
         leaves neither, and the next build captures again. Each fixture that fails is an error, OAHU260,
@@ -329,15 +330,23 @@
                Text="The preview project %(_OahuPreviewFixture.Project) has no dependencies file, %(_OahuPreviewFixture.DepsFile), which its fixtures are run with. Leave GenerateDependencyFile on in it." />
         <Error Code="OAHU260" Condition="'$(_OahuPreviewNames)' != '@(_OahuPreviewFixture->Count())'"
                Text="Two preview projects of $(MSBuildProjectName) build an assembly of one name, @(_OahuPreviewFixture->'%(Filename)%(Extension)', ' and '), and their captures would be one file. Give each its own AssemblyName." />
-        <!-- The fixtures' path, so that another preview project of the same assembly name is a change too. -->
-        <MakeDir Directories="$(_OahuPreviewFolder)" />
-        <WriteLinesToFile Condition="'@(_OahuPreviewFixture)' != ''" File="%(_OahuPreviewFixture.Settings)" Lines="fixtures: %(_OahuPreviewFixture.Identity)" Overwrite="true" WriteOnlyWhenDifferent="true" />
         <ItemGroup>
-            <_OahuPreviewCapture Include="@(_OahuPreviewFixture->'%(Capture)')" />
-            <!-- Each assembly and the dependencies file of the fixtures' folder, the settings and the runner, by their capture. -->
-            <_OahuPreviewInput Include="%(_OahuPreviewFixture.RootDir)%(_OahuPreviewFixture.Directory)*.dll;%(_OahuPreviewFixture.DepsFile);%(_OahuPreviewFixture.Settings);$(OahuPreviewRunnerPath);$(_OahuPreviewRunnerConfig)"
-                               Capture="%(_OahuPreviewFixture.Capture)" Fixtures="%(_OahuPreviewFixture.Identity)"
+            <!-- Every file of the fixtures' folder, which a fixture may read, the settings and the runner, by their capture. -->
+            <_OahuPreviewInput Include="%(_OahuPreviewFixture.RootDir)%(_OahuPreviewFixture.Directory)**"
+                               Capture="%(_OahuPreviewFixture.Capture)" Fixtures="%(_OahuPreviewFixture.Identity)" Settings="%(_OahuPreviewFixture.Settings)"
                                DepsFile="%(_OahuPreviewFixture.DepsFile)" Project="%(_OahuPreviewFixture.Project)" />
+            <!-- The fixtures' path and each file of their folder with its time, so that another preview project of the same
+                 assembly name, and a file removed or replaced by an older one, are a change too. -->
+            <_OahuPreviewSetting Include="@(_OahuPreviewFixture->'fixtures: %(Identity)')" />
+            <_OahuPreviewSetting Include="@(_OahuPreviewInput->'input: %(FullPath) %(ModifiedTime)')" />
+            <_OahuPreviewInput Include="%(_OahuPreviewFixture.Settings);$(OahuPreviewRunnerPath);$(_OahuPreviewRunnerConfig)"
+                               Capture="%(_OahuPreviewFixture.Capture)" Fixtures="%(_OahuPreviewFixture.Identity)" Settings="%(_OahuPreviewFixture.Settings)"
+                               DepsFile="%(_OahuPreviewFixture.DepsFile)" Project="%(_OahuPreviewFixture.Project)" />
+            <_OahuPreviewCapture Include="@(_OahuPreviewFixture->'%(Capture)')" />
+        </ItemGroup>
+        <MakeDir Directories="$(_OahuPreviewFolder)" />
+        <WriteLinesToFile Condition="'@(_OahuPreviewSetting)' != ''" File="%(_OahuPreviewSetting.Settings)" Lines="@(_OahuPreviewSetting)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <ItemGroup>
             <FileWrites Include="@(_OahuPreviewCapture);@(_OahuPreviewCapture->'%(Identity).staged');@(_OahuPreviewFixture->'%(Settings)')" />
             <!-- Each folder to probe, as a variable of the command: a path that ends in a separator would escape cmd's closing quote. -->
             <_OahuPreviewProbe Include="$(NuGetPackageFolders)" />

@@ -5,9 +5,9 @@ namespace AdamE.Oahu.Build.Integration.Tests;
 
 /// <summary>
 /// An app's preview project in its build: the build captures the fixtures and the generator writes their catalogs, a
-/// build that changed nothing captures nothing, a change to a library the fixtures use alone captures again, a fixture
-/// that fails is an error that names it, <c>OahuPreviews</c> false captures nothing and leaves no catalog, and nothing of
-/// the preview project is the app's.
+/// build that changed nothing captures nothing, a change to a library the fixtures use or to a file beside them alone
+/// captures again, a fixture that fails is an error that names it, <c>OahuPreviews</c> false captures nothing and leaves
+/// no catalog, and nothing of the preview project is the app's.
 /// </summary>
 /// <remarks>
 /// The preview project, <c>Previews</c>, references the contracts' library and <c>Seeds</c>, a library whose code gives
@@ -39,6 +39,35 @@ public sealed class PreviewBuildTests : IDisposable
         {
             [OahuPreview("counter-seeded", Title = "Seeded")]
             public static ICounterViewModel Seeded() => new Counter(App.Seeds.Seeds.Start());
+        }
+        """;
+
+    /// <summary>A fixture of the counter, seeded by seed.json beside its assembly, or 0 without one.</summary>
+    private const string SeedFile = """
+        using System.IO;
+        using AdamE.Oahu;
+        using AdamE.Oahu.Testing;
+        using App.Screens;
+
+        namespace App.Previews;
+
+        public sealed class Counter(int count) : ICounterViewModel
+        {
+            public StateSource<int> Count { get; } = new(count);
+
+            IOahuState<int> ICounterViewModel.Count => Count;
+
+            public void Increment() => Count.Set(Count.Current + 1);
+        }
+
+        public static class CounterPreviews
+        {
+            [OahuPreview("counter-seeded", Title = "Seeded")]
+            public static ICounterViewModel Seeded()
+            {
+                var seed = Path.Combine(Path.GetDirectoryName(typeof(Counter).Assembly.Location)!, "seed.json");
+                return new Counter(File.Exists(seed) ? int.Parse(File.ReadAllText(seed).Trim()) : 0);
+            }
         }
         """;
 
@@ -162,6 +191,54 @@ public sealed class PreviewBuildTests : IDisposable
         var run = _app.Build("-v:n").Succeeded();
 
         Assert.Equal(fixtures, File.GetLastWriteTimeUtc(FixturesAssembly));
+        Assert.Equal(1, Captures(run));
+        Assert.NotEqual(before, File.ReadAllText(Capture));
+    }
+
+    // A data file the preview project copies to its output folder, and nothing else, changes.
+    [Fact]
+    public void A_change_to_a_data_file_beside_the_fixtures_alone_captures_again()
+    {
+        WritePreviews(_app.Root, SeedFile, previewsItems: """<None Include="seed.json" CopyToOutputDirectory="PreserveNewest" />""");
+        File.WriteAllText(Path.Combine(_app.Root, "Previews", "seed.json"), "1");
+        _app.Build().Succeeded();
+        var fixtures = File.GetLastWriteTimeUtc(FixturesAssembly);
+        var before = File.ReadAllText(Capture);
+        Assert.Equal(0, Captures(_app.Build("-v:n").Succeeded()));
+
+        File.WriteAllText(Path.Combine(_app.Root, "Previews", "seed.json"), "2");
+        var run = _app.Build("-v:n").Succeeded();
+
+        Assert.Equal(fixtures, File.GetLastWriteTimeUtc(FixturesAssembly));
+        Assert.Equal(1, Captures(run));
+        Assert.NotEqual(before, File.ReadAllText(Capture));
+    }
+
+    // A file of the fixtures' output folder that is removed, or replaced by one older than the capture, is a change too.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_file_beside_the_fixtures_removed_or_replaced_by_an_older_one_captures_again(bool removed)
+    {
+        WritePreviews(_app.Root, SeedFile);
+        _app.Build().Succeeded();
+        var seed = Path.Combine(Path.GetDirectoryName(FixturesAssembly)!, "seed.json");
+        File.WriteAllText(seed, "1");
+        Assert.Equal(1, Captures(_app.Build("-v:n").Succeeded()));
+        var before = File.ReadAllText(Capture);
+
+        if (removed)
+        {
+            File.Delete(seed);
+        }
+        else
+        {
+            File.WriteAllText(seed, "2");
+            File.SetLastWriteTimeUtc(seed, new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        }
+
+        var run = _app.Build("-v:n").Succeeded();
+
         Assert.Equal(1, Captures(run));
         Assert.NotEqual(before, File.ReadAllText(Capture));
     }
