@@ -20,10 +20,10 @@ final class ProjectNavigation {
     }
     var path: [ProjectRoute] = [] {
         didSet {
-            if case .inbox = oldValue.last, oldValue.last != path.last {
-                inbox.model?.cancel()
-                inbox = InboxVisit()
-            }
+            guard oldValue.last != path.last else { return }
+            if case .inbox = oldValue.last { inbox.end() }
+            // The outgoing screen still displays its counts during the Back animation.
+            if case .inbox = path.last { inbox = InboxVisit() }
         }
     }
     var newTitles: [Workspace: String] = [:]

@@ -187,6 +187,14 @@ On both tested runtimes, opening a link dismissed New task and Filters. Back fro
 
 The packaged check also runs [contract checks](../../ReferenceApp/ContractChecks.cs) on a single-threaded Oahu loop. They check a supplementary Unicode letter, a refused digit, cancellation during a write, preservation of the draft and successful retry.
 
+## Inbox Back transition · December 17, 2026
+
+Record the simulator during `testInboxRefreshOrderRetryAndImport`. Step through Back immediately after **Add to project**. While the outgoing labels are visible, **Completed refreshes** should stay at 2 and **Held calls returned** at 1. Checking only the destination misses a reset during the slide.
+
+On the iPhone 18 Pro (27.2), both labels changed to zero during Back at `1af63d0f`. With a fresh visit created on the next push, the recording showed 2 and 1 until the labels slid out of view. The three inbox tests passed on that phone and the iPhone 15 Pro Max (17.5). Workspace replacement passed on the iPad Pro (27.2).
+
+`testInboxPullCancelAndDismiss` checks the next visit. Both counters start at zero, the last suggestion survives, and one new refresh counts once.
+
 ## Search input delivery · December 17, 2026
 
 `testUppercaseSearch` still sends `map` as one XCTest burst. On simulator launches with `OAHU_CHECK_SEARCH=1`, [SearchDelivery](../../../samples/ReferenceApp/iOS/Screens/Sources/Screens/SearchDelivery.swift) exposes two bounded sequences on the Query label. One records changes from the focused search field. The other records proposals reaching the model binding. Only the expected search prefixes are recognized. A UIKit notification alone can be stale during a SwiftUI write.

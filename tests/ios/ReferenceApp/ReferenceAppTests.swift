@@ -973,6 +973,9 @@ final class ReferenceAppTests: XCTestCase {
         XCTAssertFalse(app.buttons["Cancel"].exists)
         XCTAssertTrue(first.exists)
         XCTAssertEqual(count.label, "Completed refreshes: 0")
+        XCTAssertEqual(returns.label, "Held calls returned: 0")
+        app.buttons["Refresh inbox"].tap()
+        XCTAssertTrue(count.wait(for: \.label, toEqual: "Completed refreshes: 1", timeout: 5))
     }
 
     @MainActor

@@ -19,6 +19,13 @@ final class InboxVisit {
         }
     }
 
+    func end() {
+        model?.cancel()
+        model = nil
+        listener?.cancel()
+        listener = nil
+    }
+
     deinit { listener?.cancel() }
 }
 
