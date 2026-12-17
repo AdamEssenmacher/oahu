@@ -50,4 +50,21 @@ public sealed class OahuHostOptions
     /// </para>
     /// </remarks>
     public Action<Exception>? OnFault { get; init; }
+
+    /// <summary>
+    /// Receives each point in the life of a screen: opening, opened or failed, close requested, closed.
+    /// <see langword="null"/>, the default, reads no clock and builds no event.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// It runs on the main thread, as <see cref="Hosting.OahuLoop.OnTrace"/> describes, for every screen this host
+    /// opens. An event carries the contract's native name, the screen's number, its mount ID once it has one, and the
+    /// time since the event before it; no value of the view model's. <see cref="OahuScreens.OpenScreens"/> lists the
+    /// screens whose close has not finished, whether or not this is set.
+    /// </para>
+    /// <para>
+    /// It must not throw. What it throws is a fault, and ends the app through <see cref="OnFault"/>.
+    /// </para>
+    /// </remarks>
+    public Action<Hosting.OahuTraceEvent>? OnTrace { get; init; }
 }

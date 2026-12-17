@@ -317,6 +317,57 @@ AdamE.Oahu.Hosting.OahuFailure.MemberName.get -> string?
 AdamE.Oahu.Hosting.OahuFailure.OahuFailure(System.Exception! exception, string? contractName, string? memberName) -> void
 virtual AdamE.Oahu.Hosting.OahuExporter.MemberName(int member) -> string?
 virtual AdamE.Oahu.Hosting.OahuExporter.StreamName(int stream) -> string?
+AdamE.Oahu.Hosting.OahuLoop.OnTrace.get -> System.Action<AdamE.Oahu.Hosting.OahuTraceEvent>?
+AdamE.Oahu.Hosting.OahuLoop.OnTrace.init -> void
+AdamE.Oahu.Hosting.OahuLoop.OpenScreens.get -> System.Collections.Generic.IReadOnlyList<AdamE.Oahu.Hosting.OahuOpenScreen>!
+AdamE.Oahu.Hosting.OahuOpenScreen
+AdamE.Oahu.Hosting.OahuOpenScreen.ContractName.get -> string!
+AdamE.Oahu.Hosting.OahuOpenScreen.ContractName.init -> void
+AdamE.Oahu.Hosting.OahuOpenScreen.Deconstruct(out string! ContractName, out long ScreenId, out long? MountId, out AdamE.Oahu.Hosting.OahuScreenState State) -> void
+AdamE.Oahu.Hosting.OahuOpenScreen.Equals(AdamE.Oahu.Hosting.OahuOpenScreen other) -> bool
+AdamE.Oahu.Hosting.OahuOpenScreen.MountId.get -> long?
+AdamE.Oahu.Hosting.OahuOpenScreen.MountId.init -> void
+AdamE.Oahu.Hosting.OahuOpenScreen.OahuOpenScreen() -> void
+AdamE.Oahu.Hosting.OahuOpenScreen.OahuOpenScreen(string! ContractName, long ScreenId, long? MountId, AdamE.Oahu.Hosting.OahuScreenState State) -> void
+AdamE.Oahu.Hosting.OahuOpenScreen.ScreenId.get -> long
+AdamE.Oahu.Hosting.OahuOpenScreen.ScreenId.init -> void
+AdamE.Oahu.Hosting.OahuOpenScreen.State.get -> AdamE.Oahu.Hosting.OahuScreenState
+AdamE.Oahu.Hosting.OahuOpenScreen.State.init -> void
+AdamE.Oahu.Hosting.OahuScreenState
+AdamE.Oahu.Hosting.OahuScreenState.CloseRequested = 1 -> AdamE.Oahu.Hosting.OahuScreenState
+AdamE.Oahu.Hosting.OahuScreenState.Closing = 2 -> AdamE.Oahu.Hosting.OahuScreenState
+AdamE.Oahu.Hosting.OahuScreenState.Open = 0 -> AdamE.Oahu.Hosting.OahuScreenState
+AdamE.Oahu.Hosting.OahuTraceEvent
+AdamE.Oahu.Hosting.OahuTraceEvent.ContractName.get -> string!
+AdamE.Oahu.Hosting.OahuTraceEvent.ContractName.init -> void
+AdamE.Oahu.Hosting.OahuTraceEvent.Deconstruct(out AdamE.Oahu.Hosting.OahuTraceKind Kind, out string! ContractName, out long ScreenId, out long? MountId, out System.TimeSpan? Elapsed) -> void
+AdamE.Oahu.Hosting.OahuTraceEvent.Elapsed.get -> System.TimeSpan?
+AdamE.Oahu.Hosting.OahuTraceEvent.Elapsed.init -> void
+AdamE.Oahu.Hosting.OahuTraceEvent.Equals(AdamE.Oahu.Hosting.OahuTraceEvent other) -> bool
+AdamE.Oahu.Hosting.OahuTraceEvent.Kind.get -> AdamE.Oahu.Hosting.OahuTraceKind
+AdamE.Oahu.Hosting.OahuTraceEvent.Kind.init -> void
+AdamE.Oahu.Hosting.OahuTraceEvent.MountId.get -> long?
+AdamE.Oahu.Hosting.OahuTraceEvent.MountId.init -> void
+AdamE.Oahu.Hosting.OahuTraceEvent.OahuTraceEvent() -> void
+AdamE.Oahu.Hosting.OahuTraceEvent.OahuTraceEvent(AdamE.Oahu.Hosting.OahuTraceKind Kind, string! ContractName, long ScreenId, long? MountId, System.TimeSpan? Elapsed) -> void
+AdamE.Oahu.Hosting.OahuTraceEvent.ScreenId.get -> long
+AdamE.Oahu.Hosting.OahuTraceEvent.ScreenId.init -> void
+AdamE.Oahu.Hosting.OahuTraceKind
+AdamE.Oahu.Hosting.OahuTraceKind.ScreenCloseRequested = 3 -> AdamE.Oahu.Hosting.OahuTraceKind
+AdamE.Oahu.Hosting.OahuTraceKind.ScreenClosed = 4 -> AdamE.Oahu.Hosting.OahuTraceKind
+AdamE.Oahu.Hosting.OahuTraceKind.ScreenOpenFailed = 2 -> AdamE.Oahu.Hosting.OahuTraceKind
+AdamE.Oahu.Hosting.OahuTraceKind.ScreenOpened = 1 -> AdamE.Oahu.Hosting.OahuTraceKind
+AdamE.Oahu.Hosting.OahuTraceKind.ScreenOpening = 0 -> AdamE.Oahu.Hosting.OahuTraceKind
+override AdamE.Oahu.Hosting.OahuOpenScreen.GetHashCode() -> int
+override AdamE.Oahu.Hosting.OahuTraceEvent.GetHashCode() -> int
+static AdamE.Oahu.Hosting.OahuOpenScreen.operator !=(AdamE.Oahu.Hosting.OahuOpenScreen left, AdamE.Oahu.Hosting.OahuOpenScreen right) -> bool
+static AdamE.Oahu.Hosting.OahuOpenScreen.operator ==(AdamE.Oahu.Hosting.OahuOpenScreen left, AdamE.Oahu.Hosting.OahuOpenScreen right) -> bool
+static AdamE.Oahu.Hosting.OahuTraceEvent.operator !=(AdamE.Oahu.Hosting.OahuTraceEvent left, AdamE.Oahu.Hosting.OahuTraceEvent right) -> bool
+static AdamE.Oahu.Hosting.OahuTraceEvent.operator ==(AdamE.Oahu.Hosting.OahuTraceEvent left, AdamE.Oahu.Hosting.OahuTraceEvent right) -> bool
+~override AdamE.Oahu.Hosting.OahuOpenScreen.Equals(object obj) -> bool
+~override AdamE.Oahu.Hosting.OahuOpenScreen.ToString() -> string
+~override AdamE.Oahu.Hosting.OahuTraceEvent.Equals(object obj) -> bool
+~override AdamE.Oahu.Hosting.OahuTraceEvent.ToString() -> string
 AdamE.Oahu.Hosting.OahuScopeOwner
 AdamE.Oahu.Hosting.OahuScopeOwner.Build<TViewModel>(System.Func<AdamE.Oahu.OahuScope!, TViewModel!>! factory) -> TViewModel!
 AdamE.Oahu.Hosting.OahuScopeOwner.Dispose() -> void

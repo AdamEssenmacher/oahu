@@ -1,5 +1,7 @@
 """Exercise the installed planner across a clock change and local calendar edits."""
 
+import time
+
 from emulator import adb, launch, screen, tap, tap_node, wait_for
 
 
@@ -9,6 +11,25 @@ def control(description):
 
 def choose(description):
     tap_node(control(description))
+
+
+def wait_for_hour(value, *, typing):
+    # The dialog replaces the dial with an already-focused input. A dial label
+    # may have the same text before the edit field is ready to accept keys.
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        nodes = screen()
+        mode = "Clock" if typing else "Keyboard"
+        if not any(n.get("text") == mode for n in nodes):
+            continue
+        for node in nodes:
+            if node.get("text") != value:
+                continue
+            if typing and node.get("class") == "android.widget.EditText" and node.get("focused") == "true":
+                return
+            if not typing and node.get("content-desc") == f"{int(value)} hours":
+                return
+    raise AssertionError(f"Expected hour {value} with typing={typing}")
 
 
 def back():
@@ -94,11 +115,12 @@ print("PASS start time crossed midnight and all three values survived reopening"
 
 choose("Daily reminder")
 tap("Keyboard")
-tap("09")
+wait_for_hour("09", typing=True)
 adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
 adb("shell", "input", "text", "11")
-tap("Clock")
 wait_for("11")
+tap("Clock")
+wait_for_hour("11", typing=False)
 tap("Cancel")
 wait_for("09:15")
 choose("Due date")

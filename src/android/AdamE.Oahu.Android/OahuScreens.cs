@@ -20,7 +20,7 @@ namespace AdamE.Oahu;
 /// main thread.
 /// </para>
 /// </remarks>
-public static class OahuScreens
+public static partial class OahuScreens
 {
     // The main thread's only: Initialize checks the thread before it reads or writes them.
     private static AndroidMainThreadHost? s_host;
@@ -419,7 +419,7 @@ public static class OahuScreens
 
         var host = new AndroidMainThreadHost(options);
         // Throws if code on this thread created a loop of its own: a thread has at most one.
-        s_loop = new OahuLoop(host, host, host);
+        s_loop = new OahuLoop(host, host, host) { OnTrace = options?.OnTrace };
         s_host = host;
     }
 }
