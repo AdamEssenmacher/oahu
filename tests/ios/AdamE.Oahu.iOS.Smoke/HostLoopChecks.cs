@@ -32,7 +32,7 @@ internal static class HostLoopChecks
         passed &= await Check("a throwing fault handler fails fast naming both types", VerifyThrowingFaultHandlerFailsFastAsync);
 
         // Creates the process's loop, so it comes after every check that creates a loop of its own on the main thread.
-        var failures = new List<(Exception Failure, bool OnMain)>();
+        var failures = new List<(Exception Failure, string? Contract, bool OnMain)>();
         IosMainThreadHost? host = null;
         passed &= await Check("options are taken only by the call that creates the loop", () => VerifyInitialize(failures, out host));
         if (host is null)
@@ -68,12 +68,12 @@ internal static class HostLoopChecks
     }
 
     // The process's loop: the parameterless call is then a no-op, and options after initialization are refused.
-    private static void VerifyInitialize(List<(Exception Failure, bool OnMain)> failures, out IosMainThreadHost? created)
+    private static void VerifyInitialize(List<(Exception Failure, string? Contract, bool OnMain)> failures, out IosMainThreadHost? created)
     {
         created = null;
         var options = new OahuHostOptions
         {
-            OnFailure = failure => failures.Add((failure.Exception, OnMainThread)),
+            OnFailure = failure => failures.Add((failure.Exception, failure.ContractName, OnMainThread)),
             OnFault = static fault => throw new InvalidOperationException("Unexpected fault.", fault),
         };
         OahuScreens.Initialize(options);
@@ -354,7 +354,7 @@ internal static class HostLoopChecks
 
     // A method that throws reaches OnFailure on the main thread, inside the call; one that throws after an await of a
     // worker's task resumes on the main thread first, and its failure arrives there later.
-    private static async Task VerifyFailuresAsync(List<(Exception Failure, bool OnMain)> failures)
+    private static async Task VerifyFailuresAsync(List<(Exception Failure, string? Contract, bool OnMain)> failures)
     {
         var exporter = new HostProbeExporter();
         exporter.Run(HostProbeExporter.Throws, []);

@@ -62,14 +62,19 @@ internal sealed class AndroidScreen
     /// </param>
     /// <param name="viewModel">The view model.</param>
     /// <param name="owned">What the owner disposes last, or null.</param>
+    /// <param name="contractName">
+    /// The contract's name, which this sets to the exporter's once the exporter exists, so a caller that cleans up
+    /// after a failure can name the contract.
+    /// </param>
     internal static OahuScreen<AndroidScreen> Open<[OahuContractLookup] TContract>(Context context, TContract viewModel,
-        IDisposable? owned) where TContract : class
+        IDisposable? owned, ref string contractName) where TContract : class
     {
         OahuExporter? exporter = null;
         try
         {
             exporter = OahuExporter.Create<TContract>(viewModel);
-            var provider = new Provider(context, KotlinScreenProvider.Find(context, exporter.ContractName));
+            contractName = exporter.ContractName;
+            var provider = new Provider(context, KotlinScreenProvider.Find(context, contractName));
             return exporter.CreateOwnedScreen(provider, static screen => screen.Close(), owned);
         }
         catch

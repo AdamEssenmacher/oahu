@@ -9,3 +9,4 @@ Oahu is under construction, and nothing is published yet. Guides and API documen
 - [The loop](loop.md): delivery turns, when they run and in what order, faults, and one loop per thread.
 - [Adapters](adapters.md): mapping an existing view model, or a store of one's own, to a contract, and testing the adapter.
 - [The contract model](contract-model.md): a contract as the generators read it, its native name and numbering, its canonical signature and the contract hash.
+- [Previews](previews.md): preview fixtures written in C#, and the capture of what each one's screen first receives.

@@ -13,7 +13,9 @@ import org.robolectric.annotation.Config
  * what is expected. Offsets and lengths count graphemes unless a table says UTF-16, so the rows with emoji and
  * combining marks check that no replacement and no offset splits one. The rows are those of the Swift package's
  * `TextDifferenceTests`: its `affixes`, `maps`, `toCharacters`, `toUTF16` and `selections` tables, with the texts
- * split by [graphemes] on each SDK the tests run on. Rows marked "not in the Swift tables" are added here.
+ * split by [graphemes] on each SDK the tests run on. Rows marked "not in the Swift tables" are added here. Here the
+ * common suffix wins a tie for a caret and a selection's start, and the common prefix for a selection's end, where the
+ * Swift tables let the prefix win: rows marked "differs from the Swift tables" expect another value than theirs.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28, 36])
@@ -45,13 +47,14 @@ class TextDifferenceTest {
     private val maps = listOf(
         Map("equal texts, start", 0, "abc", "abc", 0),
         Map("equal texts, end", 3, "abc", "abc", 3),
-        Map("empty x", 0, "", "ab", 0),
+        Map("empty x, differs from the Swift tables", 0, "", "ab", 2),
         Map("in the prefix", 1, "ab1", "ab", 1),
         Map("at the end of the prefix", 2, "ab1", "ab", 2),
         Map("at the start of the suffix", 3, "ab1c", "abc", 2),
         Map("at the end, after a refused digit", 4, "ab1c", "abc", 3),
         Map("strictly inside the part that differs", 2, "abcd", "aXd", 2),
-        Map("x a prefix of y, at the end of x", 2, "ab", "abc", 2),
+        Map("x a prefix of y, at the end of x, differs from the Swift tables", 2, "ab", "abc", 3),
+        Map("a key the model added at the offset, not in the Swift tables", 2, "abd", "abcd", 3),
         Map("y a prefix of x, at the end of x", 3, "abc", "ab", 2),
         Map("after an emoji that lost its skin tone", 2, "a👍🏽b", "a👍b", 2),
         Map("before an emoji that lost its skin tone", 1, "a👍🏽b", "a👍b", 1),
@@ -114,7 +117,10 @@ class TextDifferenceTest {
         Selection("a caret inside the part that changed", TextRange(2), "XabY", "XABY", TextRange(3)),
         Selection("a selection over a refused key", TextRange(1, 4), "a1bc", "abc", TextRange(1, 3)),
         Selection("a selection over the part that changed", TextRange(1, 2), "abc", "aXYZc", TextRange(1, 4)),
-        Selection("text the model inserted at the caret comes after it", TextRange(2), "1234", "12-34", TextRange(2)),
+        Selection(
+            "text the model inserted at the caret comes before it, differs from the Swift tables", TextRange(2), "1234",
+            "12-34", TextRange(3),
+        ),
         Selection("equal texts", TextRange(1, 2), "abc", "abc", TextRange(1, 2)),
         Selection("all of the text replaced", TextRange(3), "abc", "", TextRange(0)),
         Selection("a refused key after an emoji with a skin tone", TextRange(5), "👍🏽1x", "👍🏽x", TextRange(4)),
@@ -125,14 +131,65 @@ class TextDifferenceTest {
         Selection("a caret after a family emoji that the model kept", TextRange(8), "👨‍👩‍👧ab", "👨‍👩‍👧AB", TextRange(8)),
         Selection("a caret inside an emoji goes to its start", TextRange(3), "a👍🏽b", "a👍🏽B", TextRange(1)),
         Selection("a caret after a letter with a combining mark", TextRange(2), "é" + "1", "é", TextRange(2)),
-        Selection("digits the model added after the caret, not in the Swift tables", TextRange(1), "5", "5.00", TextRange(1)),
+        Selection("digits the model added at the caret, not in the Swift tables", TextRange(1), "5", "5.00", TextRange(4)),
+        Selection("a separator the model added at the caret, not in the Swift tables", TextRange(2), "12", "12/", TextRange(3)),
         Selection("a reversed selection stays reversed, not in the Swift tables", TextRange(4, 1), "a1bc", "abc", TextRange(3, 1)),
+        Selection("text added right after a selection stays outside it, not in the Swift tables", TextRange(0, 2), "ab", "abc", TextRange(0, 2)),
+        Selection("text added right before a selection stays outside it, not in the Swift tables", TextRange(1, 2), "ab", "aXb", TextRange(2, 3)),
+        Selection("a reversed selection with text added after it, not in the Swift tables", TextRange(2, 0), "ab", "abc", TextRange(2, 0)),
     )
 
     @Test
     fun eachEndOfASelectionIsMappedInUtf16Offsets() = check(selections, { it.label }) {
         TextDifference.map(it.selection, graphemes(it.x), graphemes(it.y)) == it.mapped
     }
+
+    /**
+     * Every offset and selection of every pair of texts of up to four letters over "ab". Against the order before the
+     * suffix won a tie, a caret goes elsewhere only where the typed text has nothing in the part that differs, so the
+     * offset is at the end of the prefix and the start of the suffix at once. A selection's end is mapped in that older
+     * order, its start as a caret, and the start never comes after the end.
+     */
+    @Test
+    fun theSuffixFirstOrderDiffersOnlyWhereTheTypedTextHasNothingInThePartThatDiffers() {
+        val texts = (0..4).flatMap { length -> words(length) }
+        var differing = 0
+        for (x in texts) for (y in texts) {
+            val xs = graphemes(x)
+            val ys = graphemes(y)
+            val (prefix, suffix) = TextDifference.affixes(xs, ys)
+            for (offset in 0..xs.size) {
+                val prefixFirst = when {
+                    offset <= prefix -> offset
+                    offset >= xs.size - suffix -> ys.size - (xs.size - offset)
+                    else -> ys.size - suffix
+                }
+                val mapped = TextDifference.map(offset, xs, ys)
+                if (mapped == prefixFirst) continue
+                differing++
+                assertTrue("\"$x\" at $offset to \"$y\"", prefix == xs.size - suffix && offset == prefix)
+                assertEquals("\"$x\" at $offset to \"$y\"", ys.size - suffix, mapped)
+            }
+            // A selection's end lets the prefix win, its start the suffix, and the start never comes after the end.
+            for (start in 0..xs.size) for (end in start + 1..xs.size) {
+                val selection = TextDifference.map(TextRange(start, end), xs, ys)
+                val label = "\"$x\" at $start..$end to \"$y\""
+                assertTrue(label, selection.start <= selection.end)
+                assertEquals(label, TextDifference.map(start, xs, ys), selection.start)
+                val prefixFirstEnd = when {
+                    end <= prefix -> end
+                    end >= xs.size - suffix -> ys.size - (xs.size - end)
+                    else -> ys.size - suffix
+                }
+                assertEquals(label, prefixFirstEnd, selection.end)
+                assertEquals(label, TextRange(selection.end, selection.start), TextDifference.map(TextRange(end, start), xs, ys))
+            }
+        }
+        assertTrue(differing > 0)
+    }
+
+    private fun words(length: Int): List<String> =
+        if (length == 0) listOf("") else words(length - 1).flatMap { listOf(it + "a", it + "b") }
 
     @Test
     fun graphemesKeepEmojiSequencesAndCombiningMarksWhole() {

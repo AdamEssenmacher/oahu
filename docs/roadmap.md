@@ -27,6 +27,7 @@ The core is the `AdamE.Oahu` package. Its milestones are the first seven [layers
 - [x] **1. Wire format.** The reader and writer for every value kind: booleans, `int`, `long`, `double`, strings, instants, durations, enums, records, unions, nullable values and lists, and the limit on nesting depth. The format's test vectors, which every later implementation must pass. The first test project.
 - [x] **2. Contract vocabulary.** `[OahuContract]`; the four stream interfaces, including the editable stream `IOahuEditable<T>`; keyed rows and list operations, and the encoding of a keyed-list batch; the no-value type `OahuUnit`; the list type `OahuList<T>` and structural equality for contract values; methods, what one may return and take and what calling one means; and the written rules a contract follows, for the interface, its members and their names, and its values, which the analyzer enforces.
 - [x] **Color value.** Added to milestones 1 and 2 after they closed: the color type `OahuColor`, its four-byte encoding, `WriteColor` and `ReadColor`, and its test vectors.
+- [x] **Day and time-of-day values.** Added to milestones 1, 2, 5, 6, 8 and 9 after they closed, and to the Kotlin runtime and emitter of milestones 15 and 16: `DateOnly` and `TimeOnly` as contract values, written `day` and `time` in a contract's signature, whose version went to 3; their encodings, `WriteDay`, `ReadDay`, `WriteTime` and `ReadTime`, and their test vectors; the Swift types `OahuDay` and `OahuTime`, and `java.time.LocalDate` and `java.time.LocalTime` in Kotlin. [Days and times of day](contracts.md#days-and-times-of-day) describes them.
 - [x] **3. Loop and sources.** `OahuLoop` and delivery turns; the state, editable, event and keyed-list sources; the option for an event source to hold what is published before its first observer, up to its capacity, dropping the oldest, and deliver it to that observer after a release in a later pass of the run loop; derived state; delivery order and what each stream kind delivers in a turn; the rule against changes off the UI thread; the test loop.
 - [x] **4. Exporter.** Subscription and replay; forwarding to a sink; member dispatch; the delivery turn before an outermost native call returns; edit settlement; method failures and faults; cancellation when a screen closes.
 - [x] **5. Contract model.** The model of a contract read from C# symbols; the canonical signature and the contract hash, with test vectors shared by everything that computes it.
@@ -87,6 +88,16 @@ The Kotlin runtime, the Kotlin emitter and the Android host build on the shared 
 - [x] **Awaiting a method in Kotlin.** A `suspend` form `awaitX` of each `Task` method beside the form that returns at once; cancelling its coroutine cancels the token of a method that takes one, and does not end the wait. [Awaiting a call](contracts.md#awaiting-a-call) describes it.
 - [ ] **18. Android release gate.** The checks of milestone 13 for Android, and the first preview package of `AdamE.Oahu.Android`.
 
+## Building and diagnosing an app's screens
+
+These need no new platform. Each starts in C# and covers iOS and Android together.
+
+- [ ] **Previews from C# fixtures.** A preview's state written once, in C#, as a method that returns a view model. A build runs it through the generated exporter, captures what its screen would first receive, and generates a catalog of named previews for SwiftUI and for Compose, in debug builds only. The [capture](previews.md) exists.
+- [ ] **A test screen.** A stand-in for the native side of a contract in a C# test: it shows what crossed the seam, in the contract's own types, and edits and calls through the exporter.
+- [ ] **Failures and faults that say where they came from.** The contract and the member or stream of each, and why a screen could not show.
+- [ ] **Tracing.** Events for a screen's opening and closing, and a list of the screens that are open.
+- [ ] **Builds at scale.** Generation and the native builds measured with the contracts of a large app, and a check that a change rebuilds only what it must.
+
 ## Not scheduled
 
 These are expected to follow, with no commitment and no place in the order yet. Each needs a decision before it is scheduled.
@@ -96,13 +107,10 @@ These are expected to follow, with no commitment and no place in the order yet. 
 - Navigation paths that keep a native stack of mounts in step with a view model
 - Recording and playing back sessions
 - Localization and culture
-- Previews generated from C# fixtures
 - Text fields inside keyed-list rows
 - An `oahu` command for setting up and diagnosing a project, and a project template
 - Hosts for other platforms, including macOS
 - Larger sample applications
-- A tracing sink for hosting events
-- A count of the screens that are open
 - A fault that the app raises itself
 - Exporter lookup by a `Type` rather than a type argument
 - Mount IDs that a host requests, or a mount path
