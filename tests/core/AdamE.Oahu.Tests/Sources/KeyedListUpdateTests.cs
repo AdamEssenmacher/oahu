@@ -9,7 +9,7 @@ namespace AdamE.Oahu.Tests.Sources;
 public sealed class KeyedListUpdateTests
 {
     private const string RowsChanged =
-        "The rows of a keyed-list source changed while the change function given to KeyedListSource<T>.Update ran";
+        "The rows of a keyed-list source changed while KeyedListSource<T>.Update ran: the change function or a row's own code changed the source, or, before the source was bound to a loop, another thread did.";
 
     private static readonly Row A = new("key-a", "A");
     private static readonly Row B = new("key-b", "B");
@@ -144,8 +144,8 @@ public sealed class KeyedListUpdateTests
         Assert.Equal("change", thrown.ParamName);
         Assert.Equal(
             what == "null"
-                ? "The change function given to KeyedListSource<T>.Update returned null. It must return the row, changed or not. Nothing was changed. (Parameter 'change')"
-                : "The change function given to KeyedListSource<T>.Update returned a row with another key. It must keep the row's key: to give a row another key, remove the row and insert a new one. Nothing was changed. (Parameter 'change')",
+                ? "The change function given to KeyedListSource<T>.Update returned null. It must return the row, changed or not. The update was not applied. (Parameter 'change')"
+                : "The change function given to KeyedListSource<T>.Update returned a row with another key. It must keep the row's key: to give a row another key, remove the row and insert a new one. The update was not applied. (Parameter 'change')",
             thrown.Message);
         Assert.Same(before, source.Items);
         Assert.Equal(0, host.Dispatcher.PostedCount);
@@ -179,6 +179,42 @@ public sealed class KeyedListUpdateTests
 
         Assert.Equal("key", Assert.Throws<ArgumentNullException>(() => source.Update(null!, row => row)).ParamName);
         Assert.Equal("change", Assert.Throws<ArgumentNullException>(() => source.Update(A.Key, null!)).ParamName);
+    }
+
+    // Update starts on a thread with no loop while the source is unbound, and the loop's thread binds it by subscribing
+    // while change runs: the fault comes after change, and the update applies nothing.
+    [Fact]
+    public void A_source_bound_to_another_threads_loop_while_change_runs_is_a_fault_after_it()
+    {
+        // Filled before this thread has a loop, so the source is unbound.
+        var source = Filled(A);
+        using var host = new LoopHarness();
+        var observer = new RecordingObserver<Batch>();
+        using var inChange = new ManualResetEventSlim();
+        using var bound = new ManualResetEventSlim();
+        var calls = 0;
+        Exception? thrown = null;
+        var worker = new Thread(() => thrown = Record.Exception(() => source.Update(A.Key, row =>
+        {
+            calls++;
+            inChange.Set();
+            bound.Wait(TestContext.Current.CancellationToken);
+            return row with { Text = "A2" };
+        })));
+
+        worker.Start();
+        inChange.Wait(TestContext.Current.CancellationToken);
+        using var subscription = source.Subscribe(observer);
+        bound.Set();
+        worker.Join();
+
+        Assert.IsType<OahuFaultException>(thrown);
+        Assert.StartsWith("A batch was applied to a keyed-list source off its loop's thread.", thrown.Message, StringComparison.Ordinal);
+        Assert.Equal(1, calls);
+        Assert.Single(host.Sink.Faults);
+        Assert.Equal([A], source.Items);
+        host.Dispatcher.RunPosted();
+        Assert.Single(observer.Values);
     }
 
     [Fact]

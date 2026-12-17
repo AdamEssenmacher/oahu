@@ -73,17 +73,17 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
 
     private const string UpdateNullMessage =
         "The change function given to KeyedListSource<T>.Update returned null. It must return the row, changed or " +
-        "not. Nothing was changed.";
+        "not. The update was not applied.";
 
     private const string UpdateKeyMessage =
         "The change function given to KeyedListSource<T>.Update returned a row with another key. It must keep the " +
-        "row's key: to give a row another key, remove the row and insert a new one. Nothing was changed.";
+        "row's key: to give a row another key, remove the row and insert a new one. The update was not applied.";
 
     private const string UpdateRowsChangedMessage =
-        "The rows of a keyed-list source changed while the change function given to KeyedListSource<T>.Update ran: " +
-        "that function changed the source, or, before the source was bound to a loop, another thread did. The update " +
-        "was not applied, and the other change stands. A change function only returns the new row; call Update again " +
-        "to update the row as it is now.";
+        "The rows of a keyed-list source changed while KeyedListSource<T>.Update ran: the change function or a row's " +
+        "own code changed the source, or, before the source was bound to a loop, another thread did. The update was " +
+        "not applied, and the other change stands. A change function only returns the new row; call Update again to " +
+        "update the row as it is now.";
 
     private const string ReadReenteredMessage =
         "A keyed-list source made with KeyedListSource<T>.FromConnection was read by its own read function. That " +
@@ -495,10 +495,10 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     /// </para>
     /// <para>
     /// <paramref name="change"/> is called once, with no lock held. It must only return the new row, and must not
-    /// change this source. If the rows changed while it ran, the update throws an
+    /// change this source. If the rows changed while the update ran, it throws an
     /// <see cref="InvalidOperationException"/> and applies nothing, and the other change stands: whether
-    /// <paramref name="change"/> changed the source, or, before the source is bound to a loop, another thread did.
-    /// Once the source is bound, only its loop's thread changes it.
+    /// <paramref name="change"/> or a row's own code changed the source, or, before the source is bound to a loop,
+    /// another thread did. Once the source is bound, only its loop's thread changes it.
     /// </para>
     /// </remarks>
     /// <param name="key">The key of the row to replace. Keys compare ordinally.</param>
@@ -506,19 +506,21 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     /// <returns>Whether the list has a row with <paramref name="key"/>.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="ArgumentException">
-    /// <paramref name="change"/> returned null, or a row with another key. Nothing changes.
+    /// <paramref name="change"/> returned null, or a row with another key. The update applies nothing.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    /// The rows changed while <paramref name="change"/> ran; it was called by a row's own code, its Key or Equals,
-    /// while this source was working out or checking a batch; or the source was made with
-    /// <see cref="FromConnection"/>, whose rows change only through its <see cref="Connection"/>. Nothing changes.
+    /// The rows changed while the update ran; it was called by a row's own code, its Key or Equals, while this source
+    /// was working out or checking a batch; or the source was made with <see cref="FromConnection"/>, whose rows change
+    /// only through its <see cref="Connection"/>. The update applies nothing.
     /// </exception>
     /// <exception cref="OverflowException">
-    /// Queuing the replace would exceed <see cref="int.MaxValue"/> pending operations. Nothing changes.
+    /// Queuing the replace would exceed <see cref="int.MaxValue"/> pending operations. The update applies nothing.
     /// </exception>
     /// <exception cref="OahuFaultException">
-    /// The source is bound and the caller is not on its loop's thread, whatever the key. The fault is reported too,
-    /// <paramref name="change"/> is not called, and nothing changes.
+    /// The source is bound and the caller is not on its loop's thread, whatever the key: if it is bound when the update
+    /// is called, <paramref name="change"/> is not called; if it is bound to another thread's loop while
+    /// <paramref name="change"/> runs, the same fault is thrown after it. The fault is reported too, and the update
+    /// applies nothing.
     /// </exception>
     public bool Update(string key, Func<T, T> change)
     {
