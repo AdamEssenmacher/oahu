@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- The benchmark's contract, in a library of its own, as an app keeps its contracts: the generator reads the
+         library. It installs the packed AdamE.Oahu of OahuPackageVersion, as the apps do. -->
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <Nullable>enable</Nullable>
+        <RootNamespace>SeamBench</RootNamespace>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageVersion Include="AdamE.Oahu" Version="$(OahuPackageVersion)" />
+        <PackageReference Include="AdamE.Oahu" />
+    </ItemGroup>
+
+</Project>

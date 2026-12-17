@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!--
+        The peered side's binding, as an app binds a Java library: the Android SDK compiles the Java sources and its
+        generator writes their C#. The sources are the Gradle build's Peered module, which the Kotlin driver compiles
+        against; the app gets the classes from here.
+    -->
+    <PropertyGroup>
+        <TargetFramework>net11.0-android</TargetFramework>
+        <SupportedOSPlatformVersion>28</SupportedOSPlatformVersion>
+        <Nullable>enable</Nullable>
+        <RootNamespace>SeamBench.Peered</RootNamespace>
+        <!-- The generator's code is not the repository's, and is built as it is written. -->
+        <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+        <EnforceCodeStyleInBuild>false</EnforceCodeStyleInBuild>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <AndroidJavaSource Include="../App/Peered/src/main/java/**/*.java" Bind="true" />
+    </ItemGroup>
+
+</Project>

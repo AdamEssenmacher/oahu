@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!--
+        The peered side's binding, as an app binds a native library: a binding project, whose C# the SDK's generator
+        writes from ApiDefinition.cs. The classes it binds are Swift's, in the app's own Swift package, so the project
+        has no native library of its own.
+    -->
+    <PropertyGroup>
+        <TargetFramework>net11.0-ios</TargetFramework>
+        <SupportedOSPlatformVersion>17.0</SupportedOSPlatformVersion>
+        <IsBindingProject>true</IsBindingProject>
+        <Nullable>enable</Nullable>
+        <RootNamespace>SeamBench.Peered</RootNamespace>
+        <!-- The generator's code is not the repository's, and is built as it is written. -->
+        <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+        <EnforceCodeStyleInBuild>false</EnforceCodeStyleInBuild>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <ObjcBindingApiDefinition Include="ApiDefinition.cs" />
+    </ItemGroup>
+
+</Project>

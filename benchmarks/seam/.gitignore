@@ -1,0 +1,2 @@
+# The packed packages, the apps' own package cache and build logs.
+.work/

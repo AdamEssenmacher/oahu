@@ -1,0 +1,169 @@
+import Foundation
+import OahuRuntime
+
+/// Times each case over both transports, from the native side, as a screen's own code calls its model.
+///
+/// A sample is a batch of calls and its time. A call has returned when what it changed is in the native model: the
+/// Oahu call delivers before it returns, and the peered handler has set the native model's members. For the list and
+/// the document a sample also times two reads of every character of what arrived, one as UTF-8 and one as UTF-16:
+/// a string from Oahu is Swift's own, in UTF-8, and one from a peer is an NSString that Swift bridges as it is read,
+/// so neither read alone is fair to both.
+///
+/// Each case runs its transports in turn, in four blocks each, with a managed collection before every block and a
+/// few samples that are not kept at its start, so that neither a warm device nor one transport's garbage counts
+/// against the other.
+@MainActor
+enum Driver {
+    struct Transport {
+        let name: String
+        let step: () -> Void
+        var read: (() -> Int)? = nil
+        var read16: (() -> Int)? = nil
+    }
+
+    struct Case {
+        let name: String
+        /// Calls in one sample.
+        let batch: Int
+        /// Samples of each transport, a multiple of the blocks.
+        let samples: Int
+        /// Calls of each transport before its first block. Every transport makes an even number of calls in all, so
+        /// that each stream ends on the same one of its two values on both sides.
+        let warmup: Int
+        /// Samples at the start of each block that are not kept.
+        let preroll: Int
+        let transports: [Transport]
+    }
+
+    static let blocks = 4
+
+    static func run(model: SeamBenchViewModel, progress: (String) -> Void) async {
+        guard let handler = BenchDriver.handler else { fatalError("The app gave the driver no handler.") }
+        let peered = PeeredModel()
+        handler.attach(peered)
+        var lines = "info,driver,swift\n"
+        // Lets the launch finish before anything is timed.
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+
+        let cases = [
+            Case(name: "noop", batch: 100, samples: 200, warmup: 20000, preroll: 10, transports: [
+                Transport(name: "oahu", step: { model.noop() }),
+                Transport(name: "peered", step: { handler.noop() }),
+            ]),
+            Case(name: "count", batch: 100, samples: 200, warmup: 20000, preroll: 10, transports: [
+                Transport(name: "oahu", step: { model.increment() }),
+                Transport(name: "peered", step: { handler.increment() }),
+            ]),
+            Case(name: "status", batch: 100, samples: 200, warmup: 20000, preroll: 10, transports: [
+                Transport(name: "oahu", step: { model.nextStatus() }),
+                Transport(name: "peered-properties", step: { handler.nextStatusByProperties() }),
+                Transport(name: "peered-call", step: { handler.nextStatusByCall() }),
+            ]),
+            Case(name: "rows", batch: 1, samples: 60, warmup: 20, preroll: 3, transports: [
+                Transport(
+                    name: "oahu", step: { model.nextRows() },
+                    read: { model.rows.reduce(0) { $0 &+ sum($1.key) &+ sum($1.text) &+ ($1.done ? 1 : 0) } },
+                    read16: { model.rows.reduce(0) { $0 &+ sum16($1.key) &+ sum16($1.text) &+ ($1.done ? 1 : 0) } }),
+                Transport(
+                    name: "peered", step: { handler.nextRows() },
+                    read: { peered.state.rows.reduce(0) { $0 &+ sum($1.key) &+ sum($1.text) &+ ($1.done ? 1 : 0) } },
+                    read16: { peered.state.rows.reduce(0) { $0 &+ sum16($1.key) &+ sum16($1.text) &+ ($1.done ? 1 : 0) } }),
+            ]),
+            Case(name: "document", batch: 1, samples: 40, warmup: 10, preroll: 2, transports: [
+                Transport(name: "oahu", step: { model.nextDocument() }, read: { sum(model.document) }, read16: { sum16(model.document) }),
+                Transport(name: "peered", step: { handler.nextDocument() }, read: { sum(peered.state.document) }, read16: { sum16(peered.state.document) }),
+            ]),
+        ]
+
+        for each in cases {
+            progress("Running \(each.name)")
+            await Task.yield()
+            lines += measure(each, handler)
+            if let difference = difference(model, peered.state) {
+                lines += "fail,\(each.name),\(difference)\n"
+                break
+            }
+            lines += "check,\(each.name),both models hold the same values\n"
+        }
+        progress("Done")
+        handler.finished(lines: lines)
+    }
+
+    private static func measure(_ each: Case, _ handler: PeeredHandler) -> String {
+        var lines = ""
+        var sink = 0
+        for transport in each.transports {
+            for _ in 0..<each.warmup { transport.step() }
+            if let read = transport.read { sink &+= read() }
+            if let read16 = transport.read16 { sink &+= read16() }
+        }
+        var collections = [Int](repeating: 0, count: each.transports.count)
+        let perBlock = each.samples / blocks
+        for block in 0..<blocks {
+            for (index, transport) in each.transports.enumerated() {
+                handler.settle()
+                var delivered = [UInt64](repeating: 0, count: perBlock)
+                var read = [UInt64](repeating: 0, count: perBlock)
+                var read16 = [UInt64](repeating: 0, count: perBlock)
+                for _ in 0..<each.preroll * each.batch { transport.step() }
+                let before = handler.collections()
+                for sample in 0..<perBlock {
+                    let start = DispatchTime.now().uptimeNanoseconds
+                    for _ in 0..<each.batch { transport.step() }
+                    let arrived = DispatchTime.now().uptimeNanoseconds
+                    delivered[sample] = arrived - start
+                    // The UTF-8 read comes first, so a string that is bridged once pays for it there.
+                    if let readAll = transport.read {
+                        sink &+= readAll()
+                        read[sample] = DispatchTime.now().uptimeNanoseconds - arrived
+                    }
+                    if let readAll = transport.read16 {
+                        let from = DispatchTime.now().uptimeNanoseconds
+                        sink &+= readAll()
+                        read16[sample] = DispatchTime.now().uptimeNanoseconds - from
+                    }
+                }
+                collections[index] += handler.collections() - before
+                for sample in 0..<perBlock {
+                    lines += "sample,\(each.name),\(transport.name),\(block),\(sample),\(each.batch),\(delivered[sample]),\(read[sample]),\(read16[sample])\n"
+                }
+            }
+        }
+        for (index, transport) in each.transports.enumerated() {
+            lines += "gc,\(each.name),\(transport.name),\(collections[index])\n"
+        }
+        // The reads' sum is used, so that no read is compiled away.
+        lines += "info,readSum.\(each.name),\(sink)\n"
+        return lines
+    }
+
+    /// Every byte of the text as UTF-8, read once.
+    private static func sum(_ text: String) -> Int {
+        var total = 0
+        for byte in text.utf8 { total &+= Int(byte) }
+        return total
+    }
+
+    /// Every code unit of the text as UTF-16, read once.
+    private static func sum16(_ text: String) -> Int {
+        var total = 0
+        for unit in text.utf16 { total &+= Int(unit) }
+        return total
+    }
+
+    /// What the two models hold differently, or nil when they hold the same values.
+    private static func difference(_ model: SeamBenchViewModel, _ peered: PeeredState) -> String? {
+        if Int(model.count) != peered.count { return "count \(model.count) and \(peered.count)" }
+        let status = model.status
+        if status.title != peered.status.title || Int(status.count) != peered.status.count
+            || status.busy != peered.status.busy || status.progress != peered.status.progress {
+            return "status \(status) and \(peered.status)"
+        }
+        if model.rows.count != peered.rows.count { return "\(model.rows.count) rows and \(peered.rows.count)" }
+        for (row, other) in zip(model.rows, peered.rows) where row.key != other.key || row.text != other.text || row.done != other.done {
+            return "row \(row.key) and \(other.key)"
+        }
+        if model.document != peered.document { return "documents of \(model.document.utf8.count) and \(peered.document.utf8.count) bytes" }
+        return nil
+    }
+}

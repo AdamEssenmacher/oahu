@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!--
+        The benchmark's iOS app, built for a device from the packages pack.sh packs, as an app that installs them is
+        built: AdamE.Oahu.iOS, which brings AdamE.Oahu and the Swift runtime's XCFrameworks, and AdamE.Oahu.Build,
+        whose targets generate the Swift model and build the app's Swift package. The peered side's binding is a
+        binding project. Release is the configuration measured, as an app ships, in two forms: the SDK's default,
+        and with SeamBenchAot, NativeAOT. run-ios.sh builds either and says how it is signed.
+    -->
+    <PropertyGroup>
+        <TargetFramework>net11.0-ios</TargetFramework>
+        <OutputType>Exe</OutputType>
+        <SupportedOSPlatformVersion>17.0</SupportedOSPlatformVersion>
+        <RuntimeIdentifier>ios-arm64</RuntimeIdentifier>
+        <ApplicationId>com.adamessenmacher.oahu.seambench</ApplicationId>
+        <ApplicationTitle>Seam Bench</ApplicationTitle>
+        <ApplicationVersion>1</ApplicationVersion>
+        <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <RootNamespace>SeamBench</RootNamespace>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <PublishAot Condition="'$(SeamBenchAot)' == 'true'">true</PublishAot>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <Compile Include="../../Shared/*.cs" LinkBase="Shared" />
+        <OahuSwiftPackage Include="Screens" />
+        <ProjectReference Include="../../Contracts/SeamBench.Contracts.csproj" />
+        <ProjectReference Include="../Binding/SeamBench.iOS.Binding.csproj" />
+        <PackageVersion Include="AdamE.Oahu.iOS;AdamE.Oahu.Build" Version="$(OahuPackageVersion)" />
+        <PackageReference Include="AdamE.Oahu.iOS" />
+        <PackageReference Include="AdamE.Oahu.Build" />
+    </ItemGroup>
+
+</Project>

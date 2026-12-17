@@ -1,0 +1,25 @@
+<Project>
+
+    <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+
+    <!--
+        The benchmark's projects install the packages that pack.sh packs from the checkout, as an app installs Oahu: at
+        the checkout's version, from .work/packages, into .work/nuget, a packages folder of their own, so that no other
+        cache serves a package of that version.
+    -->
+    <PropertyGroup>
+        <OahuPackageVersion Condition="'$(OahuPackageVersion)' == ''">$(Version)</OahuPackageVersion>
+        <RestoreConfigFile>$(MSBuildThisFileDirectory).work/NuGet.config</RestoreConfigFile>
+        <RestorePackagesPath>$(MSBuildThisFileDirectory).work/nuget</RestorePackagesPath>
+    </PropertyGroup>
+
+    <!-- A NativeAOT build, which the run scripts ask for with SeamBenchAot, has folders of its own, so that it and the
+         default build do not rebuild each other's output. -->
+    <PropertyGroup Condition="'$(SeamBenchAot)' == 'true'">
+        <BaseIntermediateOutputPath>$(MSBuildProjectDirectory)/obj/aot/</BaseIntermediateOutputPath>
+        <BaseOutputPath>$(MSBuildProjectDirectory)/bin/aot/</BaseOutputPath>
+        <!-- The folders are inside the default build's, whose files the SDK would otherwise take as the project's. -->
+        <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
+    </PropertyGroup>
+
+</Project>
