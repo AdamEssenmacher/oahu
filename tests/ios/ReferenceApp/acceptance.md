@@ -122,3 +122,13 @@ edbc08b1cca02f3316f2c46e3fb1fce4f506b3081618b3a725775634fd816f92  AdamE.Oahu.0.0
 5060a217dd86631aa03f9469f54609f06b0a4b9ecf3b991754fca02177e25776  AdamE.Oahu.Build.0.0.0-local.nupkg
 3e80624738c4de2a94b5bec0f43b3ae79c958fe1d5bacf8485ce3ee1aeea1c8a  AdamE.Oahu.iOS.0.0.0-local.nupkg
 ```
+
+## Scoped host factory · December 17, 2026 · iOS 27.2
+
+The isolated Release consumer used the factory overload of CreateContainer from a915653b. All three restored Oahu packages matched the freshly packed feed. The simulator passed testPlannerJourney and testTaskLinksAndBack. The unsigned ios-arm64 publish produced the Native AOT object. Both outputs included Screens, OahuRuntime and OahuSwiftUI.
+
+```text
+08f0de8e1044fc551b8c3fbde534acb293bf7fa3f14d64ddaad809e5508d9699  AdamE.Oahu.0.0.0-local.nupkg
+b79445da903b5a239ec6ed457be19754b45628f4fce9dc0c4a9e26f1e71996ce  AdamE.Oahu.Build.0.0.0-local.nupkg
+df2a073066f677ed6d224e6d7ab17acf60d70c59716ffebd3f7a0ee536992706  AdamE.Oahu.iOS.0.0.0-local.nupkg
+```

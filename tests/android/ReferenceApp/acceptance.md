@@ -10,6 +10,7 @@
 | [Password form](../../../samples/ReferenceApp/Guides/password.md) | [check_password.py](check_password.py) | Check focus, matching, visibility controls, Submit, Reset and clearing across visits. |
 | [Dependent controls](../../../samples/ReferenceApp/Guides/controls.md) | [check_controls.py](check_controls.py) | Refuse Alerts before permission, change delivery and plays, drag and clamp volume, hide and restore settings, then reset. |
 | [Digest settings](../../../samples/ReferenceApp/Guides/adapters.md) | [check_digest.py](check_digest.py) | Save a changed frequency, replace the device collection and verify only current devices update the form. |
+| [Planner journey](../../../samples/ReferenceApp/Guides/journey.md) | [check_planner_journey.py](check_planner_journey.py) | Create, schedule, fail, retry, star, rename from Favorites and delete from Projects in one process. |
 | [Task favorites](../../../samples/ReferenceApp/Guides/collections.md) | [check_favorites.py](check_favorites.py) | Star a task from its detail, reopen the starred gallery row and remove the star. |
 | [Task creation](../../../samples/ReferenceApp/Guides/collections.md) | [check_task_creation.py](check_task_creation.py) | Keep and discard drafts, filter, search, swipe a result and undo. |
 | [Task list](../../../samples/ReferenceApp/Guides/collections.md) | [check_task_list.py](check_task_list.py) | Move a task with another visit open, delete two tasks together, undo and reuse the restored detail. |
@@ -203,4 +204,18 @@ The first deferred run timed out while reading the accessibility tree. After ext
 2f3c36b38713fd180e9120e61f807d476f3b7018de829ff50762768976e4cbd2  AdamE.Oahu.0.0.0-local.nupkg
 fbb024610eafdca926d2817be28b1b14d93f7cbfe39ffe0353f61cb4272e4c3a  AdamE.Oahu.Android.0.0.0-local.nupkg
 674ad5c4c48b7acdff464ea7c55ffc5e01ff155f2f23f886c24974c90f9dc287  AdamE.Oahu.Build.0.0.0-local.nupkg
+```
+
+## Complete planner journey and scoped host factory · December 17, 2026 · API 36 · arm64
+
+The Pixel emulator ran the signed Release APK built from an isolated copy with a fresh NuGet cache and cached third-party packages. Each Oahu archive matched the new feed built on a915653b. The consumer build completed with zero warnings and errors.
+
+The journey started once and finished in the same process. Night walk ran from 01:30 to 03:45 across the New York spring clock change. After the simulated failure, the saved task still held Night walk and 75 minutes while the sheet retained Night walk outside and 90 minutes. Retry committed both changes. Favorites showed one task and an end of 04:00. Renaming it to Night walk outside today updated the existing Projects visit and replaced the starred row. Swiping the filtered row left the Favorites visit showing Task deleted without an edit action. Back reached No favorites.
+
+In a separate cold launch the scoped host opened the proof link. Starring it, opening Home and returning through the original link preserved the star. Back reached Field guide.
+
+```text
+08f0de8e1044fc551b8c3fbde534acb293bf7fa3f14d64ddaad809e5508d9699  AdamE.Oahu.0.0.0-local.nupkg
+b79445da903b5a239ec6ed457be19754b45628f4fce9dc0c4a9e26f1e71996ce  AdamE.Oahu.Build.0.0.0-local.nupkg
+7579d9f74514c01a8a6171cfb91cacdcd3f35530c8fc76b76d06afc72f66afd8  AdamE.Oahu.Android.0.0.0-local.nupkg
 ```

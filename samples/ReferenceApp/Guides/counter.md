@@ -14,7 +14,7 @@ Write [CounterViewModelScreen.swift](../iOS/Screens/Sources/Screens/CounterViewM
 
 ## Host the iOS screen
 
-In [Main.cs](../iOS/Main.cs), initialize Oahu on the main thread. For a single-screen app, create the root with `OahuScreens.CreateContainer<ICounterViewModel>(new Counter())`. Present its view controller as the window root, retain the container and dispose it when the scene disconnects.
+Create the container on the main thread. The host initializes Oahu for you. For a single-screen app, create the root with `OahuScreens.CreateContainer<ICounterViewModel>(new Counter())`. Present its view controller as the window root, retain the container and dispose it when the scene disconnects.
 
 The reference app hosts a gallery instead. [Gallery.cs](../Shared/Gallery.cs) mounts the same counter with `OahuScreens.Mount<ICounterViewModel>`. The [Explore stack](../iOS/Screens/Sources/Screens/GalleryViewModelScreen.swift) places it with `OahuMountView(id: model.counterId)`. Navigate back and open Counter again. The count survives because the gallery still owns the mount. [See how the tabs work](tabs.md).
 

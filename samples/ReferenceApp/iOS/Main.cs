@@ -9,12 +9,6 @@ public sealed class AppDelegate : UIApplicationDelegate
 {
     public static void Main(string[] args) => UIApplication.Main(args, null, typeof(AppDelegate));
 
-    public override bool FinishedLaunching(UIApplication application, NSDictionary? launchOptions)
-    {
-        OahuScreens.Initialize();
-        return true;
-    }
-
     public override UISceneConfiguration GetConfiguration(
         UIApplication application, UISceneSession connectingSceneSession, UISceneConnectionOptions options) =>
         new("Default", connectingSceneSession.Role) { DelegateType = typeof(SceneDelegate) };
@@ -32,11 +26,9 @@ public sealed class SceneDelegate : UIResponder, IUIWindowSceneDelegate
     [Export("scene:willConnectToSession:options:")]
     public void WillConnect(UIScene scene, UISceneSession session, UISceneConnectionOptions connectionOptions)
     {
-        var (gallery, owner) = Gallery.Create();
-        _gallery = gallery;
+        _container = OahuScreens.CreateContainer<IGalleryViewModel>(scope => _gallery = new Gallery(scope));
         if (connectionOptions.UrlContexts is { Count: > 0 } contexts)
             OpenUrls(scene, contexts);
-        _container = OahuScreens.CreateContainer<IGalleryViewModel>(gallery, owner);
         Window = new UIWindow((UIWindowScene)scene) { RootViewController = _container.ViewController };
         Window.MakeKeyAndVisible();
     }

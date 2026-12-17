@@ -75,6 +75,7 @@ Open **Counter** and increment 41 to 42. Press Android Back, reopen Counter and 
 | Password confirmation with disposable input | `python3 tests/android/ReferenceApp/check_password.py emulator-5554` |
 | Alert permission, delivery and volume | `python3 tests/android/ReferenceApp/check_controls.py emulator-5554` |
 | Digest settings and device replacement | `python3 tests/android/ReferenceApp/check_digest.py emulator-5554` |
+| [Complete planner journey](Guides/journey.md) in one launch | `python3 tests/android/ReferenceApp/check_planner_journey.py emulator-5554` |
 | Task detail and gallery favorite state | `python3 tests/android/ReferenceApp/check_favorites.py emulator-5554` |
 | New task drafts, filters and swipe deletion | `python3 tests/android/ReferenceApp/check_task_creation.py emulator-5554` |
 | Keyed moves, multiple selection and undo | `python3 tests/android/ReferenceApp/check_task_list.py emulator-5554` |

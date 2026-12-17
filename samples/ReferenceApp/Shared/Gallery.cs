@@ -1,5 +1,4 @@
 using AdamE.Oahu;
-using AdamE.Oahu.Hosting;
 
 namespace ReferenceApp;
 
@@ -9,22 +8,7 @@ internal sealed partial class Gallery : IGalleryViewModel
     private readonly TaskBoard _home;
     private TaskBoard Current => Selection.Current == Workspace.Studio ? _studio : _home;
 
-    // The host passes the owner to the container. Until then we own a failed construction.
-    public static (Gallery Model, OahuScopeOwner Owner) Create()
-    {
-        var owner = new OahuScopeOwner();
-        try
-        {
-            return (owner.Build(scope => new Gallery(scope)), owner);
-        }
-        catch
-        {
-            owner.Dispose();
-            throw;
-        }
-    }
-
-    private Gallery(OahuScope scope)
+    public Gallery(OahuScope scope)
     {
         StateSource<long> Register(OahuMount mount) => new(scope.Add(mount).Id);
         OahuMount MountTask(ITaskDetailViewModel task) => scope.Add(OahuScreens.Mount<ITaskDetailViewModel>(task));

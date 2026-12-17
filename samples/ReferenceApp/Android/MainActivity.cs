@@ -19,12 +19,9 @@ public sealed class MainActivity : ComponentActivity
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
-        OahuScreens.Initialize();
-        var (gallery, owner) = Gallery.Create();
-        _gallery = gallery;
+        _container = OahuScreens.CreateContainer<IGalleryViewModel>(this, scope => _gallery = new Gallery(scope));
         if (savedInstanceState is null)
             OpenLink(Intent);
-        _container = OahuScreens.CreateContainer<IGalleryViewModel>(this, gallery, owner);
         SetContentView(_container.View);
     }
 
