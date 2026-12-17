@@ -38,4 +38,10 @@ Console.WriteLine("PASS counter and keyed list");
 public sealed record Row(string Key) : IOahuKeyed;
 ```
 
-Run `dotnet run -c Release`. The process must print `PASS counter and keyed list`. If registration fails, check that the analyzer is available to the project declaring the contract. Use the [adapter guide](adapters.md) to apply the same list check to another collection.
+Run the console check.
+
+```sh
+dotnet run -c Release
+```
+
+The process must print `PASS counter and keyed list`. If registration fails, check that the analyzer is available to the project declaring the contract. Use the [adapter guide](adapters.md) to apply the same list check to another collection.
