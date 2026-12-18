@@ -1064,6 +1064,9 @@ jobs:
         with:
           global-json-file: global.json
 
+      - name: Check iOS reference runner cleanup without a simulator
+        run: bash tests/ios/ReferenceApp/test-run.sh
+
       - name: Restore
         run: dotnet restore Oahu.slnx
 
