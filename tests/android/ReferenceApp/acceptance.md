@@ -5,6 +5,7 @@
 | Example | Check | Expected behavior |
 | --- | --- | --- |
 | [Accessibility and large text](../../../samples/ReferenceApp/Guides/editing.md) | [check_accessibility.py](check_accessibility.py) | Check the selected tab, navigation label, touch targets, policy choices, settled title and secure fields at 200% text. |
+| [Planner recovery](../../../samples/ReferenceApp/Guides/architecture.md) | [check_recovery.py](check_recovery.py) | Cancel and retry on a truncated file, confirm recovery, edit the examples and relaunch. |
 | [Shared application](../../../samples/ReferenceApp/Guides/architecture.md) | [check_agenda.py](check_agenda.py) | Complete a task, check the workload across a process restart, reopen and navigate to the detail. |
 | [Counter](../../../samples/ReferenceApp/Guides/counter.md) | [check_counter.py](check_counter.py) | Increment from 41 to 42, leave and return at 42, then reset to 41. |
 | [View cancellation](../../../samples/ReferenceApp/Guides/cancellation.md) | [check_cancellation.py](check_cancellation.py) | Hide a loading preview, release cleanup, retry and leave during cleanup on a later visit. |
@@ -287,3 +288,9 @@ The first run on the API 36 Pixel showed `NE` and `TWO` after sending `one`, Ent
 Two temporary controls exercised the installed Release app. Sending `ne` on the first line reproduced the short field and reported delivery loss. Sending both full lines under Accept instead of Uppercase reported incorrect settlement. These controls demonstrate that the harness distinguishes the outcomes. They cannot retrospectively classify the original failure.
 
 The consolidated API 36 run passed all 22 scripts across four read-only Pixel instances. Each installed APK matched the signed Release build by SHA-256. Three more runs through the Notes burst passed without a retry. All ten classifier tests passed. The short first line did not recur spontaneously with the trace enabled.
+
+## Planner recovery · December 18, 2026
+
+The same signed arm64 Release APK passed recovery and Agenda across launches on API 28 and 36 using the [shared candidate feed](../../ios/ReferenceApp/acceptance.md). Both emulators reported a hardware keyboard. API 28 used the separate test reader. The installed APK on each emulator matched SHA-256 `ce4b8f0ec726f12d5ceae9be018727bd3e6cfb9a1306706bacddaed2391e0f86`.
+
+Cancel and Try again left the isolated planner in the error state after relaunch. Start over restored 180 minutes. Completing a task, waiting for Changes saved and relaunching showed 120 minutes and Reopen task. API 36 also passed task links and the complete planner journey.

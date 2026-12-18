@@ -3,6 +3,7 @@ import SwiftUI
 
 struct GalleryViewModelScreen: View {
     @State private var navigation = ProjectNavigation()
+    @State private var confirmingRecovery = false
     @State private var selectedTab = GalleryTab.explore
 
     @Bindable var model: GalleryViewModel
@@ -24,11 +25,26 @@ struct GalleryViewModelScreen: View {
         Group {
             switch model.storage {
             case .loading: ProgressView("Opening planner")
-            case .readFailed:
+            case .readFailed, .invalidPlanner:
                 ContentUnavailableView {
                     Label("Couldn’t open planner", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(model.storage == .invalidPlanner
+                        ? "The saved file is damaged or uses an unsupported format."
+                        : "Check that the planner file is accessible and try again.")
                 } actions: {
-                    Button("Try again") { model.loadPlanner() }
+                    VStack {
+                        Button("Try again") { model.loadPlanner() }
+                        if model.storage == .invalidPlanner {
+                            Button("Use example tasks") { confirmingRecovery = true }
+                        }
+                    }
+                }
+                .alert("Start with example tasks?", isPresented: $confirmingRecovery) {
+                    Button("Cancel", role: .cancel) {}
+                    Button("Start over", role: .destructive) { model.recoverPlanner() }
+                } message: {
+                    Text("The app will keep a backup of the original file on this device and replace both workspaces with example tasks.")
                 }
             default:
                 tabs

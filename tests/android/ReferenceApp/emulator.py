@@ -62,12 +62,12 @@ def tap_node(node):
     adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
 
 
-def launch(*extras, planner="memory"):
+def launch(*extras, planner="memory", expected="Explore"):
     activity = adb("shell", "cmd", "package", "resolve-activity", "--brief", package).splitlines()[-1]
     if not activity.startswith(package + "/"):
         sys.exit("Install the reference APK first")
     adb("shell", "am", "start", "-S", "-W", "-n", activity, "--es", "oahu.planner", planner, *extras)
-    wait_for("Explore")
+    wait_for(expected)
 
 
 def button(nodes, label, enabled=True):

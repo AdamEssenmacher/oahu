@@ -10,6 +10,42 @@ final class ReferenceAppTests: XCTestCase {
     }
 
     @MainActor
+    func testPlannerRecovery() {
+        continueAfterFailure = false
+        let app = sampleApp()
+        app.launchEnvironment["OAHU_PLANNER"] = "invalid-" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        defer { app.terminate() }
+        app.launch()
+        let recovery = app.buttons["Use example tasks"]
+        XCTAssertTrue(recovery.waitForExistence(timeout: 5))
+        recovery.tap()
+        app.alerts.buttons["Cancel"].tap()
+        app.buttons["Try again"].tap()
+        XCTAssertTrue(recovery.waitForExistence(timeout: 5))
+        app.terminate()
+
+        app.launch()
+        XCTAssertTrue(recovery.waitForExistence(timeout: 5))
+        recovery.tap()
+        app.alerts.buttons["Start over"].tap()
+        func openAgenda() {
+            let projects = app.buttons["Projects"].firstMatch
+            XCTAssertTrue(projects.waitForExistence(timeout: 5))
+            projects.tap()
+            app.buttons["Agenda"].tap()
+        }
+        openAgenda()
+        XCTAssertTrue(app.staticTexts["180 min remaining"].waitForExistence(timeout: 5))
+        app.buttons["Complete Check the proof"].tap()
+        XCTAssertTrue(app.staticTexts["Changes saved"].waitForExistence(timeout: 5))
+        app.terminate()
+        app.launch()
+        openAgenda()
+        XCTAssertTrue(app.staticTexts["120 min remaining"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Reopen Check the proof"].exists)
+    }
+
+    @MainActor
     func testAgendaAcrossLaunches() {
         continueAfterFailure = false
         let app = sampleApp(persistent: true)

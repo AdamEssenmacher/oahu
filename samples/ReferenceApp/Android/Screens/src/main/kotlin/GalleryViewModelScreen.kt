@@ -44,9 +44,7 @@ fun GalleryViewModelScreen(model: GalleryViewModel) {
         StoragePhase.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
             CircularProgressIndicator()
         }
-        StoragePhase.ReadFailed -> Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
-            Button(onClick = { model.loadPlanner() }) { Text("Couldn’t open planner. Try again") }
-        }
+        StoragePhase.ReadFailed, StoragePhase.InvalidPlanner -> PlannerOpenError(model)
         else -> Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f)) { Tabs(model) }
             if (model.storage == StoragePhase.Conflict) {
@@ -60,6 +58,41 @@ fun GalleryViewModelScreen(model: GalleryViewModel) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PlannerOpenError(model: GalleryViewModel) {
+    var confirming by remember(model) { mutableStateOf(false) }
+    val invalid = model.storage == StoragePhase.InvalidPlanner
+    Column(
+        Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp, androidx.compose.ui.Alignment.CenterVertically),
+        horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+    ) {
+        Text("Couldn’t open planner", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+        Text(if (invalid) "The saved file is damaged or uses an unsupported format."
+            else "Check that the planner file is accessible and try again.")
+        Button(onClick = { model.loadPlanner() }) { Text("Try again") }
+        if (invalid) {
+            TextButton(onClick = { confirming = true }) { Text("Use example tasks") }
+        }
+    }
+    if (invalid && confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text("Start with example tasks?") },
+            text = {
+                Text("The app will keep a backup of the original file on this device and replace both workspaces with example tasks.")
+            },
+            dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel") } },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirming = false
+                    model.recoverPlanner()
+                }) { Text("Start over") }
+            },
+        )
     }
 }
 
