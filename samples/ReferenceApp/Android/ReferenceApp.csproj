@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net11.0-android</TargetFramework>
+        <OutputType>Exe</OutputType>
+        <SupportedOSPlatformVersion>28</SupportedOSPlatformVersion>
+        <ApplicationId>com.adamessenmacher.referenceapp</ApplicationId>
+        <ApplicationVersion>1</ApplicationVersion>
+        <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="../Contracts/Contracts.csproj" />
+        <Compile Include="../Shared/*.cs" />
+        <PackageReference Include="AdamE.Oahu.Android" Version="$(OahuVersion)" />
+        <PackageReference Include="AdamE.Oahu.Build" Version="$(OahuVersion)" PrivateAssets="all" />
+        <PackageReference Include="Xamarin.AndroidX.Activity.Compose" Version="1.13.0.1" />
+        <PackageReference Include="Xamarin.AndroidX.Compose.Material3" Version="1.4.0.3" />
+        <PackageReference Include="Xamarin.AndroidX.Compose.Material.Icons.Core" Version="1.7.8.7" />
+        <OahuGradleModule Include="Screens" Package="com.adamessenmacher.referenceapp" />
+    </ItemGroup>
+</Project>

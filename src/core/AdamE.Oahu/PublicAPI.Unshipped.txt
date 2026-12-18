@@ -392,3 +392,4 @@ AdamE.Oahu.Hosting.OahuScopeOwner.Dispose() -> void
 AdamE.Oahu.Hosting.OahuScopeOwner.OahuScopeOwner() -> void
 AdamE.Oahu.OahuScope
 AdamE.Oahu.OahuScope.Add<T>(T! resource) -> T!
+AdamE.Oahu.KeyedListSource<T>.Update(string! key, System.Func<T, T>! change) -> bool
