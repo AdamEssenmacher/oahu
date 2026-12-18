@@ -78,6 +78,10 @@ public sealed class OahuWriter
     /// <summary>The number of bytes written since the writer was created or last reset.</summary>
     public int WrittenCount => _count;
 
+    // The size of the buffer, which only grows: for an owner that decides whether to keep the writer for another
+    // message once one has been sent with it.
+    internal int Capacity => _buffer.Length;
+
     /// <summary>
     /// Returns the written bytes after checking that every value entered has been exited and no message codec,
     /// list or batch is still running.
