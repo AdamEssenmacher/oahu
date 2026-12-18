@@ -82,3 +82,29 @@ struct LibraryViewModelScreen: View {
 - **An ID is not saved.** It names a screen of this process only. A path that is restored later needs a key of the app's own for each entry, in a record beside the ID, and a new mount for each key.
 
 In Compose, Navigation 3's `NavDisplay` can draw the same path. Its back stack may not be empty, so the app puts an entry for the library itself before the path's. The content of each other entry is `OahuMount(id)`, and `onBack` calls `model.popTo(model.path.size - 1)`. A book's `rememberSaveable` state then belongs to its registration: it survives an activity's recreation only if the book stays mounted. For a book that is mounted again, as a restored path's are, use `OahuMount(id, destinationKey)` with the entry's own key, as [Presenting a screen in Compose](architecture.md#presenting-a-screen-in-compose) says.
+
+## Getting Navigation 3 in a .NET Android app
+
+Navigation 3 has no Xamarin.AndroidX package, so no NuGet reference brings it. The app takes its two AARs from Google's Maven repository instead: its Gradle module compiles against them, and the .NET app packages them, as it does every library of the module's.
+
+1. In the Gradle module's `build.gradle.kts`, the two libraries:
+
+    ```kotlin
+    dependencies {
+        implementation("androidx.navigation3:navigation3-ui-android:1.2.2")
+        implementation("androidx.navigation3:navigation3-runtime-android:1.2.2")
+    }
+    ```
+
+2. In the app's project file, the same two, without a binding:
+
+    ```xml
+    <AndroidMavenLibrary Include="androidx.navigation3:navigation3-ui-android" Version="1.2.2" Repository="Google" Bind="false" />
+    <AndroidMavenLibrary Include="androidx.navigation3:navigation3-runtime-android" Version="1.2.2" Repository="Google" Bind="false" />
+    ```
+
+3. In the app's project file, a package reference of its own to `Xamarin.AndroidX.Activity.Compose` and to `Xamarin.AndroidX.NavigationEvent.Compose.Android`. Navigation 3 needs both libraries, and `AdamE.Oahu.Android` brings neither. The SDK's Java dependency check counts only the project's own references, so a package that reaches the app through another, as NavigationEvent Compose does through Activity Compose, is still `XA4241` until the app references it itself.
+
+- **Name the `-android` artifacts.** `navigation3-ui` and `navigation3-runtime` are the Kotlin Multiplatform root artifacts, which hold no Android classes, and the dependency check refuses them.
+- **Say `Repository="Google"`.** Without it the SDK looks for the library in Maven Central, where no AndroidX library is, and the download fails with `XA4236`.
+- **Take a version whose libraries the app has.** Each artifact's POM, such as [`navigation3-ui-android-1.2.2.pom`](https://dl.google.com/android/maven2/androidx/navigation3/navigation3-ui-android/1.2.2/navigation3-ui-android-1.2.2.pom), names the lowest version of each library it accepts, and the check fails with `XA4242` when a package of the app's carries an older one. Navigation 3 1.2.2 asks for Compose runtime 1.11.2, Lifecycle 2.10, SavedState 1.4, NavigationEvent 1.1.1 and Activity Compose 1.12. The packages `AdamE.Oahu.Android` references carry Compose 1.11.3, Lifecycle 2.11 and SavedState 1.5, and `Xamarin.AndroidX.NavigationEvent.Compose.Android` 1.1.2.1 and `Xamarin.AndroidX.Activity.Compose` 1.13.0.1 cover the other two.
