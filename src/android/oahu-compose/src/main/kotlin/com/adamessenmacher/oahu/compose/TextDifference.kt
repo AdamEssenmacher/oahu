@@ -7,9 +7,10 @@ import java.util.Locale
 /**
  * How one text differs from another, as one contiguous replacement, and where an offset of one is in the other: what a
  * text field bound to a model uses to keep the caret in place when it shows the value the model settled on instead of
- * the text the user typed. A text is a list of units, each one grapheme as [graphemes] splits it, so no replacement and
- * no offset splits an emoji with a modifier or a joiner, or a letter with a combining mark. Offsets count units, except
- * where a function says it takes UTF-16 offsets, as a text field's selection does. Nothing here splits a text itself.
+ * the text the user typed, and to make a key typed on a text the model has since changed to the model's value. A text
+ * is a list of units, each one grapheme as [graphemes] splits it, so no replacement and no offset splits an emoji with
+ * a modifier or a joiner, or a letter with a combining mark. Offsets count units, except where a function says it
+ * takes UTF-16 offsets, as a text field's selection does. Nothing here splits a text itself.
  */
 internal object TextDifference {
     /**
@@ -25,6 +26,46 @@ internal object TextDifference {
             suffix++
         }
         return Affixes(prefix, suffix)
+    }
+
+    /**
+     * Where [y] only adds text to [x], the unit offsets of [x] it may have been added at: more than one where the text
+     * added is in a run of equal units, as "bok" and "book" at 1 and 2. [affixes] puts the change at the last. Null
+     * when [y] does not only add text to [x].
+     */
+    fun insertions(x: List<String>, y: List<String>): IntRange? {
+        val (prefix, suffix) = affixes(x, y)
+        if (y.size <= x.size || prefix + suffix != x.size) return null
+        var fullSuffix = suffix
+        while (fullSuffix < x.size && x[x.size - 1 - fullSuffix] == y[y.size - 1 - fullSuffix]) fullSuffix++
+        return (x.size - fullSuffix)..prefix
+    }
+
+    /**
+     * The user's change of [base] into [typed], made to [model] instead: the change is the one replacement that
+     * [affixes] finds between [base] and [typed], and each of its ends is mapped from [base] into [model] by [map].
+     * Null when there is no change to make: [typed] equals [base], or an end of the change has no place in [model].
+     * An end has no place when it lies strictly inside the part where [base] and [model] differ, where no offset of
+     * [model] corresponds to it, or when the model only added text to [base] and the end is at one of the
+     * [insertions], where it cannot be told whether the change goes before or after the text the model added.
+     *
+     * So "c" typed at the end of "ab" over the model's "zz" gives "zzc"; a backspace at the end of "Hello" over
+     * "Goodbye world" has no place, as its ends are inside the part that differs; and "c" at the end of "ab" over
+     * "abc" has none either, as the model only added the "c" there. A change elsewhere is still made: "5" at the end
+     * of "1234" over "1,234" gives "1,2345".
+     */
+    fun rebase(typed: List<String>, base: List<String>, model: List<String>): Rebased? {
+        if (typed == base) return null
+        val (prefix, suffix) = affixes(base, typed)
+        val (same, sameEnd) = affixes(base, model)
+        val ends = listOf(prefix, base.size - suffix)
+        val added = insertions(base, model)
+        if (ends.any { (it > same && it < base.size - sameEnd) || added?.contains(it) == true }) return null
+        val start = map(ends[0], base, model)
+        val end = maxOf(start, map(ends[1], base, model))
+        val change = typed.subList(prefix, typed.size - suffix).joinToString("")
+        val upToCaret = model.subList(0, start).joinToString("") + change
+        return Rebased(upToCaret + model.subList(end, model.size).joinToString(""), upToCaret.length)
     }
 
     /**
@@ -90,6 +131,9 @@ internal object TextDifference {
 
 /** The common prefix and the common suffix that does not overlap it, in units. */
 internal data class Affixes(val prefix: Int, val suffix: Int)
+
+/** A user's change made to the model's value: the [text] it gives, and the UTF-16 offset [caret] after what was typed. */
+internal data class Rebased(val text: String, val caret: Int)
 
 /** [text] split into its graphemes, the user-perceived characters, as Android's ICU finds them. */
 internal fun graphemes(text: String): List<String> {

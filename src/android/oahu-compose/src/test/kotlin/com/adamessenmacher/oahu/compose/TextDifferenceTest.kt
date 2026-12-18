@@ -9,11 +9,12 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * The text functions behind the caret of a bound text field, as tables of cases: each row is a label, the inputs and
- * what is expected. Offsets and lengths count graphemes unless a table says UTF-16, so the rows with emoji and
- * combining marks check that no replacement and no offset splits one. The rows are those of the Swift package's
- * `TextDifferenceTests`: its `affixes`, `maps`, `toCharacters`, `toUTF16` and `selections` tables, with the texts
- * split by [graphemes] on each SDK the tests run on. Rows marked "not in the Swift tables" are added here. As in the
+ * The text functions behind the caret of a bound text field, and behind a key typed after the model changed, as tables
+ * of cases: each row is a label, the inputs and what is expected. Offsets and lengths count graphemes unless a table
+ * says UTF-16, so the rows with emoji and combining marks check that no replacement and no offset splits one. The rows
+ * are those of the Swift package's `TextDifferenceTests`: its `affixes`, `maps`, `toCharacters`, `toUTF16`,
+ * `selections` and `rebases` tables, with the texts split by [graphemes] on each SDK the tests run on. The
+ * `insertions` and `carets` tables, and rows marked "not in the Swift tables", are added here. As in the
  * Swift tables, the common suffix wins a tie for a caret and a selection's start, and the common prefix for a
  * selection's end. The Swift tables also have rows for a refused edit inside a run of equal characters, which Compose
  * does not need, as it restores the selection from before a refused edit.
@@ -184,6 +185,107 @@ class TextDifferenceTest {
             }
         }
         assertTrue(differing > 0)
+    }
+
+    /** Where [y] only adds text to [x], the offsets of [x] it may have been added at, from [first] to [last]. */
+    private class Insertions(val label: String, val x: String, val y: String, val first: Int?, val last: Int?)
+
+    private val insertions = listOf(
+        Insertions("text added at the end", "ab", "abc", 2, 2),
+        Insertions("text added at the start", "ab", "xab", 0, 0),
+        Insertions("text added to an empty text", "", "$", 0, 0),
+        Insertions("a letter added in a run of equal letters", "bok", "book", 1, 2),
+        Insertions("equal texts", "ab", "ab", null, null),
+        Insertions("a shorter text", "abc", "ab", null, null),
+        Insertions("a text that replaces some of the other", "ab", "aXYc", null, null),
+        Insertions("an emoji added after an emoji", "a👍🏽", "a👍🏽👍🏽", 1, 2),
+    )
+
+    @Test
+    fun theOffsetsAnAddedTextMayHaveBeenAddedAt() = check(insertions, { it.label }) {
+        TextDifference.insertions(graphemes(it.x), graphemes(it.y)) == it.first?.let { first -> first..it.last!! }
+    }
+
+    /** The held text, what the edit made of it, the model's value, and the text the change makes of that value. */
+    private class Rebase(val label: String, val base: String, val typed: String, val model: String, val rebased: String?)
+
+    /** The rows of the Swift package's `rebases` table: null where there is no change, or it has no place. */
+    private val rebases = listOf(
+        Rebase("a key after a refused digit", "ab1", "ab1c", "ab", "abc"),
+        Rebase("a key after an upper-cased one", "a", "ab", "A", "Ab"),
+        Rebase("a third key, upper case", "ab", "abc", "AB", "ABc"),
+        Rebase("a backspace inside the part that differs", "ab", "a", "AB", null),
+        Rebase("an insertion inside the part that differs", "ab", "axb", "AB", null),
+        Rebase("a backspace of the refused digit", "ab1", "ab", "ab", "ab"),
+        Rebase("a deletion ending at the part that differs", "ab1", "a1", "ab", "a"),
+        Rebase("a paste over a selection before it", "abcd1", "axyd1", "abcd", "axyd"),
+        Rebase("a model that changed by itself", "ab1", "ab1c", "zab", "zabc"),
+        Rebase("no change", "abc", "abc", "ABC", null),
+        Rebase("a model equal to the held text", "ab", "abc", "ab", "abc"),
+        Rebase("an empty held text", "", "a", "X", null),
+        Rebase("all of the held text deleted", "ab1", "", "ab", ""),
+        Rebase("a model that the held text is a prefix of", "ab", "abx", "abc", null),
+        Rebase("a key that brings a refused backspace back to the model's value", "ab", "abc", "abc", null),
+        Rebase("a clear of a held prefix of the model", "ab", "", "abc", null),
+        Rebase("a second backspace during the hold of a refused one", "ab", "a", "abc", null),
+        Rebase("a key into an empty held text the model prefixed", "", "5", "$", null),
+        Rebase("a key away from where the model only added text", "1234", "12345", "1,234", "1,2345"),
+        Rebase("a held text that the model is a prefix of", "abc", "abcd", "ab", "abd"),
+        Rebase("a key after an emoji the model refused", "a👍🏽", "a👍🏽b", "a", "ab"),
+        Rebase("a key after an emoji whose skin tone the model dropped", "a👍🏽", "a👍🏽x", "a👍", "a👍x"),
+        Rebase("a key before an emoji whose skin tone the model dropped", "x👍🏽y", "xz👍🏽y", "x👍y", "xz👍y"),
+        Rebase("a key after a family emoji the model shortened", "👨‍👩‍👧", "👨‍👩‍👧!", "👨‍👩", "👨‍👩!"),
+        Rebase(
+            "a key after a refused digit following a combining mark", "cafe\u0301" + "1", "cafe\u0301" + "1!",
+            "cafe\u0301", "cafe\u0301!",
+        ),
+        Rebase("a combining mark that makes a new character of one the model changed", "ab", "ab\u0301", "aB", "ab\u0301"),
+        Rebase("a key in a run of equal characters the model added to", "bok", "bxok", "book", null),
+        Rebase("a second backspace during the hold of a refused one at the end", "50", "5", "50%", null),
+        Rebase("a clear of a held text the model added to", "50", "", "50%", null),
+        Rebase("a key typed after the model changed, not in the Swift tables", "ab", "abc", "zz", "zzc"),
+        Rebase("a backspace inside a text the model replaced, not in the Swift tables", "Hello", "Hell", "Goodbye world", null),
+    )
+
+    @Test
+    fun theUsersChangeIsMadeToTheModelsValue() = check(rebases, { it.label }) {
+        TextDifference.rebase(graphemes(it.typed), graphemes(it.base), graphemes(it.model))?.text == it.rebased
+    }
+
+    /** A rebased text and the UTF-16 offset after what was typed in it. */
+    private class Caret(val label: String, val base: String, val typed: String, val model: String, val rebased: Rebased)
+
+    private val carets = listOf(
+        Caret("a key at the end", "ab", "abc", "zz", Rebased("zzc", 3)),
+        Caret("a key at the start", "ab", "cab", "abz", Rebased("cabz", 1)),
+        Caret("a backspace", "abc", "ab", "Zabc", Rebased("Zab", 3)),
+        Caret("a forward delete", "abc", "bc", "abcZ", Rebased("bcZ", 0)),
+        Caret("a key over a selection", "abcd", "axd", "abcdZ", Rebased("axdZ", 2)),
+        Caret("an emoji after an emoji the model changed", "a👍🏽", "a👍🏽👍🏽", "a👍", Rebased("a👍👍🏽", 7)),
+    )
+
+    @Test
+    fun theCaretGoesAfterWhatWasTyped() = check(carets, { it.label }) {
+        TextDifference.rebase(graphemes(it.typed), graphemes(it.base), graphemes(it.model)) == it.rebased
+    }
+
+    /**
+     * For every held text and model value of up to four letters over "ab", a typed text equal to the model's value,
+     * or empty, is made into itself or into nothing, never into another text: a key that brings the field back to the
+     * model's value and a clear are never made into something else.
+     */
+    @Test
+    fun aTextEqualToTheModelsValueOrEmptyIsMadeIntoItselfOrNothing() {
+        val texts = (0..4).flatMap { length -> words(length) }
+        val failures = mutableListOf<String>()
+        for (base in texts) for (model in texts) {
+            if (model == base) continue
+            for (typed in listOf(model, "")) {
+                val rebased = TextDifference.rebase(graphemes(typed), graphemes(base), graphemes(model)) ?: continue
+                if (rebased.text != typed) failures += "B \"$base\" M \"$model\" T \"$typed\" gives \"${rebased.text}\""
+            }
+        }
+        assertTrue("${failures.size} cases, first ${failures.take(5)}", failures.isEmpty())
     }
 
     private fun words(length: Int): List<String> =
