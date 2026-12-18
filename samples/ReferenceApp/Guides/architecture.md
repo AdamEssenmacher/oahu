@@ -1,14 +1,41 @@
 # How do I share an application between SwiftUI and Compose?
 
-Open **Projects → Agenda** on either platform. With the original Studio tasks you should see 180 minutes remaining. Complete **Check the proof**. The task moves below the open appointments and the workload drops to 120 minutes. Reopen the app, return to Agenda and reopen the task. Tap its title, choose **Mark complete** and return. Check the same task in Field guide. Completed titles have a line through them. Reopen the task, edit the duration and return. The same task also opens from Field guide and, if starred, from Favorites.
+Start with [Projects → Agenda](../README.md#start-with-the-planner). The [SwiftUI and Compose controls](../README.md#one-action-in-two-native-screens) both send a task key to C#. Follow **Check the proof** through the application to see which decisions each layer makes.
 
 ## Follow one change
 
-1. [SwiftUI](../iOS/Screens/Sources/Screens/AgendaView.swift) renders a list with a completion button. [Compose](../Android/Screens/src/main/kotlin/Agenda.kt) renders a lazy list with a checkbox. Both send the task key to `toggleCompleted`.
-2. [IGalleryViewModel](../Contracts/Gallery.cs) describes the command, keyed appointments and remaining minutes. [Gallery](../Shared/Gallery.Planner.cs) selects the current board. The board ignores keys that no longer belong to that workspace.
-3. [ProjectTask](../Shared/Planner/Schedule.cs) replaces the committed task. [TaskBoard](../Shared/Planner/TaskBoard.cs) reconciles the agenda by key and publishes the new total. A completion leaves the task in its project and preserves its favorite flag.
-4. [Agenda.Build](../Shared/Planner/Planner.cs) orders open appointments by instant and uses the latest previous end to detect overlap. Adjacent intervals can touch. Completed appointments contribute neither conflicts nor workload. The total counts effort, so two simultaneous one-hour tasks still require 120 minutes. The example starts tasks together to make conflicts visible.
-5. Each native screen formats dates in the device time zone. Open a task’s [Schedule](schedule.md) to choose another start or inspect the same instant in New York and London. Neither client recalculates the workload.
+These members of [`IGalleryViewModel`](../Contracts/Gallery.cs) describe what the screens can read and do.
+
+```csharp
+IOahuKeyedList<AgendaRow> StudioAgenda { get; }
+IOahuKeyedList<AgendaRow> HomeAgenda { get; }
+IOahuState<int> OpenMinutes { get; }
+void ToggleCompleted(string key);
+```
+
+1. **Choose the task.** The native screen picks the agenda for the selected workspace. When you tap the completion control, [Gallery](../Shared/Gallery.Planner.cs) passes `studio-proof` to the active [TaskBoard](../Shared/Planner/TaskBoard.cs). The board ignores a key that no longer belongs to it.
+2. **Commit the change.** [ProjectTask](../Shared/Planner/ProjectTask.cs) flips the completion flag. Its [commit method](../Shared/Planner/Schedule.cs) updates the values observed by task detail and tells the board to refresh. The task keeps its identity and favorite flag.
+3. **Update the screens.** The board builds a new agenda from the committed tasks and reconciles rows by key. [Gallery](../Shared/Gallery.cs) derives `OpenMinutes` from the selected workspace and both boards’ totals. The UI can display 120 minutes immediately while [PlannerStore](../Shared/Planner/PlannerStore.cs) writes the change to disk.
+
+## Calculate workload and conflicts in C#
+
+The three original Studio tasks start together. Completing **Check the proof** leaves two overlapping one-hour tasks. They require 120 minutes of effort even though they occupy the same hour on the calendar.
+
+[`Agenda.Build`](../Shared/Planner/Planner.cs) orders open tasks by start time, with completed tasks last. Only open tasks count toward the total or trigger a warning.
+
+```csharp
+if (!task.Completed)
+{
+    minutes += task.Minutes;
+    conflict = task.Start < latestEnd ||
+        (i + 1 < sorted.Length && !sorted[i + 1].Completed && sorted[i + 1].Start < task.End);
+    if (task.End > latestEnd) latestEnd = task.End;
+}
+```
+
+Checking the next start flags the first task in an overlap. Remembering the latest end catches a long appointment that spans several shorter ones. The strict comparisons let one appointment start exactly when another ends. [PlannerTests](../Shared.Tests/PlannerTests.cs) covers both cases without launching either UI.
+
+Each screen formats the start time in the device’s time zone. Open [Schedule](schedule.md) to choose another start or inspect the same instant in New York and London.
 
 ## Where the code lives
 

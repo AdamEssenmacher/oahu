@@ -1,10 +1,12 @@
 # Show a C# counter in SwiftUI
 
+The [reference app](../samples/ReferenceApp) uses a SwiftUI button to complete an appointment in **Projects → Agenda**. The shared C# planner updates the workload. This walkthrough uses the same project structure to connect a counter to SwiftUI.
+
 Use an Apple silicon Mac with .NET 11, the iOS workload (`dotnet workload install ios`), the Xcode version that workload requests and an iOS 17 or newer simulator. The first preview uses `0.1.0-preview.1` for all packages. Before public indexing, use the [candidate feed](release.md).
 
 ## Create the projects
 
-Start in an empty directory. From the [reference app](../samples/ReferenceApp), copy these individual files, keeping their relative paths. Each link contains the complete file. No other Oahu sources are needed.
+Start in an empty directory. From the reference app, copy these individual files, keeping their relative paths. Each link contains the complete file. No other Oahu sources are needed.
 
 - [Directory.Build.props](../samples/ReferenceApp/Directory.Build.props) sets the version, implicit usings and nullable analysis. Set the default `OahuVersion` to `0.1.0-preview.1`.
 - [Shared/Shared.csproj](../samples/ReferenceApp/Shared/Shared.csproj) references Contracts. [Shared/Examples/Counter.cs](../samples/ReferenceApp/Shared/Examples/Counter.cs) implements the counter with a `StateSource<int>`.

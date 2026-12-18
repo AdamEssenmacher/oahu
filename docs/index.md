@@ -1,12 +1,22 @@
 # Oahu documentation
 
-Start with the same C# counter on [iOS](getting-started-ios.md) and [Android](getting-started-android.md), then [test it without a device](getting-started-testing.md).
+## Start with the planner
+
+In the [reference app](../samples/ReferenceApp/README.md), complete a task in **Projects → Agenda** and reopen it from task detail. Both screens reflect the same change. The SwiftUI and Compose apps use the same C# rules for scheduling, completion and local storage.
+
+- [Compare the SwiftUI button and Compose checkbox](../samples/ReferenceApp/README.md#one-action-in-two-native-screens) and follow the task key into C#.
+- [See how the planner works](../samples/ReferenceApp/Guides/architecture.md) and run its tests without a mobile SDK.
+- [Try the full planner journey](../samples/ReferenceApp/Guides/journey.md) across Projects and Favorites, including a failed save and retry.
+
+## Build a first screen
+
+The counter isolates the connection between a native control and C# state. Build it on [iOS](getting-started-ios.md) or [Android](getting-started-android.md), then [test it without a device](getting-started-testing.md). For editing, validation and cancellation, [pick an example in Explore](../samples/ReferenceApp/README.md#explore-one-technique).
+
+## Design and reference
 
 - [Architecture](architecture.md): the design, the path of one change, the wire format and the fixed interface, the layers in build order, package boundaries and invariants.
 - [Qualify and publish a preview](release.md) covers the installation checks, phone checklist and promotion workflow.
 - [Roadmap](roadmap.md): the order in which Oahu is being built, and what is done.
-- [Reference app](../samples/ReferenceApp/README.md) shows how SwiftUI and Compose use the same C# gallery and counter.
-- [Share an application between SwiftUI and Compose](../samples/ReferenceApp/Guides/architecture.md) follows a task from native UI to C# scheduling, persistence and desktop tests.
 - [Milestone 12A plan](ios-reference-app.md) covers the iOS reference app, its acceptance tests and the how-to guides that ship with each example.
 - [Wire format](wire-format.md): the bytes that carry values between C# and native code.
 - [Contracts](contracts.md): the vocabulary a contract is written in, the values it carries and the rules they follow.

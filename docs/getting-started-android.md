@@ -1,10 +1,12 @@
 # Show a C# counter in Compose
 
+The [reference app](../samples/ReferenceApp) uses a Compose checkbox to complete an appointment in **Projects → Agenda**. The shared C# planner updates the workload. This walkthrough uses the same project structure to connect a counter to Compose.
+
 Use .NET 11, the Android workload (`dotnet workload install android`), JDK 21, Android SDK platform 37.0, Build Tools 36.0.0 and an API 28 or newer emulator. Set `ANDROID_HOME` and `JAVA_HOME`. Before public indexing, use the [candidate feed](release.md).
 
 ## Create the projects
 
-In an empty folder, copy these files from the [reference app](../samples/ReferenceApp) using their relative paths. This produces an independent .NET app, two C# libraries and a Gradle module.
+In an empty folder, copy these files from the reference app using their relative paths. This produces an independent .NET app, two C# libraries and a Gradle module.
 
 - [Directory.Build.props](../samples/ReferenceApp/Directory.Build.props) sets nullable analysis and implicit usings. Change the default `OahuVersion` to `0.1.0-preview.1`.
 - [Shared/Shared.csproj](../samples/ReferenceApp/Shared/Shared.csproj) references Contracts. [Shared/Examples/Counter.cs](../samples/ReferenceApp/Shared/Examples/Counter.cs) implements the counter with a `StateSource<int>`.
