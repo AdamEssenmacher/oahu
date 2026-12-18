@@ -25,10 +25,25 @@ esac
 # A check that passes leaves none. Collecting never changes a check's result.
 serial=$1
 evidence=${REFERENCE_EVIDENCE:-}
+# A device call made only to keep evidence, stopped after REFERENCE_EVIDENCE_TIMEOUT seconds, 30 by default, so a
+# device that stopped answering still lets the result be recorded and the next check run.
+evidence_adb() {
+    python3 -c '
+import subprocess, sys
+try:
+    sys.exit(subprocess.run(sys.argv[2:], timeout=float(sys.argv[1])).returncode)
+except subprocess.TimeoutExpired:
+    print("adb %s took longer than %s s" % (" ".join(sys.argv[5:]), sys.argv[1]), file=sys.stderr)
+    sys.exit(124)
+' "${REFERENCE_EVIDENCE_TIMEOUT:-30}" adb -s "$serial" "$@"
+}
+if [[ -n $evidence ]] && ! mkdir -p "$evidence"; then
+    echo "Could not make the evidence folder $evidence; the checks run without keeping evidence." >&2
+    evidence=
+fi
 if [[ -n $evidence ]]; then
-    mkdir -p "$evidence"
     # A long check's first lines must still be in the log when it fails.
-    adb -s "$serial" logcat -G 16M || true
+    evidence_adb logcat -G 16M || true
 fi
 run_check() {
     local kept started status
@@ -37,9 +52,13 @@ run_check() {
         return
     fi
     kept="$evidence/$(basename "$1" .py)"
-    rm -rf "$kept"
-    mkdir -p "$kept"
-    started=$(adb -s "$serial" shell "date '+%m-%d %H:%M:%S.000'" | tr -d '\r')
+    # A folder that cannot be cleared or made keeps nothing of this check, which still runs.
+    if ! { rm -rf "$kept" && mkdir -p "$kept"; }; then
+        echo "Could not make $kept; ${1##*/} runs without keeping evidence." >&2
+        python3 "$1" "$serial"
+        return
+    fi
+    started=$(evidence_adb shell "date '+%m-%d %H:%M:%S.000'" | tr -d '\r')
     REFERENCE_LAST_SCREEN="$kept/last-screen.xml" PYTHONUNBUFFERED=1 python3 "$1" "$serial" 2>&1 | tee "$kept/output.txt"
     status=${PIPESTATUS[0]}
     if (( status == 0 )); then
@@ -47,9 +66,9 @@ run_check() {
         return 0
     fi
     # The whole log when the device did not give the time or does not take it.
-    { [[ $started =~ ^[0-9]{2}-[0-9]{2}\ [0-9:.]+$ ]] && adb -s "$serial" logcat -d -T "$started" > "$kept/logcat.txt" 2>&1; } ||
-        adb -s "$serial" logcat -d > "$kept/logcat.txt" 2>&1 || true
-    adb -s "$serial" exec-out screencap -p > "$kept/after.png" 2>/dev/null || true
+    { [[ $started =~ ^[0-9]{2}-[0-9]{2}\ [0-9:.]+$ ]] && evidence_adb logcat -d -T "$started" > "$kept/logcat.txt" 2>&1; } ||
+        evidence_adb logcat -d > "$kept/logcat.txt" 2>&1 || true
+    evidence_adb exec-out screencap -p > "$kept/after.png" 2>/dev/null || true
     [[ -s $kept/after.png ]] || rm -f "$kept/after.png"
     echo "Kept the evidence of ${1##*/} in $kept"
     return "$status"
