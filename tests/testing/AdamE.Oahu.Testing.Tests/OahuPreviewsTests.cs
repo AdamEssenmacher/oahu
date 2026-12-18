@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.Loader;
 using System.Text;
+using System.Text.Json;
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Testing.Previews;
 using AdamE.Oahu.Testing.Tests;
@@ -131,8 +132,26 @@ public sealed class OahuPreviewsTests
             "AdamE.Oahu.Testing.Tests.WrongShapes.Instance (CounterViewModel.Instance): it is not static.\n" +
             "AdamE.Oahu.Testing.Tests.WrongShapes.Private (CounterViewModel.Private): it is not public.\n" +
             "AdamE.Oahu.Testing.Tests.WrongShapes.Takes_a_number (CounterViewModel.Takes_a_number): it takes " +
-            "parameters other than none or one OahuTestLoop.",
+            "parameters other than one OahuTestLoop, one OahuScope, or one of each.",
             thrown.Message);
+    }
+
+    // A scope or a loop with another parameter, either of them twice, and either by reference. None is called.
+    [Fact]
+    public void A_fixture_that_takes_more_than_a_loop_and_a_scope_is_reported()
+    {
+        const string Reason = "it takes parameters other than one OahuTestLoop, one OahuScope, or one of each.";
+
+        var thrown = Fails(typeof(WrongParameters));
+
+        Assert.Equal(
+            Header(4) +
+            $"AdamE.Oahu.Testing.Tests.WrongParameters.A_scope_and_a_number (CounterViewModel.A_scope_and_a_number): {Reason}\n" +
+            $"AdamE.Oahu.Testing.Tests.WrongParameters.A_scope_by_reference (CounterViewModel.A_scope_by_reference): {Reason}\n" +
+            $"AdamE.Oahu.Testing.Tests.WrongParameters.Two_loops (CounterViewModel.Two_loops): {Reason}\n" +
+            $"AdamE.Oahu.Testing.Tests.WrongParameters.Two_scopes (CounterViewModel.Two_scopes): {Reason}",
+            thrown.Message);
+        Assert.Equal(0, WrongParameters.Calls);
     }
 
     [Fact]
@@ -410,6 +429,124 @@ public sealed class OahuPreviewsTests
         Assert.True(Mounting.Ids[0] > 1L << 62);
     }
 
+    // The fixture takes a scope, alone or with the loop in either order, and adds resources to it. The screen owns
+    // the scope: it closes it last, and the scope disposes the view model first and once, and then its resources,
+    // newest first, a child's mount among them. What is captured is what a fixture without a scope gives.
+    [Theory]
+    [InlineData(typeof(Scoped.ScopeAlone), "view model after its screen|last|first")]
+    [InlineData(typeof(Scoped.LoopThenScope), "view model after its screen|last|child|first")]
+    [InlineData(typeof(Scoped.ScopeThenLoop), "view model after its screen|last|child|first")]
+    public void A_fixtures_scope_is_closed_with_its_screen(Type fixtures, string closed)
+    {
+        using var output = new MemoryStream();
+        using var unscoped = new MemoryStream();
+        Scoped.Log.Clear();
+
+        OahuPreviews.Capture([fixtures], output);
+
+        Assert.Equal(closed, string.Join('|', Scoped.Log));
+        OahuPreviews.Capture([typeof(Counts)], unscoped);
+        Assert.Equal(Streams(unscoped), Streams(output));
+    }
+
+    // The fixture throws with a resource in its scope, which no screen owns: the capture closes it.
+    [Fact]
+    public void The_scope_of_a_fixture_that_throws_is_closed()
+    {
+        Scoped.Log.Clear();
+
+        var thrown = Fails(typeof(Scoped.Throws));
+
+        Assert.Equal(
+            Header(1) + "AdamE.Oahu.Testing.Tests.Scoped+Throws.Broken (CounterViewModel.Broken): it threw " +
+            "System.InvalidOperationException as it was called: The fixture broke.",
+            thrown.Message);
+        Assert.Same(Throws.Thrown, thrown.InnerException);
+        Assert.Equal(["resource"], Scoped.Log);
+    }
+
+    [Fact]
+    public void The_scope_of_a_fixture_that_returns_null_is_closed()
+    {
+        Scoped.Log.Clear();
+
+        var thrown = Fails(typeof(Scoped.ReturnsNull));
+
+        Assert.Equal(
+            Header(1) + "AdamE.Oahu.Testing.Tests.Scoped+ReturnsNull.Nothing (CounterViewModel.Nothing): it returned null.",
+            thrown.Message);
+        Assert.Null(thrown.InnerException);
+        Assert.Equal(["resource"], Scoped.Log);
+    }
+
+    // The fixture returns its view model, and the work it posted throws as its run ends, which ends the test loop.
+    // No screen exists yet: the capture closes the scope, which disposes the view model first.
+    [Fact]
+    public void The_scope_of_a_fixture_whose_posted_work_throws_is_closed()
+    {
+        Scoped.Log.Clear();
+
+        var thrown = Fails(typeof(Scoped.FailsLater));
+
+        Assert.Equal(
+            Header(1) + "AdamE.Oahu.Testing.Tests.Scoped+FailsLater.Throws_later (CounterViewModel.Throws_later): it " +
+            "threw System.InvalidOperationException as it was called: The work broke.",
+            thrown.Message);
+        Assert.Equal(["view model", "resource"], Scoped.Log);
+    }
+
+    // The exporter is refused before a screen is created, with the test loop still running: the capture closes the
+    // scope inside a run, and the view model is disposed once, by the scope.
+    [Fact]
+    public void The_scope_of_a_fixture_whose_exporter_is_refused_is_closed()
+    {
+        Scoped.Log.Clear();
+
+        var thrown = Fails(typeof(Registrations.MismatchedScoped));
+
+        Assert.StartsWith(
+            Header(1) + "AdamE.Oahu.Testing.Tests.Registrations+MismatchedScoped.Fixture (Mismatched.Fixture): it " +
+            "threw System.InvalidOperationException as its screen was opened: Its exporter has hash 0000000000000001,",
+            thrown.Message);
+        Assert.Equal(["view model", "resource"], Scoped.Log);
+    }
+
+    // The fault ends the test loop with the screen open. The screen owns the scope by then, and its close closes it:
+    // the view model is disposed once, and not again by the capture.
+    [Fact]
+    public void The_scope_of_a_fixture_whose_screen_faults_the_loop_is_closed_once()
+    {
+        var before = Unreadable.Disposals;
+        Scoped.Log.Clear();
+
+        var thrown = Fails(typeof(Scoped.Faults));
+
+        Assert.StartsWith(
+            Header(1) + "AdamE.Oahu.Testing.Tests.Scoped+Faults.Unreadable (CounterViewModel.Unreadable): it threw " +
+            "AdamE.Oahu.OahuFaultException as its screen was opened:",
+            thrown.Message);
+        Assert.Equal(before + 1, Unreadable.Disposals);
+        Assert.Equal(["resource"], Scoped.Log);
+    }
+
+    // A resource of the scope throws as the screen closes it. The view model and the scope's other resource are
+    // still disposed, and the fixture fails, as it does for what its own screen throws.
+    [Fact]
+    public void A_fixture_whose_scope_throws_as_it_closes_is_reported()
+    {
+        Scoped.Log.Clear();
+
+        var thrown = Fails(typeof(Scoped.ClosesBadly));
+
+        Assert.Equal(
+            Header(1) + "AdamE.Oahu.Testing.Tests.Scoped+ClosesBadly.Closes_badly (CounterViewModel.Closes_badly): " +
+            "the loop reported a failure: a method or a close threw, or a task failed. " +
+            "System.AggregateException: Closing the hosted screen failed. (The child broke.).",
+            thrown.Message);
+        Assert.IsType<AggregateException>(thrown.InnerException);
+        Assert.Equal(["view model", "resource"], Scoped.Log);
+    }
+
     // A day is its days since 1970-01-01 and a time of day its ticks since midnight, each as a zigzag varint; bytes
     // are their length, then themselves, so 100 KB of them are a message of their own like any other.
     [Fact]
@@ -513,6 +650,13 @@ public sealed class OahuPreviewsTests
         return new AssemblyLoadContext("Missing.Previews", isCollectible: true).LoadFromStream(bytes);
     }
 
+    // The streams of a capture's one preview, as they are written.
+    private static string Streams(MemoryStream capture)
+    {
+        using var json = JsonDocument.Parse(capture.ToArray());
+        return json.RootElement.GetProperty("previews")[0].GetProperty("streams").GetRawText();
+    }
+
     private static InvalidOperationException Fails(params Type[] types)
     {
         using var output = new MemoryStream();
@@ -610,6 +754,23 @@ internal sealed class WrongShapes
 
     [OahuPreview]
     public static ICounterViewModel Takes_a_number(int number) => new Counter(number);
+}
+
+internal static class WrongParameters
+{
+    public static int Calls { get; private set; }
+
+    [OahuPreview]
+    public static ICounterViewModel A_scope_and_a_number(OahuScope scope, int number) => new Counter(Calls++);
+
+    [OahuPreview]
+    public static ICounterViewModel A_scope_by_reference(ref OahuScope scope) => new Counter(Calls++);
+
+    [OahuPreview]
+    public static ICounterViewModel Two_loops(OahuTestLoop first, OahuTestLoop second) => new Counter(Calls++);
+
+    [OahuPreview]
+    public static ICounterViewModel Two_scopes(OahuScope first, OahuScope second) => new Counter(Calls++);
 }
 
 internal static class Generic<T>
@@ -833,6 +994,16 @@ internal static class Registrations
         });
     }
 
+    internal static class MismatchedScoped
+    {
+        [OahuPreview]
+        public static IMismatched Fixture(OahuScope scope)
+        {
+            scope.Add(Scoped.Logs("resource"));
+            return new Stub(() => Scoped.Log.Add("view model"));
+        }
+    }
+
     internal static class Silent
     {
         public static int Disposals { get; private set; }
@@ -928,5 +1099,113 @@ internal static class Schedules
         public IOahuState<TimeOnly> Time { get; } = new StateSource<TimeOnly>(new TimeOnly(9, 15));
 
         public IOahuState<OahuBytes> Attachment { get; } = new StateSource<OahuBytes>(Schedules.Attachment);
+    }
+}
+
+/// <summary>Fixtures that take a scope, and what each scope's close disposed, in order.</summary>
+internal static class Scoped
+{
+    public static List<string> Log { get; } = [];
+
+    public static Owned Logs(string name) => new(() => Log.Add(name));
+
+    // A view model of the count Counts shows, with two resources in its scope, and between them a child's mount when
+    // the fixture has the loop to mount one.
+    private static Shelf Composed(OahuScope scope, OahuTestLoop? loop)
+    {
+        scope.Add(Logs("first"));
+        if (loop is not null)
+            scope.Add(loop.Mount<IChild>(new Child(), Logs("child")));
+        scope.Add(Logs("last"));
+        return new Shelf();
+    }
+
+    internal static class ScopeAlone
+    {
+        [OahuPreview]
+        public static ICounterViewModel Composed(OahuScope scope) => Scoped.Composed(scope, null);
+    }
+
+    internal static class LoopThenScope
+    {
+        [OahuPreview]
+        public static ICounterViewModel Composed(OahuTestLoop loop, OahuScope scope) => Scoped.Composed(scope, loop);
+    }
+
+    internal static class ScopeThenLoop
+    {
+        [OahuPreview]
+        public static ICounterViewModel Composed(OahuScope scope, OahuTestLoop loop) => Scoped.Composed(scope, loop);
+    }
+
+    internal static class Throws
+    {
+        [OahuPreview]
+        public static ICounterViewModel Broken(OahuScope scope)
+        {
+            scope.Add(Logs("resource"));
+            throw Tests.Throws.Thrown;
+        }
+    }
+
+    internal static class ReturnsNull
+    {
+        [OahuPreview]
+        public static ICounterViewModel Nothing(OahuScope scope)
+        {
+            scope.Add(Logs("resource"));
+            return null!;
+        }
+    }
+
+    internal static class FailsLater
+    {
+        [OahuPreview]
+        public static ICounterViewModel Throws_later(OahuScope scope)
+        {
+            scope.Add(Logs("resource"));
+            Later.Throw("The work broke.");
+            return new Counter(1, () => Log.Add("view model"));
+        }
+    }
+
+    internal static class Faults
+    {
+        [OahuPreview]
+        public static ICounterViewModel Unreadable(OahuScope scope)
+        {
+            scope.Add(Logs("resource"));
+            return new Unreadable();
+        }
+    }
+
+    internal static class ClosesBadly
+    {
+        [OahuPreview]
+        public static ICounterViewModel Closes_badly(OahuScope scope)
+        {
+            scope.Add(Logs("resource"));
+            scope.Add(new Owned(() => throw new InvalidOperationException("The child broke.")));
+            return new Counter(1, () => Log.Add("view model"));
+        }
+    }
+
+    // A view model whose state counts its observers, so its disposal can tell whether the screen still observes it.
+    private sealed class Shelf : ICounterViewModel, IDisposable, IOahuState<int>
+    {
+        private int _observers;
+
+        public IOahuState<int> Count => this;
+
+        public int Current => 5;
+
+        public IDisposable Subscribe(IObserver<int> observer)
+        {
+            _observers++;
+            observer.OnNext(Current);
+            return new Owned(() => _observers--);
+        }
+
+        public void Dispose() => Log.Add(_observers == 0 ? "view model after its screen" : "view model before its screen");
     }
 }

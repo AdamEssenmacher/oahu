@@ -29,7 +29,7 @@ public static class OahuPreviews
     /// <remarks>
     /// <para>
     /// The fixtures run one after another on the calling thread, which must have no loop, in ordinal order of their
-    /// IDs. Each has a new <see cref="OahuTestLoop"/>. The fixture is called, inside a run when it takes no parameter;
+    /// IDs. Each has a new <see cref="OahuTestLoop"/>. The fixture is called, inside a run unless it takes the loop;
     /// the posted work is run; the exporter registered for the method's return type is created, as
     /// <see cref="OahuExporter.Create{TContract}"/> finds it, and opened as a screen whose stand-in native side
     /// subscribes every stream once; the screen is closed, and then the view model is disposed if it is
@@ -39,6 +39,14 @@ public static class OahuPreviews
     /// once the test loop has ended, with what is then posted dropped. Each
     /// fixture's test loop issues the same mount IDs, in the order of its mounts, so that a capture is the same each
     /// time.
+    /// </para>
+    /// <para>
+    /// A fixture that takes an <see cref="OahuScope"/> is called as a host builds a view model: inside
+    /// <see cref="OahuScopeOwner.Build{TViewModel}"/> of a new <see cref="OahuScopeOwner"/>, which the screen then
+    /// owns. The screen's close closes the scope last, which disposes the view model first, if it is
+    /// <see cref="IDisposable"/>, and then each resource the scope holds, and this disposes nothing itself. What the
+    /// scope throws as it closes with the screen is a failure the loop reported. If no screen owns the scope after a
+    /// failure, as when the fixture threw or returned null, the scope is closed in the view model's place.
     /// </para>
     /// <para>
     /// The streams' numbers and kinds are those of the signature the registration records. Each state, editable and
@@ -176,10 +184,16 @@ public static class OahuPreviews
             if (method.ContainsGenericParameters)
                 fixture.Fail("it is generic or declared in a generic type");
 
-            var parameters = method.GetParameters();
-            fixture.TakesLoop = parameters is [{ ParameterType: var only }] && only == typeof(OahuTestLoop);
-            if (parameters.Length > 0 && !fixture.TakesLoop)
-                fixture.Fail("it takes parameters other than none or one OahuTestLoop");
+            var parameters = method.GetParameters().Select(parameter => parameter.ParameterType).ToArray();
+            if (parameters.Any(type => type != typeof(OahuTestLoop) && type != typeof(OahuScope)) ||
+                parameters.Distinct().Count() != parameters.Length)
+            {
+                fixture.Fail("it takes parameters other than one OahuTestLoop, one OahuScope, or one of each");
+            }
+            else
+            {
+                fixture.Parameters = parameters;
+            }
 
             contract = method.ReturnType;
         }
@@ -226,15 +240,20 @@ public static class OahuPreviews
         OahuTestLoop? loop = null;
         object? viewModel = null;
         OahuScreen<StandIn>? screen = null;
+
+        // The scope of a fixture that takes one, while it is the capture's to close: until its screen owns it.
+        OahuScopeOwner? scope = null;
         var step = "its test loop was created";
         try
         {
             loop = new OahuTestLoop(LastMountIdBeforeCapture);
             step = "it was called";
+            if (fixture.TakesScope)
+                scope = new OahuScopeOwner();
             if (fixture.TakesLoop)
-                viewModel = Call(fixture, loop);
+                viewModel = Call(fixture, loop, scope);
             else
-                loop.Run(() => viewModel = Call(fixture, null));
+                loop.Run(() => viewModel = Call(fixture, loop, scope));
 
             if (viewModel is null)
             {
@@ -259,8 +278,10 @@ public static class OahuPreviews
                         $"Its exporter has hash {exporter.ContractHash:x16}, and the signature its registration records has hash {model.Hash:x16}."));
                 }
 
+                // The screen owns the scope once it is created, and closes it last. Until then it is the capture's.
                 standIn = new StandIn(exporter.ContractHash);
-                screen = exporter.CreateOwnedScreen(standIn, static _ => { });
+                screen = exporter.CreateOwnedScreen(standIn, static _ => { }, scope);
+                scope = null;
                 foreach (var stream in model.Streams)
                     standIn.Subscribe(exporter, stream.Number);
             });
@@ -287,13 +308,17 @@ public static class OahuPreviews
                 opened.Dispose();
             });
 
-            step = "its view model was disposed";
-            loop.Run(() =>
+            // A scope has disposed its view model already, first, as it closed with the screen.
+            if (!fixture.TakesScope)
             {
-                var disposable = viewModel as IDisposable;
-                viewModel = null;
-                disposable?.Dispose();
-            });
+                step = "its view model was disposed";
+                loop.Run(() =>
+                {
+                    var disposable = viewModel as IDisposable;
+                    viewModel = null;
+                    disposable?.Dispose();
+                });
+            }
 
             if (loop.Loop.GetFirstFault() is { } fault)
             {
@@ -321,7 +346,8 @@ public static class OahuPreviews
         {
             // After a failure, the screen and then the view model are each closed in an attempt of its own, so that
             // one that throws, or a run of the first that ends the loop, still leaves the second its attempt. Their
-            // exceptions are not reported over the failure's.
+            // exceptions are not reported over the failure's. A scope disposes its own view model: its screen closes
+            // it, or the capture does if no screen owns it, as after a fixture that threw with resources in it.
             if (loop is not null)
             {
                 if (screen is { } open)
@@ -330,7 +356,13 @@ public static class OahuPreviews
                     CleanUp(loop, open.Dispose);
                 }
 
-                if (viewModel is IDisposable disposable)
+                if (scope is { } unowned)
+                {
+                    scope = null;
+                    CleanUp(loop, unowned.Dispose);
+                }
+
+                if (!fixture.TakesScope && viewModel is IDisposable disposable)
                 {
                     viewModel = null;
                     CleanUp(loop, disposable.Dispose);
@@ -390,10 +422,37 @@ public static class OahuPreviews
         public override SynchronizationContext CreateCopy() => this;
     }
 
+    // Calls the fixture with what it takes, and returns its view model, or null if it returned none. A fixture that
+    // takes a scope is called as a host builds a view model, by the owner, so that the view model is the scope's.
     [RequiresDynamicCode("Calls a fixture found by reflection.")]
-    private static object? Call(Fixture fixture, OahuTestLoop? loop) =>
-        fixture.Method.Invoke(null, BindingFlags.DoNotWrapExceptions, null, loop is null ? [] : [loop],
+    private static object? Call(Fixture fixture, OahuTestLoop loop, OahuScopeOwner? owner)
+    {
+        if (owner is null)
+            return Invoke(null);
+
+        var returnedNull = false;
+        try
+        {
+            return owner.Build(scope =>
+            {
+                var viewModel = Invoke(scope);
+                returnedNull = viewModel is null;
+                return viewModel!;
+            });
+        }
+        catch (InvalidOperationException) when (returnedNull)
+        {
+            // The owner's refusal of a factory that returns null. The capture says it in its own words.
+            return null;
+        }
+
+        object? Invoke(OahuScope? scope) => fixture.Method.Invoke(
+            null,
+            BindingFlags.DoNotWrapExceptions,
+            null,
+            [.. fixture.Parameters.Select(type => type == typeof(OahuScope) ? (object)scope! : loop)],
             CultureInfo.InvariantCulture);
+    }
 
     // One line for each fixture, with all its reasons, in ordinal order of the fixture. What was thrown is in the
     // same order.
@@ -466,7 +525,12 @@ public static class OahuPreviews
 
         public required string Title { get; init; }
 
-        public bool TakesLoop { get; set; }
+        // The types of its parameters, in its order: an OahuTestLoop, an OahuScope, both or neither.
+        public Type[] Parameters { get; set; } = [];
+
+        public bool TakesLoop => Parameters.Contains(typeof(OahuTestLoop));
+
+        public bool TakesScope => Parameters.Contains(typeof(OahuScope));
 
         public RegisteredContract? Contract { get; set; }
 

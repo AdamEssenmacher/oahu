@@ -18,12 +18,26 @@ public static ITasksViewModel Seeded()
 
 - **ID.** The attribute's argument is the preview's ID. Without one, the ID is the contract's [native name](contract-model.md#native-names), a dot and the method's name, such as `TasksViewModel.Seeded`. IDs are unique in an assembly, compared ordinally. The native code generator compares the IDs of an app's Swift preview catalogs as Swift compares strings, by canonical equivalence, and refuses two that are one Swift string, such as `"\u00E9"` and `"e\u0301"`; with invariant globalization the comparison is ordinal only. Kotlin's catalogs compare IDs ordinally.
 - **Title.** `Title` is what a gallery shows. Without one, it is the method's name with each underscore as a space, so `Nothing_yet` is `Nothing yet`.
-- **Parameters.** A fixture takes no parameter, or one `OahuTestLoop`. Without one, it is called inside a run of a new [test loop](loop.md#testing-a-view-model), so code after an `await` in the view model, its constructor included, resumes on the loop. With the loop, it is called as a test body is, outside a run, and can call `Run`, `RunAsNativeCall` and `Mount` itself.
+- **Parameters.** A fixture takes no parameter, one `OahuTestLoop`, one `OahuScope`, or one of each in either order. Without the loop, it is called inside a run of a new [test loop](loop.md#testing-a-view-model), so code after an `await` in the view model, its constructor included, resumes on the loop. With the loop, it is called as a test body is, outside a run, and can call `Run`, `RunAsNativeCall` and `Mount` itself.
+- **A scope.** A view model that [composes child screens](child-screens.md) takes an `OahuScope`, and its fixture takes one to give it. The capture then builds the view model as a host does: the view model belongs to the scope, and the preview's screen owns the scope and closes it. The fixture creates no `OahuScopeOwner` and disposes nothing. This one is of the [shelf that opens a book](loop.md#testing-a-view-model) as a child screen:
+
+    ```csharp
+    [OahuPreview]
+    public static IShelfViewModel A_book_open(OahuTestLoop loop, OahuScope scope)
+    {
+        var shelf = new Shelf(scope, book => loop.Mount<IBookViewModel>(book));
+        loop.RunAsNativeCall(() => shelf.Open(new Book("Emma")));
+        return shelf;
+    }
+    ```
+
 - **The same each time.** A fixture fixes its own clock, IDs and random values, so that every capture of it is the same. The culture and the time zone are the caller's to fix. The mount IDs that `OahuTestLoop.Mount` issues are fixed for it: in a capture, each fixture's test loop issues them from one fixed start, above where the Swift and Kotlin mount registries issue theirs, so they name no screen of the app and a child's place draws nothing in a preview.
 
 ## Capture
 
 `OahuPreviews.Capture(Assembly fixtures, Stream output)` runs each fixture of the assembly, in ordinal order of their IDs, on the calling thread, which must have no loop: if it has one, `Capture` throws before any fixture runs. For each, it creates a new test loop and calls the fixture, then runs the posted work. It creates the exporter registered for the method's return type, as `OahuExporter.Create` finds it, and opens it as a screen whose stand-in native side subscribes every stream once, each in a native call of its own. It keeps the message each state, editable and keyed list replays when subscribed. An event stream replays nothing and is left out. Then it closes the screen and disposes the view model if it is `IDisposable`, each inside a run of the test loop, so code after an `await` in them resumes on the loop, and ends the test loop. Work still posted and a task still running at the end are allowed.
+
+For a fixture that takes an `OahuScope`, the capture creates an `OahuScopeOwner`, calls the fixture inside the owner's `Build`, and gives the owner to the screen as its owned resource. The screen's close then closes the scope last: the scope disposes the view model first, if it is `IDisposable`, and then each resource it holds, newest first, a child's mount among them. The capture disposes nothing itself. If the fixture throws or returns null, or the capture fails before the screen exists, the capture closes the scope. A resource that throws as the scope closes with the screen fails the fixture, as a [failure](loop.md#failures-in-a-test) the loop reports.
 
 The streams' numbers and kinds are those of the [canonical signature](contract-model.md#the-canonical-signature) the contract's registration records, read with the contract model's own reader.
 
