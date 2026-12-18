@@ -34,8 +34,12 @@
             <_OahuAndroidNamedArtifacts>$([System.Text.RegularExpressions.Regex]::Replace('$(_OahuAndroidNamedArtifacts)', '[;, &#9;&#10;&#13;]+', ';'))</_OahuAndroidNamedArtifacts>
         </PropertyGroup>
         <ItemGroup>
+            <!--
+                Each metadata names its item type: a bare %(Artifact) here would also batch over the project's own
+                AndroidIgnoredJavaDependency items, which have none, and fail the build with MSB4096.
+            -->
             <AndroidIgnoredJavaDependency Include="@(_OahuAndroidJavaDependency)"
-                                          Condition="!$(_OahuAndroidNamedArtifacts.Contains(';%(Artifact):')) and !('%(Package)' != '' and $(_OahuAndroidNamedPackages.Contains(';%(Package);')))" />
+                                          Condition="!$(_OahuAndroidNamedArtifacts.Contains(';%(_OahuAndroidJavaDependency.Artifact):')) and !('%(_OahuAndroidJavaDependency.Package)' != '' and $(_OahuAndroidNamedPackages.Contains(';%(_OahuAndroidJavaDependency.Package);')))" />
         </ItemGroup>
     </Target>
 

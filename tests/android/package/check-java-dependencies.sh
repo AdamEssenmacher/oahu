@@ -11,6 +11,8 @@ set -euo pipefail
 #   check reads from that reference, and the app builds;
 # - override: so too with the reference's VersionOverride, and a PackageVersion of a version that does not exist;
 # - named: another AAR's JavaArtifact names a library the package brings, which is left to the app;
+# - ignored: the app's own AndroidIgnoredJavaDependency items name a library no package brings and a newer version of
+#   one the package brings, which is left to the app too, and the app builds with a POM that asks for both;
 # - maven: an AndroidMavenLibrary names a library the package brings, which is left to the app too. Its build runs
 #   to the check alone, as the library's classes are the package's too, which a whole build would refuse twice. The
 #   SDK takes the library's jar from Gradle's cache when Gradle has it, and downloads it only otherwise.
@@ -193,6 +195,13 @@ app named "$direct<AndroidLibrary Include=\"coroutines.aar\" Bind=\"false\" Java
     "$brought_ui" "$brought_kotlinx_coroutines_core"
 cp "$work/named/screens.aar" "$work/named/coroutines.aar"
 build named
+
+# The items are as the SDK reads them, a group, artifact and version with no metadata. The library the package brings
+# is at a newer version, so only the app's item satisfies the POM, and the check fails when the package tells it of
+# the library too.
+app ignored "$direct<AndroidIgnoredJavaDependency Include=\"com.example:widgets:1.0\" /><AndroidIgnoredJavaDependency Include=\"$newer_ui\" />" \
+    "com.example:widgets:1.0" "$newer_ui" "$brought_runtime"
+build ignored
 
 stdlib=${brought_kotlin_stdlib%:*} stdlib_version=${brought_kotlin_stdlib##*:}
 app maven "$direct<AndroidMavenLibrary Include=\"$stdlib\" Version=\"$stdlib_version\" Bind=\"false\" Pack=\"false\" VerifyDependencies=\"false\" />" \
