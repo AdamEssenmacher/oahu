@@ -62,7 +62,6 @@ private struct InlineTitleEditor: View {
     @Environment(ProjectNavigation.self) private var navigation
 
     var body: some View {
-        @Bindable var navigation = navigation
         Form {
             OahuSettled($model.draftTitle) { text in
                 TextField("Title", text: text)
@@ -81,9 +80,5 @@ private struct InlineTitleEditor: View {
             }
         }
         .disabled(model.phase == .saving)
-        .alert("Discard changes?", isPresented: $navigation.confirming) {
-            Button("Keep editing", role: .cancel) { navigation.keepEditing() }
-            Button("Discard", role: .destructive) { navigation.discardAndContinue() }
-        }
     }
 }
