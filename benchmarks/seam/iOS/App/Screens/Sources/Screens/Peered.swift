@@ -33,6 +33,7 @@ final class PeeredState {
     var status = Status()
     var rows: [PeeredRow] = []
     var document = ""
+    var blob = Data()
 }
 
 /// The native model as C# sees it: each member stores into the observable state.
@@ -79,6 +80,11 @@ public final class PeeredModel: NSObject {
         get { state.document }
         set { state.document = newValue }
     }
+
+    @objc public var blob: Data {
+        get { state.blob }
+        set { state.blob = newValue }
+    }
 }
 
 /// What the driver calls in C#: the peered counterpart of each contract method, and the run's own calls.
@@ -93,6 +99,10 @@ public protocol PeeredHandler: NSObjectProtocol {
     /// As `nextRows`, but leaves each row's peer to the collector, as code that disposes nothing does.
     func nextRowsKept()
     func nextDocument()
+    func nextBlob()
+    /// The fields of one of the two statuses as C# holds them, a line each: the title, the count, 1 or 0 for busy,
+    /// and the progress.
+    @objc(expectedStatus:) func expectedStatus(_ index: Int) -> String
     /// Collects on the managed side.
     func settle()
     /// The managed collections so far.

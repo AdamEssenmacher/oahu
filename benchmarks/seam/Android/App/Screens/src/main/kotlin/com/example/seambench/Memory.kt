@@ -62,6 +62,10 @@ internal object Memory {
                 Block("oahu") { model.nextDocument() },
                 Block("peered") { handler.nextDocument() },
             )),
+            Case("blob", 100, 1, listOf(
+                Block("oahu") { model.nextBlob() },
+                Block("peered") { handler.nextBlob() },
+            )),
         )
         for (each in cases) {
             progress("Counting ${each.name}")

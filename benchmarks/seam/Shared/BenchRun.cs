@@ -27,6 +27,17 @@ internal static class BenchRun
     public static int Collections() => GC.CollectionCount(0);
 
     /// <summary>
+    /// The fields of one of the two statuses, a line each, for the driver to check each transport's changes against:
+    /// the title, the count, 1 or 0 for busy, and the progress.
+    /// </summary>
+    public static string ExpectedStatus(int index)
+    {
+        var status = BenchData.Statuses[index];
+        return string.Create(
+            CultureInfo.InvariantCulture, $"{status.Title}\n{status.Count}\n{(status.Busy ? 1 : 0)}\n{status.Progress:R}");
+    }
+
+    /// <summary>
     /// A run's result: lines that say what ran, each a name and a value, then the driver's own lines, its samples.
     /// </summary>
     public static string Result(string platform, string device, string driverLines)
@@ -46,6 +57,7 @@ internal static class BenchRun
         Info("gcLatency", GCSettings.LatencyMode);
         Info("rows", BenchData.RowCount);
         Info("documentCharacters", BenchData.DocumentLength);
+        Info("blobBytes", BenchData.BlobLength);
         result.Append(driverLines);
         if (driverLines.Length > 0 && driverLines[^1] != '\n')
             result.Append('\n');

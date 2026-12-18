@@ -40,6 +40,9 @@ interface PeeredModel
 
     [Export("document")]
     string Document { get; set; }
+
+    [Export("blob", ArgumentSemantic.Copy)]
+    NSData Blob { get; set; }
 }
 
 /// <summary>What the native driver calls in C#: the peered counterpart of each contract method, and the run's own calls.</summary>
@@ -70,6 +73,12 @@ interface PeeredHandler
 
     [Abstract, Export("nextDocument")]
     void NextDocument();
+
+    [Abstract, Export("nextBlob")]
+    void NextBlob();
+
+    [Abstract, Export("expectedStatus:")]
+    string ExpectedStatus(nint index);
 
     [Abstract, Export("settle")]
     void Settle();

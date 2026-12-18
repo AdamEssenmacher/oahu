@@ -7,7 +7,7 @@ import OahuRuntime
 /// Oahu call delivers before it returns, and the peered handler has set the native model's members. For the list and
 /// the document a sample also times two reads of every character of what arrived, one as UTF-8 and one as UTF-16:
 /// a string from Oahu is Swift's own, in UTF-8, and one from a peer is an NSString that Swift bridges as it is read,
-/// so neither read alone is fair to both.
+/// so neither read alone is fair to both. For the blob the read is of every byte, once: both give a `Data`.
 ///
 /// Each case runs its transports in turn, in four blocks each, with a managed collection before every block and a
 /// few samples that are not kept at its start, so that neither a warm device nor one transport's garbage counts
@@ -73,12 +73,24 @@ enum Driver {
                 Transport(name: "oahu", step: { model.nextDocument() }, read: { sum(model.document) }, read16: { sum16(model.document) }),
                 Transport(name: "peered", step: { handler.nextDocument() }, read: { sum(peered.state.document) }, read16: { sum16(peered.state.document) }),
             ]),
+            Case(name: "blob", batch: 1, samples: 40, warmup: 10, preroll: 2, transports: [
+                Transport(name: "oahu", step: { model.nextBlob() }, read: { sum(model.blob) }),
+                Transport(name: "peered", step: { handler.nextBlob() }, read: { sum(peered.state.blob) }),
+            ]),
         ]
 
         var failed = false
         for each in cases {
             progress("Running \(each.name)")
             await Task.yield()
+            if each.name == "status" {
+                if let wrong = statusChanges(model, peered.state, handler) {
+                    lines += "fail,status-changes,\(wrong.replacingOccurrences(of: ",", with: ";"))\n"
+                    failed = true
+                    break
+                }
+                lines += "check,status-changes,each transport made both changes\n"
+            }
             lines += measure(each, handler)
             if let difference = difference(model, peered.state) {
                 lines += "fail,\(each.name),\(difference)\n"
@@ -148,6 +160,45 @@ enum Driver {
         return lines
     }
 
+    /// Has each status transport make its two changes, one call each, and checks the model after each against the
+    /// fields C# holds for that status. The check after the case cannot tell the transports apart: each makes an even
+    /// number of calls and so ends on the status it started on, and the two peered ones change the same model. Each
+    /// leaves the status it found, so nothing is changed for the timing that follows. Nil when all is as expected.
+    private static func statusChanges(_ model: SeamBenchViewModel, _ peered: PeeredState, _ handler: PeeredHandler) -> String? {
+        let oahu: () -> PeeredState.Status = {
+            let status = model.status
+            return PeeredState.Status(title: status.title, count: Int(status.count), busy: status.busy, progress: status.progress)
+        }
+        let transports: [(String, () -> Void, () -> PeeredState.Status)] = [
+            ("oahu", { model.nextStatus() }, oahu),
+            ("peered-properties", { handler.nextStatusByProperties() }, { peered.status }),
+            ("peered-call", { handler.nextStatusByCall() }, { peered.status }),
+        ]
+        for (name, step, read) in transports {
+            // Every transport starts on the first status, so its first call makes the second.
+            for index in [1, 0] {
+                step()
+                let fields = handler.expectedStatus(index).split(separator: "\n", omittingEmptySubsequences: false)
+                guard fields.count == 4, let count = Int(fields[1]), let progress = Double(fields[3]) else {
+                    return "C# gave status \(index) as \(fields)"
+                }
+                let expected = PeeredState.Status(title: String(fields[0]), count: count, busy: fields[2] == "1", progress: progress)
+                let found = read()
+                if found != expected { return "\(name) left \(found) where C# holds \(expected)" }
+            }
+        }
+        return nil
+    }
+
+    /// Every byte, read once.
+    private static func sum(_ bytes: Data) -> Int {
+        bytes.withUnsafeBytes { buffer in
+            var total = 0
+            for byte in buffer { total &+= Int(byte) }
+            return total
+        }
+    }
+
     /// Every byte of the text as UTF-8, read once.
     private static func sum(_ text: String) -> Int {
         var total = 0
@@ -175,6 +226,7 @@ enum Driver {
             return "row \(row.key) and \(other.key)"
         }
         if model.document != peered.document { return "documents of \(model.document.utf8.count) and \(peered.document.utf8.count) bytes" }
+        if model.blob != peered.blob { return "blobs of \(model.blob.count) and \(peered.blob.count) bytes" }
         return nil
     }
 }

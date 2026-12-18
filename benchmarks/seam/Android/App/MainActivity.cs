@@ -28,6 +28,7 @@ public sealed class MainActivity : ComponentActivity
     private OahuContainer? _screen;
     private string _mainThreadCpu = "not pinned";
     private PeeredBenchHandler? _handler;
+    private int _finished;
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
@@ -60,9 +61,15 @@ public sealed class MainActivity : ComponentActivity
         base.OnDestroy();
     }
 
-    /// <summary>Writes a run's result to the app's external files folder and logs the run's last line.</summary>
+    /// <summary>
+    /// Writes a run's result to the app's external files folder and logs the run's last line. Only the first call
+    /// writes: a failure the host reports does not end the app, so the driver goes on and would otherwise put its own
+    /// result, which may hold no failure, in the place of the host's.
+    /// </summary>
     internal void Finish(string driverLines)
     {
+        if (Interlocked.Exchange(ref _finished, 1) != 0)
+            return;
         var device = $"{Build.Model} Android {Build.VERSION.Release}";
         var file = Path.Combine(GetExternalFilesDir(null)!.AbsolutePath, ResultFile);
         // Written under another name first, so that the file the runner waits for is whole when it appears.
@@ -176,6 +183,10 @@ internal sealed class PeeredBenchHandler(MainActivity activity) : Java.Lang.Obje
     }
 
     public void NextDocument() => _model!.SetDocument(BenchData.Documents[_cursor.NextDocument()]);
+
+    public void NextBlob() => _model!.SetBlob(BenchData.BlobArrays[_cursor.NextBlob()]);
+
+    public string ExpectedStatus(int index) => BenchRun.ExpectedStatus(index);
 
     public byte[]? SplitReplay(int stream) => Split.Replay(stream);
 

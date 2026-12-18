@@ -18,8 +18,11 @@ public interface ISeamBenchViewModel
     /// <summary>A list of 1,000 rows.</summary>
     IOahuKeyedList<TaskRow> Rows { get; }
 
-    /// <summary>A text of 1,048,576 characters, the largest value a contract can carry in one piece today.</summary>
+    /// <summary>A text of 1,048,576 characters.</summary>
     IOahuState<string> Document { get; }
+
+    /// <summary>1,048,576 bytes that are not text, as an image or a file is.</summary>
+    IOahuState<OahuBytes> Blob { get; }
 
     /// <summary>Changes nothing: the cost of the call alone.</summary>
     void Noop();
@@ -38,6 +41,9 @@ public interface ISeamBenchViewModel
 
     /// <summary>Sets <see cref="Document"/> to the other of two texts.</summary>
     void NextDocument();
+
+    /// <summary>Sets <see cref="Blob"/> to the other of two values.</summary>
+    void NextBlob();
 }
 
 /// <summary>What a screen shows of a download.</summary>

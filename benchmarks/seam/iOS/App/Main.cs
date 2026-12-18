@@ -151,6 +151,16 @@ internal sealed class PeeredBenchHandler : PeeredHandler
 
     public override void NextDocument() => _model!.Document = BenchData.Documents[_cursor.NextDocument()];
 
+    public override void NextBlob()
+    {
+        // An array crosses as an NSData made from it for the call, as a string crosses as an NSString the binding
+        // makes, and its peer is disposed once the model has the bytes.
+        using var data = NSData.FromArray(BenchData.BlobArrays[_cursor.NextBlob()]);
+        _model!.Blob = data;
+    }
+
+    public override string ExpectedStatus(nint index) => BenchRun.ExpectedStatus((int)index);
+
     public override void Settle() => BenchRun.Settle();
 
     public override nint Collections() => BenchRun.Collections();

@@ -16,6 +16,7 @@ class PeeredState : PeeredModel {
     val progress = mutableStateOf(0.0)
     val rows = mutableStateOf<List<PeeredRow>>(emptyList())
     val document = mutableStateOf("")
+    val blob = mutableStateOf(ByteArray(0))
 
     override fun setCount(value: Int) {
         count.value = value
@@ -50,5 +51,9 @@ class PeeredState : PeeredModel {
 
     override fun setDocument(value: String) {
         document.value = value
+    }
+
+    override fun setBlob(value: ByteArray) {
+        blob.value = value
     }
 }

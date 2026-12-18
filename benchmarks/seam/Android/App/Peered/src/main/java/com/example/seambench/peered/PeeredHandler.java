@@ -19,6 +19,14 @@ public interface PeeredHandler {
 
     void nextDocument();
 
+    void nextBlob();
+
+    /**
+     * The fields of one of the two statuses as C# holds them, a line each: the title, the count, 1 or 0 for busy, and
+     * the progress.
+     */
+    String expectedStatus(int index);
+
     /**
      * The message Oahu's exporter sent when the stream was subscribed, from an exporter of the split's own that
      * nothing native is connected to.

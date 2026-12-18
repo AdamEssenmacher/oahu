@@ -9,6 +9,7 @@ internal sealed class BenchViewModel : ISeamBenchViewModel
     private readonly StateSource<StatusLine> _status = new(BenchData.Statuses[0]);
     private readonly KeyedListSource<TaskRow> _rows = new();
     private readonly StateSource<string> _document = new("");
+    private readonly StateSource<OahuBytes> _blob = new(OahuBytes.Empty);
     private BenchCursor _cursor;
 
     public IOahuState<int> Count => _count;
@@ -18,6 +19,8 @@ internal sealed class BenchViewModel : ISeamBenchViewModel
     public IOahuKeyedList<TaskRow> Rows => _rows;
 
     public IOahuState<string> Document => _document;
+
+    public IOahuState<OahuBytes> Blob => _blob;
 
     public void Noop()
     {
@@ -30,6 +33,8 @@ internal sealed class BenchViewModel : ISeamBenchViewModel
     public void NextRows() => _rows.Apply(BenchData.Replays[_cursor.NextRows()]);
 
     public void NextDocument() => _document.Set(BenchData.Documents[_cursor.NextDocument()]);
+
+    public void NextBlob() => _blob.Set(BenchData.Blobs[_cursor.NextBlob()]);
 }
 
 /// <summary>
@@ -38,14 +43,16 @@ internal sealed class BenchViewModel : ISeamBenchViewModel
 /// </summary>
 internal struct BenchCursor
 {
-    private int _count, _status, _rows, _document;
+    private int _count, _status, _rows, _document, _blob;
 
     public int NextCount() => ++_count;
 
     public int NextStatus() => _status ^= 1;
 
-    // The list and the document start empty, so the first call publishes the first value.
+    // The list, the document and the blob start empty, so the first call publishes the first value.
     public int NextRows() => _rows++ & 1;
 
     public int NextDocument() => _document++ & 1;
+
+    public int NextBlob() => _blob++ & 1;
 }

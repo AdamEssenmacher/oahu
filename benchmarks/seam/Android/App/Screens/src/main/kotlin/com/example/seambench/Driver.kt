@@ -1,5 +1,6 @@
 package com.example.seambench
 
+import com.adamessenmacher.oahu.runtime.OahuBytes
 import com.example.seambench.peered.Peered
 import com.example.seambench.peered.PeeredHandler
 import kotlinx.coroutines.delay
@@ -11,7 +12,8 @@ import kotlinx.coroutines.yield
  * A sample is a batch of calls and its time. A call has returned when what it changed is in the native model: the Oahu
  * call delivers before it returns, and the peered handler has set the native model's members. For the list and the
  * document a sample also times one read of every character of what arrived. Both transports give a Java string, so
- * one read serves, where the Swift driver times two.
+ * one read serves, where the Swift driver times two. For the blob the read is of every byte: Oahu gives the runtime's
+ * `OahuBytes` and a peer gives a `ByteArray`.
  *
  * Each case runs its transports in turn, in four blocks each, with a managed collection before every block and a few
  * samples that are not kept at its start, so that neither a warm device nor one transport's garbage counts against
@@ -74,6 +76,10 @@ object Driver {
                 Transport("oahu", { model.nextDocument() }) { sum(model.document) },
                 Transport("peered", { handler.nextDocument() }) { sum(peered.document.value) },
             )),
+            Case("blob", 1, 40, 10, 2, listOf(
+                Transport("oahu", { model.nextBlob() }) { sum(model.blob) },
+                Transport("peered", { handler.nextBlob() }) { sum(peered.blob.value) },
+            )),
         )
 
         var failed = false
@@ -81,6 +87,15 @@ object Driver {
             for (each in cases) {
                 progress("Running ${each.name}")
                 yield()
+                if (each.name == "status") {
+                    val wrong = statusChanges(model, peered, handler)
+                    if (wrong != null) {
+                        lines.append("fail,status-changes,").append(wrong.replace(',', ';')).append('\n')
+                        failed = true
+                        break@passes
+                    }
+                    if (pass == 1) lines.append("check,status-changes,each transport made both changes\n")
+                }
                 measure(each, handler, lines, if (pass == 0) "first-" else "")
                 val difference = difference(model, peered)
                 if (difference != null) {
@@ -154,6 +169,48 @@ object Driver {
         lines.append("info,readSum.").append(prefix).append(each.name).append(',').append(sink).append('\n')
     }
 
+    private data class Fields(val title: String, val count: Int, val busy: Boolean, val progress: Double)
+
+    /**
+     * Has each status transport make its two changes, one call each, and checks the model after each against the
+     * fields C# holds for that status. The check after the case cannot tell the transports apart: each makes an even
+     * number of calls and so ends on the status it started on, and the two peered ones change the same model. Each
+     * leaves the status it found, so nothing is changed for the timing that follows. Null when all is as expected.
+     */
+    private fun statusChanges(model: SeamBenchViewModel, peered: PeeredState, handler: PeeredHandler): String? {
+        val oahu = { model.status.let { Fields(it.title, it.count, it.busy, it.progress) } }
+        val native = { Fields(peered.title.value, peered.statusCount.value, peered.busy.value, peered.progress.value) }
+        val transports = listOf(
+            Triple("oahu", { model.nextStatus() }, oahu),
+            Triple("peered-properties", { handler.nextStatusByProperties() }, native),
+            Triple("peered-call", { handler.nextStatusByCall() }, native),
+        )
+        for ((name, step, read) in transports) {
+            // Every transport starts on the first status, so its first call makes the second.
+            for (index in intArrayOf(1, 0)) {
+                step()
+                val lines = handler.expectedStatus(index).split('\n')
+                val expected = Fields(lines[0], lines[1].toInt(), lines[2] == "1", lines[3].toDouble())
+                val found = read()
+                if (found != expected) return "$name left $found where C# holds $expected"
+            }
+        }
+        return null
+    }
+
+    /** Every byte, read once. */
+    private fun sum(bytes: OahuBytes): Long {
+        var total = 0L
+        for (index in 0 until bytes.size) total += bytes[index]
+        return total
+    }
+
+    private fun sum(bytes: ByteArray): Long {
+        var total = 0L
+        for (index in bytes.indices) total += bytes[index]
+        return total
+    }
+
     /** Every character of the text, read once. */
     private fun sum(text: String): Long {
         var total = 0L
@@ -179,6 +236,7 @@ object Driver {
             if (row.key != other.key || row.text != other.text || row.done != other.done) return "row ${row.key} and ${other.key}"
         }
         if (model.document != peered.document.value) return "documents of ${model.document.length} and ${peered.document.value.length} characters"
+        if (model.blob != OahuBytes(peered.blob.value)) return "blobs of ${model.blob.size} and ${peered.blob.value.size} bytes"
         return null
     }
 }

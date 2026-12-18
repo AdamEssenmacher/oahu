@@ -14,7 +14,7 @@ namespace SeamBench;
 /// </remarks>
 internal sealed class BenchSplit : IOahuSink
 {
-    private const int Streams = 4;
+    private const int Streams = 5;
 
     private readonly OahuExporter _exporter = OahuExporter.Create<ISeamBenchViewModel>(new BenchViewModel());
     private readonly byte[][] _replays = new byte[Streams][];

@@ -72,10 +72,44 @@ def parse_memory(path):
     return figures
 
 
+# A memory figure the tables give that is one reading of a run less another of the same run.
+DELTAS = {
+    "nativeHeapGrowth": ("nativeHeapPeakBytes", "nativeHeapBeforeBytes"),
+    "javaHeapGrowth": ("javaHeapPeakBytes", "javaHeapBeforeBytes"),
+    "footprintGrowth": ("footprintPeakBytes", "footprintBeforeBytes"),
+    "footprintKept": ("footprintSettledBytes", "footprintBeforeBytes"),
+    "mallocGrowth": ("mallocPeakBytes", "mallocBeforeBytes"),
+}
+# One that is a reading of a run over that run's calls.
+RATES = {
+    "takenEach": "takenNs",
+    "csAllocatedEach": "csAllocatedBytes",
+    "artAllocatedEach": "artAllocatedBytes",
+}
+
+
+def derive(block):
+    """A block's figures with those the tables give that take two of its readings, each worked out within its run."""
+    derived = dict(block)
+    for name, (reading, baseline) in DELTAS.items():
+        if reading in block and baseline in block:
+            derived[name] = block[reading] - block[baseline]
+    for name, reading in RATES.items():
+        if reading in block and block.get("calls"):
+            derived[name] = block[reading] / block["calls"]
+    return derived
+
+
 def memory(runs):
-    """Prints what each case's calls cost in memory, each figure the median of the runs'."""
+    """Prints what each case's calls cost in memory, each figure the median of the runs'.
+
+    A figure that takes two readings, such as a heap's growth over its start, is worked out within each run first:
+    the median of the runs' growths, not the growth between two medians, which may come from different runs.
+    """
     if not runs or not runs[0]:
         return
+    runs = [{key: derive(block) for key, block in run.items()} for run in runs]
+
     def figure(key, name):
         values = [run[key][name] for run in runs if name in run.get(key, {})]
         return statistics.median(values) if values else None
@@ -94,27 +128,22 @@ def memory(runs):
     print(f"| --- | --- | ---: | ---: | {' | '.join('---:' for _ in heads)} | ---: |")
     for key in runs[0]:
         get = lambda name: figure(key, name)
-        calls = get("calls")
         collections = f"{get('csCollections'):g}, of which {get('csGeneration1'):g} of generation 1 and {get('csGeneration2'):g} of 2" \
             if get("csGeneration1") else f"{get('csCollections'):g}"
-        cells = [size(get("csAllocatedBytes") / calls), collections, duration(get("csPausedNs"))]
+        cells = [size(get("csAllocatedEach")), collections, duration(get("csPausedNs"))]
         if android:
             blocking = get("artBlockingCollections")
             cells += [
-                size(get("artAllocatedBytes") / calls),
+                size(get("artAllocatedEach")),
                 f"{get('artCollections'):g}" + (f", {blocking:g} blocking" if blocking else ""),
                 f"{get('artCollectingMs'):g} ms",
                 f"{get('grefsBefore'):g}, {get('grefsPeak'):g}, {get('grefsSettled'):g}",
-                size(get("nativeHeapPeakBytes") - get("nativeHeapBeforeBytes")),
-                size(get("javaHeapPeakBytes") - get("javaHeapBeforeBytes")),
+                size(get("nativeHeapGrowth")),
+                size(get("javaHeapGrowth")),
             ]
         else:
-            cells += [
-                size(get("footprintPeakBytes") - get("footprintBeforeBytes")),
-                size(get("footprintSettledBytes") - get("footprintBeforeBytes")),
-                size(get("mallocPeakBytes") - get("mallocBeforeBytes")),
-            ]
-        print(f"| {key[0]} | {key[1]} | {calls:g} | {duration(get('takenNs') / calls)} | {' | '.join(cells)} | {duration(get('settleNs'))} |")
+            cells += [size(get("footprintGrowth")), size(get("footprintKept")), size(get("mallocGrowth"))]
+        print(f"| {key[0]} | {key[1]} | {get('calls'):g} | {duration(get('takenEach'))} | {' | '.join(cells)} | {duration(get('settleNs'))} |")
     print()
 
 
@@ -193,7 +222,7 @@ def across(paths):
 
 
 def summarize(path):
-    info, samples, collections, checks, failures, order, split_checks = {}, {}, {}, [], [], [], []
+    info, samples, collections, checks, failures, order, split_checks, status_checks = {}, {}, {}, [], [], [], [], []
     for fields in lines(path):
         kind = fields[0]
         if kind == "info":
@@ -210,6 +239,8 @@ def summarize(path):
             collections[(fields[1], fields[2])] = int(fields[3])
         elif kind == "check" and fields[1] == "split":
             split_checks.append(",".join(fields[2:]))
+        elif kind == "check" and fields[1] == "status-changes":
+            status_checks.append(",".join(fields[2:]))
         elif kind == "check":
             checks.append(fields[1])
         elif kind == "fail":
@@ -220,6 +251,8 @@ def summarize(path):
         if name in info:
             print(f"- {name}: {info[name]}")
     print(f"- checked, both models holding the same values after: {', '.join(checks) or 'nothing'}")
+    for check in status_checks:
+        print(f"- checked before the record was timed: {check}")
     for check in split_checks:
         print(f"- checked in the split: {check}")
     for failure in failures:

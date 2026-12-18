@@ -17,4 +17,6 @@ public interface PeeredModel {
     void setRows(PeeredRow[] rows);
 
     void setDocument(String value);
+
+    void setBlob(byte[] value);
 }

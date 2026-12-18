@@ -81,6 +81,7 @@ internal object Split {
                 Case("status", 2, 1, 100, 200, 20000, 10, { model.nextStatus() }, { replayed.nextStatus() }),
                 Case("rows", 3, 2, 1, 60, 20, 3, { model.nextRows() }, { replayed.nextRows() }),
                 Case("document", 4, 3, 1, 40, 10, 2, { model.nextDocument() }, { replayed.nextDocument() }),
+                Case("blob", 5, 4, 1, 40, 10, 2, { model.nextBlob() }, { replayed.nextBlob() }),
             )
             for (each in cases) {
                 progress("Splitting ${each.name}")
@@ -91,10 +92,11 @@ internal object Split {
                 ?: "the port took no call".takeIf { port.runs == 0L }
                 ?: "the replayed model holds ${replayed.rows.size} rows".takeIf { replayed.rows.size != 1000 }
                 ?: "the replayed model holds ${replayed.document.length} characters".takeIf { replayed.document.length != 1 shl 20 }
+                ?: "the replayed model holds ${replayed.blob.size} bytes".takeIf { replayed.blob.size != 1 shl 20 }
             if (failure != null) {
                 lines.append("fail,split,").append(clean(failure)).append('\n')
             } else {
-                lines.append("check,split,the replayed model holds the rows and the document\n")
+                lines.append("check,split,the replayed model holds the rows; the document and the blob\n")
             }
         } catch (failure: Exception) {
             lines.append("fail,split,").append(clean(failure.toString())).append('\n')

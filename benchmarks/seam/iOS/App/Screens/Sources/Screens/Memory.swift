@@ -67,6 +67,10 @@ enum Memory {
                 Block(name: "oahu", step: { model.nextDocument() }),
                 Block(name: "peered", step: { handler.nextDocument() }),
             ]),
+            Case(name: "blob", calls: 100, stride: 1, blocks: [
+                Block(name: "oahu", step: { model.nextBlob() }),
+                Block(name: "peered", step: { handler.nextBlob() }),
+            ]),
         ]
         var lines = ""
         for each in cases {
