@@ -40,6 +40,7 @@ class WireValueVectorTest(private val name: String, private val vector: JsonObje
         fun cases(): List<Array<Any>> = Values.file["vectors"].asJsonArray
             .map { it.asJsonObject }
             .filter { !it["type"].asString.startsWith("batch<") && Values.declared(it["type"].asString).isNotEmpty() }
+            .filter { Values.declaredAwaitingBytes(it["type"].asString).isEmpty() }
             .map { arrayOf(it["name"].asString, it) }
             .also { check(it.size >= 100) { "Only ${it.size} vectors use a declared type." } }
     }
@@ -78,11 +79,36 @@ internal object Values {
     val file: JsonObject = checkNotNull(Values::class.java.getResourceAsStream("/vectors.json"))
         .bufferedReader().use { JsonParser.parseReader(it).asJsonObject }
 
-    /** The vector file's records, unions and enums, by name. */
-    val types: Map<String, JsonObject> = file["types"].asJsonArray.map { it.asJsonObject }.associateBy { it["name"].asString }
+    private val allTypes: Map<String, JsonObject> =
+        file["types"].asJsonArray.map { it.asJsonObject }.associateBy { it["name"].asString }
+
+    /**
+     * The declared types that hold a bytes value, directly or through another declared type. A contract cannot hold
+     * bytes yet, so the emitter generates no codec for them, and their vectors are left out here. The next pull request,
+     * which lets a contract hold bytes, removes this.
+     */
+    val awaitingBytesInContracts: Set<String> = buildSet {
+        fun fieldTypes(declaration: JsonObject): List<String> =
+            (declaration["record"]?.asJsonArray?.toList() ?: declaration["union"]?.asJsonArray?.flatMap { it.asJsonObject["fields"].asJsonArray })
+                .orEmpty().map { it.asJsonObject["type"].asString }
+        fun parts(type: String) = type.split('<', '>', '?').filter { it.isNotEmpty() }
+        do {
+            val before = size
+            for ((name, declaration) in allTypes) {
+                if (fieldTypes(declaration).flatMap(::parts).any { it == "bytes" || it in this }) add(name)
+            }
+        } while (size > before)
+        check(isNotEmpty()) { "No declared type holds bytes: remove this exclusion." }
+    }
+
+    /** The vector file's records, unions and enums, by name, without those [awaitingBytesInContracts]. */
+    val types: Map<String, JsonObject> = allTypes - awaitingBytesInContracts
 
     /** The declared names a type expression uses. */
     fun declared(type: String): Set<String> = type.split('<', '>', '?').filter { it in types }.toSet()
+
+    /** The declared names a type expression uses that are [awaitingBytesInContracts]. */
+    fun declaredAwaitingBytes(type: String): Set<String> = type.split('<', '>', '?').filter { it in awaitingBytesInContracts }.toSet()
 
     /** A generated codec, as a reader and a writer of any value. */
     class Codec(val read: (OahuReader) -> Any, val write: (OahuWriter, Any) -> Unit)

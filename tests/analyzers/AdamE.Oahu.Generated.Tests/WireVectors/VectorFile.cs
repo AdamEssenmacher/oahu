@@ -159,5 +159,33 @@ internal sealed class VectorFile
         return constructor.Invoke(arguments);
     }
 
+    /// <summary>
+    /// Whether a type expression holds a bytes value: names <c>bytes</c>, as <c>bytes?</c> and <c>list&lt;bytes&gt;</c>
+    /// do, or names a declared type whose fields reach one, such as <c>Attachment</c> and <c>Payload</c>.
+    /// </summary>
+    /// <remarks>
+    /// A contract cannot hold a bytes value yet, so the vectors of these types are left out. The next pull request,
+    /// which lets a contract hold one, deletes this method and its calls.
+    /// </remarks>
+    public bool InvolvesBytes(string type)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        return Reaches(type);
+
+        bool Reaches(string expression) =>
+            expression.Split(['<', '>', '?'], StringSplitOptions.RemoveEmptyEntries).Any(name =>
+                name == "bytes" ||
+                (_types.TryGetValue(name, out var declared) && seen.Add(name) && FieldTypes(declared).Any(Reaches)));
+
+        static IEnumerable<string> FieldTypes(JsonElement declared) =>
+            declared.TryGetProperty("record", out var fields) ? TypesOf(fields)
+            : declared.TryGetProperty("union", out var cases)
+                ? cases.EnumerateArray().SelectMany(@case => TypesOf(@case.GetProperty("fields")))
+            : [];
+
+        static IEnumerable<string> TypesOf(JsonElement fields) =>
+            fields.EnumerateArray().Select(field => field.GetProperty("type").GetString()!);
+    }
+
     private static long Long(JsonElement json) => long.Parse(json.GetString()!, CultureInfo.InvariantCulture);
 }

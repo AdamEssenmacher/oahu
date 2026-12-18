@@ -100,15 +100,17 @@ enum VectorFile {
             let vectors = file["vectors"] as? [[String: Any]]
         else { throw MalformedFile(description: "No types or vectors") }
 
+        let unheld = try NotYetInAContract(types)
         return (
-            try types.map { type in
+            try types.compactMap { type in
                 guard let name = type["name"] as? String else { throw MalformedFile(description: "A type with no name") }
-                return name
+                return unheld.reaches(name) ? nil : name
             },
-            try vectors.map { vector in
+            try vectors.compactMap { vector in
                 guard let name = vector["name"] as? String, let type = vector["type"] as? String,
                     let kind = vector["kind"] as? String
                 else { throw MalformedFile(description: "A vector with no name, type or kind") }
+                if unheld.reaches(type) { return nil }
                 return Vector(
                     name: name, type: type, kind: kind, hex: try (vector["hex"] as? String).map(bytes),
                     writes: try (vector["writes"] as? String).map(bytes), reason: vector["reason"] as? String,
@@ -128,9 +130,48 @@ enum VectorFile {
         }
     }
 
+    /// The names a type expression of the file uses, such as `list` and `Item` in `list<Item?>`.
+    fileprivate static func names(in type: String) -> [String] {
+        type.split(whereSeparator: { "<>?".contains($0) }).map(String.init)
+    }
+
     /// The declared names a type expression of the file uses, such as `Item` in `list<Item?>`.
     static func declared(in type: String) -> [String] {
-        type.split(whereSeparator: { "<>?".contains($0) }).map(String.init).filter(contents.types.contains)
+        names(in: type).filter(contents.types.contains)
+    }
+}
+
+/// The values a contract cannot hold yet, so the emitter has no codec for them, and the declared types that reach one
+/// through their fields and cases. The suite leaves out these types and every vector whose type reaches one. The next
+/// pull request, which lets a contract hold bytes, removes this.
+private struct NotYetInAContract {
+    private static let values: Set<String> = ["bytes"]
+
+    private var names = values
+
+    init(_ types: [[String: Any]]) throws {
+        // The type expressions of each declared type's fields, of every case of a union.
+        var fieldTypes: [String: [String]] = [:]
+        for type in types {
+            guard let name = type["name"] as? String else { throw MalformedFile(description: "A type with no name") }
+            let fields = (type["record"] as? [[String: Any]] ?? [])
+                + (type["union"] as? [[String: Any]] ?? []).flatMap { $0["fields"] as? [[String: Any]] ?? [] }
+            fieldTypes[name] = fields.compactMap { $0["type"] as? String }
+        }
+        // Grow the set until no other declared type reaches a name in it.
+        var grew = true
+        while grew {
+            grew = false
+            for (name, types) in fieldTypes where !names.contains(name) && types.contains(where: reaches) {
+                names.insert(name)
+                grew = true
+            }
+        }
+    }
+
+    /// Whether a type expression of the file uses a value a contract cannot hold yet, directly or through a type.
+    func reaches(_ type: String) -> Bool {
+        VectorFile.names(in: type).contains(where: names.contains)
     }
 }
 
