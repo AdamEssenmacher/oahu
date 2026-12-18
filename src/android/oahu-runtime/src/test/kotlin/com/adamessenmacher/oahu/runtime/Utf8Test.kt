@@ -39,20 +39,28 @@ class Utf8Test {
 
     @Test
     fun everySequenceOfUpToThreeBytesDecodesAsTheStrictDecoderOfTheJdkDecodesIt() {
-        for (first in 0..0xff) {
-            bytes[0] = first.toByte()
-            compare(1)
-            for (second in 0..0xff) {
-                bytes[1] = second.toByte()
-                compare(2)
-                for (third in 0..0xff) {
-                    bytes[2] = third.toByte()
-                    compare(3)
+        // What follows the end is set again before each shorter sequence, so that it could complete one the end cuts
+        // short: a decoder that reads past the end then accepts what the JDK's refuses. 0x80 completes every lead
+        // byte but 0xe0 and 0xf0, which need a higher second byte, and 0xbf completes those.
+        for (after in intArrayOf(0x80, 0xbf)) {
+            bytes.fill(after.toByte())
+            for (first in 0..0xff) {
+                bytes[0] = first.toByte()
+                bytes[1] = after.toByte()
+                bytes[2] = after.toByte()
+                compare(1)
+                for (second in 0..0xff) {
+                    bytes[1] = second.toByte()
+                    bytes[2] = after.toByte()
+                    compare(2)
+                    for (third in 0..0xff) {
+                        bytes[2] = third.toByte()
+                        compare(3)
+                    }
                 }
             }
         }
-        // Each length was followed by continuation bytes, so a sequence the length cuts short was among them.
-        assertEquals(0x100 + 0x1_0000 + 0x100_0000, cases)
+        assertEquals(2 * (0x100 + 0x1_0000 + 0x100_0000), cases)
     }
 
     @Test
