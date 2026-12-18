@@ -34,6 +34,8 @@ jobs:
   regression:
     needs: validate
     uses: ./.github/workflows/ci.yml
+    with:
+      skip-android-native-aot: true
   compose:
     needs: validate
     uses: ./.github/workflows/android-compose.yml

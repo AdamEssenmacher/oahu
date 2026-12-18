@@ -37,7 +37,7 @@ The script copies the files linked by each setup guide into an empty folder, wri
 
 On the intended main revision, run **Qualify a coordinated preview** with `0.1.0-preview.1`. This workflow has no publish step. It also serves as the rehearsal. For a later preview, update the version in the guides and add its prerelease notes before starting.
 
-The ordinary CI, Compose and filename jobs test the source. The three release pack jobs separately produce the five release archives and four symbol packages. The Build tool embeds its symbols. The assemble job records the source revision, tools, run and attempt in the manifest. Only these archives go to the installation and reference app jobs.
+The preview runs the CI, Compose and filename checks. Android uses the standard Release configuration with trimming and ReadyToRun. Only the preview workflow omits the Android Native AOT smoke APK. Ordinary CI still builds and runs it. The three release pack jobs separately produce the five release archives and four symbol packages. The Build tool embeds its symbols. The assemble job records the source revision, tools, run and attempt in the manifest. Only these archives go to the installation and reference app jobs.
 
 Require a successful **Qualified preview**, every job completed successfully, and no missing runtime. Run the full iPhone suite on a Pro Max for both 17.5 and the newest runtime so rotation exercises the sidebar transition. Inspect the package and build logs for trim, native linkage and AOT warnings. Copy the manifest SHA-256 from the **Assemble candidate** job summary into `DIGEST`. Download the candidate using the successful run ID. Use an empty directory.
 

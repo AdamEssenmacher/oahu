@@ -8,6 +8,11 @@ on:
     branches: [main]
   workflow_dispatch:
   workflow_call:
+    inputs:
+      skip-android-native-aot:
+        description: Omit the Android Native AOT smoke APK for the standard Release preview
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -150,7 +155,9 @@ jobs:
     name: Run the Android JNI smoke APK
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Before the NativeAOT build, which adds about a minute and a half, the job took 12 to 23 minutes on main, by the
+    # runner and the caches it finds. The limit leaves the slowest of those about ten minutes.
+    timeout-minutes: 35
     env:
       SMOKE_PROJECT: tests/android/AdamE.Oahu.Android.Smoke/AdamE.Oahu.Android.Smoke.csproj
       # A Gradle home of this job's own. The cache action keys an entry by the repository's Gradle files and
@@ -282,6 +289,15 @@ jobs:
         if: ${{ !cancelled() && steps.workload.outcome == 'success' }}
         run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet publish "$SMOKE_PROJECT" -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Release -r android-x64 -p:AndroidPackageFormats=apk
 
+      # The smoke app with NativeAOT, in folders of its own beside the Release build's. A NativeAOT build uses the
+      # SDK's trimmable type map, which calls the hand-written run and runAwaited callbacks by name and not through
+      # their connectors, so a callback under another name builds here and ends the app at Kotlin's first run.
+      # Ordinary CI exercises this APK. The first preview qualifies standard Android Release only.
+      - name: Publish the x86-64 smoke APK with NativeAOT
+        id: smoke-aot-apk
+        if: ${{ !cancelled() && !inputs.skip-android-native-aot && steps.workload.outcome == 'success' }}
+        run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet publish "$SMOKE_PROJECT" -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Release -r android-x64 -p:AndroidPackageFormats=apk -p:SmokeAot=true
+
       # The Android package, packed from the Release build above, holds the Kotlin modules as a Maven repository whose
       # runtime jar is the one the app gets; a throwaway Gradle build resolves the Compose library from it.
       - name: Pack the Android package
@@ -335,7 +351,7 @@ jobs:
         run: JAVA_HOME="$JAVA_HOME_21_X64" bash tests/android/GradleModuleApp/check-build.sh "$RUNNER_TEMP/android-package" "$RUNNER_TEMP/gradle-module-app"
 
       - name: Enable KVM for the emulator
-        if: ${{ !cancelled() && (steps.smoke-apk.outcome == 'success' || steps.smoke-release-apk.outcome == 'success' || steps.probe-apk.outcome == 'success' || steps.gradle-module-app.outcome == 'success') }}
+        if: ${{ !cancelled() && (steps.smoke-apk.outcome == 'success' || steps.smoke-release-apk.outcome == 'success' || steps.smoke-aot-apk.outcome == 'success' || steps.probe-apk.outcome == 'success' || steps.gradle-module-app.outcome == 'success') }}
         run: sudo chmod a+rw /dev/kvm
 
       # One emulator runs each APK that was built. The script is a single shell line, because the action stops at
@@ -343,11 +359,12 @@ jobs:
       # once in its foreign-run mode, which must end the process with the run connector's fail-fast line. The Gradle
       # module app's run is its Release APK, which check-build.sh built from the packed packages and left in its copy.
       - name: Run the smoke activity, the registration probe and the Gradle module app on Android API 28
-        if: ${{ !cancelled() && (steps.smoke-apk.outcome == 'success' || steps.smoke-release-apk.outcome == 'success' || steps.probe-apk.outcome == 'success' || steps.gradle-module-app.outcome == 'success') }}
+        if: ${{ !cancelled() && (steps.smoke-apk.outcome == 'success' || steps.smoke-release-apk.outcome == 'success' || steps.smoke-aot-apk.outcome == 'success' || steps.probe-apk.outcome == 'success' || steps.gradle-module-app.outcome == 'success') }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
           SMOKE_APK_BUILT: ${{ steps.smoke-apk.outcome }}
           SMOKE_RELEASE_APK_BUILT: ${{ steps.smoke-release-apk.outcome }}
+          SMOKE_AOT_APK_BUILT: ${{ steps.smoke-aot-apk.outcome }}
           PROBE_APK_BUILT: ${{ steps.probe-apk.outcome }}
           GRADLE_MODULE_APP_BUILT: ${{ steps.gradle-module-app.outcome }}
         with:
@@ -370,6 +387,13 @@ jobs:
             bash tests/android/run-smoke.sh --ends-the-process tests/android/AdamE.Oahu.Android.Smoke/bin/Release/net11.0-android/android-x64/publish/com.adamessenmacher.oahu.jnismoke-Signed.apk
             com.adamessenmacher.oahu.jnismoke .ProbeActivity OahuJniSmoke "$foreign_line" --es oahu_mode foreign-run || status=1;
             fi;
+            if [ "$SMOKE_AOT_APK_BUILT" = success ]; then
+            echo 'NativeAOT smoke run';
+            bash tests/android/run-smoke.sh tests/android/AdamE.Oahu.Android.Smoke/bin/aot/Release/net11.0-android/android-x64/publish/com.adamessenmacher.oahu.jnismoke-Signed.apk || status=1;
+            echo 'NativeAOT foreign-run check';
+            bash tests/android/run-smoke.sh --ends-the-process tests/android/AdamE.Oahu.Android.Smoke/bin/aot/Release/net11.0-android/android-x64/publish/com.adamessenmacher.oahu.jnismoke-Signed.apk
+            com.adamessenmacher.oahu.jnismoke .ProbeActivity OahuJniSmoke "$foreign_line" --es oahu_mode foreign-run || status=1;
+            fi;
             if [ "$PROBE_APK_BUILT" = success ]; then
             echo 'Registration probe run';
             bash tests/android/run-smoke.sh tests/analyzers/RegistrationProbe/bin/Release/net11.0-android/android-x64/publish/com.adamessenmacher.oahu.registrationprobe-Signed.apk
@@ -390,7 +414,7 @@ jobs:
       # Not after a cancellation: the post step does not run then (its post-if is !cancelled()). Last, because the
       # steps above that run after a failure still use the Gradle home.
       - name: Keep a run whose Gradle steps did not all succeed from saving the Gradle cache
-        if: ${{ !cancelled() && !(steps.smoke-arm64-apk.outcome == 'success' && steps.smoke-apk.outcome == 'success' && steps.kotlin-changed.outcome == 'success' && steps.smoke-release-apk.outcome == 'success' && steps.android-pack.outcome == 'success' && steps.maven-consumer.outcome == 'success' && steps.gradle-module-app.outcome == 'success') }}
+        if: ${{ !cancelled() && !(steps.smoke-arm64-apk.outcome == 'success' && steps.smoke-apk.outcome == 'success' && steps.kotlin-changed.outcome == 'success' && steps.smoke-release-apk.outcome == 'success' && steps.smoke-aot-apk.outcome == 'success' && steps.android-pack.outcome == 'success' && steps.maven-consumer.outcome == 'success' && steps.gradle-module-app.outcome == 'success') }}
         shell: bash
         run: if [ -n "${GRADLE_USER_HOME-}" ]; then rm -rf "$GRADLE_USER_HOME/caches" "$GRADLE_USER_HOME/wrapper"; fi
 

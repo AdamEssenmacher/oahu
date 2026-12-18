@@ -27,18 +27,23 @@ internal partial class IOahuPortInvoker
     [System.Runtime.InteropServices.UnmanagedFunctionPointer(System.Runtime.InteropServices.CallingConvention.Winapi)]
     private delegate byte RunAwaitedCallback(IntPtr env, IntPtr self, int member, long call, IntPtr buffer);
 
-    private static readonly RunCallback RunHandler = NativeRun;
+    private static readonly RunCallback RunHandler = n_Run;
 
-    private static readonly RunAwaitedCallback RunAwaitedHandler = NativeRunAwaited;
+    private static readonly RunAwaitedCallback RunAwaitedHandler = n_RunAwaited;
 
     private static Delegate GetRunHandler() => RunHandler;
 
     private static Delegate GetRunAwaitedHandler() => RunAwaitedHandler;
 
-    private static unsafe void NativeRun(IntPtr env, IntPtr self, int member, IntPtr buffer) =>
+    // Each callback has the name the binding generator gives a connector's: n_ and what the connector's name holds
+    // between Get and Handler. The default build asks the connector for a delegate and never reads the name. The
+    // SDK's trimmable type map, which a NativeAOT build uses, never calls the connector: it calls a static method of
+    // this class by that name, with the two handles and then each JNI parameter, and for a jboolean it reads the
+    // type the method declares. A callback under another name builds, and ends the app at Kotlin's first run.
+    private static unsafe void n_Run(IntPtr env, IntPtr self, int member, IntPtr buffer) =>
         JniMarshal.SafeInvokeAction(env, self, member, buffer, &DispatchRun);
 
-    private static unsafe byte NativeRunAwaited(IntPtr env, IntPtr self, int member, long call, IntPtr buffer) =>
+    private static unsafe byte n_RunAwaited(IntPtr env, IntPtr self, int member, long call, IntPtr buffer) =>
         JniMarshal.SafeInvokeFunc(env, self, member, call, buffer, &DispatchRunAwaited);
 
     // The generated callback would call GetObject<ByteBuffer>, which reuses a caller's peer or registers a new one.
