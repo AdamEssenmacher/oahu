@@ -130,7 +130,8 @@ public class OahuTextFieldState internal constructor(value: () -> String, propos
         val original = originalText
         fun splitsPair(offset: Int) = offset in 1 until original.length &&
             original[offset - 1].isHighSurrogate() && original[offset].isLowSurrogate()
-        // From the last change to the first, so a removal moves no change still to be read.
+        // From the last change to the first: a removal can join a change to the one after it, which
+        // shortens the list, and going back no change still to be read has moved.
         for (index in changes.changeCount - 1 downTo 0) {
             val replaced = changes.getOriginalRange(index)
             val made = changes.getRange(index)

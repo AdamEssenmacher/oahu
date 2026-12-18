@@ -1954,6 +1954,72 @@ class OahuTextFieldStateTest {
         assertEquals(listOf("a"), model.proposals)
     }
 
+    /** Runs [edit] as one batch of the keyboard's, in one edit of the field. */
+    private fun batch(edit: InputConnection.() -> Unit) = ui.runOnIdle {
+        input.beginBatchEdit()
+        input.edit()
+        input.endBatchEdit()
+    }
+
+    /** Two changes far apart, each splitting its own pair: each takes its whole pair. */
+    @Test
+    fun twoDeletionsInOneBatchThatEachSplitAPairTakeBothPairs() {
+        val model = Model("👍a👍")
+        show(model)
+        batch {
+            setSelection(5, 5)
+            deleteSurroundingText(1, 0)
+            setSelection(1, 1)
+            deleteSurroundingText(0, 1)
+        }
+        assertShows("a", TextRange(0))
+        assertEquals(listOf("a"), model.proposals)
+    }
+
+    /** The two stray halves are next to each other, between the two changes, and both go. */
+    @Test
+    fun twoDeletionsInOneBatchThatLeaveTwoStrayHalvesSideBySideTakeBothPairs() {
+        val model = Model("👍👍")
+        show(model)
+        batch {
+            setSelection(4, 4)
+            deleteSurroundingText(1, 0)
+            setSelection(0, 0)
+            deleteSurroundingText(0, 1)
+        }
+        assertShows("", TextRange(0))
+        assertEquals(listOf(""), model.proposals)
+    }
+
+    /** Taking the pair makes the key's change touch the deletion after it, and the two become one. */
+    @Test
+    fun aKeyBetweenTheHalvesOfAPairAndADeletionJustAfterItInOneBatchTakeThePair() {
+        val model = Model("👍b")
+        show(model)
+        batch {
+            setSelection(1, 1)
+            commitText("x", 1)
+            setSelection(4, 4)
+            deleteSurroundingText(1, 0)
+        }
+        assertShows("x", TextRange(1))
+        assertEquals(listOf("x"), model.proposals)
+    }
+
+    /** Both halves are gone already, so nothing more is taken: the "a" stays. */
+    @Test
+    fun twoBackspacesInOneBatchThatDeleteBothHalvesOfAPairTakeNothingMore() {
+        val model = Model("a👍")
+        show(model)
+        select(3)
+        batch {
+            deleteSurroundingText(1, 0)
+            deleteSurroundingText(1, 0)
+        }
+        assertShows("a", TextRange(1))
+        assertEquals(listOf("a"), model.proposals)
+    }
+
     /** The widened backspace is made to the model's value by the rule for an edit after a model's change. */
     @Test
     fun aModelChangeThenABackspaceAfterAnEmojiInOneTurnTakesTheWholePairFromTheModelsValue() {
