@@ -175,6 +175,45 @@ public fun rememberOahuTextFieldState(property: KMutableProperty0<String>): Oahu
 }
 
 /**
+ * Remembers an [OahuTextFieldState] bound to the text of [row], a row of a keyed list such as `model.answers`: the field
+ * shows [text] of the row in [rows] whose [key] is the key of [row], and gives each edit to [propose], which calls the
+ * view model's method that replaces the row, as `model.setText(AnswerText(answer.key, it))`. The method replaces the
+ * row before it returns, as a generated model's method does on Android, so the row found in [rows] then has the settled
+ * text. The row is found in [rows] at each read, not taken from [row]: [row] is the row of the last composition, and
+ * until the next one its text is that from before the edit, which the state would take for a refusal of it.
+ *
+ * Once the list has no row of that key, the field shows the text of [row] as last composed, and an edit is proposed to
+ * nothing. A row the list gains later with the key is shown with its own text once the state has seen it; a key typed
+ * in the same turn as the row's return is made to the text still shown, as for any change of the model's just before a
+ * key. The state belongs to the key of [row] alone: a row of another key gets a state of its own in the composition that
+ * gives it, as for the property overload, even in a list the app does not key, and rows of another model with the same
+ * keys share it, so its undo history would reach that model: give each model its own with `key(model)` around the list.
+ * The latest [rows], [key], [text] and [propose] are used. Each read searches [rows] from the start.
+ */
+@Composable
+public fun <T> rememberOahuTextFieldState(
+    row: T,
+    rows: () -> List<T>,
+    key: (T) -> String,
+    text: (T) -> String,
+    propose: (String) -> Unit,
+): OahuTextFieldState {
+    val rowKey = key(row)
+    // The parameter named key hides Compose's key, so the call names it in full.
+    return androidx.compose.runtime.key(rowKey) {
+        val find = { now: List<T> -> now.indexOfFirst { key(it) == rowKey } }
+        rememberOahuTextFieldState(
+            {
+                val now = rows()
+                val index = find(now)
+                text(if (index >= 0) now[index] else row)
+            },
+            { if (find(rows()) >= 0) propose(it) },
+        )
+    }
+}
+
+/**
  * Brings [field]'s text and its model's value together whenever either changes or the agreed text does, while [field]
  * is composed. A pass that agrees writes the agreed text, so it runs at most one more pass, which finds them equal.
  */
