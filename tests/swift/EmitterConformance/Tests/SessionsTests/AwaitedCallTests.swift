@@ -74,7 +74,7 @@ struct AwaitedCallTests {
     static func reading(_ count: Int32) -> Reading {
         Reading(
             count: count, total: 0, ratio: 0, label: "", at: Date(timeIntervalSince1970: 0), took: .zero,
-            due: OahuDay(year: 1970, month: 1, day: 1)!, opens: OahuTime(hour: 0, minute: 0)!,
+            due: OahuDay(year: 1970, month: 1, day: 1)!, opens: OahuTime(hour: 0, minute: 0)!, content: Data(),
             tint: OahuColor(red: 0, green: 0, blue: 0), on: false, shade: nil, tags: [])
     }
 

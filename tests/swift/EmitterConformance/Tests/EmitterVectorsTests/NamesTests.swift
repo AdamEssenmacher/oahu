@@ -3,7 +3,7 @@ import Foundation
 import OahuRuntime
 import Testing
 
-// The hostile names of the Names contract, used from a client: its types named String, Date, Duration, Array, Error,
+// The hostile names of the Names contract, used from a client: its types named String, Date, Data, Duration, Array, Error,
 // Result, Color, Bool, Int32, Int64, Double, the protocols every generated type conforms to and the runtime's types
 // hide those here, so this file names the standard library's, Foundation's and the runtime's with their module, as
 // generated code does, and the contract's bare.
@@ -70,6 +70,20 @@ struct NamesTests {
         let kind = Type(type: 3, protocol: .protocol)
         #expect(try roundTrip(kind, Type._read, Type._write) == kind)
         #expect(Protocol.allCases == [.type, .protocol])
+    }
+
+    // A record named Data holds Foundation's: a value, a nullable one and a list, each read into a Data of its own.
+    @Test func aTypeNamedAsFoundationsDataHoldsFoundationsData() throws {
+        let blob = Data(content: Foundation.Data([1, 2]), maybe: nil, parts: [Foundation.Data(), Foundation.Data([0xff])])
+        let content: Foundation.Data = blob.content
+        #expect(content.count == 2)
+        #expect(try roundTrip(blob, Data._read, Data._write) == blob)
+
+        var present = blob
+        present.maybe = Foundation.Data([9])
+        #expect(try roundTrip(present, Data._read, Data._write) == present)
+        #expect(try rewritten([0x02, 0x01, 0x02, 0x01, 0x01, 0x09, 0x02, 0x00, 0x01, 0xff], Data._read, Data._write)
+            == [0x02, 0x01, 0x02, 0x01, 0x01, 0x09, 0x02, 0x00, 0x01, 0xff])
     }
 
     @Test func typesNamedAsTheRuntimesRoundTrip() throws {

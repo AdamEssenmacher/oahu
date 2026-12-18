@@ -217,6 +217,31 @@ public sealed partial class CatalogEmitterTests
         Assert.Equal(Convert.ToBase64String(bytes), string.Concat(pieces));
     }
 
+    // A bytes value of about 100 KB is a base64 of three constants in Kotlin, each within the JVM's 65,535 bytes, and
+    // one literal in Swift; the pieces, joined, are the message's base64, and the message holds the bytes unchanged.
+    [Fact]
+    public void A_bytes_value_of_100_kb_is_split_in_kotlin_and_whole_in_swift()
+    {
+        var set = EmitContextTests.Set(("App.ITasks", PreviewCapturesTests.Signature.Replace(
+            "stream 0 state Title: string", "stream 0 state Picture: bytes", StringComparison.Ordinal)));
+        var content = OahuBytes.Create([.. Enumerable.Range(0, 100_000).Select(at => (byte)(at * 7))]);
+        var bytes = new AdamE.Oahu.Wire.OahuWriter().WriteMessage(content, (writer, value) => writer.WriteBytes(value)).ToArray();
+        var preview = Preview(set, "Large", "large", (0, bytes), (2, [1, 4]));
+
+        var kotlin = Assert.Single(Kotlin(set, preview).PreviewFiles).Text;
+        var swift = Swift(set, preview).Files.Single(file => file.Path.Relative == "TasksPreviews.swift").Text;
+
+        var call = Regex.Match(kotlin, @"_stream0\(_preview, (?<pieces>[^)]*)\)");
+        var pieces = PieceRegex().Matches(call.Groups["pieces"].Value).Select(match => match.Groups[1].Value).ToList();
+        Assert.Equal(3, pieces.Count);
+        Assert.All(pieces, piece => Assert.InRange(Encoding.UTF8.GetByteCount(piece), 1, KotlinLimits.MaxConstantBytes));
+        var base64 = Convert.ToBase64String(bytes);
+        Assert.Equal(base64, string.Concat(pieces));
+        Assert.Contains("readBytes()", kotlin, StringComparison.Ordinal);
+        Assert.Contains($"\"{base64}\"", swift, StringComparison.Ordinal);
+        Assert.Equal(content, new AdamE.Oahu.Wire.OahuReader(Convert.FromBase64String(base64)).ReadBytes());
+    }
+
     // An ID or a title is one constant of the catalog's class, which a Kotlin string constant cannot be split into.
     [Theory]
     [InlineData("ID")]
@@ -253,7 +278,7 @@ public sealed partial class CatalogEmitterTests
     [Fact]
     public void A_kotlin_catalog_of_too_many_constants_is_OAHU404()
     {
-        var signature = string.Join("\n", ["oahu 3 contract Many", .. Enumerable.Range(0, 20).Select(number => $"stream {number} state S{number}: int")]);
+        var signature = string.Join("\n", ["oahu 4 contract Many", .. Enumerable.Range(0, 20).Select(number => $"stream {number} state S{number}: int")]);
         var set = EmitContextTests.Set(("App.IMany", signature));
         var previews = Enumerable.Range(0, 1500).Select(number => Preview(
             set, $"P{number}", $"p{number}",

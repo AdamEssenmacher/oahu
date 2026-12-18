@@ -20,6 +20,7 @@ public interface IClockViewModel
     IOahuState<OahuColor> Tint { get; }
     IOahuState<DateOnly> Due { get; }
     IOahuEditable<TimeOnly> Alarm { get; }
+    IOahuEditable<OahuBytes> Avatar { get; }
     IOahuEvents<string> Messages { get; }
 
     void Reset();
@@ -29,4 +30,5 @@ public interface IClockViewModel
     Task Sync(CancellationToken cancellation);
     Task Find(string text, CancellationToken cancellation);
     void Skip(DateOnly? day);
+    void Attach(OahuBytes? content);
 }

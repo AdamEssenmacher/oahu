@@ -1,4 +1,4 @@
-oahu 3 contract TreeViewModel
+oahu 4 contract TreeViewModel
 stream 0 state Tree: Tree
 stream 1 state Leaf: Leaf
 member 0 method Pick(choice: Choice)

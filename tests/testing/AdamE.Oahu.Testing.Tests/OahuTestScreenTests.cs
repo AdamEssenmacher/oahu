@@ -17,7 +17,8 @@ public sealed class OahuTestScreenTests
         OahuList.Create<string?>("a", null, ""), OahuList.Create(OahuList.Create(1), OahuList<int>.Empty, OahuList.Create(2, 3)),
         new Node("root", OahuList.Create(new Node("leaf", OahuList<Node>.Empty))), new DateOnly(2024, 2, 29),
         new TimeOnly(23, 59, 59, 999).Add(TimeSpan.FromTicks(9_999)), DateOnly.MinValue, TimeOnly.MinValue,
-        OahuList.Create(DateOnly.MaxValue, new DateOnly(1969, 12, 31)), OahuList.Create(TimeOnly.MaxValue, new TimeOnly(9, 15)));
+        OahuList.Create(DateOnly.MaxValue, new DateOnly(1969, 12, 31)), OahuList.Create(TimeOnly.MaxValue, new TimeOnly(9, 15)),
+        OahuBytes.Create([0xde, 0xad, 0xbe, 0xef]), OahuBytes.Empty, OahuList.Create(OahuBytes.Empty, OahuBytes.Create([0x00])));
 
     // Values.
 
@@ -29,7 +30,7 @@ public sealed class OahuTestScreenTests
         using var screen = test.Open<IValuesViewModel>(viewModel);
 
         Assert.Null(screen.Model.Last.Current);
-        foreach (var value in new[] { Sample(new Shape.Dot()), Sample(new Shape.Circle(new Point(5, 6), 0.25)) with { Where = null, Maybe = 9, Note = null, Level = Level.High, MaybeDay = null, MaybeTime = null, Days = OahuList<DateOnly>.Empty } })
+        foreach (var value in new[] { Sample(new Shape.Dot()), Sample(new Shape.Circle(new Point(5, 6), 0.25)) with { Where = null, Maybe = 9, Note = null, Level = Level.High, MaybeDay = null, MaybeTime = null, Days = OahuList<DateOnly>.Empty, Content = OahuBytes.Empty, MaybeContent = null, Contents = OahuList<OahuBytes>.Empty } })
         {
             test.Run(() => screen.Model.Send(value));
 
@@ -41,6 +42,30 @@ public sealed class OahuTestScreenTests
         }
 
         Assert.Equal(2, screen.Received(model => model.Sent).Count);
+        screen.Close();
+        test.Finish();
+    }
+
+    // A bytes value crosses as bytes, into an array of its own, and a value that holds one shows its length alone.
+    [Fact]
+    public void A_bytes_value_crosses_into_bytes_of_its_own_and_shows_only_its_length()
+    {
+        using var test = new OahuTestLoop();
+        var viewModel = new ValuesViewModel();
+        using var screen = test.Open<IValuesViewModel>(viewModel);
+        var sent = Sample(new Shape.Dot());
+
+        test.Run(() => screen.Model.Send(sent));
+
+        var shown = screen.Model.Last.Current!;
+        Assert.Equal(sent.Content, shown.Content);
+        Assert.True(System.Runtime.InteropServices.MemoryMarshal.TryGetArray(sent.Content.AsMemory(), out var before));
+        Assert.True(System.Runtime.InteropServices.MemoryMarshal.TryGetArray(shown.Content.AsMemory(), out var after));
+        Assert.NotSame(before.Array, after.Array);
+        var text = shown.ToString();
+        Assert.Contains("Content = OahuBytes(4 bytes), MaybeContent = OahuBytes(0 bytes)", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("dead", text, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("222", text, StringComparison.Ordinal);
         screen.Close();
         test.Finish();
     }

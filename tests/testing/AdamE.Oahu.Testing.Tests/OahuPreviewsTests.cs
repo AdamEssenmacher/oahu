@@ -10,9 +10,9 @@ using Xunit;
 [assembly: TwiceFirstRegistration]
 [assembly: TwiceSecondRegistration]
 [assembly: UnreadableRegistration]
-[assembly: GarbledRegistration(Signature = "oahu 3 contract Garbled\nstream 0 sometimes Count: int")]
-[assembly: MismatchedRegistration(Signature = "oahu 3 contract Mismatched\nstream 0 state Count: int")]
-[assembly: SilentRegistration(Signature = "oahu 3 contract Silent\nstream 0 state Count: int")]
+[assembly: GarbledRegistration(Signature = "oahu 4 contract Garbled\nstream 0 sometimes Count: int")]
+[assembly: MismatchedRegistration(Signature = "oahu 4 contract Mismatched\nstream 0 state Count: int")]
+[assembly: SilentRegistration(Signature = "oahu 4 contract Silent\nstream 0 state Count: int")]
 
 namespace AdamE.Oahu.Testing.Tests;
 
@@ -410,9 +410,10 @@ public sealed class OahuPreviewsTests
         Assert.True(Mounting.Ids[0] > 1L << 62);
     }
 
-    // A day is its days since 1970-01-01 and a time of day its ticks since midnight, each as a zigzag varint.
+    // A day is its days since 1970-01-01 and a time of day its ticks since midnight, each as a zigzag varint; bytes
+    // are their length, then themselves, so 100 KB of them are a message of their own like any other.
     [Fact]
-    public void A_day_and_a_time_of_day_are_captured_as_their_wire_bytes()
+    public void A_day_a_time_of_day_and_bytes_are_captured_as_their_wire_bytes()
     {
         using var output = new MemoryStream();
 
@@ -421,8 +422,9 @@ public sealed class OahuPreviewsTests
         var hash = RegisteredContract.Read(typeof(IScheduleViewModel)).Model.Hash.ToString("x16", null);
         var day = Base64([0x8c, 0xb5, 0x02]);
         var time = Base64([0x80, 0x88, 0xc6, 0x85, 0xb1, 0x13]);
+        var attachment = Base64([0xa0, 0x8d, 0x06, .. Schedules.Attachment.AsSpan()]);
         Assert.Equal(
-            $$"""{"version":1,"previews":[{"id":"ScheduleViewModel.Leap_day","title":"Leap day","name":"Leap_day","source":"AdamE.Oahu.Testing.Tests.Schedules.Leap_day","contract":{"name":"AdamE.Oahu.Testing.Previews.IScheduleViewModel","assembly":"AdamE.Oahu.Testing.Previews","hash":"{{hash}}"},"streams":[{"number":0,"value":"{{day}}"},{"number":1,"value":"{{time}}"}]}]}""" + "\n",
+            $$"""{"version":1,"previews":[{"id":"ScheduleViewModel.Leap_day","title":"Leap day","name":"Leap_day","source":"AdamE.Oahu.Testing.Tests.Schedules.Leap_day","contract":{"name":"AdamE.Oahu.Testing.Previews.IScheduleViewModel","assembly":"AdamE.Oahu.Testing.Previews","hash":"{{hash}}"},"streams":[{"number":0,"value":"{{day}}"},{"number":1,"value":"{{time}}"},{"number":2,"value":"{{attachment}}"}]}]}""" + "\n",
             Encoding.UTF8.GetString(output.ToArray()));
     }
 
@@ -913,6 +915,9 @@ internal sealed class SilentExporter(string nativeName, ulong hash, Action? clos
 
 internal static class Schedules
 {
+    // 100,000 bytes, whose length is the count a0 8d 06.
+    internal static readonly OahuBytes Attachment = OahuBytes.Create([.. Enumerable.Range(0, 100_000).Select(at => (byte)(at * 13))]);
+
     [OahuPreview]
     public static IScheduleViewModel Leap_day() => new Schedule();
 
@@ -921,5 +926,7 @@ internal static class Schedules
         public IOahuState<DateOnly> Day { get; } = new StateSource<DateOnly>(new DateOnly(2024, 2, 29));
 
         public IOahuState<TimeOnly> Time { get; } = new StateSource<TimeOnly>(new TimeOnly(9, 15));
+
+        public IOahuState<OahuBytes> Attachment { get; } = new StateSource<OahuBytes>(Schedules.Attachment);
     }
 }

@@ -2,6 +2,7 @@
 
 package conformance.values
 
+import com.adamessenmacher.oahu.runtime.OahuBytes
 import com.adamessenmacher.oahu.runtime.OahuGeneratedApi
 import com.adamessenmacher.oahu.runtime.OahuReader
 import com.adamessenmacher.oahu.runtime.OahuWriter
@@ -129,6 +130,20 @@ class GeneratedValuesTest {
             assertEquals("day-range", refused!!.message)
         }
         assertArrayEquals("01f3e4570000".hexToByteArray(), write(Schedule(LocalDate.of(1, 1, 1), LocalTime.MIDNIGHT, emptyList())) { w, v -> ScheduleCodec.write(w, v) })
+    }
+
+    // A record of bytes is equal to another of the same bytes, as a data class of ByteArray fields would not be, and
+    // keeps no array it was given or read from.
+    @Test
+    fun aRecordOfBytesIsEqualByContent() {
+        val content = byteArrayOf(1, 2, 3)
+        val attachment = Attachment("a", OahuBytes(content), null)
+        content[0] = 9
+        val read = roundTrip(attachment, AttachmentCodec::read, AttachmentCodec::write)
+        assertEquals(Attachment("a", OahuBytes(byteArrayOf(1, 2, 3)), null), attachment)
+        assertEquals(attachment, read)
+        assertEquals(attachment.hashCode(), read.hashCode())
+        assertEquals(Payload.Raw(OahuBytes(byteArrayOf(-1))), roundTrip(Payload.Raw(OahuBytes(byteArrayOf(-1))), PayloadCodec::read, PayloadCodec::write))
     }
 
     private fun <T : Any> roundTrip(value: T, read: (OahuReader) -> T, write: (OahuWriter, T) -> Unit): Any? =

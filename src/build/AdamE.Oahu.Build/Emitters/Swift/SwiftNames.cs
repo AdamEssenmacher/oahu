@@ -49,7 +49,7 @@ internal static class SwiftNames
     /// <summary>The standard library's module, which every file uses and none imports.</summary>
     internal const string SwiftModule = "Swift";
 
-    /// <summary>Foundation, the module of <c>Date</c>.</summary>
+    /// <summary>Foundation, the module of <c>Date</c> and <c>Data</c>.</summary>
     internal const string FoundationModule = "Foundation";
 
     /// <summary>The Oahu runtime's module, of the reader, the writer and the runtime's value types.</summary>

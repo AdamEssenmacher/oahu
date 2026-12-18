@@ -27,14 +27,14 @@ public sealed class SwiftConformanceSourcesTests
     /// Names Swift takes only as the emitter writes them. Types named as what generated code refers to, which it writes
     /// with their module: the standard library's <c>String</c>, <c>Bool</c>, <c>Int32</c>, <c>Int64</c>,
     /// <c>Double</c>, <c>Duration</c>, <c>Array</c>, <c>Error</c>, <c>Result</c> and the protocols every type
-    /// conforms to; Foundation's <c>Date</c>; the runtime's types; SwiftUI's <c>Color</c>; and <c>Type</c> and
+    /// conforms to; Foundation's <c>Date</c> and <c>Data</c>, which a record named <c>Data</c> of bytes holds; the runtime's types; SwiftUI's <c>Color</c>; and <c>Type</c> and
     /// <c>Protocol</c>, which Swift refuses only as members. <c>ID</c>, which a row's scope hides, used by the cases of
     /// a keyed union named <c>Preview</c>. An enum whose members are every Swift keyword but <c>self</c>, a record with
     /// a field of each, and a union with a case of each whose field is named as the case; a case's field named <c>Self</c>,
     /// which a payload label may be; and members named as those Swift gives every generated type.
     /// </summary>
     internal static readonly string Names = """
-        oahu 3 contract Names
+        oahu 4 contract Names
         stream 0 state Text: String
         stream 1 state Moment: Date
         stream 2 state Outcome: Result
@@ -50,6 +50,7 @@ public sealed class SwiftConformanceSourcesTests
         stream 12 state Words: Keyword
         stream 13 state Spellings: Keywords
         stream 14 state Cases: Cases
+        stream 15 state Blob: Data
         type String = record {Value: string, Text: list<String>?}
         type Date = record {At: instant, Took: Duration, Span: duration}
         type Duration = enum {Short, Long}
@@ -86,7 +87,8 @@ public sealed class SwiftConformanceSourcesTests
         """ + "\n" +
         $"type Keyword = enum {{{string.Join(", ", Keywords.Select(Upper))}}}\n" +
         $"type Keywords = record {{{string.Join(", ", Keywords.Select(word => $"{Upper(word)}: int"))}}}\n" +
-        $"type Cases = union {{{string.Join(", ", Keywords.Select(word => $"{Upper(word)} {{{Upper(word)}: int}}"))}}}";
+        $"type Cases = union {{{string.Join(", ", Keywords.Select(word => $"{Upper(word)} {{{Upper(word)}: int}}"))}}}\n" +
+        "type Data = record {Content: bytes, Maybe: bytes?, Parts: list<bytes>}";
 
     /// <summary>
     /// The name-lookup set, generated into the module <c>Results</c>: a type named as its module, a record
@@ -94,7 +96,7 @@ public sealed class SwiftConformanceSourcesTests
     /// module's type. The package's client builds <c>Result.failed(cause: Error(message: "disk"), all: Results(count: 1))</c>.
     /// </summary>
     internal const string Lookup = """
-        oahu 3 contract Lookup
+        oahu 4 contract Lookup
         stream 0 state Outcome: Result
         type Result = union {Error {Code: int}, Failed {Cause: Error, All: Results}}
         type Error = record {Message: string}
@@ -110,7 +112,7 @@ public sealed class SwiftConformanceSourcesTests
     /// play on a preview port.
     /// </summary>
     internal const string Hostile = """
-        oahu 3 contract Hostile
+        oahu 4 contract Hostile
         stream 0 state Default: Preview?
         stream 1 editable Class: list<string>
         stream 2 events Repeat: unit
@@ -131,7 +133,7 @@ public sealed class SwiftConformanceSourcesTests
 
     /// <summary>A contract whose model is named <c>Preview</c>, as the handle nested in it, which names the model through its alias.</summary>
     internal const string SelfNamed = """
-        oahu 3 contract Preview
+        oahu 4 contract Preview
         stream 0 editable Title: string
         member 0 edit Title: stream 0
         member 1 method Rename(title: string)
