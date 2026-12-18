@@ -1,0 +1,7 @@
+<Project>
+    <PropertyGroup>
+        <OahuVersion Condition="'$(OahuVersion)' == ''">0.0.0-local</OahuVersion>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+    </PropertyGroup>
+</Project>

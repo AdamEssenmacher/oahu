@@ -64,7 +64,8 @@ These milestones add the Swift side and the iOS host. The first preview packages
 
 - [x] **Awaiting a method.** An `async` form of each `Task` method in the generated Swift model, beside the form that returns at once, with which a screen awaits one call: it returns when that call's `Task` has ended, or when the screen closes. It returns no value and does not throw. Cancelling the Swift task that awaits a call cancels the token of a method that takes one, and does not end the wait. A contract's signature says which methods return `Task`. [Awaiting a call](contracts.md#awaiting-a-call) describes it.
 - [x] **Scopes in the hosts.** Added to milestone 11 after it closed: a form of each iOS host method that shows a screen that takes a factory, which builds the view model with a scope through `OahuScopeOwner.Build`, and passes the owner as the screen's owned resource. The Android host of milestone 17 takes the same forms.
-- [ ] **13. iOS release gate.** Package inspection; a guide to setting up an iOS app by hand; a clean consumer app, built from the packed packages for device and simulator, with Native AOT, and run on a simulator; the release workflow; and the first preview packages of `AdamE.Oahu`, `AdamE.Oahu.Build` and `AdamE.Oahu.iOS`.
+- [ ] **12A. iOS reference app and how-to guides.** Build [a clean consumer](ios-reference-app.md) from the three packed packages. Exercise the public APIs through native SwiftUI navigation, input, presentation and collections in a working app. Each example includes a guide and an acceptance check. Run the fully trimmed app on a simulator and publish it for a device with Native AOT in CI.
+- [ ] **13. iOS release gate.** Inspect the release packages, verify them with the 12A app, and check the guide to setting up an iOS app by hand against its first example. Run the release workflow and publish the first previews of `AdamE.Oahu`, `AdamE.Oahu.Build` and `AdamE.Oahu.iOS`.
 - [ ] **14. iOS 16.** Support for apps that opt in to iOS 16, in a later preview: a second form of the generated model, and the runtime's fallbacks for it.
 
 ## Android
@@ -87,7 +88,7 @@ The Kotlin runtime, the Kotlin emitter and the Android host build on the shared 
 
 - [x] **17. Android host.** The binding, the port, screen lookup, and showing a container or a mount in a .NET Android app; the build targets for the app's Gradle module; the `AdamE.Oahu.Android` package. A small sample app, built from the packed packages and run on an emulator in continuous integration. The same job builds and runs the Android variant of the [registration probe](../tests/analyzers/RegistrationProbe), which checks that exporter lookup survives trimming.
 - [x] **Awaiting a method in Kotlin.** A `suspend` form `awaitX` of each `Task` method beside the form that returns at once; cancelling its coroutine cancels the token of a method that takes one, and does not end the wait. [Awaiting a call](contracts.md#awaiting-a-call) describes it.
-- [ ] **18. Android release gate.** The checks of milestone 13 for Android, and the first preview package of `AdamE.Oahu.Android`.
+- [ ] **18. Android release gate.** The consumer and release checks of milestones 12A and 13 for Android, and the first preview package of `AdamE.Oahu.Android`.
 
 ## Building and diagnosing an app's screens
 
