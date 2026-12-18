@@ -48,6 +48,9 @@ final class SettledText {
     @ObservationIgnored private(set) var phase = Phase.idle
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var released = 0
+    /// How many edits ran: the number of the last one, so that the read an edit settled as typed asks for (see
+    /// `readAgainOnceDrawn`) is made only if no edit followed it.
+    @ObservationIgnored private var edits = 0
 
     enum Phase: Equatable {
         /// No check is due.
@@ -191,12 +194,14 @@ final class SettledText {
     /// the held text, so the release, which gives the old value, looks like no change, and the field showed the
     /// refused text until the second release, about 160 ms after the key (measured on iOS 17.5, 18.6 and 27.2). Read
     /// again at the hold, it shows the refusal at the first release, 53 to 67 ms after the key. An edit settled as
-    /// typed holds nothing and is not read again.
+    /// typed holds nothing and is not read again here: it is read again once the field has drawn it (see
+    /// `readAgainOnceDrawn`), which the value returned does not count.
     @discardableResult
     private func edit(
         _ typed: String, read model: () -> String, propose: (String) -> Void, setBySwiftUI: Bool
     ) -> Bool {
         released = 0
+        edits &+= 1
         let proposes = typed != proposal
         if proposes {
             var proposed = typed
@@ -216,6 +221,7 @@ final class SettledText {
         if settled == typed {
             // The field shows the model's value; a check still due finds nothing held.
             held = nil
+            readAgainOnceDrawn()
             return false
         }
         let changed = held != typed
@@ -225,9 +231,37 @@ final class SettledText {
         return changed
     }
 
-    /// Forgets everything: the view left the hierarchy. A check still due does nothing.
+    /// Has SwiftUI read the binding again `hold` after an edit that settled as typed, unless another edit ran first.
+    ///
+    /// A focused SwiftUI text field did not draw a `foregroundStyle` it was given during its own edit. The view
+    /// model settles the edit inside the set, so what the screen makes of the settled value reaches the field's view
+    /// in that same update: a modifier that reads the model, such as a `foregroundStyle` for a value that fails a
+    /// check, is given to the field then, and the field went on drawing the style from before the key until its view
+    /// was next updated, as when focus left it or the screen's own state changed. That was so wherever the modifier
+    /// was, in the wrapped content, on the wrapper or on a field with no wrapper (measured on iOS 17.5 and 27.2 in a
+    /// `List`, and on iOS 27.2 in a `VStack`). An edit that settled differently already has SwiftUI read again at its
+    /// release, which updates the field's view as this read does. An edit settled as typed held nothing and read
+    /// nothing again, so this read is its update. It gives the field the text it shows, so SwiftUI writes nothing and
+    /// the caret stays; while the field composes it gives the field's own text.
+    ///
+    /// The wait is the hold's, and as measured as the hold's is: a read one main-queue turn after the edit drew the
+    /// style for a typed key and not for a backspace on iOS 27.2, and for neither on iOS 17.5; a read 50 ms after it
+    /// drew it for both on both, in 23 of 24 readings taken 0.6 s after the key (the other, a backspace on iOS 27.2,
+    /// was read on a machine under heavy load). Nothing checks that the field drew the style, as a release checks
+    /// that the field took its text: the view does not know what its content draws. An edit that follows within the
+    /// wait takes this one's place: if it settles as typed its own read does, and if not, its release.
+    private func readAgainOnceDrawn() {
+        let edit = edits
+        schedule(Self.hold) { [weak self] in
+            guard let self, edit == edits else { return }
+            revision &+= 1
+        }
+    }
+
+    /// Forgets everything: the view left the hierarchy. A check or a read still due does nothing.
     func reset() {
         generation &+= 1
+        edits &+= 1
         phase = .idle
         released = 0
         held = nil

@@ -8,7 +8,8 @@ import XCTest
 ///    view model did not change;
 /// 3. a change from the view model shows at once, except during a composition, after which it shows;
 /// 4. a composition is never ended by a settled value or a view-model change;
-/// 5. one edit per distinct proposal.
+/// 5. one edit per distinct proposal;
+/// 6. what the screen draws from the settled value, such as a style, shows on the field while editing.
 @MainActor
 final class TextEditingUITests: XCTestCase {
     private var app: XCUIApplication!
@@ -977,6 +978,72 @@ final class TextEditingUITests: XCTestCase {
         row("a").typeText("c")
         waitForRows("field=abc caret=3", rows: "a:abc,b:,c:")
         XCTAssertEqual(typedProposals(), ["a=a", "a=ab", "a=ab1", "a=abc"])
+    }
+
+    /// The color the focused field draws its text in, read in the app after a tap of `Read color`: `red`, `primary`,
+    /// or `no field`. The read updates its own label and nothing of the rows, so it does not make a field draw a
+    /// style it had not drawn.
+    private func colorRead() -> String {
+        app.buttons["readColor"].tap()
+        return app.staticTexts["rowsColor"].label
+    }
+
+    /// Waits up to fifteen seconds for the focused field to draw its text in `color`, and checks it on one reading
+    /// after the wait.
+    private func waitForColor(_ color: String, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
+        let deadline = Date().addingTimeInterval(15)
+        var read = colorRead()
+        while read != color, Date() < deadline {
+            usleep(100_000)
+            read = colorRead()
+        }
+        XCTAssertEqual(read, color, "\(message); UIKit edits \(keysLabel.label)", file: file, line: line)
+    }
+
+    /// A row's text is red while it holds a digit, by a modifier that reads the row (`-style`). "a", "1" and a
+    /// backspace typed into row a: the focused field draws "a1" in red and "a" in the primary color again, without
+    /// losing focus, and the view model received each key once. Every edit here settles as typed, so nothing is held:
+    /// the field draws the style because the wrapper has SwiftUI read again after each edit.
+    private func checkAStyleFromTheModelShowsWhileEditing(
+        _ style: String, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        launch("accept", ["-rows", "-style", style])
+        focus(row("a"))
+        type("a", into: row("a"))
+        waitForColor("primary", "'a' holds no digit", file: file, line: line)
+        type("1", into: row("a"))
+        waitForColor("red", "'a1' holds a digit, and the field has focus", file: file, line: line)
+        row("a").typeText(XCUIKeyboardKey.delete.rawValue)
+        waitForColor("primary", "'a' holds no digit again, and the field has focus", file: file, line: line)
+        waitForRows("field=a caret=1", rows: "a:a,b:,c:", file: file, line: line)
+        XCTAssertEqual(typedProposals(), ["a=a", "a=a1", "a=a"], file: file, line: line)
+    }
+
+    func testAStyleFromTheModelInTheWrappedContentShowsWhileEditingARow() {
+        checkAStyleFromTheModelShowsWhileEditing("inside")
+    }
+
+    func testAStyleFromTheModelOnTheWrapperShowsWhileEditingARow() {
+        checkAStyleFromTheModelShowsWhileEditing("outside")
+    }
+
+    /// The same style on a field with no wrapper: the focused field goes on drawing "a1" in the color from before
+    /// the key (measured on iOS 17.5 and 27.2), and draws it in red at the next update of its view, which `Read rows`
+    /// causes. The first check is an expected failure that need not fail, so a system that draws the style at once
+    /// passes too; the second is what the wrapper's read relies on.
+    func testOnAPlainBindingAStyleFromTheModelShowsAtTheNextUpdateOfTheField() {
+        launch("accept", ["-rows", "-style", "plain"])
+        focus(row("a"))
+        type("a", into: row("a"))
+        type("1", into: row("a"))
+        usleep(1_000_000)
+        let options = XCTExpectedFailure.Options()
+        options.isStrict = false
+        XCTExpectFailure("A focused plain field keeps the style from before the key.", options: options) {
+            XCTAssertEqual(colorRead(), "red")
+        }
+        _ = rowsRead()
+        waitForColor("red", "the rows were drawn again")
     }
 
     /// The view model replaces the focused row's text with "Server": the field shows it at once, keeps its focus, and

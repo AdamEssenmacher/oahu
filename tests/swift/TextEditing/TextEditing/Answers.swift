@@ -138,6 +138,11 @@ final class AnswersExporter {
 /// `Caret 1` puts the focused field's caret after its first character. `Read rows` writes the focused field's text and
 /// caret into the `rowsState` label, the rows into `rowsRows`, and the edits proposed, `<key>=<text>` each, or
 /// `gone <key>=<text>` for a key no row had, into `rowsProposals`.
+///
+/// With `-style <where>`, a row's text is red while it holds a digit, by a `foregroundStyle` that reads the row:
+/// `inside` puts the modifier in the wrapper's content, `outside` on the wrapper, and `plain` on a field with no
+/// wrapper. `Read color` writes the color the focused field draws its text in into the `rowsColor` label (see
+/// `DrawnColor`).
 struct AnswersScreen: View {
     let model: Answers
     let exporter: AnswersExporter
@@ -157,15 +162,45 @@ struct AnswersScreen: View {
         }
     }
 
-    private var fields: some View {
-        ForEach(model.rows) { row in
-            OahuSettled(.row(row, \.text, in: { model.rows }) { model.setText(AnswerRow(key: row.key, text: $0)) }) {
-                TextField("Answer", text: $0)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .accessibilityIdentifier(row.key)
+    // The style is chosen outside the `ForEach`, so that each row is one view whatever the style: with the choice
+    // inside it, a row of the `List` lost its focus when it moved (iOS 17.5).
+    @ViewBuilder private var fields: some View {
+        switch style {
+        case "inside":
+            ForEach(model.rows) { row in
+                OahuSettled(text(of: row)) { field(row, $0).foregroundStyle(color(of: row)) }
             }
+        case "outside":
+            ForEach(model.rows) { row in
+                OahuSettled(text(of: row)) { field(row, $0) }.foregroundStyle(color(of: row))
+            }
+        case "plain":
+            ForEach(model.rows) { row in field(row, text(of: row)).foregroundStyle(color(of: row)) }
+        default:
+            ForEach(model.rows) { row in OahuSettled(text(of: row)) { field(row, $0) } }
         }
+    }
+
+    private var style: String? {
+        let arguments = ProcessInfo.processInfo.arguments
+        return arguments.firstIndex(of: "-style").flatMap { index in
+            arguments.indices.contains(index + 1) ? arguments[index + 1] : nil
+        }
+    }
+
+    private func text(of row: AnswerRow) -> Binding<String> {
+        .row(row, \.text, in: { model.rows }) { model.setText(AnswerRow(key: row.key, text: $0)) }
+    }
+
+    private func color(of row: AnswerRow) -> Color {
+        row.text.contains(where: \.isNumber) ? .red : .primary
+    }
+
+    private func field(_ row: AnswerRow, _ text: Binding<String>) -> some View {
+        TextField("Answer", text: text)
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+            .accessibilityIdentifier(row.key)
     }
 
     private var controls: some View {
@@ -186,10 +221,12 @@ struct AnswersScreen: View {
                 Button("Remove") { withAnimation { exporter.removeA() } }.accessibilityIdentifier("remove")
                 Button("Remove on key") { KeyLog.shared.afterNextEdit = { exporter.removeA() } }
                     .accessibilityIdentifier("removeOnKey")
+                Button("Read color") { DrawnColor.shared.read() }.accessibilityIdentifier("readColor")
             }
             Text(verbatim: state).accessibilityIdentifier("rowsState")
             Text(verbatim: rows).accessibilityIdentifier("rowsRows")
             Text(verbatim: proposals).accessibilityIdentifier("rowsProposals")
+            DrawnColorLabel()
         }
         .buttonStyle(.borderless)
     }
@@ -210,5 +247,34 @@ struct AnswersScreen: View {
             let place = field.position(from: field.beginningOfDocument, offset: 1)
         else { return }
         field.selectedTextRange = field.textRange(from: place, to: place)
+    }
+}
+
+/// The color the focused field draws its text in, as `Read color` last read it from UIKit: `red`, `primary`, or
+/// `no field` when no text field has focus.
+///
+/// It is state of its own, shown by a view of its own, so a read updates that label and nothing of the rows. A field
+/// draws a style it was given during its own edit at the next update of its view, and `Read rows` causes one, as it
+/// changes the screen's state: read with it, the color would be the one the read itself made the field draw.
+@MainActor
+@Observable
+final class DrawnColor {
+    static let shared = DrawnColor()
+    private(set) var label = ""
+
+    func read() {
+        guard let field = FirstResponder.find() as? UITextField, let color = field.textColor else {
+            label = "no field"
+            return
+        }
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        color.resolvedColor(with: field.traitCollection).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        label = red > 0.8 && green < 0.4 ? "red" : "primary"
+    }
+}
+
+struct DrawnColorLabel: View {
+    var body: some View {
+        Text(verbatim: DrawnColor.shared.label).accessibilityIdentifier("rowsColor")
     }
 }
