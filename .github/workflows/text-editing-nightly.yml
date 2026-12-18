@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   newest:
-    name: Test text editing on iOS newest
+    name: Test text editing on the newest iOS
     runs-on: xcode-27
     timeout-minutes: 50
     steps:

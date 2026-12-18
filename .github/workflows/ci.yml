@@ -979,9 +979,10 @@ jobs:
   # slowly as macos-15 and takes four times as long to start the app again for a test, so the tests need 35 to 40
   # minutes there, where the other legs need about 20. So this leg does not run for a push: it runs when the workflow
   # is started by hand or called to qualify a candidate, and text-editing-nightly.yml runs the same steps each night.
-  # A push skips it, and the script that decides takes a skipped leg for one that was not asked for.
+  # Its name does not start as the two legs' names do, so the script that decides leaves it out: a failure of it in a
+  # run started by hand on main would otherwise run the two legs again for the next push, which cannot run this one.
   text-editing-newest:
-    name: Test text editing on iOS newest
+    name: Test text editing on the newest iOS
     needs: text-editing-changes
     if: needs.text-editing-changes.outputs.run == 'true' && github.event_name != 'push'
     runs-on: xcode-27
