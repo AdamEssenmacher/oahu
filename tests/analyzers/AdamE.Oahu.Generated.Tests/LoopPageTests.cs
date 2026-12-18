@@ -21,16 +21,24 @@ public sealed partial class LoopPageTests
         var compiled = Normalized(File.ReadAllText(Path.Combine(tests, "LoopPageTests.cs"))) +
             Normalized(File.ReadAllText(Path.Combine(tests, "ChildStackTests.cs")));
 
-        // The page's other C# blocks are a line or a few of a class, which do not compile alone. The count is here so
-        // that an example cannot leave the check by losing its test.
+        // What each example of the page declares, in the page's order. The page's other C# blocks are a line or a few
+        // of a class, which do not compile alone. The names are here so that an example cannot leave the check by
+        // losing its test, nor a declaration by leaving the page: what is left would still be in the tests.
+        string[][] expected =
+        [
+            ["IEditorViewModel", "Editor", "Saving_sets_the_title"],
+            ["Saving_shows_the_saved_title"],
+            ["IBookViewModel", "Book", "IShelfViewModel", "Shelf", "Opening_a_book_closes_the_one_before"],
+            ["TaskRow", "Tasks", "Adding_a_task_delivers_a_valid_batch"],
+        ];
         var examples = CodeBlock().Matches(page).Select(match => match.Groups[1].Value)
-            .Where(block => block.Contains("[Fact]", StringComparison.Ordinal)).ToList();
-        Assert.Equal(4, examples.Count);
+            .Where(block => block.Contains("[Fact]", StringComparison.Ordinal))
+            .Select(block => Declaration().Split(block.TrimEnd('\n'))).ToList();
+        Assert.Equal(expected, examples.Select(example => example.Select(Name).ToArray()));
 
         // An example is its types and then its test. Here the types are at the top level and the tests in this class,
         // so each declaration is looked for alone: a type as it is written, a test with this class's indentation.
-        var declarations = examples.SelectMany(example => Declaration().Split(example.TrimEnd('\n'))).ToList();
-        Assert.All(declarations, declaration => Assert.True(
+        Assert.All(examples.SelectMany(example => example), declaration => Assert.True(
             compiled.Contains("\n" + declaration + "\n", StringComparison.Ordinal) ||
             compiled.Contains("\n" + Indented(declaration) + "\n", StringComparison.Ordinal),
             "The page's declaration is not in the tests as it is written:\n" + declaration));
@@ -94,6 +102,9 @@ public sealed partial class LoopPageTests
     private static string Indented(string declaration) =>
         string.Join("\n", declaration.Split('\n').Select(line => line.Length == 0 ? line : "    " + line));
 
+    // The name of the type or the method a declaration starts with, or nothing for a block's other text.
+    private static string Name(string declaration) => Declared().Match(declaration).Groups[1].Value;
+
     private static string Normalized(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal);
 
     [GeneratedRegex("```csharp\\n(.*?)```", RegexOptions.Singleline)]
@@ -102,6 +113,9 @@ public sealed partial class LoopPageTests
     // A blank line and then a line that starts at the margin: where one declaration of a block ends and the next starts.
     [GeneratedRegex("\\n\\n(?=\\S)")]
     private static partial Regex Declaration();
+
+    [GeneratedRegex("\\b(?:interface|class|record|void) (\\w+)")]
+    private static partial Regex Declared();
 }
 
 [OahuContract]
