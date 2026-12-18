@@ -3,6 +3,7 @@ import SwiftUI
 
 struct GalleryViewModelScreen: View {
     @State private var navigation = ProjectNavigation()
+    @State private var selectedTab = GalleryTab.explore
 
     @Bindable var model: GalleryViewModel
 
@@ -20,14 +21,8 @@ struct GalleryViewModelScreen: View {
     }
 
     var body: some View {
-        TabView(selection: Binding(
-            get: { navigation.tab },
-            set: { tab in
-                if navigation.tab != tab {
-                    navigation.request { [weak navigation] in navigation?.tab = tab }
-                }
-            }
-        )) {
+        @Bindable var state = navigation
+        TabView(selection: $selectedTab) {
             NavigationStack {
                 List {
                     Section("First steps") {
@@ -110,6 +105,18 @@ struct GalleryViewModelScreen: View {
             .environment(\.taskVisit, .favorites)
         }
         .environment(navigation)
+        // TabView can select the destination before the editor approves it.
+        // Reflect the accepted tab while a confirmation or save is pending.
+        .onChange(of: selectedTab) { _, proposed in
+            guard navigation.tab != proposed else { return }
+            navigation.request { [weak navigation] in navigation?.tab = proposed }
+            selectedTab = navigation.tab
+        }
+        .onChange(of: navigation.tab) { _, accepted in selectedTab = accepted }
+        .alert("Discard changes?", isPresented: $state.confirming) {
+            Button("Keep editing", role: .cancel) { navigation.keepEditing() }
+            Button("Discard", role: .destructive) { navigation.discardAndContinue() }
+        }
         .onChange(of: model.pendingLink, initial: true) {
             if let link = model.pendingLink { navigation.open(link, in: model) }
         }

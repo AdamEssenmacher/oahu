@@ -4,7 +4,9 @@
 
 ## Give each tab its own history
 
-[GalleryViewModelScreen.swift](../iOS/Screens/Sources/Screens/GalleryViewModelScreen.swift) puts a separate SwiftUI `NavigationStack` inside each tab. The links present `OahuMountView` just like other destinations. SwiftUI owns which tab is selected, each visit and the Back gesture. Keep the tab roots stable when the count changes. The detail view needs no knowledge of which tab presented it.
+[GalleryViewModelScreen.swift](../iOS/Screens/Sources/Screens/GalleryViewModelScreen.swift) puts a separate SwiftUI `NavigationStack` inside each tab. The links present `OahuMountView` just like other destinations. SwiftUI owns each visit and the Back gesture. Keep the tab roots stable when the count changes.
+
+Try [renaming a task in place](sheets.md#guard-an-inline-rename) and switching tabs before you save. The tab bar can show the new selection immediately. The gallery keeps the last accepted tab in [ProjectNavigation](../iOS/Screens/Sources/Screens/ProjectNavigation.swift) and restores it while the editor waits for confirmation. The gallery presents the alert above the tabs so it stays visible across layout changes. **Keep editing** preserves your draft. **Discard** opens the tab you requested.
 
 ## Switch destinations in Compose
 
