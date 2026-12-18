@@ -16,6 +16,10 @@ import kotlinx.coroutines.yield
  * Each case runs its transports in turn, in four blocks each, with a managed collection before every block and a few
  * samples that are not kept at its start, so that neither a warm device nor one transport's garbage counts against
  * the other.
+ *
+ * The cases run twice, and the first pass's samples are named apart from the second's: .NET recompiles the code a run
+ * uses most while the first pass runs, so the second is the one a summary reports. After the cases, [Split] times the
+ * parts of an Oahu call apart.
  */
 object Driver {
     private class Transport(val name: String, val step: () -> Unit, val read: (() -> Long)? = null)
@@ -72,22 +76,28 @@ object Driver {
             )),
         )
 
-        for (each in cases) {
-            progress("Running ${each.name}")
-            yield()
-            measure(each, handler, lines)
-            val difference = difference(model, peered)
-            if (difference != null) {
-                lines.append("fail,").append(each.name).append(',').append(difference).append('\n')
-                break
+        var failed = false
+        passes@ for (pass in 0..1) {
+            for (each in cases) {
+                progress("Running ${each.name}")
+                yield()
+                measure(each, handler, lines, if (pass == 0) "first-" else "")
+                val difference = difference(model, peered)
+                if (difference != null) {
+                    lines.append("fail,").append(each.name).append(',').append(difference).append('\n')
+                    failed = true
+                    break@passes
+                }
+                if (pass == 1) lines.append("check,").append(each.name).append(",both models hold the same values\n")
             }
-            lines.append("check,").append(each.name).append(",both models hold the same values\n")
         }
+        // The split runs last, so that nothing it makes is there while the cases are measured.
+        if (!failed) Split.run(model, handler, lines, progress)
         progress("Done")
         handler.finished(lines.toString())
     }
 
-    private fun measure(each: Case, handler: PeeredHandler, lines: StringBuilder) {
+    private fun measure(each: Case, handler: PeeredHandler, lines: StringBuilder, prefix: String) {
         var sink = 0L
         for (transport in each.transports) {
             repeat(each.warmup) { transport.step() }
@@ -117,17 +127,17 @@ object Driver {
                 }
                 collections[index] += handler.collections() - before
                 for (sample in 0 until perBlock) {
-                    lines.append("sample,").append(each.name).append(',').append(transport.name).append(',').append(block).append(',')
+                    lines.append("sample,").append(each.name).append(',').append(prefix).append(transport.name).append(',').append(block).append(',')
                         .append(sample).append(',').append(each.batch).append(',').append(delivered[sample]).append(',')
                         .append(read[sample]).append(",0\n")
                 }
             }
         }
         for ((index, transport) in each.transports.withIndex()) {
-            lines.append("gc,").append(each.name).append(',').append(transport.name).append(',').append(collections[index]).append('\n')
+            lines.append("gc,").append(each.name).append(',').append(prefix).append(transport.name).append(',').append(collections[index]).append('\n')
         }
         // The reads' sum is used, so that no read is compiled away.
-        lines.append("info,readSum.").append(each.name).append(',').append(sink).append('\n')
+        lines.append("info,readSum.").append(prefix).append(each.name).append(',').append(sink).append('\n')
     }
 
     /** Every character of the text, read once. */

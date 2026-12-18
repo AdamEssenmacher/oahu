@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Runtime.InteropServices;
 using AdamE.Oahu;
 using Android.Content.PM;
 using Android.OS;
@@ -24,12 +26,14 @@ public sealed class MainActivity : ComponentActivity
     internal const string ResultFile = "result.csv";
 
     private OahuContainer? _screen;
+    private string _mainThreadCpu = "not pinned";
     private PeeredBenchHandler? _handler;
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
         Window!.AddFlags(WindowManagerFlags.KeepScreenOn);
+        _mainThreadCpu = PinToFastestCpu();
         try
         {
             OahuScreens.Initialize(new OahuHostOptions
@@ -62,12 +66,49 @@ public sealed class MainActivity : ComponentActivity
         var device = $"{Build.Model} Android {Build.VERSION.Release}";
         var file = Path.Combine(GetExternalFilesDir(null)!.AbsolutePath, ResultFile);
         // Written under another name first, so that the file the runner waits for is whole when it appears.
-        File.WriteAllText(file + ".tmp", BenchRun.Result("android", device, driverLines) + BenchRun.Done + "\n");
+        var lines = "info,mainThreadCpu," + _mainThreadCpu + "\n" + driverLines;
+        File.WriteAllText(file + ".tmp", BenchRun.Result("android", device, lines) + BenchRun.Done + "\n");
         File.Move(file + ".tmp", file, overwrite: true);
         Log.Info(Tag, BenchRun.Done);
     }
 
     private static string Line(string text) => text.ReplaceLineEndings(" | ").Replace(',', ';');
+
+    /// <summary>
+    /// Keeps the calling thread, the UI thread, on the processor with the highest top frequency, and says which. A
+    /// phone's processors are of several speeds, and a thread that moves between them takes a different time for the
+    /// same work, which reads as noise between one block of samples and the next.
+    /// </summary>
+    private static string PinToFastestCpu()
+    {
+        var fastest = -1;
+        var highest = 0L;
+        for (var cpu = 0; cpu < System.Environment.ProcessorCount && cpu < 64; cpu++)
+        {
+            try
+            {
+                var text = File.ReadAllText($"/sys/devices/system/cpu/cpu{cpu}/cpufreq/cpuinfo_max_freq");
+                var frequency = long.Parse(text.Trim(), CultureInfo.InvariantCulture);
+                if (frequency >= highest)
+                    (fastest, highest) = (cpu, frequency);
+            }
+            catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or FormatException)
+            {
+                return "not pinned: " + Line(failure.Message);
+            }
+        }
+
+        if (fastest < 0)
+            return "not pinned: no processor found";
+        var mask = 1UL << fastest;
+        // Zero is the calling thread.
+        return sched_setaffinity(0, sizeof(ulong), ref mask) == 0
+            ? $"{fastest} of {highest} kHz"
+            : $"not pinned: error {Marshal.GetLastPInvokeError()}";
+    }
+
+    [DllImport("libc", SetLastError = true)]
+    private static extern int sched_setaffinity(int pid, nint size, ref ulong mask);
 }
 
 /// <summary>
@@ -80,6 +121,10 @@ internal sealed class PeeredBenchHandler(MainActivity activity) : Java.Lang.Obje
 {
     private IPeeredModel? _model;
     private BenchCursor _cursor;
+    private BenchSplit? _split;
+
+    // Made at the split's first call, after the cases, so that it is no part of what they measure.
+    private BenchSplit Split => _split ??= new BenchSplit();
 
     public void Attach(IPeeredModel? model)
     {
@@ -123,6 +168,12 @@ internal sealed class PeeredBenchHandler(MainActivity activity) : Java.Lang.Obje
     }
 
     public void NextDocument() => _model!.SetDocument(BenchData.Documents[_cursor.NextDocument()]);
+
+    public byte[]? SplitReplay(int stream) => Split.Replay(stream);
+
+    public byte[]? SplitMessage(int member) => Split.Message(member);
+
+    public long SplitTime(int member, int count) => Split.Time(member, count);
 
     public void Settle() => BenchRun.Settle();
 
