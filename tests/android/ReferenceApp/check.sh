@@ -68,8 +68,9 @@ run_check() {
     # The whole log when the device did not give the time or does not take it.
     { [[ $started =~ ^[0-9]{2}-[0-9]{2}\ [0-9:.]+$ ]] && evidence_adb logcat -d -T "$started" > "$kept/logcat.txt" 2>&1; } ||
         evidence_adb logcat -d > "$kept/logcat.txt" 2>&1 || true
-    evidence_adb exec-out screencap -p > "$kept/after.png" 2>/dev/null || true
-    [[ -s $kept/after.png ]] || rm -f "$kept/after.png"
+    # A capture that failed or stopped part way keeps no picture rather than an unreadable one.
+    { evidence_adb exec-out screencap -p > "$kept/after.png" 2>/dev/null && [[ -s $kept/after.png ]]; } ||
+        rm -f "$kept/after.png"
     echo "Kept the evidence of ${1##*/} in $kept"
     return "$status"
 }

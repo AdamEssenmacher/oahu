@@ -20,7 +20,11 @@ fake_adb = r"""#!/usr/bin/env bash
 shift 2
 refuses() { [[ " ${FAKE_ADB:-} " == *" $1 "* ]]; }
 # A device that stopped answering: every call made only for evidence waits, as one process, until it is stopped.
-if refuses stall && [[ "$*" =~ ^(logcat|shell\ date|exec-out\ screencap) ]]; then exec sleep 600; fi
+# The screenshot stops after its first bytes.
+if refuses stall && [[ "$*" =~ ^(logcat|shell\ date|exec-out\ screencap) ]]; then
+    if [[ "$*" == exec-out\ screencap* ]]; then printf '\x89PNG\r\n\x1a\n'; fi
+    exec sleep 600
+fi
 case "$*" in
     "shell getprop ro.build.version.sdk") echo 36 ;;
     "logcat -G 16M") ! refuses buffer ;;
@@ -34,8 +38,9 @@ case "$*" in
         if refuses log; then exit 1; fi
         echo 'the whole log' ;;
     "exec-out screencap -p")
-        if refuses screen; then exit 1; fi
-        printf 'PNG' ;;
+        # A refused capture can still have written part of the picture.
+        if refuses screen; then printf 'PN'; exit 1; fi
+        if ! refuses blank; then printf 'PNG'; fi ;;
     # As the device does, after the tree.
     "exec-out uiautomator dump /dev/tty") cat "$FAKE_TREE"; echo 'UI hierchary dumped to: /dev/tty' ;;
     "shell am instrument -w com.adamessenmacher.testreader/.Snapshot")
@@ -119,7 +124,7 @@ class CheckEvidenceTests(unittest.TestCase):
         self.assertNotIn("Unexpected adb call", run.stdout)
 
     def kept(self):
-        return {path.name: path.read_text() for path in (self.evidence / "check_b_broken").iterdir()}
+        return {path.name: path.read_text(errors="replace") for path in (self.evidence / "check_b_broken").iterdir()}
 
     def test_a_failed_check_leaves_its_evidence_and_a_passed_check_none(self):
         run = self.run_checks()
@@ -147,6 +152,10 @@ class CheckEvidenceTests(unittest.TestCase):
         kept = self.kept()
         self.assertEqual(sorted(kept), ["last-screen.xml", "logcat.txt", "output.txt"])
         self.assertEqual(kept["logcat.txt"], "")
+
+    def test_a_screenshot_with_nothing_in_it_is_not_kept(self):
+        self.check_results(self.run_checks("blank"))
+        self.assertEqual(sorted(self.kept()), ["last-screen.xml", "logcat.txt", "output.txt"])
 
     def test_a_device_that_stops_answering_still_records_every_result(self):
         started = time.monotonic()
