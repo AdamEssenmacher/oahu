@@ -9,7 +9,8 @@ import XCTest
 /// 3. a change from the view model shows at once, except during a composition, after which it shows;
 /// 4. a composition is never ended by a settled value or a view-model change;
 /// 5. one edit per distinct proposal;
-/// 6. what the screen draws from the settled value, such as a style, shows on the field while editing.
+/// 6. the field is asked to draw what the screen makes of the settled value while editing, which for a
+///    `foregroundStyle` on a `TextField` in a row shows it.
 @MainActor
 final class TextEditingUITests: XCTestCase {
     private var app: XCUIApplication!

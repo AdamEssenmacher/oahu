@@ -40,9 +40,10 @@ import SwiftUI
 ///   again, which updates the field's view. A focused field did not draw a `foregroundStyle` it was given during its
 ///   own edit, so a modifier that reads the model, as one that turns a value red when it fails a check, kept the
 ///   style from before the key until the field's view was next updated, as when focus left it (iOS 17.5 and 27.2);
-///   with this read the style shows while the user types, whether the modifier is in the content or on this view.
-///   The read gives the field the text it shows, so nothing is written and the caret stays. A field with no
-///   `OahuSettled` has no such read, and draws the style at its next update.
+///   with this read a `TextField` drew the style while the user typed, whether the modifier was in the content or on
+///   this view. The read is asked for once, and nothing checks that the field drew the style: this view does not
+///   know what its content draws. The read gives the field the text it shows, so nothing is written and the caret
+///   stays. A field with no `OahuSettled` has no such read, and draws the style at its next update.
 /// - A second keystroke during a hold: the field shows the held text B, so SwiftUI sets B with the key, while the
 ///   model holds S. The view finds the user's change from B to that text, as one replacement, and makes it to the
 ///   model's value, read just before, which it proposes: after a refusal of "ab1" over "ab", a "c" proposes "abc", and
