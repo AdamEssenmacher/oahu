@@ -37,7 +37,7 @@ public final class SmokeScreens: NSObject {
     @objc public static func holdAwaited() {
         guard let model = greetingModel else { return }
         Task {
-            await model.holdAwaited()
+            await model.hold()
             holdReturns += 1
         }
     }
@@ -134,9 +134,11 @@ final class SmokeGreetingModel {
         opened.onChange { [weak self] in self?.greeting = $0 }
     }
 
+    // The two functions of a method that returns a Task, as the emitter writes them: a call with `await` picks the
+    // async one, and a call without it the other.
     func hold() { connection.run(0) { _ in } }
 
-    func holdAwaited() async { await connection.runAwaited(0) { _ in } }
+    func hold() async { await connection.runAwaited(0) { _ in } }
 
     func close() { connection.close() }
 }
