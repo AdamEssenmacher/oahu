@@ -1176,15 +1176,91 @@ class OahuTextFieldStateTest {
         assertEquals(listOf("zzzzc", "zzzzxc"), model.proposals)
     }
 
-    /** The typed regional indicator joins the model's into one flag, and the caret goes after the flag. */
+    // An edit made of text the model did not change is made to its value; one that touches what the model changed, or
+    // several edits at once, leave the model's value, which the field shows with the selection mapped by the caret
+    // rule, as for a change of the model's own.
+
+    /** The typed regional indicator would make the model's "🇸" half of a flag, so it touches what the model changed. */
     @Test
-    fun aModelChangeThenARegionalIndicatorThatMakesAFlagInOneTurnPutsTheCaretAfterTheFlag() {
+    fun aModelChangeThenARegionalIndicatorThatJoinsTheModelsCharacterInOneTurnShowsTheModelsValue() {
         val model = Model("ab")
         changeThenEdit(model, 0, 0, "🇸b") { commitText("🇺", 1) }
-        assertShows("🇺🇸b", TextRange(4))
+        assertShows("🇸b", TextRange(0))
+        assertEquals("🇸b", model.text)
+        assertEquals(emptyList<String>(), model.proposals)
+    }
+
+    @Test
+    fun aModelChangeThenACombiningMarkRightAfterWhatItChangedInOneTurnShowsTheModelsValue() {
+        val model = Model("ab")
+        changeThenEdit(model, 2, 2, "ze") { commitText("\u0301", 1) }
+        assertShows("ze", TextRange(2))
+        assertEquals(emptyList<String>(), model.proposals)
+    }
+
+    @Test
+    fun aModelChangeThenACombiningMarkOnTextItDidNotChangeInOneTurnKeepsTheMark() {
+        val model = Model("abc")
+        changeThenEdit(model, 3, 3, "Zbc") { commitText("\u0301", 1) }
+        assertShows("Zbc\u0301", TextRange(4))
+        assertEquals(listOf("Zbc\u0301"), model.proposals)
+    }
+
+    /** raf:ba37047b04. The change list says the first "a" was deleted, before the "Z" the model put in. */
+    @Test
+    fun aModelChangeThenABackspaceOfTheFirstOfTwoEqualLettersInOneTurnKeepsTheModelsChange() {
+        val model = Model("aab")
+        changeThenEdit(model, 1, 1, "aZb") { deleteSurroundingText(1, 0) }
+        assertShows("Zb", TextRange(0))
         type("x")
-        assertShows("🇺🇸xb", TextRange(5))
-        assertEquals(listOf("🇺🇸b", "🇺🇸xb"), model.proposals)
+        assertShows("xZb", TextRange(1))
+        assertEquals(listOf("Zb", "xZb"), model.proposals)
+    }
+
+    /** raf:ac69d9a818. A batch that makes two changes is several edits at once. */
+    @Test
+    fun aModelChangeThenTwoChangesInOneBatchShowTheModelsValue() {
+        val model = Model("abc")
+        changeThenEdit(model, 0, 0, "aZc") {
+            beginBatchEdit()
+            commitText("x", 1)
+            setSelection(4, 4)
+            commitText("y", 1)
+            endBatchEdit()
+        }
+        assertShows("aZc", TextRange(0))
+        assertEquals("aZc", model.text)
+        assertEquals(emptyList<String>(), model.proposals)
+    }
+
+    /** raf:e44ddd8c9b. The key goes before the "Z" the model added. */
+    @Test
+    fun aModelChangeThatAddsTextThenAKeyBeforeItInOneTurnMakesTheKeyToTheModelsValue() {
+        val model = Model("ab")
+        changeThenEdit(model, 1, 1, "abZ") { commitText("b", 1) }
+        assertShows("abbZ", TextRange(2))
+        type("x")
+        assertShows("abxbZ", TextRange(3))
+        assertEquals(listOf("abbZ", "abxbZ"), model.proposals)
+    }
+
+    /** raf:e44ddd8c9b. The key goes at the start of the part the model changed, which is before it. */
+    @Test
+    fun aModelChangeThenAKeyAtTheStartOfWhatItChangedInOneTurnMakesTheKeyToTheModelsValue() {
+        val model = Model("aXa")
+        changeThenEdit(model, 0, 0, "bXa") { commitText("a", 1) }
+        assertShows("abXa", TextRange(1))
+        assertEquals(listOf("abXa"), model.proposals)
+    }
+
+    /** raf:5f7d2b546b. The selected "bc" is part of what the model changed. */
+    @Test
+    fun aModelChangeThenAKeyOverASelectionItChangedInOneTurnShowsTheModelsValue() {
+        val model = Model("abcd")
+        changeThenEdit(model, 1, 3, "aXYZd") { commitText("q", 1) }
+        assertShows("aXYZd", TextRange(1, 4))
+        assertEquals("aXYZd", model.text)
+        assertEquals(emptyList<String>(), model.proposals)
     }
 
     /** Without the pending write, "y" would be made to the model's value as "yZabcd". */

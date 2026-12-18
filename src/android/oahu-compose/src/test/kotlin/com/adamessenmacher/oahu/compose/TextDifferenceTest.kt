@@ -9,15 +9,16 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * The text functions behind the caret of a bound text field, and behind a key typed after the model changed, as tables
- * of cases: each row is a label, the inputs and what is expected. Offsets and lengths count graphemes unless a table
- * says UTF-16, so the rows with emoji and combining marks check that no replacement and no offset splits one. The rows
- * are those of the Swift package's `TextDifferenceTests`: its `affixes`, `maps`, `toCharacters`, `toUTF16`,
- * `selections` and `rebases` tables, with the texts split by [graphemes] on each SDK the tests run on. The
- * `insertions` and `carried` tables, and rows marked "not in the Swift tables", are added here. As in the
- * Swift tables, the common suffix wins a tie for a caret and a selection's start, and the common prefix for a
- * selection's end. The Swift tables also have rows for a refused edit inside a run of equal characters, which Compose
- * does not need, as it restores the selection from before a refused edit.
+ * The text functions behind the caret of a bound text field, and behind an edit made after the model changed, as
+ * tables of cases: each row is a label, the inputs and what is expected. Offsets and lengths count graphemes unless a
+ * table says UTF-16, so the rows with emoji and combining marks check that no replacement and no offset splits one.
+ * The `affixes`, `maps`, `toUnits`, `toUtf16` and `selections` rows are those of the Swift package's
+ * `TextDifferenceTests` (its `affixes`, `maps`, `toCharacters`, `toUTF16` and `selections` tables), with the texts
+ * split by [graphemes] on each SDK the tests run on. Rows marked "not in the Swift tables" are added here, and so are
+ * the `places` and `carries` tables, as Compose takes an edit from the field's change list. As in the Swift tables,
+ * the common suffix wins a tie for a caret and a selection's start, and the common prefix for a selection's end. The
+ * Swift tables also have rows for a refused edit inside a run of equal characters, which Compose does not need, as it
+ * restores the selection from before a refused edit.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28, 36])
@@ -187,151 +188,162 @@ class TextDifferenceTest {
         assertTrue(differing > 0)
     }
 
-    /** Where [y] only adds text to [x], the offsets of [x] it may have been added at, from [first] to [last]. */
-    private class Insertions(val label: String, val x: String, val y: String, val first: Int?, val last: Int?)
-
-    private val insertions = listOf(
-        Insertions("text added at the end", "ab", "abc", 2, 2),
-        Insertions("text added at the start", "ab", "xab", 0, 0),
-        Insertions("text added to an empty text", "", "$", 0, 0),
-        Insertions("a letter added in a run of equal letters", "bok", "book", 1, 2),
-        Insertions("equal texts", "ab", "ab", null, null),
-        Insertions("a shorter text", "abc", "ab", null, null),
-        Insertions("a text that replaces some of the other", "ab", "aXYc", null, null),
-        Insertions("an emoji added after an emoji", "a👍🏽", "a👍🏽👍🏽", 1, 2),
-    )
-
-    @Test
-    fun theOffsetsAnAddedTextMayHaveBeenAddedAt() = check(insertions, { it.label }) {
-        TextDifference.insertions(graphemes(it.x), graphemes(it.y)) == it.first?.let { first -> first..it.last!! }
-    }
-
-    /** The held text, what the edit made of it, the model's value, and the text the change makes of that value. */
-    private class Rebase(val label: String, val base: String, val typed: String, val model: String, val rebased: String?)
-
-    /** The rows of the Swift package's `rebases` table: null where there is no change, or it has no place. */
-    private val rebases = listOf(
-        Rebase("a key after a refused digit", "ab1", "ab1c", "ab", "abc"),
-        Rebase("a key after an upper-cased one", "a", "ab", "A", "Ab"),
-        Rebase("a third key, upper case", "ab", "abc", "AB", "ABc"),
-        Rebase("a backspace inside the part that differs", "ab", "a", "AB", null),
-        Rebase("an insertion inside the part that differs", "ab", "axb", "AB", null),
-        Rebase("a backspace of the refused digit", "ab1", "ab", "ab", "ab"),
-        Rebase("a deletion ending at the part that differs", "ab1", "a1", "ab", "a"),
-        Rebase("a paste over a selection before it", "abcd1", "axyd1", "abcd", "axyd"),
-        Rebase("a model that changed by itself", "ab1", "ab1c", "zab", "zabc"),
-        Rebase("no change", "abc", "abc", "ABC", null),
-        Rebase("a model equal to the held text", "ab", "abc", "ab", "abc"),
-        Rebase("an empty held text", "", "a", "X", null),
-        Rebase("all of the held text deleted", "ab1", "", "ab", ""),
-        Rebase("a model that the held text is a prefix of", "ab", "abx", "abc", null),
-        Rebase("a key that brings a refused backspace back to the model's value", "ab", "abc", "abc", null),
-        Rebase("a clear of a held prefix of the model", "ab", "", "abc", null),
-        Rebase("a second backspace during the hold of a refused one", "ab", "a", "abc", null),
-        Rebase("a key into an empty held text the model prefixed", "", "5", "$", null),
-        Rebase("a key away from where the model only added text", "1234", "12345", "1,234", "1,2345"),
-        Rebase("a held text that the model is a prefix of", "abc", "abcd", "ab", "abd"),
-        Rebase("a key after an emoji the model refused", "a👍🏽", "a👍🏽b", "a", "ab"),
-        Rebase("a key after an emoji whose skin tone the model dropped", "a👍🏽", "a👍🏽x", "a👍", "a👍x"),
-        Rebase("a key before an emoji whose skin tone the model dropped", "x👍🏽y", "xz👍🏽y", "x👍y", "xz👍y"),
-        Rebase("a key after a family emoji the model shortened", "👨‍👩‍👧", "👨‍👩‍👧!", "👨‍👩", "👨‍👩!"),
-        Rebase(
-            "a key after a refused digit following a combining mark", "cafe\u0301" + "1", "cafe\u0301" + "1!",
-            "cafe\u0301", "cafe\u0301!",
-        ),
-        Rebase("a combining mark that makes a new character of one the model changed", "ab", "ab\u0301", "aB", "ab\u0301"),
-        Rebase("a key in a run of equal characters the model added to", "bok", "bxok", "book", null),
-        Rebase("a second backspace during the hold of a refused one at the end", "50", "5", "50%", null),
-        Rebase("a clear of a held text the model added to", "50", "", "50%", null),
-        Rebase("a key typed after the model changed, not in the Swift tables", "ab", "abc", "zz", "zzc"),
-        Rebase("a backspace inside a text the model replaced, not in the Swift tables", "Hello", "Hell", "Goodbye world", null),
-    )
-
-    @Test
-    fun theUsersChangeIsMadeToTheModelsValue() = check(rebases, { it.label }) {
-        TextDifference.rebase(graphemes(it.typed), graphemes(it.base), graphemes(it.model)) == it.rebased
-    }
-
     /**
-     * The selection an edit of [base] left in [typed], in UTF-16 offsets, carried by the caret rule into the text the
-     * edit makes of [model]: the selection the same edit would have left had it been made to the model's value.
+     * The model changed [base] to [model], and the user replaced the UTF-16 range [start] to [end] of [base] with [r]:
+     * the text that change makes of [model], or null where it has no place and the model's value wins.
      */
-    private class Carried(
+    private class Place(
         val label: String,
         val base: String,
-        val typed: String,
-        val selection: TextRange,
         val model: String,
-        val rebased: String,
+        val start: Int,
+        val end: Int,
+        val r: String,
+        val placed: String?,
+    )
+
+    private val places = listOf(
+        Place("a key at the end after the model replaced the text", "ab", "zz", 2, 2, "c", "zzc"),
+        Place("a key at the end after the model added text at the start", "ab", "xab", 2, 2, "c", "xabc"),
+        Place("a key at the start after the model added text at the end", "ab", "abz", 0, 0, "c", "cabz"),
+        Place("a key in text the model did not change", "abcd", "Abcd", 2, 2, "y", "Abycd"),
+        Place("a backspace after the model added text at the start", "abc", "Zabc", 2, 3, "", "Zab"),
+        Place("a forward delete after the model added text at the end", "abc", "abcZ", 0, 1, "", "bcZ"),
+        Place("a key over a selection", "abcd", "abcdZ", 1, 3, "x", "axdZ"),
+        Place("a paste", "ab", "zz", 2, 2, "xyz", "zzxyz"),
+        Place("an emoji", "ab", "Zab", 2, 2, "👍🏽", "Zab👍🏽"),
+        Place("a key before an emoji whose skin tone the model dropped", "a👍🏽b", "a👍b", 1, 1, "x", "ax👍b"),
+        Place("a key the model will cut", "ab", "wxyz", 0, 0, "c", "cwxyz"),
+        Place("a row added back with other text", "A1", "fresh", 2, 2, "3", "fresh3"),
+        Place("a key in a run of equal letters", "ab", "Zab", 1, 1, "b", "Zabb"),
+        Place("a backspace in a run of equal letters", "aab", "aabZ", 0, 1, "", "abZ"),
+        Place("a backspace of the first of two equal letters, raf:ba37047b04", "aab", "aZb", 0, 1, "", "Zb"),
+        Place("a key before text the model added, raf:e44ddd8c9b", "ab", "abZ", 1, 1, "b", "abbZ"),
+        Place("a key at the start of the part the model changed, raf:e44ddd8c9b", "aXa", "bXa", 0, 0, "a", "abXa"),
+        Place("a key over a selection the model changed, raf:5f7d2b546b", "abcd", "aXYZd", 1, 3, "q", null),
+        Place("a backspace inside the part the model changed", "Hello", "Goodbye world", 4, 5, "", null),
+        Place("a key where the model only added text", "ab", "abc", 2, 2, "c", null),
+        Place("a row added back with text added where the key goes", "A1", "A1 fresh", 2, 2, "3", null),
+        Place("a key at the start of a run the model added to", "bok", "book", 1, 1, "x", null),
+        Place("a key at the end of a run the model added to", "bok", "book", 2, 2, "x", null),
+        Place("a deletion of a letter the model deleted one of", "aa", "a", 0, 1, "", null),
+        Place("a backspace of a letter the model deleted", "abx", "ab", 2, 3, "", null),
+        Place("a key at the start of a text the model shortened", "aa", "a", 0, 0, "x", "xa"),
+        Place("a key at the end of a text the model shortened", "aa", "a", 2, 2, "x", "ax"),
+        Place("a key inside a text the model shortened", "aa", "a", 1, 1, "x", null),
+        Place("a regional indicator that joins the model's into a flag", "ab", "🇸b", 0, 0, "🇺", null),
+        Place("a combining mark right after the part the model changed", "ab", "ze", 2, 2, "\u0301", null),
+        Place("a combining mark on text the model did not change", "abc", "Zbc", 3, 3, "\u0301", "Zbc\u0301"),
+        Place("an end inside a grapheme of the shown text", "a👍🏽", "Za👍🏽", 2, 2, "x", null),
+    )
+
+    @Test
+    fun aChangeInTextTheModelDidNotChangeIsMadeToTheModelsValue() = check(places, { it.label }) {
+        TextDifference.place(it.base, it.model, it.start, it.end, it.r)?.text == it.placed
+    }
+
+    /** As [Place], with the selection the edit left in the typed text, in UTF-16, and where it is in the text made. */
+    private class Carry(
+        val label: String,
+        val base: String,
+        val model: String,
+        val start: Int,
+        val end: Int,
+        val r: String,
+        val selection: TextRange,
         val carried: TextRange,
     )
 
-    private val carried = listOf(
-        Carried("a key at the end", "ab", "abc", TextRange(3), "zz", "zzc", TextRange(3)),
-        Carried("a key at the start", "ab", "cab", TextRange(1), "abz", "cabz", TextRange(1)),
-        Carried("a backspace", "abc", "ab", TextRange(2), "Zabc", "Zab", TextRange(3)),
-        Carried("a forward delete", "abc", "bc", TextRange(0), "abcZ", "bcZ", TextRange(0)),
-        Carried("a key over a selection", "abcd", "axd", TextRange(2), "abcdZ", "axdZ", TextRange(2)),
-        Carried("an emoji after an emoji the model changed", "a👍🏽", "a👍🏽👍🏽", TextRange(9), "a👍", "a👍👍🏽", TextRange(7)),
-        Carried("a key in a run of equal letters", "ab", "abb", TextRange(2), "Zab", "Zabb", TextRange(3)),
-        Carried("a backspace in a run of equal letters", "aab", "ab", TextRange(0), "aabZ", "abZ", TextRange(0)),
-        Carried("a key that leaves the caret before it", "ab", "abc", TextRange(2), "zz", "zzc", TextRange(2)),
-        Carried(
-            "a caret set inside the part the model replaced goes to the end of what replaced it", "ab", "abc",
-            TextRange(1), "zzzz", "zzzzc", TextRange(4),
-        ),
-        Carried("a regional indicator that joins the model's into a flag", "ab", "🇺ab", TextRange(2), "🇸b", "🇺🇸b", TextRange(4)),
-        Carried("a range stays a range", "abcd", "abxcd", TextRange(2, 3), "abcdZ", "abxcdZ", TextRange(2, 3)),
+    private val carries = listOf(
+        Carry("a key at the end", "ab", "zz", 2, 2, "c", TextRange(3), TextRange(3)),
+        Carry("a key that leaves the caret before it", "ab", "zz", 2, 2, "c", TextRange(2), TextRange(2)),
+        Carry("a caret set inside the part the model changed", "ab", "zzzz", 2, 2, "c", TextRange(1), TextRange(4)),
+        Carry("a key in a run of equal letters", "ab", "Zab", 1, 1, "b", TextRange(2), TextRange(3)),
+        Carry("a backspace in a run of equal letters", "aab", "aabZ", 0, 1, "", TextRange(0), TextRange(0)),
+        Carry("a backspace of the first of two equal letters", "aab", "aZb", 0, 1, "", TextRange(0), TextRange(0)),
+        Carry("a key before text the model added", "ab", "abZ", 1, 1, "b", TextRange(2), TextRange(2)),
+        Carry("a key at the start of the part the model changed", "aXa", "bXa", 0, 0, "a", TextRange(1), TextRange(1)),
+        Carry("an emoji after text the model added", "ab", "Zab", 2, 2, "👍🏽", TextRange(6), TextRange(7)),
+        Carry("a range stays a range", "abcd", "abcdZ", 2, 2, "x", TextRange(2, 3), TextRange(2, 3)),
+        Carry("a reversed range stays reversed", "ab", "abZ", 0, 0, "xy", TextRange(2, 0), TextRange(2, 0)),
     )
 
     @Test
-    fun theSelectionAnEditLeftIsCarriedIntoTheModelsValue() = check(carried, { it.label }) {
-        val rebased = TextDifference.rebase(graphemes(it.typed), graphemes(it.base), graphemes(it.model))
-        rebased == it.rebased &&
-            TextDifference.map(it.selection, graphemes(it.typed), graphemes(rebased)) == it.carried
+    fun theSelectionAnEditLeftIsCarriedByTheLengths() = check(carries, { it.label }) {
+        TextDifference.place(it.base, it.model, it.start, it.end, it.r)?.carry(it.selection) == it.carried
     }
 
-    /**
-     * For random held texts, edits of them and selections at grapheme boundaries, with the model's value equal to the
-     * held text, the edit is made into itself and the selection is carried to itself.
-     */
-    @Test
-    fun withAnUnchangedModelTheEditAndItsSelectionAreKept() {
-        val random = java.util.Random(890)
-        val alphabet = listOf("a", "b", "👍🏽", "e\u0301")
+    /** Random texts over letters, an emoji, a letter with a combining mark and regional indicators. */
+    private class Changes(seed: Long) {
+        val random = java.util.Random(seed)
+        private val alphabet = listOf("a", "b", "👍🏽", "e\u0301", "🇺", "🇸")
+
         fun text() = (0 until random.nextInt(6)).joinToString("") { alphabet[random.nextInt(alphabet.size)] }
+
+        fun replacement() = if (random.nextInt(4) == 0) "\u0301" else text()
+
+        /** A UTF-16 range of [text] between graphemes, as [start] to [end]. */
+        fun range(text: String): Pair<Int, Int> {
+            val units = graphemes(text)
+            val ends = List(2) { random.nextInt(units.size + 1) }.sorted()
+            return TextDifference.utf16(ends[0], units) to TextDifference.utf16(ends[1], units)
+        }
+    }
+
+    /** For random texts and changes, putting the replaced range of the shown text back in place of the change gives the model's value. */
+    @Test
+    fun aChangeMadeToTheModelsValueIsUndoneByPuttingTheReplacedTextBack() {
+        val changes = Changes(9051)
         val failures = mutableListOf<String>()
-        repeat(2000) {
-            val base = text()
-            val typed = text()
-            if (typed == base) return@repeat
-            val units = graphemes(typed)
-            val ends = List(2) { TextDifference.utf16(random.nextInt(units.size + 1), units) }
-            val selection = TextRange(ends[0], ends[1])
-            val rebased = TextDifference.rebase(units, graphemes(base), graphemes(base))
-            val mapped = rebased?.let { TextDifference.map(selection, units, graphemes(it)) }
-            if (rebased != typed || mapped != selection) failures += "\"$base\" to \"$typed\" at $selection: $rebased, $mapped"
+        var placed = 0
+        repeat(5000) {
+            val base = changes.text()
+            val model = changes.text()
+            if (model == base) return@repeat
+            val (start, end) = changes.range(base)
+            val r = changes.replacement()
+            val result = TextDifference.place(base, model, start, end, r) ?: return@repeat
+            placed++
+            val back = result.text.substring(0, result.at) + base.substring(start, end) +
+                result.text.substring(result.at + r.length)
+            if (back != model) failures += "\"$base\" to \"$model\", $start..$end with \"$r\": \"${result.text}\""
         }
         assertTrue("${failures.size} cases, first ${failures.take(5)}", failures.isEmpty())
+        assertTrue(placed > 0)
     }
 
     /**
-     * For every held text and model value of up to four letters over "ab", a typed text equal to the model's value,
-     * or empty, is made into itself or into nothing, never into another text: a key that brings the field back to the
-     * model's value and a clear are never made into something else.
+     * For random texts and changes, a change made to the model's value lies wholly in the shown text's sure prefix, up
+     * to p, or its sure suffix, from n - s, as [TextDifference.place] defines them.
      */
     @Test
-    fun aTextEqualToTheModelsValueOrEmptyIsMadeIntoItselfOrNothing() {
-        val texts = (0..4).flatMap { length -> words(length) }
+    fun aChangeMadeToTheModelsValueLiesInTextTheModelSurelyDidNotChange() {
+        val changes = Changes(9052)
         val failures = mutableListOf<String>()
-        for (base in texts) for (model in texts) {
-            if (model == base) continue
-            for (typed in listOf(model, "")) {
-                val rebased = TextDifference.rebase(graphemes(typed), graphemes(base), graphemes(model)) ?: continue
-                if (rebased != typed) failures += "B \"$base\" M \"$model\" T \"$typed\" gives \"$rebased\""
+        var placed = 0
+        var refused = 0
+        repeat(5000) {
+            val base = changes.text()
+            val model = changes.text()
+            if (model == base) return@repeat
+            val (start, end) = changes.range(base)
+            if (TextDifference.place(base, model, start, end, changes.replacement()) == null) {
+                refused++
+                return@repeat
             }
+            placed++
+            val b = graphemes(base)
+            val m = graphemes(model)
+            val shorter = minOf(b.size, m.size)
+            val prefix = (0..shorter).last { b.subList(0, it) == m.subList(0, it) }
+            val suffix = (0..shorter).last { b.subList(b.size - it, b.size) == m.subList(m.size - it, m.size) }
+            val overlap = maxOf(0, prefix + suffix - shorter)
+            val us = TextDifference.units(start, b)
+            val ue = TextDifference.units(end, b)
+            if (ue > prefix - overlap && us < b.size - (suffix - overlap)) failures += "\"$base\" to \"$model\", $start..$end"
         }
         assertTrue("${failures.size} cases, first ${failures.take(5)}", failures.isEmpty())
+        assertTrue(placed > 0 && refused > 0)
     }
 
     private fun words(length: Int): List<String> =

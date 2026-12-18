@@ -10,7 +10,7 @@ import java.util.Locale
  * the text the user typed, and to make a key typed on a text the model has since changed to the model's value. A text
  * is a list of units, each one grapheme as [graphemes] splits it, so no replacement and no offset splits an emoji with
  * a modifier or a joiner, or a letter with a combining mark. Offsets count units, except where a function says it
- * takes UTF-16 offsets, as a text field's selection does. Nothing here splits a text itself.
+ * takes UTF-16 offsets, as a text field's selection does. Nothing here splits a text itself, except [place].
  */
 internal object TextDifference {
     /**
@@ -29,42 +29,59 @@ internal object TextDifference {
     }
 
     /**
-     * Where [y] only adds text to [x], the unit offsets of [x] it may have been added at: more than one where the text
-     * added is in a run of equal units, as "bok" and "book" at 1 and 2. [affixes] puts the change at the last. Null
-     * when [y] does not only add text to [x].
-     */
-    fun insertions(x: List<String>, y: List<String>): IntRange? {
-        val (prefix, suffix) = affixes(x, y)
-        if (y.size <= x.size || prefix + suffix != x.size) return null
-        var fullSuffix = suffix
-        while (fullSuffix < x.size && x[x.size - 1 - fullSuffix] == y[y.size - 1 - fullSuffix]) fullSuffix++
-        return (x.size - fullSuffix)..prefix
-    }
-
-    /**
-     * The user's change of [base] into [typed], made to [model] instead: the change is the one replacement that
-     * [affixes] finds between [base] and [typed], and each of its ends is mapped from [base] into [model] by [map].
-     * Null when there is no change to make: [typed] equals [base], or an end of the change has no place in [model].
-     * An end has no place when it lies strictly inside the part where [base] and [model] differ, where no offset of
-     * [model] corresponds to it, or when the model only added text to [base] and the end is at one of the
-     * [insertions], where it cannot be told whether the change goes before or after the text the model added.
+     * The user's one change of [base], the UTF-16 range [start] to [end] replaced with [replacement], made to [model]
+     * instead, where the model changed [base] by itself. Null when the change has no place in [model], and the model's
+     * value is to win.
      *
-     * So "c" typed at the end of "ab" over the model's "zz" gives "zzc"; a backspace at the end of "Hello" over
-     * "Goodbye world" has no place, as its ends are inside the part that differs; and "c" at the end of "ab" over
-     * "abc" has none either, as the model only added the "c" there. A change elsewhere is still made: "5" at the end
-     * of "1234" over "1,234" gives "1,2345".
+     * The part of [base] the model may have changed runs from p to n - s, in graphemes, where n is the length of
+     * [base]: P and S are the full common prefix and suffix of [base] and [model], each up to the shorter text and
+     * found without regard to the other, d is the length by which they overlap there, and p = P - d, s = S - d. The
+     * model only added text when [model] is longer and P + S is at least n. The change has a place when it lies in
+     * text the model did not change: a replacement of something that ends at p or before, or starts at n - s or
+     * after; an insertion before p or after n - s, or at p or n - s too when the model did not only add text, as
+     * where it only added it cannot be told which side of the added text the insertion goes. Each end of the change
+     * must be between two graphemes of [base], and the model's part must start and end between two graphemes of the
+     * text made, so the change does not join a grapheme with what the model changed: "🇺" typed before a model's
+     * "🇸" has no place.
+     *
+     * So "c" typed at the end of "ab" over the model's "zz" gives "zzc", and a backspace at the end of "Hello" over
+     * "Goodbye world" has no place, as it touches what the model changed.
      */
-    fun rebase(typed: List<String>, base: List<String>, model: List<String>): String? {
-        if (typed == base) return null
-        val (prefix, suffix) = affixes(base, typed)
-        val (same, sameEnd) = affixes(base, model)
-        val ends = listOf(prefix, base.size - suffix)
-        val added = insertions(base, model)
-        if (ends.any { (it > same && it < base.size - sameEnd) || added?.contains(it) == true }) return null
-        val start = map(ends[0], base, model)
-        val end = maxOf(start, map(ends[1], base, model))
-        return model.subList(0, start).joinToString("") + typed.subList(prefix, typed.size - suffix).joinToString("") +
-            model.subList(end, model.size).joinToString("")
+    fun place(base: String, model: String, start: Int, end: Int, replacement: String): Placed? {
+        val baseUnits = graphemes(base)
+        val modelUnits = graphemes(model)
+        val us = units(start, baseUnits)
+        val ue = units(end, baseUnits)
+        if (utf16(us, baseUnits) != start || utf16(ue, baseUnits) != end) return null
+        val n = baseUnits.size
+        val m = modelUnits.size
+        val shorter = minOf(n, m)
+        var fullPrefix = 0
+        while (fullPrefix < shorter && baseUnits[fullPrefix] == modelUnits[fullPrefix]) fullPrefix++
+        var fullSuffix = 0
+        while (fullSuffix < shorter && baseUnits[n - 1 - fullSuffix] == modelUnits[m - 1 - fullSuffix]) fullSuffix++
+        val overlap = maxOf(0, fullPrefix + fullSuffix - shorter)
+        val p = fullPrefix - overlap
+        val s = fullSuffix - overlap
+        val onlyAdded = m > n && fullPrefix + fullSuffix >= n
+        val before = if (us < ue) ue <= p else us < p || (us == p && !onlyAdded)
+        val after = !before && if (us < ue) us >= n - s else us > n - s || (us == n - s && !onlyAdded)
+        if (!before && !after) return null
+        // The prefix and the suffix are the same in both texts, so the change keeps its UTF-16 range before the
+        // model's part and moves by the difference in length after it.
+        val shift = model.length - base.length
+        val at = if (before) start else start + shift
+        val text = model.substring(0, at) + replacement + model.substring(if (before) end else end + shift)
+        val grown = replacement.length - (end - start)
+        // The model's part, in the typed text and in the text made.
+        val typedStart = utf16(p, baseUnits) + if (before) grown else 0
+        val typedEnd = utf16(n - s, baseUnits) + if (before) grown else 0
+        val textUnits = graphemes(text)
+        val partStart = typedStart
+        val partEnd = typedEnd + shift
+        if (utf16(units(partStart, textUnits), textUnits) != partStart) return null
+        if (utf16(units(partEnd, textUnits), textUnits) != partEnd) return null
+        return Placed(text, at, typedStart, typedEnd, shift)
     }
 
     /**
@@ -130,6 +147,27 @@ internal object TextDifference {
 
 /** The common prefix and the common suffix that does not overlap it, in units. */
 internal data class Affixes(val prefix: Int, val suffix: Int)
+
+/**
+ * A user's change made to the model's value by [TextDifference.place]: the [text] made, the UTF-16 offset [at] of the
+ * replacement in it, and, in the text the user typed, the UTF-16 range [typedStart] to [typedEnd] of the part of the
+ * text the model changed, which [shift] UTF-16 units of the model's change move in [text].
+ */
+internal data class Placed(val text: String, val at: Int, val typedStart: Int, val typedEnd: Int, val shift: Int) {
+    /**
+     * Where an offset of the typed text is in [text], with no comparison of texts: one up to the model's part stays,
+     * one from its end moves by [shift], and one inside it, which only a selection the keyboard set apart from the
+     * change can be, goes to the end of the model's part.
+     */
+    fun carry(offset: Int): Int = when {
+        offset <= typedStart -> offset
+        offset >= typedEnd -> offset + shift
+        else -> typedEnd + shift
+    }
+
+    /** [selection] of the typed text, each end carried by [carry]; a reversed one stays reversed. */
+    fun carry(selection: TextRange): TextRange = TextRange(carry(selection.start), carry(selection.end))
+}
 
 /** [text] split into its graphemes, the user-perceived characters, as Android's ICU finds them. */
 internal fun graphemes(text: String): List<String> {
