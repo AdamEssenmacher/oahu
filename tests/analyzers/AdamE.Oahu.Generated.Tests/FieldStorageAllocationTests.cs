@@ -37,12 +37,19 @@ public sealed class FieldStorageAllocationTests
     // Rows in the smaller message. The larger has twice as many, so the difference is this many rows.
     private const int Rows = 1000;
 
+    // Times each count is measured. The smallest counts.
+    private const int Rounds = 5;
+
     // Reading a list of a type that cannot contain itself allocates the list's array and what each item is made of,
     // and nothing more for each item. Compare a message with twice as many rows as another, so that what reading any
     // message allocates once cancels out, with the same rows built and their arrays allocated here. The counts are
-    // bytes the runtime reports for this thread, so the comparison is exact and depends on no timing. That holds only
-    // because the project runs no collection in the background: one running while this measures, started by other
-    // tests' allocations, can change this thread's count by kilobytes either way.
+    // bytes the runtime reports for this thread, so the comparison is exact.
+    //
+    // The runtime can also allocate on this thread on its own, once, at a time that other threads decide: 12,360
+    // bytes in one measurement of the six, on macOS and on Windows, while other tests ran. So each count is the
+    // smallest of a few rounds, as the core tests' Allocations does: a one-off allocation shows in one round only,
+    // and one the reader makes on every call shows in every round. A collection in the background can raise every
+    // round, started by other tests' allocations, so the project runs none.
     [Fact]
     public void Reading_rows_whose_type_cannot_contain_itself_allocates_only_the_rows()
     {
@@ -61,6 +68,9 @@ public sealed class FieldStorageAllocationTests
         var exporter = new AllocatedRowsViewModelExporter((IAllocatedRowsViewModel)viewModel);
         loop.Run(() => exporter.Connect(new RecordingSink()));
 
+        // Room for every call, so that the list of calls does not grow inside a round.
+        standIn.Calls.EnsureCapacity(6 * (1 + Rounds));
+
         long Read(int member, byte[] message)
         {
             var allocated = 0L;
@@ -68,7 +78,7 @@ public sealed class FieldStorageAllocationTests
             {
                 // Once first, so that what the first call allocates, such as the code's own data, is not counted.
                 exporter.Run(member, message);
-                allocated = Allocated(() => exporter.Run(member, message));
+                allocated = Smallest(() => Allocated(() => exporter.Run(member, message)));
             });
             return allocated;
         }
@@ -80,7 +90,7 @@ public sealed class FieldStorageAllocationTests
 
         Assert.Empty(loop.TakeFailures());
         loop.Finish();
-        Assert.Equal(12, calls);
+        Assert.Equal(6 * (1 + Rounds), calls);
         Assert.Equal(Built(() => new AllocatedRow(Key(), new AllocatedPoint(1, 2), null)) + Slots<AllocatedRow>(), read);
         Assert.Equal(Built(() => Key()) + Slots<AllocatedRowStruct>(), readStructs);
         Assert.Equal(
@@ -91,18 +101,31 @@ public sealed class FieldStorageAllocationTests
     private static long Built(Func<object> row)
     {
         var rows = new object[Rows];
-        var allocated = Allocated(() =>
+        return Smallest(() =>
         {
-            for (var i = 0; i < Rows; i++)
-                rows[i] = row();
+            var allocated = Allocated(() =>
+            {
+                for (var i = 0; i < Rows; i++)
+                    rows[i] = row();
+            });
+            GC.KeepAlive(rows);
+            return allocated;
         });
-        GC.KeepAlive(rows);
-        return allocated;
     }
 
     // What an array of the larger message's rows allocates beyond one of the smaller's.
     private static long Slots<T>() =>
-        Allocated(() => GC.KeepAlive(new T[2 * Rows])) - Allocated(() => GC.KeepAlive(new T[Rows]));
+        Smallest(() => Allocated(() => GC.KeepAlive(new T[2 * Rows]))) -
+        Smallest(() => Allocated(() => GC.KeepAlive(new T[Rows])));
+
+    // The smallest of the rounds' counts.
+    private static long Smallest(Func<long> allocated)
+    {
+        var smallest = long.MaxValue;
+        for (var round = 0; round < Rounds; round++)
+            smallest = Math.Min(smallest, allocated());
+        return smallest;
+    }
 
     private static long Allocated(Action action)
     {
