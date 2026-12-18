@@ -116,9 +116,11 @@ enum Driver {
         var lines = ""
         var sink = 0
         for transport in each.transports {
-            for _ in 0..<each.warmup { transport.step() }
-            if let read = transport.read { sink &+= read() }
-            if let read16 = transport.read16 { sink &+= read16() }
+            autoreleasepool {
+                for _ in 0..<each.warmup { transport.step() }
+                if let read = transport.read { sink &+= read() }
+                if let read16 = transport.read16 { sink &+= read16() }
+            }
         }
         var collections = [Int](repeating: 0, count: each.transports.count)
         let perBlock = each.samples / blocks
@@ -128,21 +130,28 @@ enum Driver {
                 var delivered = [UInt64](repeating: 0, count: perBlock)
                 var read = [UInt64](repeating: 0, count: perBlock)
                 var read16 = [UInt64](repeating: 0, count: perBlock)
-                for _ in 0..<each.preroll * each.batch { transport.step() }
+                autoreleasepool {
+                    for _ in 0..<each.preroll * each.batch { transport.step() }
+                }
                 let before = handler.collections()
                 for sample in 0..<perBlock {
+                    // A pool for each sample's calls, drained inside the time, as the main loop drains one after
+                    // each event in an app. Without it every native object a call autoreleases, such as a peered
+                    // row, would stay until the whole case ended, and the case would run on a heap that only grows.
                     let start = DispatchTime.now().uptimeNanoseconds
-                    for _ in 0..<each.batch { transport.step() }
+                    autoreleasepool {
+                        for _ in 0..<each.batch { transport.step() }
+                    }
                     let arrived = DispatchTime.now().uptimeNanoseconds
                     delivered[sample] = arrived - start
                     // The UTF-8 read comes first, so a string that is bridged once pays for it there.
                     if let readAll = transport.read {
-                        sink &+= readAll()
+                        autoreleasepool { sink &+= readAll() }
                         read[sample] = DispatchTime.now().uptimeNanoseconds - arrived
                     }
                     if let readAll = transport.read16 {
                         let from = DispatchTime.now().uptimeNanoseconds
-                        sink &+= readAll()
+                        autoreleasepool { sink &+= readAll() }
                         read16[sample] = DispatchTime.now().uptimeNanoseconds - from
                     }
                 }
