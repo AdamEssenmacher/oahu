@@ -1,0 +1,128 @@
+name: Test text editing on an iOS simulator
+description: >-
+  Runs the text-editing UI tests of tests/swift/TextEditing on an iPhone simulator of the iOS the caller picks.
+  The caller checks the repository out first and runs on a macOS image.
+
+# The harness types into a SwiftUI text field with the simulator's keyboard. CI runs these steps for iOS 17, the
+# deployment target, and for the oldest and the newest iOS a hosted image has; the nightly workflow runs them for the
+# newest alone. The steps are here so that both workflows run the same ones.
+inputs:
+  xcode:
+    description: The Xcode application to select, such as /Applications/Xcode_26.3.app. Empty keeps the image's own.
+    default: ''
+  download:
+    description: The version of an iOS simulator runtime to download first, such as 17.5. Empty downloads none.
+    default: ''
+  pick:
+    description: The iOS runtime to test on, by version, such as 17.5, or the word oldest or newest for the image's.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Select Xcode
+      if: inputs.xcode != ''
+      env:
+        XCODE: ${{ inputs.xcode }}
+      shell: bash
+      run: |
+        sudo xcode-select -s "$XCODE/Contents/Developer"
+        xcodebuild -version
+
+    # A failed download, or one that leaves no runtime of that version, fails the job. The runtime comes with no
+    # simulator, so this creates an iPhone on it. Right after the Xcode switch the download can fail with "Unable
+    # to connect to simulator", as CoreSimulatorService is not up yet: simctl starts it, and a failed download is
+    # tried twice more. A failure prints xcodebuild's output and the runtimes simctl knows. iOS 17 runtimes exist
+    # only as universal images: asking for the arm64 variant gets "iOS 17.5 (arm64Only) is not available".
+    - name: Download the iOS ${{ inputs.download }} simulator runtime
+      if: inputs.download != ''
+      env:
+        VERSION: ${{ inputs.download }}
+      shell: bash
+      run: |
+        xcrun simctl list runtimes
+        start=$SECONDS
+        downloaded=false
+        for attempt in 1 2 3; do
+          if xcodebuild -downloadPlatform iOS -buildVersion "$VERSION" > "$RUNNER_TEMP/download.log" 2>&1; then
+            downloaded=true
+            break
+          fi
+          echo "::group::Attempt $attempt failed: xcodebuild's output"
+          cat "$RUNNER_TEMP/download.log"
+          echo "::endgroup::"
+          sleep 15
+        done
+        if [ "$downloaded" != true ]; then
+          echo "::error::Downloading the iOS $VERSION simulator runtime failed three times; the output is above."
+          xcrun simctl runtime list || true
+          exit 1
+        fi
+        cat "$RUNNER_TEMP/download.log"
+        echo "Downloaded in $((SECONDS - start)) s."
+        runtime=$(xcrun simctl list runtimes --json | python3 -c '
+        import json, os, sys
+        version = os.environ["VERSION"]
+        print(next((runtime["identifier"] for runtime in json.load(sys.stdin)["runtimes"]
+                    if runtime["platform"] == "iOS" and runtime["version"] == version and runtime["isAvailable"]), ""))
+        ')
+        if [ -z "$runtime" ]; then
+          echo "::error::No available iOS $VERSION simulator runtime after the download."
+          xcrun simctl list runtimes
+          exit 1
+        fi
+        xcrun simctl create "iPhone 15 (iOS $VERSION)" com.apple.CoreSimulator.SimDeviceType.iPhone-15 "$runtime"
+
+    # The iOS runtime the leg names (by version, or the oldest or the newest on the image), and its first available
+    # iPhone. A missing simulator fails the job rather than skipping the tests.
+    - name: Choose an iPhone simulator
+      id: simulator
+      env:
+        PICK: ${{ inputs.pick }}
+      shell: bash
+      run: |
+        udid=$(xcrun simctl list devices available --json | python3 -c '
+        import json, os, re, sys
+        runtimes = json.load(sys.stdin)["devices"]
+        def version(name):
+            match = re.search(r"SimRuntime\.iOS-([0-9-]+)$", name)
+            return tuple(int(part) for part in match.group(1).split("-")) if match else None
+        ios = sorted(((version(name), devices) for name, devices in runtimes.items() if version(name) and devices),
+                     key=lambda runtime: runtime[0])
+        pick = os.environ["PICK"]
+        if pick == "oldest" or pick == "newest":
+            chosen = (ios[0] if pick == "oldest" else ios[-1]) if ios else None
+        else:
+            wanted = tuple(int(part) for part in pick.split("."))
+            chosen = next((runtime for runtime in ios if runtime[0] == wanted), None)
+        phones = [device for device in (chosen[1] if chosen else []) if device["name"].startswith("iPhone")]
+        if phones:
+            print("iOS " + ".".join(map(str, chosen[0])) + ", " + phones[0]["name"], file=sys.stderr)
+        print(phones[0]["udid"] if phones else "")
+        ')
+        if [ -z "$udid" ]; then
+          echo "::error::No available iPhone simulator on the iOS runtime '$PICK' of this image."
+          xcrun simctl list devices available
+          exit 1
+        fi
+        echo "udid=$udid" >> "$GITHUB_OUTPUT"
+
+    # xcodebuild's exit status decides, with its "** TEST SUCCEEDED **" line, and the summary must count at least
+    # one test, so a run that finds none fails. Expected failures (XCTExpectFailure, the plain field before iOS 18)
+    # do not fail the run, and the summary's failure count leaves them out.
+    - name: Run the text-editing UI tests
+      working-directory: tests/swift/TextEditing
+      env:
+        UDID: ${{ steps.simulator.outputs.udid }}
+      shell: bash
+      run: |
+        set -o pipefail
+        xcodebuild test -scheme TextEditing -destination "platform=iOS Simulator,id=$UDID" 2>&1 \
+          | tee "$RUNNER_TEMP/text-editing.log"
+        grep -q '^\*\* TEST SUCCEEDED \*\*' "$RUNNER_TEMP/text-editing.log"
+        grep -Eq "Executed [1-9][0-9]* tests?, with" "$RUNNER_TEMP/text-editing.log"
+        # A test types again the keys UIKit never received and passes, so a run that did so is marked: whether
+        # the simulator dropped them or the keyboard discarded them as an answer replaced the text is not known.
+        if retyped=$(grep -c 'UIKit received [0-9]* of the keys of' "$RUNNER_TEMP/text-editing.log"); then
+          echo "::warning title=Typed keys did not reach UIKit::The text-editing tests typed keys again $retyped times; search the log for 'UIKit received'."
+        fi
