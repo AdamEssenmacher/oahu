@@ -33,7 +33,10 @@ public sealed record Values(
     DateOnly? MaybeDay,
     TimeOnly? MaybeTime,
     OahuList<DateOnly> Days,
-    OahuList<TimeOnly> Times);
+    OahuList<TimeOnly> Times,
+    OahuBytes Content,
+    OahuBytes? MaybeContent,
+    OahuList<OahuBytes> Contents);
 
 /// <summary>An enum whose numbers are not its members' order.</summary>
 public enum Level

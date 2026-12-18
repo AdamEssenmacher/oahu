@@ -1,6 +1,7 @@
 oahu-generated 2
 tool AdamE.Oahu.Build
 language kotlin
+file conformance/values/Attachment.kt
 file conformance/values/DoublePoint.kt
 file conformance/values/Empty.kt
 file conformance/values/Folder.kt
@@ -11,6 +12,7 @@ file conformance/values/Marked.kt
 file conformance/values/Node.kt
 file conformance/values/Paint.kt
 file conformance/values/Pair.kt
+file conformance/values/Payload.kt
 file conformance/values/Point.kt
 file conformance/values/Priority.kt
 file conformance/values/Row.kt

@@ -2,6 +2,7 @@ oahu-generated 2
 tool AdamE.Oahu.Build
 language swift
 file Array.swift
+file Attachment.swift
 file Bool.swift
 file CaseIterable.swift
 file Cases.swift
@@ -15,6 +16,7 @@ file CatalogSpot.swift
 file Choice.swift
 file Color.swift
 file Conformances.swift
+file Data.swift
 file Date.swift
 file Double.swift
 file DoublePoint.swift
@@ -50,6 +52,7 @@ file OahuWriteError.swift
 file OahuWriter.swift
 file Paint.swift
 file Pair.swift
+file Payload.swift
 file Point.swift
 file Preview.swift
 file Priority.swift

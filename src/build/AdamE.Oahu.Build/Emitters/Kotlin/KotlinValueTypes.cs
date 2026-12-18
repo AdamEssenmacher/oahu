@@ -28,7 +28,7 @@ namespace AdamE.Oahu.Build.Emitters.Kotlin;
 /// <item><description>
 /// Values are <c>Boolean</c>, <c>Int</c>, <c>Long</c>, <c>Double</c>, <c>String</c>, <c>java.time.Instant</c>,
 /// <c>java.time.Duration</c>, <c>java.time.LocalDate</c> for a day, <c>java.time.LocalTime</c> for a time of day,
-/// <c>OahuColor</c>, <c>List&lt;T&gt;</c> and <c>T?</c>. A duration is
+/// <c>OahuColor</c>, the runtime's <c>OahuBytes</c> for bytes, <c>List&lt;T&gt;</c> and <c>T?</c>. A duration is
 /// <c>java.time.Duration</c>, which holds every count of 100-nanosecond ticks exactly; its codec writes a duration with
 /// a part of a tick rounded down, towards the earlier time, and refuses one of more ticks than a <c>long</c> holds.
 /// </description></item>
@@ -305,6 +305,7 @@ internal static class KotlinValueTypes
             ValueKind.Day => imports.External(KotlinSymbol.LocalDate),
             ValueKind.Time => imports.External(KotlinSymbol.LocalTime),
             ValueKind.Color => imports.External(KotlinSymbol.OahuColor),
+            ValueKind.Bytes => imports.External(KotlinSymbol.OahuBytes),
             ValueKind.Unit => imports.External(KotlinSymbol.Unit),
             ValueKind.List => $"{imports.External(KotlinSymbol.List)}<{Spell(imports, type.Item!)}>",
             ValueKind.Named => imports.Generated(type.Name!),
@@ -412,6 +413,7 @@ internal static class KotlinValueTypes
                 ValueKind.Day => $"{reader}.readDay()",
                 ValueKind.Time => $"{reader}.readTime()",
                 ValueKind.Color => $"{reader}.readColor()",
+                ValueKind.Bytes => $"{reader}.readBytes()",
                 ValueKind.List => $"{reader}.readList {{ {ReadInline(value.Item!)} }}",
                 ValueKind.Named => $"{imports.Generated(value.Name! + "Codec")}.read({reader})",
                 _ => throw new InvalidOperationException($"A value of {owner} is never {value.Kind}."),
@@ -441,6 +443,7 @@ internal static class KotlinValueTypes
                 ValueKind.Day => $"{writer}.writeDay({expression})",
                 ValueKind.Time => $"{writer}.writeTime({expression})",
                 ValueKind.Color => $"{writer}.writeColor({expression})",
+                ValueKind.Bytes => $"{writer}.writeBytes({expression})",
                 ValueKind.List => $"{writer}.writeList({expression}) {{ _, {Item(depth)} -> {WriteInline(value.Item!, Item(depth), depth + 1)} }}",
                 ValueKind.Named => $"{imports.Generated(value.Name! + "Codec")}.write({writer}, {expression})",
                 _ => throw new InvalidOperationException($"A value of {owner} is never {value.Kind}."),

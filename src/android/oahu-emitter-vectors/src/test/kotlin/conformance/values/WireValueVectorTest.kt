@@ -2,6 +2,7 @@
 
 package conformance.values
 
+import com.adamessenmacher.oahu.runtime.OahuBytes
 import com.adamessenmacher.oahu.runtime.OahuColor
 import com.adamessenmacher.oahu.runtime.OahuGeneratedApi
 import com.adamessenmacher.oahu.runtime.OahuReader
@@ -39,7 +40,6 @@ class WireValueVectorTest(private val name: String, private val vector: JsonObje
         fun cases(): List<Array<Any>> = Values.file["vectors"].asJsonArray
             .map { it.asJsonObject }
             .filter { !it["type"].asString.startsWith("batch<") && Values.declared(it["type"].asString).isNotEmpty() }
-            .filter { Values.declaredAwaitingBytes(it["type"].asString).isEmpty() }
             .map { arrayOf(it["name"].asString, it) }
             .also { check(it.size >= 100) { "Only ${it.size} vectors use a declared type." } }
     }
@@ -78,36 +78,11 @@ internal object Values {
     val file: JsonObject = checkNotNull(Values::class.java.getResourceAsStream("/vectors.json"))
         .bufferedReader().use { JsonParser.parseReader(it).asJsonObject }
 
-    private val allTypes: Map<String, JsonObject> =
-        file["types"].asJsonArray.map { it.asJsonObject }.associateBy { it["name"].asString }
-
-    /**
-     * The declared types that hold a bytes value, directly or through another declared type. A contract cannot hold
-     * bytes yet, so the emitter generates no codec for them, and their vectors are left out here. The next pull request,
-     * which lets a contract hold bytes, removes this.
-     */
-    val awaitingBytesInContracts: Set<String> = buildSet {
-        fun fieldTypes(declaration: JsonObject): List<String> =
-            (declaration["record"]?.asJsonArray?.toList() ?: declaration["union"]?.asJsonArray?.flatMap { it.asJsonObject["fields"].asJsonArray })
-                .orEmpty().map { it.asJsonObject["type"].asString }
-        fun parts(type: String) = type.split('<', '>', '?').filter { it.isNotEmpty() }
-        do {
-            val before = size
-            for ((name, declaration) in allTypes) {
-                if (fieldTypes(declaration).flatMap(::parts).any { it == "bytes" || it in this }) add(name)
-            }
-        } while (size > before)
-        check(isNotEmpty()) { "No declared type holds bytes: remove this exclusion." }
-    }
-
-    /** The vector file's records, unions and enums, by name, without those [awaitingBytesInContracts]. */
-    val types: Map<String, JsonObject> = allTypes - awaitingBytesInContracts
+    /** The vector file's records, unions and enums, by name. */
+    val types: Map<String, JsonObject> = file["types"].asJsonArray.map { it.asJsonObject }.associateBy { it["name"].asString }
 
     /** The declared names a type expression uses. */
     fun declared(type: String): Set<String> = type.split('<', '>', '?').filter { it in types }.toSet()
-
-    /** The declared names a type expression uses that are [awaitingBytesInContracts]. */
-    fun declaredAwaitingBytes(type: String): Set<String> = type.split('<', '>', '?').filter { it in awaitingBytesInContracts }.toSet()
 
     /** A generated codec, as a reader and a writer of any value. */
     class Codec(val read: (OahuReader) -> Any, val write: (OahuWriter, Any) -> Unit)
@@ -121,6 +96,7 @@ internal object Values {
         codec("Sampler", SamplerCodec::read, SamplerCodec::write),
         codec("Swatch", SwatchCodec::read, SwatchCodec::write),
         codec("Schedule", ScheduleCodec::read, ScheduleCodec::write),
+        codec("Attachment", AttachmentCodec::read, AttachmentCodec::write),
         codec("Priority", PriorityCodec::read, PriorityCodec::write),
         codec("Solo", SoloCodec::read, SoloCodec::write),
         codec("Wide", WideCodec::read, WideCodec::write),
@@ -128,6 +104,7 @@ internal object Values {
         codec("Screen", ScreenCodec::read, ScreenCodec::write),
         codec("Wrapper", WrapperCodec::read, WrapperCodec::write),
         codec("Paint", PaintCodec::read, PaintCodec::write),
+        codec("Payload", PayloadCodec::read, PayloadCodec::write),
         codec("Row", RowCodec::read, RowCodec::write),
         codec("TaskRow", TaskRowCodec::read, TaskRowCodec::write),
         codec("Tree", TreeCodec::read, TreeCodec::write),
@@ -187,6 +164,7 @@ internal object Values {
             "day" -> LocalDate.ofEpochDay(json.asLong)
             "time" -> LocalTime.ofNanoOfDay(json.asString.toLong() * 100)
             "color" -> json.asJsonObject.let { OahuColor(it["red"].asInt, it["green"].asInt, it["blue"].asInt, it["alpha"].asInt) }
+            "bytes" -> OahuBytes(json.asString.hexToByteArray())
             else -> declared(types.getValue(type), json)
         }
     }
@@ -231,6 +209,7 @@ internal object Values {
                     addProperty("alpha", it.alpha)
                 }
             }
+            "bytes" -> JsonPrimitive((value as OahuBytes).toByteArray().toHexString())
             else -> declaredJson(types.getValue(type), checkNotNull(value))
         }
     }
@@ -271,6 +250,7 @@ internal object Values {
             "long", "instant", "duration", "time" -> JsonPrimitive(json.asString.toLong().toString())
             "double" -> JsonPrimitive(json.asString.lowercase())
             "string" -> JsonPrimitive(text(json))
+            "bytes" -> JsonPrimitive(json.asString.lowercase())
             "color" -> JsonObject().apply { listOf("red", "green", "blue", "alpha").forEach { addProperty(it, json.asJsonObject[it].asInt) } }
             else -> types.getValue(type).let { declaration ->
                 when {

@@ -53,6 +53,7 @@ internal sealed class WireCodecs(ContractModel contract)
         [ValueKind.Day] = Scalar(static (ref OahuReader reader) => reader.ReadDay(), static (writer, value) => writer.WriteDay(value)),
         [ValueKind.Time] = Scalar(static (ref OahuReader reader) => reader.ReadTime(), static (writer, value) => writer.WriteTime(value)),
         [ValueKind.Color] = Scalar(static (ref OahuReader reader) => reader.ReadColor(), static (writer, value) => writer.WriteColor(value)),
+        [ValueKind.Bytes] = Scalar(static (ref OahuReader reader) => reader.ReadBytes(), static (writer, value) => writer.WriteBytes(value)),
         [ValueKind.Unit] = Scalar(static (ref OahuReader _) => OahuUnit.Value, static (_, _) => { }),
     };
 

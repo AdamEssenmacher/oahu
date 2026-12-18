@@ -98,9 +98,9 @@ class GeneratedScreenProviderTest {
     @Test
     fun theHashIsTheContractsHashAsTheSameBits() {
         for ((contract, signature) in listOf(
-            "Welcome" to "oahu 3 contract Welcome\nstream 0 state Greeting: string\nmember 0 method Wave()",
-            "Context" to "oahu 3 contract Context\nstream 0 state Shown: int",
-            "Editor" to "oahu 3 contract Editor\nstream 0 state Status: SaveStatus\nmember 0 method Save() task\n" +
+            "Welcome" to "oahu 4 contract Welcome\nstream 0 state Greeting: string\nmember 0 method Wave()",
+            "Context" to "oahu 4 contract Context\nstream 0 state Shown: int",
+            "Editor" to "oahu 4 contract Editor\nstream 0 state Status: SaveStatus\nmember 0 method Save() task\n" +
                 "member 1 method Load() task\ntype SaveStatus = enum {Editing, Saving, Saved, Refused}",
         )) {
             val digest = MessageDigest.getInstance("SHA-256").digest(signature.toByteArray(Charsets.UTF_8))

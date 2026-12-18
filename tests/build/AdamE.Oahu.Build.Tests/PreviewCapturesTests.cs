@@ -14,7 +14,7 @@ namespace AdamE.Oahu.Build.Tests;
 public sealed class PreviewCapturesTests : IDisposable
 {
     internal const string Signature = """
-        oahu 3 contract Tasks
+        oahu 4 contract Tasks
         stream 0 state Title: string
         stream 1 events Done: unit
         stream 2 list Rows: TaskRow
@@ -266,7 +266,7 @@ public sealed class PreviewCapturesTests : IDisposable
     [InlineData(true)]
     public void A_preview_of_a_contract_the_set_does_not_have_says_nothing_when_the_set_has_errors(bool unreadable)
     {
-        const string Refused = "oahu 3 contract Refused\nstream 0 state X: Pet\ntype Pet = union {}";
+        const string Refused = "oahu 4 contract Refused\nstream 0 state X: Pet\ntype Pet = union {}";
         var set = ContractSet.Read(
             ["App.dll", "Broken.dll"],
             path => path.EndsWith("Broken.dll", StringComparison.Ordinal)

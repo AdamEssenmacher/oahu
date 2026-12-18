@@ -141,7 +141,7 @@ public sealed class KotlinLongestNamesFixture
     {
         var signature = string.Join(
             "\n",
-            $"oahu 3 contract {model}",
+            $"oahu 4 contract {model}",
             $"stream 0 state OfRecord: {record}",
             $"stream 1 state OfEnum: {@enum}",
             $"stream 2 state OfUnion: {union}",

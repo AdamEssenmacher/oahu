@@ -210,7 +210,7 @@ public sealed class ExporterMatchesBuildTests
         var run = await Run([Contract("IOahuState<Shape> Value { get; }"), shape], new Writes(KeyedPart));
         Assert.Empty(run.Compiler);
         Assert.Empty(run.Generator);
-        Assert.Contains("0xfc119e4dad4ebf41UL", run.Exporter, StringComparison.Ordinal);
+        Assert.Contains("0x754b8ef762d2e38dUL", run.Exporter, StringComparison.Ordinal);
         Assert.Equal(
             suppressed ? [ContractRules.UnseenParts] : [ContractRules.Rows, ContractRules.UnseenParts],
             run.Analyzer.Select(diagnostic => diagnostic.Id).Order(StringComparer.Ordinal));
