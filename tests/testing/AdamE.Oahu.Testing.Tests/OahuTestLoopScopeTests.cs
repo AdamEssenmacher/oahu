@@ -474,8 +474,9 @@ public sealed class OahuTestLoopScopeTests
         test.Finish();
     }
 
-    // The example in docs/loop.md, with Child as the book and IChild as its contract. The shelf retires a book early by
-    // disposing its mount, and its scope forgets it.
+    // The example in docs/loop.md, with Child as the book and IChild as its contract. The page's own code is compiled and
+    // run by LoopPageTests, in AdamE.Oahu.Generated.Tests. The shelf retires a book early by disposing its mount, and its
+    // scope forgets it.
     [Fact]
     public void Opening_a_book_closes_the_one_before()
     {
@@ -559,7 +560,7 @@ public sealed class OahuTestLoopScopeTests
 /// <summary>The contract of the shelf in docs/loop.md, which a hand-written exporter is registered for.</summary>
 internal interface IShelf;
 
-/// <summary>The view model of the example in docs/loop.md.</summary>
+/// <summary>The shelf of the example in docs/loop.md, with Child as its book.</summary>
 internal sealed class Shelf(OahuScope scope, Func<Child, OahuMount> mountBook) : IShelf
 {
     private OahuMount? _book;
