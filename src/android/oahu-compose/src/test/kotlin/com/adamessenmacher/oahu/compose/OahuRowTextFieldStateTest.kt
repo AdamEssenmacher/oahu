@@ -348,7 +348,7 @@ class OahuRowTextFieldStateTest {
         assertEquals(listOf("a" to "A1"), model.proposals)
     }
 
-    /** A keyboard's backspace counts UTF-16 units; the edit takes the emoji's whole surrogate pair. */
+    /** A keyboard's backspace counts UTF-16 units; the half of the emoji it leaves unpaired is removed too. */
     @Test
     fun aBackspaceAfterAnEmojiInARowTakesItsWholeSurrogatePair() {
         val model = Answers(Answer("a", "a👍"))
