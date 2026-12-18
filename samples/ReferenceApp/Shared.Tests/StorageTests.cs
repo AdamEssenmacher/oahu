@@ -134,6 +134,32 @@ public sealed class StorageTests : IDisposable
     }
 
     [Fact]
+    public void Overlapping_loads_keep_the_baseline_of_the_restored_board()
+    {
+        using var loop = new OahuTestLoop();
+        loop.Run(async () =>
+        {
+            var writer = new Gallery(new PlannerTests.Children(loop), FileName);
+            var reader = new Gallery(new PlannerTests.Children(loop), FileName);
+            await writer.LoadPlanner(default);
+            var first = reader.LoadPlanner(default);
+            writer.ToggleCompleted("studio-proof");
+            var second = reader.LoadPlanner(default);
+            await Task.WhenAll(first, second);
+            Assert.False(reader.StudioTasks.Items.Single(t => t.Key == "studio-proof").Completed);
+            var verifier = new PlannerStore(FileName);
+            Assert.True((await verifier.LoadAsync()).Studio.Single(t => t.Key == "studio-proof").Completed);
+
+            reader.ToggleTaskFavorite("studio-references");
+            while (reader.Storage.Current == StoragePhase.Saving) await Task.Yield();
+            Assert.Equal(StoragePhase.Conflict, reader.Storage.Current);
+            var saved = await verifier.LoadAsync();
+            Assert.True(saved.Studio.Single(t => t.Key == "studio-proof").Completed);
+            Assert.False(saved.Studio.Single(t => t.Key == "studio-references").Favorite);
+        });
+    }
+
+    [Fact]
     public void Failed_write_preserves_changes_and_retry_persists_the_latest_revision()
     {
         using var loop = new OahuTestLoop();
