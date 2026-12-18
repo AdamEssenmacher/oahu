@@ -745,6 +745,8 @@ Four properties hold across the layers:
 
 An iOS app references `AdamE.Oahu`, `AdamE.Oahu.Build` and `AdamE.Oahu.iOS`. An Android app references `AdamE.Oahu`, `AdamE.Oahu.Build` and `AdamE.Oahu.Android`, and its Gradle module takes the Kotlin runtime and the Compose library from the package's Maven repository, which the build names as `$(OahuAndroidMavenRepository)`. An app's view models and contracts live in a library that references only `AdamE.Oahu`, so they stay testable without a device and reusable across platforms.
 
+An Android app can be published in either form the .NET Android SDK has: its default, which runs on CoreCLR, or NativeAOT, which `PublishAot` selects. CI runs the Android host's [smoke app](../tests/android/README.md) in both on an emulator.
+
 The `AdamE.Oahu.Hosting` namespace is for platform hosts. `OahuMount`, which `RegisterMount` returns, `OahuMountState` and `OahuScope` are app-facing and are in the `AdamE.Oahu` namespace, so such a library can hold the mounts of the child screens its view models compose. `OahuScopeOwner`, which creates and closes a scope, is in `AdamE.Oahu.Hosting`.
 
 A platform host uses only the core's public hosting surface. The core grants no other package access to its internals. The testing package builds its stand-in mounts and native calls on the same public surface.
