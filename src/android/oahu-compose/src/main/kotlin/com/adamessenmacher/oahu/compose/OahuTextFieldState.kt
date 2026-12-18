@@ -70,8 +70,9 @@ public class OahuTextFieldState internal constructor(value: () -> String, propos
      * it forward, the typed text up to it starts the settled text and it is between two of that text's graphemes, and
      * goes to the end of the selection from before the edit otherwise; when it settled on another text, the selection
      * is mapped by [TextDifference.map]. If the model's value changed and the field does not show it yet, the change
-     * is first made to that value, with the caret after what was typed, or dropped when it has no place there or a
-     * write is pending. A call in which only the selection or the composition changed proposes nothing.
+     * is first made to that value, with the selection the edit left carried into it by [TextDifference.map], or
+     * dropped when it has no place there or a write is pending. A call in which only the selection or the composition
+     * changed proposes nothing.
      */
     public val inputTransformation: InputTransformation = InputTransformation { settle() }
 
@@ -90,7 +91,11 @@ public class OahuTextFieldState internal constructor(value: () -> String, propos
         val currentUnits = graphemes(current)
         val before = TextDifference.map(originalSelection, shownUnits, currentUnits)
         val rebased = if (shown == agreed) TextDifference.rebase(graphemes(typed), shownUnits, currentUnits) else null
-        if (rebased != null) return settle(current, before, rebased.text, TextRange(rebased.caret))
+        // The selection the edit left is carried into the rebased text by the caret rule: the two texts differ only
+        // by the model's change, which the user's change does not touch.
+        if (rebased != null) {
+            return settle(current, before, rebased, TextDifference.map(selection, graphemes(typed), graphemes(rebased)))
+        }
         replace(0, length, current)
         selection = before
         agreed = current

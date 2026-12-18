@@ -14,7 +14,7 @@ import org.robolectric.annotation.Config
  * says UTF-16, so the rows with emoji and combining marks check that no replacement and no offset splits one. The rows
  * are those of the Swift package's `TextDifferenceTests`: its `affixes`, `maps`, `toCharacters`, `toUTF16`,
  * `selections` and `rebases` tables, with the texts split by [graphemes] on each SDK the tests run on. The
- * `insertions` and `carets` tables, and rows marked "not in the Swift tables", are added here. As in the
+ * `insertions` and `carried` tables, and rows marked "not in the Swift tables", are added here. As in the
  * Swift tables, the common suffix wins a tie for a caret and a selection's start, and the common prefix for a
  * selection's end. The Swift tables also have rows for a refused edit inside a run of equal characters, which Compose
  * does not need, as it restores the selection from before a refused edit.
@@ -249,24 +249,70 @@ class TextDifferenceTest {
 
     @Test
     fun theUsersChangeIsMadeToTheModelsValue() = check(rebases, { it.label }) {
-        TextDifference.rebase(graphemes(it.typed), graphemes(it.base), graphemes(it.model))?.text == it.rebased
+        TextDifference.rebase(graphemes(it.typed), graphemes(it.base), graphemes(it.model)) == it.rebased
     }
 
-    /** A rebased text and the UTF-16 offset after what was typed in it. */
-    private class Caret(val label: String, val base: String, val typed: String, val model: String, val rebased: Rebased)
+    /**
+     * The selection an edit of [base] left in [typed], in UTF-16 offsets, carried by the caret rule into the text the
+     * edit makes of [model]: the selection the same edit would have left had it been made to the model's value.
+     */
+    private class Carried(
+        val label: String,
+        val base: String,
+        val typed: String,
+        val selection: TextRange,
+        val model: String,
+        val rebased: String,
+        val carried: TextRange,
+    )
 
-    private val carets = listOf(
-        Caret("a key at the end", "ab", "abc", "zz", Rebased("zzc", 3)),
-        Caret("a key at the start", "ab", "cab", "abz", Rebased("cabz", 1)),
-        Caret("a backspace", "abc", "ab", "Zabc", Rebased("Zab", 3)),
-        Caret("a forward delete", "abc", "bc", "abcZ", Rebased("bcZ", 0)),
-        Caret("a key over a selection", "abcd", "axd", "abcdZ", Rebased("axdZ", 2)),
-        Caret("an emoji after an emoji the model changed", "a👍🏽", "a👍🏽👍🏽", "a👍", Rebased("a👍👍🏽", 7)),
+    private val carried = listOf(
+        Carried("a key at the end", "ab", "abc", TextRange(3), "zz", "zzc", TextRange(3)),
+        Carried("a key at the start", "ab", "cab", TextRange(1), "abz", "cabz", TextRange(1)),
+        Carried("a backspace", "abc", "ab", TextRange(2), "Zabc", "Zab", TextRange(3)),
+        Carried("a forward delete", "abc", "bc", TextRange(0), "abcZ", "bcZ", TextRange(0)),
+        Carried("a key over a selection", "abcd", "axd", TextRange(2), "abcdZ", "axdZ", TextRange(2)),
+        Carried("an emoji after an emoji the model changed", "a👍🏽", "a👍🏽👍🏽", TextRange(9), "a👍", "a👍👍🏽", TextRange(7)),
+        Carried("a key in a run of equal letters", "ab", "abb", TextRange(2), "Zab", "Zabb", TextRange(3)),
+        Carried("a backspace in a run of equal letters", "aab", "ab", TextRange(0), "aabZ", "abZ", TextRange(0)),
+        Carried("a key that leaves the caret before it", "ab", "abc", TextRange(2), "zz", "zzc", TextRange(2)),
+        Carried(
+            "a caret set inside the part the model replaced goes to the end of what replaced it", "ab", "abc",
+            TextRange(1), "zzzz", "zzzzc", TextRange(4),
+        ),
+        Carried("a regional indicator that joins the model's into a flag", "ab", "🇺ab", TextRange(2), "🇸b", "🇺🇸b", TextRange(4)),
+        Carried("a range stays a range", "abcd", "abxcd", TextRange(2, 3), "abcdZ", "abxcdZ", TextRange(2, 3)),
     )
 
     @Test
-    fun theCaretGoesAfterWhatWasTyped() = check(carets, { it.label }) {
-        TextDifference.rebase(graphemes(it.typed), graphemes(it.base), graphemes(it.model)) == it.rebased
+    fun theSelectionAnEditLeftIsCarriedIntoTheModelsValue() = check(carried, { it.label }) {
+        val rebased = TextDifference.rebase(graphemes(it.typed), graphemes(it.base), graphemes(it.model))
+        rebased == it.rebased &&
+            TextDifference.map(it.selection, graphemes(it.typed), graphemes(rebased)) == it.carried
+    }
+
+    /**
+     * For random held texts, edits of them and selections at grapheme boundaries, with the model's value equal to the
+     * held text, the edit is made into itself and the selection is carried to itself.
+     */
+    @Test
+    fun withAnUnchangedModelTheEditAndItsSelectionAreKept() {
+        val random = java.util.Random(890)
+        val alphabet = listOf("a", "b", "👍🏽", "e\u0301")
+        fun text() = (0 until random.nextInt(6)).joinToString("") { alphabet[random.nextInt(alphabet.size)] }
+        val failures = mutableListOf<String>()
+        repeat(2000) {
+            val base = text()
+            val typed = text()
+            if (typed == base) return@repeat
+            val units = graphemes(typed)
+            val ends = List(2) { TextDifference.utf16(random.nextInt(units.size + 1), units) }
+            val selection = TextRange(ends[0], ends[1])
+            val rebased = TextDifference.rebase(units, graphemes(base), graphemes(base))
+            val mapped = rebased?.let { TextDifference.map(selection, units, graphemes(it)) }
+            if (rebased != typed || mapped != selection) failures += "\"$base\" to \"$typed\" at $selection: $rebased, $mapped"
+        }
+        assertTrue("${failures.size} cases, first ${failures.take(5)}", failures.isEmpty())
     }
 
     /**
@@ -282,7 +328,7 @@ class TextDifferenceTest {
             if (model == base) continue
             for (typed in listOf(model, "")) {
                 val rebased = TextDifference.rebase(graphemes(typed), graphemes(base), graphemes(model)) ?: continue
-                if (rebased.text != typed) failures += "B \"$base\" M \"$model\" T \"$typed\" gives \"${rebased.text}\""
+                if (rebased != typed) failures += "B \"$base\" M \"$model\" T \"$typed\" gives \"$rebased\""
             }
         }
         assertTrue("${failures.size} cases, first ${failures.take(5)}", failures.isEmpty())

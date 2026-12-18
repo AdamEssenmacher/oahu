@@ -982,8 +982,8 @@ class OahuTextFieldStateTest {
     }
 
     // A change the model makes, then an edit, in one turn: the effect has not shown the change, so the edit is made to
-    // the model's value and that text is proposed, with the caret after what was typed. When the edit has no place in
-    // the model's value, or a write is pending as well, the model's value wins and nothing is proposed.
+    // the model's value and that text is proposed, with the selection the edit left carried into it. When the edit has
+    // no place in the model's value, or a write is pending as well, the model's value wins and nothing is proposed.
 
     /** Shows [model] selected from [start] to [end], then changes it to [changed] and makes [edit], in one turn. */
     private fun changeThenEdit(model: Model, start: Int, end: Int, changed: String, edit: InputConnection.() -> Unit) {
@@ -1121,6 +1121,86 @@ class OahuTextFieldStateTest {
         assertShows("cwxy", TextRange(1))
         assertEquals("cwxy", model.text)
         assertEquals(listOf("cwxyz"), model.proposals)
+    }
+
+    // The selection the edit left is carried into the model's value by the caret rule, so the next key goes where
+    // the same edit made to the model's value would have put it.
+
+    /** The "b" typed after the "a" of "ab" stays after the first "b", where the next key goes. */
+    @Test
+    fun aModelChangeThenAKeyInARunOfEqualLettersInOneTurnKeepsTheCaretAfterTheKey() {
+        val model = Model("ab")
+        changeThenEdit(model, 1, 1, "Zab") { commitText("b", 1) }
+        assertShows("Zabb", TextRange(3))
+        type("x")
+        assertShows("Zabxb", TextRange(4))
+        assertEquals(listOf("Zabb", "Zabxb"), model.proposals)
+    }
+
+    @Test
+    fun aModelChangeThenABackspaceInARunOfEqualLettersInOneTurnKeepsTheCaretWhereItWent() {
+        val model = Model("aab")
+        changeThenEdit(model, 1, 1, "aabZ") { deleteSurroundingText(1, 0) }
+        assertShows("abZ", TextRange(0))
+        type("x")
+        assertShows("xabZ", TextRange(1))
+        assertEquals(listOf("abZ", "xabZ"), model.proposals)
+    }
+
+    @Test
+    fun aModelChangeThenAKeyThatLeavesTheCaretBeforeItInOneTurnKeepsTheCaretThere() {
+        val model = Model("ab")
+        changeThenEdit(model, 2, 2, "zz") { commitText("c", 0) }
+        assertShows("zzc", TextRange(2))
+        type("x")
+        assertShows("zzxc", TextRange(3))
+        assertEquals(listOf("zzc", "zzxc"), model.proposals)
+    }
+
+    /**
+     * The batch is one edit, which leaves the caret at 1 of "abc", inside the part the model replaced with "zzzz": the
+     * caret rule puts it at the end of what replaced it, before the "c".
+     */
+    @Test
+    fun aModelChangeThenAKeyAndASelectionInOneBatchCarriesTheSelectionIntoTheModelsValue() {
+        val model = Model("ab")
+        changeThenEdit(model, 2, 2, "zzzz") {
+            beginBatchEdit()
+            commitText("c", 1)
+            setSelection(1, 1)
+            endBatchEdit()
+        }
+        assertShows("zzzzc", TextRange(4))
+        type("x")
+        assertShows("zzzzxc", TextRange(5))
+        assertEquals(listOf("zzzzc", "zzzzxc"), model.proposals)
+    }
+
+    /** The typed regional indicator joins the model's into one flag, and the caret goes after the flag. */
+    @Test
+    fun aModelChangeThenARegionalIndicatorThatMakesAFlagInOneTurnPutsTheCaretAfterTheFlag() {
+        val model = Model("ab")
+        changeThenEdit(model, 0, 0, "🇸b") { commitText("🇺", 1) }
+        assertShows("🇺🇸b", TextRange(4))
+        type("x")
+        assertShows("🇺🇸xb", TextRange(5))
+        assertEquals(listOf("🇺🇸b", "🇺🇸xb"), model.proposals)
+    }
+
+    /** Without the pending write, "y" would be made to the model's value as "yZabcd". */
+    @Test
+    fun aWriteThenAModelChangeThenAKeyWithAPlaceInOneTurnShowTheModelsValue() {
+        val model = Model("abcd")
+        show(model)
+        ui.runOnIdle {
+            field.state.edit { append("W") }
+            model.change("Zabcd")
+            input.setSelection(0, 0)
+            input.commitText("y", 1)
+        }
+        assertShows("Zabcd", TextRange(0))
+        assertEquals("Zabcd", model.text)
+        assertEquals(emptyList<String>(), model.proposals)
     }
 
     /** A clear and a model change both start from "ab", so there is no one text to make the key to. */

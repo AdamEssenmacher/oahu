@@ -54,7 +54,7 @@ internal object TextDifference {
      * "abc" has none either, as the model only added the "c" there. A change elsewhere is still made: "5" at the end
      * of "1234" over "1,234" gives "1,2345".
      */
-    fun rebase(typed: List<String>, base: List<String>, model: List<String>): Rebased? {
+    fun rebase(typed: List<String>, base: List<String>, model: List<String>): String? {
         if (typed == base) return null
         val (prefix, suffix) = affixes(base, typed)
         val (same, sameEnd) = affixes(base, model)
@@ -63,9 +63,8 @@ internal object TextDifference {
         if (ends.any { (it > same && it < base.size - sameEnd) || added?.contains(it) == true }) return null
         val start = map(ends[0], base, model)
         val end = maxOf(start, map(ends[1], base, model))
-        val change = typed.subList(prefix, typed.size - suffix).joinToString("")
-        val upToCaret = model.subList(0, start).joinToString("") + change
-        return Rebased(upToCaret + model.subList(end, model.size).joinToString(""), upToCaret.length)
+        return model.subList(0, start).joinToString("") + typed.subList(prefix, typed.size - suffix).joinToString("") +
+            model.subList(end, model.size).joinToString("")
     }
 
     /**
@@ -131,9 +130,6 @@ internal object TextDifference {
 
 /** The common prefix and the common suffix that does not overlap it, in units. */
 internal data class Affixes(val prefix: Int, val suffix: Int)
-
-/** A user's change made to the model's value: the [text] it gives, and the UTF-16 offset [caret] after what was typed. */
-internal data class Rebased(val text: String, val caret: Int)
 
 /** [text] split into its graphemes, the user-perceived characters, as Android's ICU finds them. */
 internal fun graphemes(text: String): List<String> {
