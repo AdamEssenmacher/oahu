@@ -55,6 +55,7 @@ export COMPARE_FAILED_STEP="UI tests"
 check failure '["UI tests"]' unchanged false
 check failure '["UI tests"]' src/build true
 check failure '["Build"]' unchanged true
+check failure '["Install the packaged consumer on the simulator"]' unchanged true
 check failure '["UI tests","Cleanup"]' unchanged true
 check failure '[]' unchanged true
 check cancelled '[]' unchanged true

@@ -16,14 +16,13 @@ final class ReferenceAppTests: XCTestCase {
         XCUIDevice.shared.press(.home)
         // The simulator can suspend the app between polls. Accept either background
         // state throughout the wait, but never a terminated app.
-        let backgrounded = NSPredicate { _, _ in
-            MainActor.assumeIsolated {
-                let state = app.state
-                return state == .runningBackground || state == .runningBackgroundSuspended
+        let deadline = ContinuousClock.now + .seconds(10)
+        repeat {
+            if app.wait(for: .runningBackground, timeout: 0.5) || app.state == .runningBackgroundSuspended {
+                return
             }
-        }
-        let transition = XCTNSPredicateExpectation(predicate: backgrounded, object: app)
-        XCTAssertEqual(XCTWaiter.wait(for: [transition], timeout: 10), .completed, file: file, line: line)
+        } while ContinuousClock.now < deadline
+        XCTFail("Expected the app to enter the background, got \(app.state)", file: file, line: line)
     }
 
     @MainActor
