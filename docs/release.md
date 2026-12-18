@@ -39,14 +39,14 @@ On the intended main revision, run **Qualify a coordinated preview** with `0.1.0
 
 The ordinary CI, Compose and filename jobs test the source. The three release pack jobs separately produce the five release archives and four symbol packages. The Build tool embeds its symbols. The assemble job records the source revision, tools, run and attempt in the manifest. Only these archives go to the installation and reference app jobs.
 
-Require a successful **Qualified preview**, every job completed successfully, and no missing runtime. Inspect the package and build logs for trim, native linkage and AOT warnings. Copy the manifest SHA-256 from the **Assemble candidate** job summary into `DIGEST`. Download the candidate using the successful run ID. Use an empty directory.
+Require a successful **Qualified preview**, every job completed successfully, and no missing runtime. Run the full iPhone suite on a Pro Max for both 17.5 and the newest runtime so rotation exercises the sidebar transition. Inspect the package and build logs for trim, native linkage and AOT warnings. Copy the manifest SHA-256 from the **Assemble candidate** job summary into `DIGEST`. Download the candidate using the successful run ID. Use an empty directory.
 
 ```sh
 gh run download "$RUN_ID" -n candidate -D "$FEED"
 version=$(python3 tests/release/candidate.py "$FEED" verify "$DIGEST")
 ```
 
-Start a fresh run if main changes before the evidence lands. Only the evidence file may differ from the candidate revision at approval. You can rerun failed jobs if the latest successful assembly still matches the manifest attempt and digest. A new assembly requires fresh evidence. For an artifact or source change, start a complete new run. Use a new version once any different bytes have been published. Keep the candidate and sanitized results for 90 days. Do not attach raw Xcode results, screenshots, video, secure input, device IDs or signing material to an issue, PR or release.
+Start a fresh run if main changes before the evidence lands. Only the evidence file may differ from the candidate revision at approval. You can rerun failed jobs if the successful assembly and digest are unchanged. A copied job keeps the original start and finish times even when GitHub assigns it a new attempt number. A new assembly requires fresh evidence. For an artifact or source change, start a complete new run. Use a new version once any different bytes have been published. Keep the candidate and sanitized results for 90 days. Do not attach raw Xcode results, screenshots, video, secure input, device IDs or signing material to an issue, PR or release.
 
 ## Exercise both phones
 

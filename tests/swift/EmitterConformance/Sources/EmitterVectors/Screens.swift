@@ -26,3 +26,11 @@ struct WireValuesScreen: View {
         EmptyView()
     }
 }
+
+struct CatalogScreen: View {
+    init(model: Catalog) {}
+
+    var body: some View {
+        EmptyView()
+    }
+}

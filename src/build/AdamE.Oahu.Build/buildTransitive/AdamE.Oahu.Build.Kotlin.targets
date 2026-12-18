@@ -111,7 +111,7 @@
         - every file of the module's folder, but for what tools write there that no build reads: Gradle's build and
           .gradle, Kotlin's .kotlin, Android Studio's .idea and .cxx, Finder's .DS_Store, and, for a module that is the
           project's folder, git's .git, Visual Studio's .vs and the project's own bin and obj;
-        - the generated folder, also when it is outside the module's folder;
+        - the generated folder and the previews folder, also when they are outside the module's folder;
         - the root's Gradle scripts and properties, oahu.local.properties among them, its gradle folder, which holds the
           wrapper's files and version catalogs, buildSrc but for what its build writes, and the wrapper's scripts;
         - the OahuGradleInput items, as an included build outside the root;
@@ -131,6 +131,7 @@
         <ItemGroup>
             <_OahuGradleInput Include="$(_OahuGradleModuleFolder)**/*" Exclude="$(_OahuGradleModuleExcludes)" />
             <_OahuGradleInput Include="$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OahuKotlinGeneratedFolder)'))**/*" />
+            <_OahuGradleInput Include="$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OahuKotlinPreviewsFolder)'))**/*" />
             <_OahuGradleInput Include="$(_OahuGradleRoot)*.gradle.kts;$(_OahuGradleRoot)*.gradle;$(_OahuGradleRoot)*.properties;$(_OahuGradleRoot)gradle/**/*" />
             <!-- Each wrapper script that the build has: a build for one system may lack the other's. -->
             <_OahuGradleInput Include="$(_OahuGradleRoot)gradlew" Condition="Exists('$(_OahuGradleRoot)gradlew')" />

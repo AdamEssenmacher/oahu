@@ -38,6 +38,20 @@ def check_evidence(record, digest, *, utc_today=None):
                     f"Missing or failed {platform} check: {name}")
 
 
+def assembly_attempt(jobs):
+    # GitHub assigns a new job ID and attempt to a carried-over success but
+    # preserves the original execution times. A real rebuild has a new interval.
+    builds = [job for job in jobs if job["name"] == "Assemble candidate"]
+    require(builds and len({job["run_attempt"] for job in builds}) == len(builds),
+            "Missing or ambiguous candidate assembly")
+    latest = max(builds, key=lambda job: job["run_attempt"])
+    require(latest["conclusion"] == "success" and latest.get("started_at") and latest.get("completed_at"),
+            "Missing successful candidate assembly")
+    return min(job["run_attempt"] for job in builds
+               if job["conclusion"] == "success" and job.get("started_at") == latest["started_at"]
+               and job.get("completed_at") == latest["completed_at"])
+
+
 def check_run(run, jobs, manifest, run_id):
     require(run["path"] == ".github/workflows/candidate.yml" and run["event"] == "workflow_dispatch"
             and run["head_branch"] == "main" and run["head_sha"] == manifest["commit"]
@@ -53,8 +67,7 @@ def check_run(run, jobs, manifest, run_id):
         require(1 <= attempt <= run["run_attempt"], "Invalid job attempt")
         attempts[job["name"]] = max(attempts.get(job["name"], 0), attempt)
     require(attempts.get("Qualified preview") == run["run_attempt"], "Missing final qualification")
-    require("Assemble candidate" in attempts and str(attempts["Assemble candidate"]) == manifest["attempt"],
-            "Superseded candidate assembly")
+    require(str(assembly_attempt(jobs)) == manifest["attempt"], "Superseded candidate assembly")
     require(all(job["conclusion"] == "success" for job in jobs
                 if job["run_attempt"] == attempts[job["name"]]), "Failed or skipped qualification job")
 

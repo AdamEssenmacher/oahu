@@ -15,10 +15,11 @@
         OahuBuildSwiftPackage runs after Compile, and archives the package with xcodebuild for the build's runtime
         identifier alone: the simulator's arm64 or x86_64, or a device's arm64. It makes <Module>.xcframework in the
         project's intermediate folder, under oahu/swift, whose bundle identifier is $(ApplicationId).<Module> and whose
-        versions are the app's. It runs again only when an input changed: a file of the package or of the generated folder,
-        an OahuSwiftInput item, a file of the runtime's XCFrameworks, the Xcode in use, these targets, or a setting of
-        the build, which a file in that folder records with the list of the inputs, so that a file added, removed or
-        renamed is a change too; _OahuSwiftInputs lists them. Each time, up to date or not, it adds the app's framework
+        versions are the app's, and whose framework holds the resource bundles of the targets linked into it, as
+        oahu-swift-build.sh says. It runs again only when an input changed: a file of the package or of the generated
+        folder, an OahuSwiftInput item, a file of the runtime's XCFrameworks, the Xcode in use, these targets, or a
+        setting of the build, which a file in that folder records with the list of the inputs, so that a file added,
+        removed or renamed is a change too; _OahuSwiftInputs lists them. Each time, up to date or not, it adds the app's framework
         and the runtime's two as native references, which the SDK embeds in the app.
 
         An app built for several runtime identifiers, as RuntimeIdentifiers asks, is built by the SDK once for each of
@@ -187,6 +188,40 @@ let package = Package(
         </Exec>
         <Error Code="OAHU223" Condition="'$(_OahuSwiftExitCode)' != '0'"
                Text="xcodebuild could not build the Swift package $(_OahuSwiftPackageFolder) into $(OahuSwiftModule).xcframework. Its log is $(_OahuSwiftWork)xcodebuild.log." />
+    </Target>
+
+    <!--
+        The SDK copies each framework into the app with ditto, which adds and replaces files and removes none, so a
+        resource removed from the package would stay in the app's copy of the framework. So the app's copy is removed
+        just before the SDK copies the framework in, which then copies it whole, as it does into a new app. The inputs
+        and outputs are those of the SDK's _CopyDirectoriesToBundle, whose items its own dependencies set before this
+        runs: the output is the stamp the SDK writes for each framework and destination after a copy that succeeds. So
+        this runs exactly when the copy does, and a copy that fails leaves both to the next build. Each item is a
+        framework's binary, whose name the SDK gives the app's copy, and the package's is the module's.
+    -->
+    <Target Name="_OahuRemoveEmbeddedSwiftFramework"
+            BeforeTargets="_CopyDirectoriesToBundle"
+            Condition="'$(_OahuSwiftBuildHere)' == 'true'"
+            Inputs="@(_DirectoriesToPublish);@(_DirectoriesToPublishInfoPlist);$(_CopyDirectoriesToBundleInputFile)"
+            Outputs="@(_DirectoriesToPublish -> '%(StampLocation)')">
+        <RemoveDir Directories="%(_DirectoriesToPublish.TargetDirectory)"
+                   Condition="'%(_DirectoriesToPublish.Filename)' == '$(OahuSwiftModule)'" />
+    </Target>
+
+    <!--
+        In the outer build of an app built for several runtime identifiers, after the builds for each, and after
+        _OahuSwiftLanguage, which names the module: the SDK merges their apps by adding and replacing files, so the
+        merged app's copy of the framework is removed when it is older than an app's, and the merge writes it whole.
+        The inputs are among the merge's own, and the output is the stamp the merge writes, so the merge runs whenever
+        this does, and a merge that fails leaves both to the next build.
+    -->
+    <Target Name="_OahuRemoveMergedSwiftFramework"
+            BeforeTargets="_CreateMergedAppBundle"
+            DependsOnTargets="_OahuSwiftLanguage"
+            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and '@(OahuSwiftPackage)' != '' and $([MSBuild]::IsOSPlatform('OSX'))"
+            Inputs="@(_AssemblyPublishDirectories->'%(Identity)/Frameworks/$(OahuSwiftModule).framework/Info.plist')"
+            Outputs="$(DeviceSpecificIntermediateOutputPath)$(_AppBundleName).mergestamp">
+        <RemoveDir Directories="$(_AppBundlePath)/Frameworks/$(OahuSwiftModule).framework" />
     </Target>
 
     <Target Name="_OahuNoteNativeReferencesExpanded" AfterTargets="_ExpandNativeReferences">

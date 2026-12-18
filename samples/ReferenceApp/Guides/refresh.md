@@ -12,7 +12,7 @@ Return to the inbox and pull down to refresh. Hold another reply and cancel it. 
 
 [Inbox.cs](../Contracts/Inbox.cs) defines the contract, its implementation and a service that can pause one response. The suggestion, busy indicator, pending reply and error have current values. A view that opens later needs those values. The generated Swift and Kotlin models expose them as observable properties.
 
-Each outcome of the current refresh goes through `IOahuEvents<RefreshOutcome>`. [InboxViewModelScreen.swift](../iOS/Screens/Sources/Screens/InboxViewModelScreen.swift) uses a SwiftUI task to count successful occurrences while the view is present. Two equal successes count twice. The counter belongs to that visit. Keep information that must survive a missed event in managed state.
+Each outcome of the current refresh goes through `IOahuEvents<RefreshOutcome>`. [InboxViewModelScreen.swift](../iOS/Screens/Sources/Screens/InboxViewModelScreen.swift) starts one task per inbox visit to count successes. Rotating a large iPhone can replace the navigation stack. The replacement view reconnects to the same visit and keeps its subscription and counts. Two equal successes count twice. The counter belongs to that visit. Keep information that must survive a missed event in managed state.
 
 ## Await one invocation in SwiftUI
 
@@ -61,7 +61,7 @@ Leaving the composition cancels the remembered scope. A cancelled Kotlin await c
 
 [Gallery.cs](../Shared/Gallery.cs) keeps the workspace inbox registered for the scene. When Swift awaits a token-taking method, Oahu supplies a token for that invocation. Cancelling the awaiting task requests cancellation in C#. The caller still waits for the method to finish or the mount to close. The [preview example](cancellation.md) shows SwiftUI cancelling one such task automatically.
 
-The inbox also starts work from buttons. **Refresh inbox** uses the synchronous overload, whose token lasts until screen close. **Hold next reply** creates an independent Swift task. Removing the inbox view alone does not cancel either of those calls. The model links each request to its supplied token so **Cancel** can stop work too. Going Back or switching tabs triggers `onDisappear`, where the inbox explicitly calls `cancel()` to cover all these paths. The workspace keeps the last successful suggestion.
+The inbox also starts work from buttons. **Refresh inbox** uses the synchronous overload, whose token lasts until screen close. **Hold next reply** creates an independent Swift task. Removing the inbox view alone does not cancel either of those calls. The model links each request to its supplied token so **Cancel** can stop work too. [ProjectNavigation](../iOS/Screens/Sources/Screens/ProjectNavigation.swift) calls `cancel()` when you leave Projects or remove the inbox route by going Back or changing workspace. Switching tabs preserves the visit. Removing the route ends it. Using `onDisappear` here would also cancel the request when rotation replaces the stack. The workspace keeps the last successful suggestion.
 
 This policy fits an inbox with one visible placement. For a shared task displayed in two tabs, leaving one tab should not cancel work the other still needs. Put that decision with the owner of the shared work.
 

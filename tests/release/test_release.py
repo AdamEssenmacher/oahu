@@ -94,7 +94,8 @@ class CandidateTests(unittest.TestCase):
         run = dict(path=".github/workflows/candidate.yml", event="workflow_dispatch", head_branch="main",
                    head_sha=SHA, repository=repo, head_repository=repo, conclusion="success", id=123, run_attempt=1)
         manifest = dict(commit=SHA, run="123", attempt="1")
-        jobs = [dict(name="Assemble candidate", conclusion="success", run_attempt=1),
+        jobs = [dict(name="Assemble candidate", conclusion="success", run_attempt=1, id=11,
+                     started_at="2026-12-16T19:38:19Z", completed_at="2026-12-16T19:41:33Z"),
                 dict(name="Qualified preview", conclusion="success", run_attempt=1)]
         promote.check_run(run, jobs, manifest, "123")
         for changes in [dict(head_branch="topic"), dict(run_attempt=2), dict(event="pull_request"),
@@ -112,7 +113,13 @@ class CandidateTests(unittest.TestCase):
         promote.check_run(retry, retried, manifest, "123")
         with self.assertRaisesRegex(ValueError, "Failed or skipped"):
             promote.check_run(retry, retried[:-1], manifest, "123")
-        rebuilt = retried + [dict(jobs[0], run_attempt=2)]
+        copied = dict(jobs[0], id=22, run_attempt=2)
+        promote.check_run(retry, [copied, *retried], manifest, "123")
+        with self.assertRaisesRegex(ValueError, "Superseded"):
+            promote.check_run(retry, [copied, *retried], dict(manifest, attempt="2"), "123")
+        with self.assertRaisesRegex(ValueError, "Missing successful"):
+            promote.check_run(retry, [dict(copied, started_at=None), *retried], manifest, "123")
+        rebuilt = retried + [dict(copied, started_at="2026-12-16T20:02:09Z", completed_at="2026-12-16T20:16:52Z")]
         with self.assertRaisesRegex(ValueError, "Superseded"):
             promote.check_run(retry, rebuilt, manifest, "123")
         promote.check_run(retry, rebuilt, dict(manifest, attempt="2"), "123")

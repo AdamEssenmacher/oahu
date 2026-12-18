@@ -48,6 +48,17 @@ class ConsumerTests(unittest.TestCase):
             consumer.set_default(props, VERSION)
             self.assertIn(f">{VERSION}</OahuVersion>", props.read_text())
 
+    def test_platform_guide_must_document_the_candidate_version(self):
+        for platform in ("iOS", "Android"):
+            text = (candidate.ROOT / f"docs/getting-started-{platform.lower()}.md").read_text()
+            with self.subTest(platform=platform):
+                with self.assertRaisesRegex(ValueError, "OahuVersion"):
+                    consumer.guide_commands(text, platform, "0.1.0-preview.2")
+                updated = text.replace(VERSION, "0.1.0-preview.2")
+                consumer.guide_commands(updated, platform, "0.1.0-preview.2")
+                with self.assertRaisesRegex(ValueError, "OahuVersion"):
+                    consumer.guide_commands(text.replace("OahuVersion", "OtherVersion"), platform, VERSION)
+
     def test_rejects_emulator_before_install(self):
         for serial, properties in [("emulator-5554", {}), ("localhost:5555", {"ro.kernel.qemu": "1"}),
                                    ("host:5555", {"ro.boot.qemu": "1"}), ("host:5555", {"ro.hardware": "ranchu"}),
@@ -69,3 +80,7 @@ class ConsumerTests(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(ValueError, "launch failed"):
                         consumer.install_android("phone", "app.apk")
+
+
+if __name__ == "__main__":
+    unittest.main()

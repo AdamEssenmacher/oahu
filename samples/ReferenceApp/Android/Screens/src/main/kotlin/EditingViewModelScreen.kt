@@ -70,7 +70,7 @@ private fun Search(model: EditingViewModel, close: () -> Unit) {
     val query = rememberOahuTextFieldState(model::query)
     OutlinedTextField(
         state = query.state,
-        inputTransformation = query.inputTransformation,
+        inputTransformation = query.inputTransformation.observeSearchDelivery(),
         modifier = Modifier.fillMaxWidth(),
         label = { Text("Search") },
         lineLimits = TextFieldLineLimits.SingleLine,

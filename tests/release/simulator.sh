@@ -30,8 +30,9 @@ if [[ $device == iPad ]]; then
     done
     count=${#cases[@]}
 else
-    model="iPhone 15 Pro"
-    if [[ $runtime == newest ]]; then model="iPhone 18 Pro"; fi
+    # testRenameAcrossSizeClasses requires a regular-width landscape sidebar.
+    model="iPhone 15 Pro Max"
+    if [[ $runtime == newest ]]; then model="iPhone 18 Pro Max"; fi
     count=$(grep -c 'func test' tests/ios/ReferenceApp/ReferenceAppTests.swift)
 fi
 id=$(xcrun simctl create "Preview $device" "$model" "$runtime_id")

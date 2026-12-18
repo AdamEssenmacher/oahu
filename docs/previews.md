@@ -1,6 +1,6 @@
 # Previews
 
-A preview shows a native screen with a view model in a chosen state, without running the app. The state comes from a preview fixture, written in C#, and Oahu captures what the screen would first receive from it. This page describes fixtures and the capture. Nothing generates native previews from a capture yet.
+A preview shows a native screen with a view model in a chosen state, without running the app. The state comes from a preview fixture, written in C#, and Oahu captures what the screen would first receive from it. This page describes fixtures, the capture, and how an app's build captures its fixtures and generates a [catalog](architecture.md#preview-catalogs) of them for SwiftUI and for Compose.
 
 ## Preview fixtures
 
@@ -16,7 +16,7 @@ public static ITasksViewModel Seeded()
 }
 ```
 
-- **ID.** The attribute's argument is the preview's ID. Without one, the ID is the contract's [native name](contract-model.md#native-names), a dot and the method's name, such as `TasksViewModel.Seeded`. IDs are unique in an assembly, compared ordinally.
+- **ID.** The attribute's argument is the preview's ID. Without one, the ID is the contract's [native name](contract-model.md#native-names), a dot and the method's name, such as `TasksViewModel.Seeded`. IDs are unique in an assembly, compared ordinally. The native code generator compares the IDs of an app's Swift preview catalogs as Swift compares strings, by canonical equivalence, and refuses two that are one Swift string, such as `"\u00E9"` and `"e\u0301"`; with invariant globalization the comparison is ordinal only. Kotlin's catalogs compare IDs ordinally.
 - **Title.** `Title` is what a gallery shows. Without one, it is the method's name with each underscore as a space, so `Nothing_yet` is `Nothing yet`.
 - **Parameters.** A fixture takes no parameter, or one `OahuTestLoop`. Without one, it is called inside a run of a new [test loop](loop.md#testing-a-view-model), so code after an `await` in the view model, its constructor included, resumes on the loop. With the loop, it is called as a test body is, outside a run, and can call `Run`, `RunAsNativeCall` and `Mount` itself.
 - **The same each time.** A fixture fixes its own clock, IDs and random values, so that every capture of it is the same. The culture and the time zone are the caller's to fix. The mount IDs that `OahuTestLoop.Mount` issues are fixed for it: in a capture, each fixture's test loop issues them from one fixed start, above where the Swift and Kotlin mount registries issue theirs, so they name no screen of the app and a child's place draws nothing in a preview.
@@ -36,3 +36,23 @@ The capture is UTF-8 JSON, with a line feed at its end. Each stream's value is t
 ```
 
 The contract is named by its full metadata name and its assembly's name, with its [hash](contract-model.md#the-contract-hash) in 16 hexadecimal digits, so that what reads the capture can tell it was made from another version of the contract. `Capture` finds fixtures and creates exporters by reflection, so it runs on a JIT, as tests do, and not in an app.
+
+## In an app's build
+
+An app keeps its fixtures in a project of their own, a `net11.0` library that references `AdamE.Oahu.Testing` and the app's contracts, and references it from the app's project, marked as its preview project:
+
+```xml
+<ItemGroup>
+  <ProjectReference Include="../App.Previews/App.Previews.csproj" OahuPreview="true" ReferenceOutputAssembly="false" />
+</ItemGroup>
+```
+
+`ReferenceOutputAssembly="false"` is written in the project file so that the app's restore, even its first, before the build package's targets are there, brings none of the preview project's packages into the app; a preview reference without it is a build error, `OAHU261`, that gives the line to write. The project is restored and built with the app, and nothing of it is the app's: it is no reference of the app's compiler, and none of its assemblies, `AdamE.Oahu.Testing` among them, and none of its content files is in the app's output, publish folder or package. It builds without the app's runtime identifier and self-contained settings.
+
+Each build of the app that generates native code, as an iOS or Android build does, captures the fixtures of each preview project before the generator runs, and the generator writes their catalogs: the Swift ones in the Swift folder, inside `#if DEBUG`, and the Kotlin ones in the Gradle module's `src/debug/kotlin/generated`, which only its debug variant compiles, or in the folder `OahuKotlinPreviewsFolder` names. Debug and Release builds write the same files. The capture is `oahu/previews/<assembly>.json` in the app's intermediate folder.
+
+A build captures again only when a file in the preview project's output folder is newer than the capture, so a change to a library the fixtures use or to a data file copied there is seen, as is a new version of the build package's runner; or when a file of that folder is removed or replaced by an older one; or when the preview project's assembly is at another path, as when the reference changes to another project of the same assembly name. The capture runs in a process of its own, with the preview project's dependencies, so a fixture loads what its project references, at its versions. It runs with the invariant culture, and with the time zone UTC on macOS and Linux; on Windows the time zone is the machine's. A capture that takes longer than `OahuPreviewTimeout` milliseconds, five minutes unless set, is ended.
+
+A fixture that fails is a build error, `OAHU260`, that names it by its type and method and its ID, and the build stops before the generator. A failed or ended capture leaves no capture, staged or whole, so the next build captures again.
+
+`OahuPreviews` set to `false` turns captures off, and the preview project is not built, though the app's restore still restores it. A build without captures, so turned off or once the app has no preview reference, deletes the catalogs the generator wrote, in the Swift folder and in the Kotlin previews folder. An app that never had previews gets no Kotlin previews folder. A design-time build captures nothing.
