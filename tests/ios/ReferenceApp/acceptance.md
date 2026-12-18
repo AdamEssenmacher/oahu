@@ -223,3 +223,21 @@ A supplemental 18 Pro (27.2) check at the largest text size scrolled to Schedule
 On the dedicated regular 18 Pro (27.2), one full run reported a small hit area in Text editing. The issue attachment did not identify the control. The unchanged audit passed on that simulator on repeat and four times on a second 18 Pro. A separate check measured the policy menu, Save and Replace from C# at 77, 93 and 155 points high respectively. All three exceeded 44 points in width and were hittable after scrolling as needed. These observations leave the original warning unexplained.
 
 The first full Max runs on 17.5 and 27.2 both passed the clipping checks and the rename guard. The 27.2 Max took 555 seconds for the rename case, including repeated animation waits. The dedicated regular Pro skips that case by design because the workspace menu remains visible in landscape.
+
+## Persistent Projects split view · December 18, 2026
+
+Use the same packed feed from `8e7849e4` for both builds. Compare the three adaptive tests on an iPhone 18 Pro Max running 27.2. Count XCTest's missing animation-completion notifications separately from assertion failures. Both versions passed these assertions.
+
+| Test | Separate compact and regular containers | One split view | Missing notifications before → after |
+| --- | ---: | ---: | ---: |
+| `testAdaptiveEditorAndSession` | 653.6 s | 54.7 s | 10 → 0 |
+| `testAdaptiveInbox` | 17.7 s | 17.1 s | 0 → 0 |
+| `testRenameAcrossSizeClasses` | 555.8 s | 20.1 s | 9 → 0 |
+
+A standalone SwiftUI comparison reproduced the waits when replacing the navigation container on rotation. Keep the Projects split view mounted and let SwiftUI collapse it. These timings describe the test runner's wait, not how long the app took to respond.
+
+On compact phones, `testWorkspaceSelection` checks that the menu is the only button on the Projects navigation bar, both initially and after one Back from Garden. On iPad, check that changing workspace with a held reply cancels it and that hiding and showing the sidebar preserves the selected project.
+
+The 15 Pro Max (17.5) and 18 Pro Max (27.2) each passed 33 cases. The 18 Pro (27.2) passed 32 and skipped the Max-only rename case. The SE (17.5) passed workspace selection and three large-text audits. The iPad Pro (27.2) passed both adaptive cases, workspace selection and three link cases. No run reported a missing animation-completion notification.
+
+After moving the inbox counters into SwiftUI state, a separate recording on the 18 Pro showed 2 completed refreshes and 1 held call returned until the labels slid out of view. Back and reopen started a new visit at zero.

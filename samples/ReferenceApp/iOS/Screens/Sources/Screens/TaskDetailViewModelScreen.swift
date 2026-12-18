@@ -1,7 +1,7 @@
 import OahuSwiftUI
 import SwiftUI
 
-// Each tab has at most one detail on its stack. The tab survives a size-class change.
+// A task can be open in both tabs. Only one visit is editing it.
 extension EnvironmentValues {
     @Entry var taskVisit: GalleryTab = .projects
 }
@@ -12,14 +12,18 @@ struct TaskDetailViewModelScreen: View {
     @Environment(ProjectNavigation.self) private var navigation
     @Environment(\.dismiss) private var dismiss
 
+    private var isEditingHere: Bool {
+        navigation.inlineEditor?.visit == visit && navigation.inlineEditor?.model === model
+    }
+
     var body: some View {
-        if navigation.inlineEditor?.visit == visit && navigation.inlineEditor?.model === model {
+        if isEditingHere {
             let guarded = model.hasChanges || model.phase == .saving
             InlineTitleEditor(model: model)
                 .navigationTitle("Rename task")
                 .navigationBarBackButtonHidden(guarded)
                 .onDisappear {
-                    if navigation.inlineEditor?.visit == visit && navigation.inlineEditor?.model === model && !model.hasChanges && model.phase == .editing {
+                    if isEditingHere && !model.hasChanges && model.phase == .editing {
                         navigation.discardAndContinue()
                     }
                 }

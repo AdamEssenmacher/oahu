@@ -10,7 +10,7 @@
 
 [How do I validate two secure fields?](Guides/password.md) Derive submit availability from two editables and keep focus and visibility native.
 
-[How do I add a flyout or sidebar?](Guides/workspaces.md) Use a menu on iPhone, a sidebar on iPad and a custom drawer in Explore.
+[How do I add a flyout or sidebar?](Guides/workspaces.md) Use a menu in compact windows, a sidebar in wide windows and a custom drawer in Explore.
 
 [How do I schedule a task?](Guides/schedule.md) Bind optional dates, clock times and elapsed durations across a daylight-saving change.
 

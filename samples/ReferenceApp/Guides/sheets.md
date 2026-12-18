@@ -20,7 +20,7 @@ Turn on **Fail next save**, change the title and minutes and tap Save. Compare t
 
 Choose **Rename in place**, type a new title and switch tabs. Keep editing leaves you in the editor. Try the switch again and discard. This time the requested tab opens.
 
-The [SwiftUI gallery](../iOS/Screens/Sources/Screens/GalleryViewModelScreen.swift) presents the discard alert on the tab container. The editor can disappear while switching tabs or rebuilding a navigation stack after rotation. The container stays present while [ProjectNavigation](../iOS/Screens/Sources/Screens/ProjectNavigation.swift) holds the pending action.
+The [SwiftUI gallery](../iOS/Screens/Sources/Screens/GalleryViewModelScreen.swift) presents the discard alert on the tab container. Switching tabs can hide the editor before it can present an alert. A task can also be open in both tabs, so the gallery identifies the editing visit by its tab and model. The container stays present while [ProjectNavigation](../iOS/Screens/Sources/Screens/ProjectNavigation.swift) holds the pending action.
 
 The [Compose gallery](../Android/Screens/src/main/kotlin/GalleryViewModelScreen.kt) routes Back, Up, tab changes and sidebar workspace changes through the same inline editor. It remembers where to go while the user decides. The managed task still owns the draft. Both editors also guard [incoming links](links.md#defer-a-link-during-a-save).
 

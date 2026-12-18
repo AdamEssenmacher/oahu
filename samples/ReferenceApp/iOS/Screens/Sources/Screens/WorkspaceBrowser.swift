@@ -7,40 +7,45 @@ private extension Workspace {
 
 struct WorkspaceBrowser<Content: View>: View {
     @Binding var selection: Workspace
+    @State private var compactColumn = NavigationSplitViewColumn.detail
     @ViewBuilder let content: () -> Content
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(ProjectNavigation.self) private var navigation
 
     var body: some View {
         @Bindable var navigation = navigation
-        if sizeClass == .regular {
-            NavigationSplitView {
-                WorkspaceList(selection: $selection)
-                    .navigationTitle("Workspaces")
-            } detail: {
-                NavigationStack(path: $navigation.path) { content() }
-            }
-            .navigationSplitViewStyle(.balanced)
-        } else {
+        NavigationSplitView(preferredCompactColumn: $compactColumn) {
+            WorkspaceList(selection: $selection)
+                .navigationTitle("Workspaces")
+        } detail: {
             NavigationStack(path: $navigation.path) {
                 content()
+                    // The compact root already offers workspace selection in the menu.
+                    .navigationBarBackButtonHidden(sizeClass == .compact)
                     .toolbar {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Menu {
-                                Picker("Workspace", selection: $selection) {
-                                    ForEach(Workspace.allCases, id: \.self) { item in
-                                        Label(item.title, systemImage: item.symbol).tag(item)
-                                    }
-                                }
-                            } label: {
-                                Label(selection.title, systemImage: "chevron.down")
-                                    .labelStyle(.titleAndIcon)
+                        if sizeClass == .compact {
+                            ToolbarItem(placement: .topBarLeading) {
+                                workspaceMenu
                             }
-                            .accessibilityIdentifier("workspace.menu")
                         }
                     }
             }
         }
+        .navigationSplitViewStyle(.balanced)
+    }
+
+    private var workspaceMenu: some View {
+        Menu {
+            Picker("Workspace", selection: $selection) {
+                ForEach(Workspace.allCases, id: \.self) { item in
+                    Label(item.title, systemImage: item.symbol).tag(item)
+                }
+            }
+        } label: {
+            Label(selection.title, systemImage: "chevron.down")
+                .labelStyle(.titleAndIcon)
+        }
+        .accessibilityIdentifier("workspace.menu")
     }
 }
 

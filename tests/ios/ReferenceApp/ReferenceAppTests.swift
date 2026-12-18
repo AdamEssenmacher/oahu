@@ -542,7 +542,10 @@ final class ReferenceAppTests: XCTestCase {
         defer { app.terminate() }
         app.buttons["Projects"].firstMatch.tap()
         let menu = app.buttons["workspace.menu"]
-        if menu.exists {
+        let compact = menu.exists
+        if compact {
+            let root = app.navigationBars["Projects"]
+            XCTAssertEqual(root.buttons.count, 1, "Only the workspace menu belongs on the compact root")
             menu.tap()
         } else {
             // A sidebar can replace the workspace while the old detail is still visible.
@@ -552,7 +555,7 @@ final class ReferenceAppTests: XCTestCase {
         }
         app.buttons["Home"].tap()
         XCTAssertTrue(app.buttons["Garden"].waitForExistence(timeout: 5))
-        if !menu.exists {
+        if !compact {
             app.buttons["Hide Sidebar"].tap()
             XCTAssertTrue(app.buttons["Show Sidebar"].waitForExistence(timeout: 5))
             XCTAssertTrue(app.buttons["Garden"].isHittable)
@@ -563,10 +566,14 @@ final class ReferenceAppTests: XCTestCase {
         app.buttons["Garden"].tap()
         XCTAssertTrue(app.buttons["Choose seedlings"].waitForExistence(timeout: 5))
         app.navigationBars["Garden"].buttons.firstMatch.tap()
-        if menu.exists { menu.tap() }
+        if compact {
+            XCTAssertTrue(menu.waitForExistence(timeout: 5))
+            XCTAssertEqual(app.navigationBars["Projects"].buttons.count, 1)
+            menu.tap()
+        }
         app.buttons["Studio"].tap()
         XCTAssertTrue(app.buttons["Field guide"].waitForExistence(timeout: 5))
-        if !menu.exists {
+        if !compact {
             app.buttons["Task inbox"].tap()
             XCTAssertTrue(app.buttons["Hold next reply"].waitForExistence(timeout: 5))
             XCTAssertFalse(app.buttons["Release reply"].exists)
