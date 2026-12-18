@@ -265,7 +265,7 @@ The review run also passed the filtered-deletion case and the schedule journey. 
 
 ## Search input delivery · December 17, 2026
 
-Run `python3 tests/android/ReferenceApp/check_editing.py emulator-5554` with the serial of the emulator running the current sample. The first launch opts into [SearchDelivery](../../../samples/ReferenceApp/Android/Screens/src/main/kotlin/SearchDelivery.kt) for the synthetic Search field. The observer reports appended test letters and whether the uppercase transformation was correct. Normal launches use the original transformation directly.
+Run `python3 tests/android/ReferenceApp/check_editing.py emulator-5554` with the serial of the emulator running the current sample. The first launch opts into [SearchDelivery](../../../samples/ReferenceApp/Android/Screens/src/main/kotlin/SearchDelivery.kt) for the synthetic Search and Notes checks. The observer records only the test alphabet, with a vertical bar representing a newline in Notes. For each edit it checks both the transformed buffer and the value read back from the model. Normal launches use the original transformation directly.
 
 [The check](search_delivery.py) sends one `adb shell input text map` and reads the field and Query. It uses unique log markers around the command and snapshot, and limits edit and keyboard evidence to the sample PID. It never clears logcat or repeats input.
 
@@ -273,6 +273,16 @@ Run `python3 tests/android/ReferenceApp/check_editing.py emulator-5554` with the
 - **Input delivery failure** requires an extra `m` before settlement, a matching input-method timeout during this burst and correct settlement of the actual edits.
 - **Inconclusive delivery** covers other unexpected sequences or incomplete evidence.
 
-All three fail the check. The original assertions still check results, retention and Back. Run the five classifier tests without an emulator using `python3 -B -m unittest discover -s tests/android/ReferenceApp -p test_search_delivery.py`.
+All three fail the check. The original assertions still check results, retention and Back. Run the classifier tests without an emulator using `python3 -B -m unittest discover -s tests/android/ReferenceApp -p test_search_delivery.py`.
 
 The signed API 36 Release APK passed the editing script using the original feed. In a disposable emulator an immediate keyboard response passed. A test keyboard that committed one `m` after 2,900 ms triggered the 2,500 ms timeout and a delivery failure with `mmap` arriving and `MMAP` displayed. A reordered `apm` without a timeout failed as inconclusive. With Gboard and a deliberately faulty model, correctly delivered `map` settling as `MA` failed as a settlement mismatch. The test keyboard and faulty model were temporary controls.
+
+## Multiline input delivery · December 18, 2026
+
+The first run on the API 36 Pixel showed `NE` and `TWO` after sending `one`, Enter and `two`. The original test had no trace for Notes. A nearby keyboard timeout alone cannot establish the cause.
+
+[The editing check](check_editing.py) now opens a separate Notes trace before tapping the field. It sends the same events immediately after the tap and checks the focused field before testing a refused deletion. Only edits from that process and field between this run’s markers count. Missing evidence fails the check. An incorrect intermediate result or a field that disagrees with the delivered edits fails as a settlement mismatch. A correctly settled sequence that differs from the requested input fails as a delivery error. Neither result triggers retyping.
+
+Two temporary controls exercised the installed Release app. Sending `ne` on the first line reproduced the short field and reported delivery loss. Sending both full lines under Accept instead of Uppercase reported incorrect settlement. These controls demonstrate that the harness distinguishes the outcomes. They cannot retrospectively classify the original failure.
+
+The consolidated API 36 run passed all 22 scripts across four read-only Pixel instances. Each installed APK matched the signed Release build by SHA-256. Three more runs through the Notes burst passed without a retry. All ten classifier tests passed. The short first line did not recur spontaneously with the trace enabled.

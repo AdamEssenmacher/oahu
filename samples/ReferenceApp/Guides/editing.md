@@ -44,7 +44,7 @@ The sample makes Title single-line. Both the keyboard's **Done** action and **Sa
 
 ## Let the native controls wrap
 
-At accessibility text sizes SwiftUI replaces the segmented policy control with a menu and stacks Save title and Replace vertically. Replace uses the same managed method as Replace from C#. The [picker](../iOS/Screens/Sources/Screens/GalleryViewModelScreen.swift) takes the same binding in both layouts. In Compose, a FlowRow wraps the policy chips between words. Every chip reads its checked state from the same policy, so changing the layout needs no extra state in C#.
+SwiftUI gives Save and Replace from C# separate rows at every text size so the labels can wrap without changing the actions. At accessibility sizes the policy menu replaces the segmented control. The [picker](../iOS/Screens/Sources/Screens/GalleryViewModelScreen.swift) takes the same binding in both layouts. In Compose, a FlowRow wraps the policy chips between words. Every chip reads its checked state from the same policy, so changing the layout needs no extra state in C#.
 
 ## Diagnose a failed search check
 

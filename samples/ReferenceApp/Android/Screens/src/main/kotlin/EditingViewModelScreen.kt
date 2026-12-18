@@ -56,7 +56,7 @@ fun EditingViewModelScreen(model: EditingViewModel) {
     Text("Saved: ${model.savedTitle}")
     OutlinedTextField(
         state = notes.state,
-        inputTransformation = notes.inputTransformation,
+        inputTransformation = notes.inputTransformation.observeDelivery("OahuNotes", "onetw\n") { model.notes },
         modifier = Modifier.fillMaxWidth(),
         label = { Text("Notes") },
         lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 2, maxHeightInLines = 5),
@@ -70,7 +70,7 @@ private fun Search(model: EditingViewModel, close: () -> Unit) {
     val query = rememberOahuTextFieldState(model::query)
     OutlinedTextField(
         state = query.state,
-        inputTransformation = query.inputTransformation.observeSearchDelivery(),
+        inputTransformation = query.inputTransformation.observeDelivery("OahuSearch", "map") { model.query },
         modifier = Modifier.fillMaxWidth(),
         label = { Text("Search") },
         lineLimits = TextFieldLineLimits.SingleLine,

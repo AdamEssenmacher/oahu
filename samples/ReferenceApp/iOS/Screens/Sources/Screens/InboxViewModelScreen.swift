@@ -1,43 +1,16 @@
 import SwiftUI
 
-// A size class change replaces the stack, but the same inbox visit continues.
-@MainActor @Observable
-final class InboxVisit {
-    var completions = 0
-    var heldCallsReturned = 0
-    @ObservationIgnored private(set) weak var model: InboxViewModel?
-    @ObservationIgnored private var listener: Task<Void, Never>?
-
-    func connect(_ model: InboxViewModel) {
-        guard self.model !== model else { return }
-        self.model = model
-        listener?.cancel()
-        listener = Task { [weak self, events = model.finished] in
-            for await outcome in events {
-                if outcome == .succeeded { self?.completions += 1 }
-            }
-        }
-    }
-
-    func end() {
-        model?.cancel()
-        model = nil
-        listener?.cancel()
-        listener = nil
-    }
-
-    deinit { listener?.cancel() }
-}
-
 struct InboxViewModelScreen: View {
     let model: InboxViewModel
     @Environment(ProjectNavigation.self) private var navigation
 
+    @State private var completions = 0
+    @State private var heldCallsReturned = 0
+
     var body: some View {
-        let visit = navigation.inbox
         List {
             Section("Suggestion") {
-                Text("Completed refreshes: \(visit.completions)")
+                Text("Completed refreshes: \(completions)")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("inbox.completions")
@@ -72,7 +45,7 @@ struct InboxViewModelScreen: View {
                     Button("Hold next reply") {
                         Task {
                             await model.refresh(.held)
-                            visit.heldCallsReturned += 1
+                            heldCallsReturned += 1
                         }
                     }
                 }
@@ -80,7 +53,7 @@ struct InboxViewModelScreen: View {
                 Text("Example controls")
             } footer: {
                 VStack(alignment: .leading) {
-                    Text("Held calls returned: \(visit.heldCallsReturned)")
+                    Text("Held calls returned: \(heldCallsReturned)")
                         .accessibilityIdentifier("inbox.heldReturns")
                     Text("Hold a reply, refresh again, then release the older reply. The newer task should stay.")
                 }
@@ -89,6 +62,11 @@ struct InboxViewModelScreen: View {
         .navigationTitle("Task inbox")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.refresh(.normal) }
-        .onAppear { visit.connect(model) }
+        .onAppear { navigation.inbox = model }
+        .task {
+            for await outcome in model.finished {
+                if outcome == .succeeded { completions += 1 }
+            }
+        }
     }
 }

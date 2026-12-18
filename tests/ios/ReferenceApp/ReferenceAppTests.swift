@@ -68,10 +68,10 @@ final class ReferenceAppTests: XCTestCase {
         let title = app.textFields["Title"]
         title.tap()
         title.typeText("abc\n")
-        if !app.buttons["Save title"].exists { app.swipeUp(velocity: .slow) }
-        app.buttons["Save title"].tap()
+        if !app.buttons["Save"].exists { app.swipeUp(velocity: .slow) }
+        app.buttons["Save"].tap()
         XCTAssertEqual(app.staticTexts["editing.saved"].label, "Saved: ABC")
-        app.buttons["Replace"].tap()
+        app.buttons["Replace from C#"].tap()
         // Return to the field to compare the settled value with both snapshots.
         app.swipeDown()
         XCTAssertEqual(title.value as? String, "From C#")
@@ -222,6 +222,8 @@ final class ReferenceAppTests: XCTestCase {
         device.press(.home)
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 2) || app.state == .runningBackgroundSuspended)
         app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
+        XCTAssertTrue(app.wait(for: \.frame, toEqual: landscape, timeout: 8))
         XCTAssertEqual(title.value as? String, draft)
         device.orientation = .portrait
         XCTAssertTrue(app.wait(for: \.frame, toEqual: portrait, timeout: 8))
@@ -281,6 +283,8 @@ final class ReferenceAppTests: XCTestCase {
         device.press(.home)
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 2) || app.state == .runningBackgroundSuspended)
         app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
+        XCTAssertTrue(app.wait(for: \.frame, toEqual: landscape, timeout: 8))
         device.orientation = .portrait
         XCTAssertTrue(app.wait(for: \.frame, toEqual: portrait, timeout: 8))
         app.buttons["Release reply"].tap()
@@ -542,7 +546,10 @@ final class ReferenceAppTests: XCTestCase {
         defer { app.terminate() }
         app.buttons["Projects"].firstMatch.tap()
         let menu = app.buttons["workspace.menu"]
-        if menu.exists {
+        let compact = menu.exists
+        if compact {
+            let root = app.navigationBars["Projects"]
+            XCTAssertEqual(root.buttons.count, 1, "Only the workspace menu belongs on the compact root")
             menu.tap()
         } else {
             // A sidebar can replace the workspace while the old detail is still visible.
@@ -552,7 +559,7 @@ final class ReferenceAppTests: XCTestCase {
         }
         app.buttons["Home"].tap()
         XCTAssertTrue(app.buttons["Garden"].waitForExistence(timeout: 5))
-        if !menu.exists {
+        if !compact {
             app.buttons["Hide Sidebar"].tap()
             XCTAssertTrue(app.buttons["Show Sidebar"].waitForExistence(timeout: 5))
             XCTAssertTrue(app.buttons["Garden"].isHittable)
@@ -563,10 +570,14 @@ final class ReferenceAppTests: XCTestCase {
         app.buttons["Garden"].tap()
         XCTAssertTrue(app.buttons["Choose seedlings"].waitForExistence(timeout: 5))
         app.navigationBars["Garden"].buttons.firstMatch.tap()
-        if menu.exists { menu.tap() }
+        if compact {
+            XCTAssertTrue(menu.waitForExistence(timeout: 5))
+            XCTAssertEqual(app.navigationBars["Projects"].buttons.count, 1)
+            menu.tap()
+        }
         app.buttons["Studio"].tap()
         XCTAssertTrue(app.buttons["Field guide"].waitForExistence(timeout: 5))
-        if !menu.exists {
+        if !compact {
             app.buttons["Task inbox"].tap()
             XCTAssertTrue(app.buttons["Hold next reply"].waitForExistence(timeout: 5))
             XCTAssertFalse(app.buttons["Release reply"].exists)

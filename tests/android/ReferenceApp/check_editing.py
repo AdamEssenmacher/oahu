@@ -1,7 +1,7 @@
 """Check the gallery's text fields and the values settled by the shared C# model."""
 
 from emulator import adb, launch, package, screen, tap, tap_node, wait_for
-from search_delivery import check_burst
+from search_delivery import check_burst, check_notes
 
 
 def input_event(*args):
@@ -48,11 +48,7 @@ verify("From C#abzc", "Managed: From C#abzc", "Saved: From C#abzc")
 print("PASS accepted mid-string insertion, caret and keyboard submission")
 
 tap("Uppercase")
-tap("Notes")
-input_event("text", "one")
-input_event("keyevent", "ENTER")
-input_event("text", "two")
-verify("ONE\nTWO")
+check_notes(adb, package, screen, tap)
 tap("Refuse")
 input_event("keyevent", "DEL")
 verify("ONE\nTWO")

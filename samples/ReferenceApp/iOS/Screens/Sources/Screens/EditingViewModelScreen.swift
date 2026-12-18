@@ -2,7 +2,6 @@ import OahuSwiftUI
 import SwiftUI
 
 struct EditingViewModelScreen: View {
-    @Environment(\.dynamicTypeSize) private var typeSize
     @Bindable var model: EditingViewModel
     @State private var delivery = SearchDelivery()
 
@@ -23,21 +22,8 @@ struct EditingViewModelScreen: View {
                 }
                 Text("Managed: \(model.title)").accessibilityIdentifier("editing.managed")
                 Text("Saved: \(model.savedTitle)").accessibilityIdentifier("editing.saved")
-                if !typeSize.isAccessibilitySize {
-                    HStack {
-                        Button("Save") { model.save() }
-                        Spacer()
-                        Button("Replace from C#") { model.replaceTitle() }
-                    }
-                    .buttonStyle(.borderless)
-                }
-            }
-            if typeSize.isAccessibilitySize {
-                Section("Actions") {
-                    Button("Save title") { model.save() }
-                    Button("Replace") { model.replaceTitle() }
-                        .accessibilityHint("Replaces the title from C#.")
-                }
+                Button("Save") { model.save() }
+                Button("Replace from C#") { model.replaceTitle() }
             }
             Section("More") {
                 OahuSettled($model.notes) { text in

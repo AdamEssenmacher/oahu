@@ -55,6 +55,7 @@ public final class Snapshot extends Instrumentation {
             xml.attribute(null, "class", value(node.getClassName()));
             xml.attribute(null, "text", node.isPassword() ? "" : value(node.getText()));
             xml.attribute(null, "content-desc", value(node.getContentDescription()));
+            xml.attribute(null, "focused", Boolean.toString(node.isFocused()));
             xml.attribute(null, "selected", Boolean.toString(node.isSelected()));
             xml.attribute(null, "bounds", bounds.toShortString());
         }

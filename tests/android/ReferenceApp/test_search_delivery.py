@@ -2,7 +2,7 @@
 
 import unittest
 
-from search_delivery import InputDeliveryError, classify
+from search_delivery import InputDeliveryError, classify, classify_notes
 
 
 def message(tag, body, pid=42):
@@ -45,3 +45,34 @@ class SearchDeliveryTests(unittest.TestCase):
         for events in [[start, end], [start, *edits("map")], [*edits("map"), end], [start, *edits("?"), end]]:
             with self.assertRaisesRegex(AssertionError, "Inconclusive"):
                 classify(events, "token", "42", "MAP", "MAP")
+
+
+class NotesDeliveryTests(unittest.TestCase):
+    def check(self, chunks, field="ONE\nTWO", extra=()):
+        lines = [message("OahuNotes", "token", pid=123), *extra]
+        lines.extend(message("OahuNotes", f"edit {chunk} ok") for chunk in chunks)
+        lines.append(message("OahuNotes", "token-end", pid=124))
+        classify_notes(lines, "token", "42", field)
+
+    def test_individual_and_batched_edits(self):
+        self.check("one|two")
+        self.check(["one", "|", "two"])
+
+    def test_lost_initial_character_fails_even_when_settlement_agrees(self):
+        with self.assertRaises(InputDeliveryError):
+            self.check("ne|two", "NE\nTWO")
+
+    def test_missing_field_character_after_delivery_is_a_settlement_failure(self):
+        with self.assertRaisesRegex(AssertionError, "Settlement mismatch"):
+            self.check("one|two", "NE\nTWO", [timeout])
+
+    def test_wrong_intermediate_value_cannot_be_hidden_by_final_text(self):
+        with self.assertRaisesRegex(AssertionError, "Settlement mismatch"):
+            self.check("ne|two", extra=[message("OahuNotes", "edit o wrong")])
+
+    def test_unrelated_edits_cannot_supply_the_missing_character(self):
+        with self.assertRaises(InputDeliveryError):
+            self.check("ne|two", "NE\nTWO", [
+                message("OahuNotes", "edit o ok", pid=77),
+                message("OahuSearch", "edit o ok"),
+            ])

@@ -29,43 +29,43 @@ struct GalleryViewModelScreen: View {
                         NavigationLink {
                             OahuMountView(id: model.counterId)
                         } label: {
-                            Label("Counter", systemImage: "plus.forwardslash.minus")
+                            ExploreLabel(title: "Counter", icon: "plus.forwardslash.minus")
                         }
                         NavigationLink {
                             OahuMountView(id: model.loadsId)
                         } label: {
-                            Label("View cancellation", systemImage: "stop.circle")
+                            ExploreLabel(title: "View cancellation", icon: "stop.circle")
                         }
                     }
                     Section("Input") {
                         NavigationLink {
                             OahuMountView(id: model.editingId)
                         } label: {
-                            Label("Text editing", systemImage: "text.cursor")
+                            ExploreLabel(title: "Text editing", icon: "text.cursor")
                         }
                         NavigationLink {
                             OahuMountView(id: model.passwordFormId)
                         } label: {
-                            Label("Password form", systemImage: "lock")
+                            ExploreLabel(title: "Password form", icon: "lock")
                         }
                         NavigationLink {
                             OahuMountView(id: model.controlsId)
                         } label: {
-                            Label("Dependent controls", systemImage: "slider.horizontal.3")
+                            ExploreLabel(title: "Dependent controls", icon: "slider.horizontal.3")
                         }
                     }
                     Section("Navigation") {
                         NavigationLink {
                             WorkspaceDrawer(selection: workspace)
                         } label: {
-                            Label("Workspace drawer", systemImage: "sidebar.left")
+                            ExploreLabel(title: "Workspace drawer", icon: "sidebar.left")
                         }
                     }
                     Section("Existing view models") {
                         NavigationLink {
                             DigestDemo(gallery: model)
                         } label: {
-                            Label("Digest settings", systemImage: "envelope")
+                            ExploreLabel(title: "Digest settings", icon: "envelope")
                         }
                     }
                 }
@@ -119,6 +119,24 @@ struct GalleryViewModelScreen: View {
         }
         .onChange(of: model.pendingLink, initial: true) {
             if let link = model.pendingLink { navigation.open(link, in: model) }
+        }
+    }
+}
+
+// Keep the symbol separate from the wrapping title at large text sizes.
+private struct ExploreLabel: View {
+    let title: String
+    let icon: String
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        if typeSize.isAccessibilitySize {
+            HStack {
+                Image(systemName: icon).accessibilityHidden(true)
+                Text(title)
+            }
+        } else {
+            Label(title, systemImage: icon)
         }
     }
 }

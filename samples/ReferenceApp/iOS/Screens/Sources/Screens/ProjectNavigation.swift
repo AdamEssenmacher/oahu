@@ -12,18 +12,19 @@ enum ProjectRoute: Hashable {
 @MainActor @Observable
 final class ProjectNavigation {
     var listSheet: TaskList.Sheet?
-    private(set) var inbox = InboxVisit()
+    // Back and tab switches leave the workspace model mounted.
+    @ObservationIgnored weak var inbox: InboxViewModel?
     var tab = GalleryTab.explore {
         didSet {
-            if oldValue == .projects && tab != .projects { inbox.model?.cancel() }
+            if oldValue == .projects && tab != .projects { inbox?.cancel() }
         }
     }
     var path: [ProjectRoute] = [] {
         didSet {
-            guard oldValue.last != path.last else { return }
-            if case .inbox = oldValue.last { inbox.end() }
-            // The outgoing screen still displays its counts during the Back animation.
-            if case .inbox = path.last { inbox = InboxVisit() }
+            if case .inbox = oldValue.last, oldValue.last != path.last {
+                inbox?.cancel()
+                inbox = nil
+            }
         }
     }
     var newTitles: [Workspace: String] = [:]
