@@ -1233,6 +1233,22 @@ class OahuTextFieldStateTest {
         assertEquals(emptyList<String>(), model.proposals)
     }
 
+    /** Both changes, and the two taken as one, are in text the model did not change, but they are two edits. */
+    @Test
+    fun aModelChangeThenTwoChangesInOneBatchBeforeWhatItChangedShowTheModelsValue() {
+        val model = Model("abcd")
+        changeThenEdit(model, 0, 0, "abcZ") {
+            beginBatchEdit()
+            commitText("x", 1)
+            setSelection(3, 3)
+            commitText("y", 1)
+            endBatchEdit()
+        }
+        assertShows("abcZ", TextRange(0))
+        assertEquals("abcZ", model.text)
+        assertEquals(emptyList<String>(), model.proposals)
+    }
+
     /** raf:e44ddd8c9b. The key goes before the "Z" the model added. */
     @Test
     fun aModelChangeThatAddsTextThenAKeyBeforeItInOneTurnMakesTheKeyToTheModelsValue() {
