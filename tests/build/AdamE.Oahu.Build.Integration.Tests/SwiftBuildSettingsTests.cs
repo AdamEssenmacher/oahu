@@ -201,6 +201,61 @@ public sealed class SwiftBuildSettingsTests : IDisposable
         Assert.Contains(inputs, input => input.EndsWith(Path.Combine("OahuSwiftUI.xcframework", "Info.plist"), StringComparison.Ordinal));
     }
 
+    private BuildRun Links() => _app.MSBuild(
+    [
+        "-t:_OahuSwiftSettings;_OahuSwiftInputs", "-p:TargetPlatformIdentifier=ios", "-p:RuntimeIdentifier=iossimulator-arm64",
+        "-p:SupportedOSPlatformVersion=17.0", $"-p:OahuSwiftRuntimeFolder={Runtime}", "-getItem:_OahuSwiftLink",
+    ]);
+
+    [Fact]
+    public void Linked_inputs_track_the_final_destination_and_content_even_when_dates_go_backwards()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Only macOS builds the Swift package.");
+        var app = Path.Combine(_app.Root, "App");
+        var source = Path.Combine(app, "Shared.swift");
+        var other = Path.Combine(app, "Older.swift");
+        var middle = Path.Combine(app, "Current.swift");
+        var link = Path.Combine(app, "Screens", "Label.swift");
+        File.WriteAllText(other, "Bravo");
+        File.WriteAllText(source, "Alpha");
+        File.CreateSymbolicLink(middle, "Shared.swift");
+        File.CreateSymbolicLink(link, "../Current.swift");
+
+        string Entry()
+        {
+            using var json = Json(Links().Succeeded().Output);
+            return Assert.Single(json.RootElement.GetProperty("Items").GetProperty("_OahuSwiftLink").EnumerateArray())
+                .GetProperty("Identity").GetString()!;
+        }
+
+        var original = Entry();
+        Assert.Equal(original, Entry());
+        File.WriteAllText(link, "Bravo");
+        var edited = Entry();
+        Assert.NotEqual(original, edited);
+        File.WriteAllText(source + ".tmp", "Alpha");
+        File.Move(source + ".tmp", source, overwrite: true);
+        Assert.Equal(original, Entry());
+        File.Delete(middle);
+        File.CreateSymbolicLink(middle, "Older.swift");
+        var retargeted = Entry();
+        Assert.NotEqual(edited, retargeted);
+        Assert.Contains("Older.swift", retargeted, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Missing.swift")]
+    [InlineData("Label.swift")]
+    public void Broken_or_circular_links_fail_input_discovery(string destination)
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Only macOS builds the Swift package.");
+        File.CreateSymbolicLink(Path.Combine(_app.Root, "App", "Screens", "Label.swift"), destination);
+        var run = Links();
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Contains("Label.swift", run.Output, StringComparison.Ordinal);
+        Assert.Contains("broken or circular symbolic link", run.Output, StringComparison.Ordinal);
+    }
+
     // The outer build of an app built for several runtime identifiers has none of its own, and builds no Swift, on any
     // system: no destination, no archive, no native reference. The SDK marks an app or extension with its own
     // _CanOutputAppBundle, which this app without the iOS SDK is given.
