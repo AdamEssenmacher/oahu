@@ -149,7 +149,9 @@ jobs:
     name: Run the Android JNI smoke APK
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Before the NativeAOT build, which adds about a minute and a half, the job took 12 to 23 minutes on main, by the
+    # runner and the caches it finds. The limit leaves the slowest of those about ten minutes.
+    timeout-minutes: 35
     env:
       SMOKE_PROJECT: tests/android/AdamE.Oahu.Android.Smoke/AdamE.Oahu.Android.Smoke.csproj
       # A Gradle home of this job's own. The cache action keys an entry by the repository's Gradle files and
