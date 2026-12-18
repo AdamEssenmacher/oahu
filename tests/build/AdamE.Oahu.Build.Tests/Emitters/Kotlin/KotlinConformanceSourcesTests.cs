@@ -466,24 +466,7 @@ public sealed class KotlinConformanceSourcesTests
 
     // The file's values nest up to 256 levels deep.
     private static JsonArray VectorTypes() =>
-        HeldByAContract(JsonNode.Parse(File.ReadAllText(Path.Combine(Root, "tests", "conformance", "wire-format", "vectors.json")), documentOptions: new System.Text.Json.JsonDocumentOptions { MaxDepth = 512 })!["types"]!.AsArray());
-
-    // The file's types without those that reach bytes through their fields and cases. A contract cannot hold bytes
-    // yet, so a signature cannot write one and the emitters have no code for one. The next pull request, which lets a
-    // contract hold bytes, removes this.
-    private static JsonArray HeldByAContract(JsonArray types)
-    {
-        var awaiting = new HashSet<string>(StringComparer.Ordinal) { "bytes" };
-        bool Awaits(JsonNode? type) =>
-            Fields(type!.AsObject()).Any(field => ((string)field["type"]!).Split('<', '>', '?').Any(awaiting.Contains));
-
-        // Grow the set until no other type reaches a name in it.
-        while (types.Any(type => !awaiting.Contains((string)type!["name"]!) && Awaits(type) && awaiting.Add((string)type["name"]!)))
-        {
-        }
-
-        return new JsonArray([.. types.Where(type => !awaiting.Contains((string)type!["name"]!)).Select(type => type!.DeepClone())]);
-    }
+        JsonNode.Parse(File.ReadAllText(Path.Combine(Root, "tests", "conformance", "wire-format", "vectors.json")), documentOptions: new System.Text.Json.JsonDocumentOptions { MaxDepth = 512 })!["types"]!.AsArray();
 
     private static string Count(int count) => count.ToString(CultureInfo.InvariantCulture);
 
