@@ -2,6 +2,7 @@
 """Summarizes one run of the seam benchmark.
 
 Usage: summarize.py RESULT [RESULT...]
+       summarize.py --across RESULT RESULT [RESULT...]
 
 RESULT is a run's result file: lines of comma-separated fields, each optionally after any text that ends with
 "SEAMBENCH ", as a device's log gives them. It prints a Markdown summary of each file: what ran, and for each case and
@@ -10,7 +11,12 @@ every character: on iOS once as UTF-8 and once as UTF-16, on Android once.
 
 Where a run made the cases twice, the table is the second pass, and another gives the first beside it. Where a run
 timed the parts of an Oahu call apart, a second table gives each part's time and its share of the whole
-call, and the crossing as what the whole call takes beyond the parts.
+call, and the crossing as what the whole call takes beyond the parts. Where a run counted memory, a last table gives
+what each case's calls allocated and what the collectors did.
+
+With --across the files are runs of one build on one device, and it prints one summary of them all: for each time the
+median of the runs' own medians with the lowest and the highest beside it, and for each memory figure the median of
+the runs' figures.
 """
 import statistics
 import sys
@@ -31,7 +37,7 @@ def lines(path):
             line = line.rstrip("\n")
             if PREFIX in line:
                 line = line.split(PREFIX, 1)[1]
-            elif not line.startswith(("info,", "sample,", "gc,", "check,", "fail,")):
+            elif not line.startswith(("info,", "sample,", "gc,", "check,", "fail,", "memory,")):
                 continue
             yield line.split(",")
 
@@ -47,6 +53,143 @@ def duration(nanoseconds):
     if abs(nanoseconds) >= 1_000:
         return f"{nanoseconds / 1_000:.2f} µs"
     return f"{nanoseconds:.0f} ns"
+
+
+def size(count):
+    if abs(count) >= 1_048_576:
+        return f"{count / 1_048_576:.1f} MB"
+    if abs(count) >= 1024:
+        return f"{count / 1024:.1f} KB"
+    return f"{count:.0f} B"
+
+
+def parse_memory(path):
+    """A run's memory figures: for each case and transport, in the run's order, each figure by its name."""
+    figures = {}
+    for fields in lines(path):
+        if fields[0] == "memory":
+            figures.setdefault((fields[1], fields[2]), {})[fields[3]] = int(fields[4])
+    return figures
+
+
+def memory(runs):
+    """Prints what each case's calls cost in memory, each figure the median of the runs'."""
+    if not runs or not runs[0]:
+        return
+    def figure(key, name):
+        values = [run[key][name] for run in runs if name in run.get(key, {})]
+        return statistics.median(values) if values else None
+
+    android = any("grefsPeak" in block for block in runs[0].values())
+    print("What each case's calls cost in memory. A block's calls ran one after another with nothing collected by hand")
+    print("between them; both sides were collected before it, and again after it, which the last column times.\n")
+    if android:
+        heads = ["C# allocated, a call", "C# collections", "C# paused", "Java allocated, a call", "ART collections",
+                 "ART collecting", "Global references: before, highest, after collecting", "Native heap, highest over start",
+                 "Java heap, highest over start"]
+    else:
+        heads = ["C# allocated, a call", "C# collections", "C# paused", "Footprint, highest over start",
+                 "Footprint after collecting, over start", "Malloc in use, highest over start"]
+    print(f"| Case | Transport | Calls | Time, a call | {' | '.join(heads)} | Collecting after |")
+    print(f"| --- | --- | ---: | ---: | {' | '.join('---:' for _ in heads)} | ---: |")
+    for key in runs[0]:
+        get = lambda name: figure(key, name)
+        calls = get("calls")
+        collections = f"{get('csCollections'):g}, of which {get('csGeneration1'):g} of generation 1 and {get('csGeneration2'):g} of 2" \
+            if get("csGeneration1") else f"{get('csCollections'):g}"
+        cells = [size(get("csAllocatedBytes") / calls), collections, duration(get("csPausedNs"))]
+        if android:
+            blocking = get("artBlockingCollections")
+            cells += [
+                size(get("artAllocatedBytes") / calls),
+                f"{get('artCollections'):g}" + (f", {blocking:g} blocking" if blocking else ""),
+                f"{get('artCollectingMs'):g} ms",
+                f"{get('grefsBefore'):g}, {get('grefsPeak'):g}, {get('grefsSettled'):g}",
+                size(get("nativeHeapPeakBytes") - get("nativeHeapBeforeBytes")),
+                size(get("javaHeapPeakBytes") - get("javaHeapBeforeBytes")),
+            ]
+        else:
+            cells += [
+                size(get("footprintPeakBytes") - get("footprintBeforeBytes")),
+                size(get("footprintSettledBytes") - get("footprintBeforeBytes")),
+                size(get("mallocPeakBytes") - get("mallocBeforeBytes")),
+            ]
+        print(f"| {key[0]} | {key[1]} | {calls:g} | {duration(get('takenNs') / calls)} | {' | '.join(cells)} | {duration(get('settleNs'))} |")
+    print()
+
+
+def across(paths):
+    """Prints one summary of several runs of one build on one device."""
+    runs = []
+    for path in paths:
+        info, samples, order, failures = {}, {}, [], []
+        for fields in lines(path):
+            if fields[0] == "info":
+                info[fields[1]] = ",".join(fields[2:])
+            elif fields[0] == "sample":
+                key = (fields[1], fields[2])
+                if key not in samples:
+                    samples[key] = ([], [], [])
+                    order.append(key)
+                for index in range(3):
+                    samples[key][index].append(int(fields[6 + index]) / int(fields[5]))
+            elif fields[0] == "fail":
+                failures.append(",".join(fields[1:]))
+        runs.append((info, samples, order, failures))
+    info, _, order, _ = runs[0]
+    print(f"## {info.get('device', paths[0])}, {len(runs)} runs\n")
+    for name in ("platform", "runtime", "dynamicCodeCompiled", "driver", "mainThreadCpu"):
+        if name in info:
+            print(f"- {name}: {info[name]}")
+    for path, (_, _, _, failures) in zip(paths, runs):
+        for failure in failures:
+            print(f"- FAILED in {path}: {failure}")
+    print()
+
+    def medians(key, index):
+        return [statistics.median(samples[key][index]) for _, samples, _, _ in runs if key in samples and any(samples[key][index])]
+
+    def spread(values):
+        return f"{duration(statistics.median(values))} ({duration(min(values))} to {duration(max(values))})" if values else ""
+
+    swift = info.get("driver") == "swift"
+    reads = ["Read as UTF-8", "Read as UTF-16"] if swift else ["Read"]
+    print("Each time is the median of the runs' medians, with the lowest and the highest run beside it.\n")
+    print(f"| Case | Transport | A call | Against Oahu | {' | '.join(reads)} |")
+    print(f"| --- | --- | ---: | ---: | {' | '.join('---:' for _ in reads)} |")
+    baseline = {}
+    for key in order:
+        case, transport = key
+        if transport.startswith((SPLIT, FIRST)):
+            continue
+        delivered = medians(key, 0)
+        if transport == "oahu":
+            baseline[case] = statistics.median(delivered)
+        ratio = f"{statistics.median(delivered) / baseline[case]:.2f}×" if baseline.get(case) else ""
+        cells = [spread(medians(key, index)) for index in ((1, 2) if swift else (1,))]
+        print(f"| {case} | {transport} | {spread(delivered)} | {ratio} | {' | '.join(cells)} |")
+    print()
+
+    cases = [case for case, transport in order if transport == SPLIT + "whole"]
+    if cases:
+        print("Where an Oahu call's time goes, the same way.\n")
+        print(f"| Case | Whole call | {' | '.join(title for _, title in PARTS)} | Crossing, by subtraction |")
+        print(f"| --- | ---: | {' | '.join('---:' for _ in PARTS)} | ---: |")
+        for case in cases:
+            whole = medians((case, SPLIT + "whole"), 0)
+            rest = list(whole)
+            cells = []
+            for name, _ in PARTS:
+                taken = medians((case, SPLIT + name), 0)
+                if len(taken) != len(whole):
+                    cells.append("")
+                    continue
+                rest = [left - part for left, part in zip(rest, taken)]
+                cells.append(spread(taken))
+            print(f"| {case} | {spread(whole)} | {' | '.join(cells)} | {spread(rest)} |")
+        print()
+    memory([parse_memory(path) for path in paths])
+    return all(samples and not failures for _, samples, _, failures in runs)
 
 
 def summarize(path):
@@ -103,6 +246,7 @@ def summarize(path):
     print()
     first(samples, order)
     split(samples, order)
+    memory([parse_memory(path)])
     return not failures and bool(samples)
 
 
@@ -147,6 +291,8 @@ def split(samples, order):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
+    if len(sys.argv) < 2 or sys.argv[1] == "--across" and len(sys.argv) < 4:
         sys.exit(__doc__)
+    if sys.argv[1] == "--across":
+        sys.exit(0 if across(sys.argv[2:]) else 1)
     sys.exit(0 if all([summarize(path) for path in sys.argv[1:]]) else 1)

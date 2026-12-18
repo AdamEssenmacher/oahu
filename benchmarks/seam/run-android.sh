@@ -14,7 +14,7 @@ set -euo pipefail
 # The app writes its result to its external files folder when the run is done. The script installs the app, has the
 # device compile all of its Java and Kotlin ahead of time, as an installed app's hot code is and a fresh install's is
 # not, deletes a result an earlier run left, starts the app and waits for the file. It changes nothing else of the
-# device, and leaves the app installed. It fails unless the run wrote its last line and the summary finds samples and
+# device, and leaves the app installed. It does none of that, and ends with status 3, unless the device is idle. It fails unless the run wrote its last line and the summary finds samples and
 # no failed check.
 #
 # The aot form builds, and today the app ends at its first call from Kotlin: the type map NativeAOT uses calls the
@@ -39,6 +39,28 @@ if [[ $(adb -s "$serial" shell getprop ro.kernel.qemu | tr -d '\r') == 1 ]]; the
 fi
 here=$(cd "$(dirname "$0")" && pwd -P)
 package=com.adamessenmacher.oahu.seambench
+
+# Stops the script unless the device is idle: the app is not running there, under this build or another's, and the
+# home screen is on top. A device that several people or sessions share may be in the middle of another run, which an
+# install or a launch would spoil.
+idle() {
+    local running top home
+    # pidof fails when it finds no process, which is the answer wanted here.
+    running=$(adb -s "$serial" shell pidof "$package" | tr -d '\r' || true)
+    if [[ -n $running ]]; then
+        echo "run-android.sh: $package is already running on $serial. Another run may be using the device." >&2
+        exit 3
+    fi
+    top=$(adb -s "$serial" shell dumpsys activity activities | tr -d '\r' \
+        | sed -n 's|.*topResumedActivity=ActivityRecord{[^ ]* [^ ]* \([^/ ]*\)/.*|\1|p' | head -1)
+    home=$(adb -s "$serial" shell cmd package resolve-activity --brief -c android.intent.category.HOME -a android.intent.action.MAIN \
+        | tr -d '\r' | tail -1 | cut -d/ -f1)
+    if [[ -z $top || $top != "$home" ]]; then
+        echo "run-android.sh: ${top:-no app} is on top on $serial, not the home screen. Another run may be using the device." >&2
+        exit 3
+    fi
+}
+idle
 file=/sdcard/Android/data/$package/files/result.csv
 out=$here/results/android/$(date +%Y%m%d-%H%M%S)-$form
 mkdir -p "$here/.work"
@@ -49,6 +71,8 @@ dotnet build "$here/Android/App/SeamBench.Android.csproj" -c Release "-p:JavaSdk
     || { tail -30 "$here/.work/android-build.log" >&2; echo "run-android.sh: the build failed; its log is $here/.work/android-build.log" >&2; exit 1; }
 apk=$here/Android/App/$bin/Release/net11.0-android/android-arm64/$package-Signed.apk
 
+# Asked again, since the build took a while.
+idle
 adb -s "$serial" install -r "$apk" > /dev/null
 adb -s "$serial" shell cmd package compile -m speed -f "$package" > /dev/null
 adb -s "$serial" shell am force-stop "$package"

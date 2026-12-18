@@ -94,10 +94,11 @@ public sealed class SceneDelegate : UIResponder, IUIWindowSceneDelegate
 /// The peered side in C#: what an app's code does to show the same values through a binding. It sets the native
 /// model's members through its peer, and for the list makes a native row through a peer of its own for each row.
 /// Each row's peer is disposed once the model has the rows, which is the least a peered app can leave to the
-/// collectors.
+/// collector. One case of the memory count disposes none, as code that leaves its peers to the collector does.
 /// </summary>
 internal sealed class PeeredBenchHandler : PeeredHandler
 {
+    private readonly BenchMemory _memory = new();
     private PeeredModel? _model;
     private BenchCursor _cursor;
 
@@ -131,13 +132,19 @@ internal sealed class PeeredBenchHandler : PeeredHandler
         _model!.SetStatus(status.Title, status.Count, status.Busy, status.Progress);
     }
 
-    public override void NextRows()
+    public override void NextRows() => SetRows(dispose: true);
+
+    public override void NextRowsKept() => SetRows(dispose: false);
+
+    private void SetRows(bool dispose)
     {
         var rows = BenchData.RowSets[_cursor.NextRows()];
         var peers = new PeeredRow[rows.Length];
         for (var index = 0; index < rows.Length; index++)
             peers[index] = new PeeredRow(rows[index].Key, rows[index].Text, rows[index].Done);
         _model!.Rows = peers;
+        if (!dispose)
+            return;
         foreach (var peer in peers)
             peer.Dispose();
     }
@@ -147,6 +154,10 @@ internal sealed class PeeredBenchHandler : PeeredHandler
     public override void Settle() => BenchRun.Settle();
 
     public override nint Collections() => BenchRun.Collections();
+
+    public override void MemoryStart() => _memory.Start();
+
+    public override string MemoryEnd() => _memory.End();
 
     public override void Finished(string lines) => AppDelegate.Finish(lines);
 }

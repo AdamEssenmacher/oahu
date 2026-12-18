@@ -18,8 +18,8 @@ import kotlinx.coroutines.yield
  * the other.
  *
  * The cases run twice, and the first pass's samples are named apart from the second's: .NET recompiles the code a run
- * uses most while the first pass runs, so the second is the one a summary reports. After the cases, [Split] times the
- * parts of an Oahu call apart.
+ * uses most while the first pass runs, so the second is the one a summary reports. After the cases, [Memory] counts
+ * what each case's calls allocate and what the collectors do, and [Split] times the parts of an Oahu call apart.
  */
 object Driver {
     private class Transport(val name: String, val step: () -> Unit, val read: (() -> Long)? = null)
@@ -91,7 +91,20 @@ object Driver {
                 if (pass == 1) lines.append("check,").append(each.name).append(",both models hold the same values\n")
             }
         }
-        // The split runs last, so that nothing it makes is there while the cases are measured.
+        // The memory count runs after every case's time is taken: it collects nothing by hand inside a block, and one
+        // of its blocks leaves peers to the collectors.
+        if (!failed) {
+            Memory.run(model, handler, lines, progress)
+            val difference = difference(model, peered)
+            if (difference != null) {
+                lines.append("fail,memory,").append(difference).append('\n')
+                failed = true
+            } else {
+                lines.append("check,memory,both models hold the same values\n")
+            }
+        }
+        // The split runs last, so that nothing it makes is there while the cases are measured. Its whole calls are
+        // the Oahu model's alone, so the two models are not compared after it.
         if (!failed) Split.run(model, handler, lines, progress)
         progress("Done")
         handler.finished(lines.toString())

@@ -65,6 +65,9 @@ interface PeeredHandler
     [Abstract, Export("nextRows")]
     void NextRows();
 
+    [Abstract, Export("nextRowsKept")]
+    void NextRowsKept();
+
     [Abstract, Export("nextDocument")]
     void NextDocument();
 
@@ -73,6 +76,12 @@ interface PeeredHandler
 
     [Abstract, Export("collections")]
     nint Collections();
+
+    [Abstract, Export("memoryStart")]
+    void MemoryStart();
+
+    [Abstract, Export("memoryEnd")]
+    string MemoryEnd();
 
     [Abstract, Export("finishedWithLines:")]
     void Finished(string lines);

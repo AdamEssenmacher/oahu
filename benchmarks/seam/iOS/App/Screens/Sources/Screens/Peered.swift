@@ -90,11 +90,17 @@ public protocol PeeredHandler: NSObjectProtocol {
     func nextStatusByProperties()
     func nextStatusByCall()
     func nextRows()
+    /// As `nextRows`, but leaves each row's peer to the collector, as code that disposes nothing does.
+    func nextRowsKept()
     func nextDocument()
     /// Collects on the managed side.
     func settle()
     /// The managed collections so far.
     func collections() -> Int
+    /// Starts a count of what the managed side allocates and collects.
+    func memoryStart()
+    /// Ends the count and gives its figures, each a name and a value, with a semicolon between one and the next.
+    func memoryEnd() -> String
     @objc(finishedWithLines:) func finished(lines: String)
 }
 

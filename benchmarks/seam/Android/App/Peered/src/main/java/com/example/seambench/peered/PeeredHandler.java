@@ -14,6 +14,9 @@ public interface PeeredHandler {
 
     void nextRows();
 
+    /** As nextRows, but leaves each row's peer to the collectors, as code that disposes nothing does. */
+    void nextRowsKept();
+
     void nextDocument();
 
     /**
@@ -33,6 +36,18 @@ public interface PeeredHandler {
 
     /** The managed collections so far. */
     int collections();
+
+    /** Starts a count of what the managed side allocates and collects, and of the global references it holds. */
+    void memoryStart();
+
+    /** Notes the global references the managed side holds now, for the count's highest. */
+    void memorySample();
+
+    /** Ends the count and gives its figures, each a name and a value, with a semicolon between one and the next. */
+    String memoryEnd();
+
+    /** The JNI global references the managed side holds now. */
+    int globalReferences();
 
     void finished(String lines);
 }

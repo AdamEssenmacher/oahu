@@ -115,13 +115,15 @@ public sealed class MainActivity : ComponentActivity
 /// The peered side in C#: what an app's code does to show the same values through a binding. It sets the native
 /// model's members through its peer, and for the list makes a native row through a peer of its own for each row.
 /// Each row's peer is disposed once the model has the rows, which is the least a peered app can leave to the
-/// collectors.
+/// collectors. One case of the memory count disposes none, as code that leaves its peers to the collectors does.
 /// </summary>
 internal sealed class PeeredBenchHandler(MainActivity activity) : Java.Lang.Object, IPeeredHandler
 {
     private IPeeredModel? _model;
     private BenchCursor _cursor;
     private BenchSplit? _split;
+    private readonly BenchMemory _memory = new();
+    private int _referencesBefore, _referencesPeak;
 
     // Made at the split's first call, after the cases, so that it is no part of what they measure.
     private BenchSplit Split => _split ??= new BenchSplit();
@@ -156,13 +158,19 @@ internal sealed class PeeredBenchHandler(MainActivity activity) : Java.Lang.Obje
         _model!.SetStatus(status.Title, status.Count, status.Busy, status.Progress);
     }
 
-    public void NextRows()
+    public void NextRows() => SetRows(dispose: true);
+
+    public void NextRowsKept() => SetRows(dispose: false);
+
+    private void SetRows(bool dispose)
     {
         var rows = BenchData.RowSets[_cursor.NextRows()];
         var peers = new PeeredRow[rows.Length];
         for (var index = 0; index < rows.Length; index++)
             peers[index] = new PeeredRow(rows[index].Key, rows[index].Text, rows[index].Done);
         _model!.SetRows(peers);
+        if (!dispose)
+            return;
         foreach (var peer in peers)
             peer.Dispose();
     }
@@ -178,6 +186,26 @@ internal sealed class PeeredBenchHandler(MainActivity activity) : Java.Lang.Obje
     public void Settle() => BenchRun.Settle();
 
     public int Collections() => BenchRun.Collections();
+
+    public void MemoryStart()
+    {
+        _referencesBefore = _referencesPeak = GlobalReferences();
+        _memory.Start();
+    }
+
+    public void MemorySample() => _referencesPeak = Math.Max(_referencesPeak, GlobalReferences());
+
+    public string MemoryEnd()
+    {
+        var managed = _memory.End();
+        var after = GlobalReferences();
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"{managed};grefsBefore={_referencesBefore};grefsPeak={Math.Max(_referencesPeak, after)};grefsAfter={after};" +
+            $"weakGrefsAfter={Java.Interop.JniRuntime.CurrentRuntime.WeakGlobalReferenceCount}");
+    }
+
+    public int GlobalReferences() => Java.Interop.JniRuntime.CurrentRuntime.GlobalReferenceCount;
 
     public void Finished(string? lines) => activity.Finish(lines ?? "fail,driver,no lines");
 }

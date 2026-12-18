@@ -11,7 +11,7 @@ import OahuRuntime
 ///
 /// Each case runs its transports in turn, in four blocks each, with a managed collection before every block and a
 /// few samples that are not kept at its start, so that neither a warm device nor one transport's garbage counts
-/// against the other.
+/// against the other. After the cases, `Memory` counts what each case's calls allocate and what the collector does.
 @MainActor
 enum Driver {
     struct Transport {
@@ -75,15 +75,26 @@ enum Driver {
             ]),
         ]
 
+        var failed = false
         for each in cases {
             progress("Running \(each.name)")
             await Task.yield()
             lines += measure(each, handler)
             if let difference = difference(model, peered.state) {
                 lines += "fail,\(each.name),\(difference)\n"
+                failed = true
                 break
             }
             lines += "check,\(each.name),both models hold the same values\n"
+        }
+        // The memory count runs after every time is taken: one of its cases leaves peers to the collector.
+        if !failed {
+            lines += await Memory.run(model: model, handler: handler, progress: progress)
+            if let difference = difference(model, peered.state) {
+                lines += "fail,memory,\(difference)\n"
+            } else {
+                lines += "check,memory,both models hold the same values\n"
+            }
         }
         progress("Done")
         handler.finished(lines: lines)
