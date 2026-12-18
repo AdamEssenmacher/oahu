@@ -878,14 +878,14 @@ Use `OahuBytes` when the bytes are the application's data and the screen cannot 
 - **`ToString`** gives the length alone, such as `OahuBytes(1024 bytes)`, and never the bytes, which may be a secret.
 - **On the wire**, a value is its length, then its bytes, unchanged, as [Bytes](wire-format.md#bytes) says. Nothing checks them: Oahu carries the bytes, and does not decode, scale or cache an image.
 
-Oahu sets no limit on a value's size. What a large one costs:
+Oahu sets no limit of its own on a value's size. The limits are the wire format's and the platform's: a value's length is a count, so at most 2,147,483,647 bytes, and in C# the whole message, with the value's length and everything written before it, must fit one array, as [Bytes](wire-format.md#bytes) says. A message that does not fit is not sent, and the writer throws. What a large value costs long before that:
 
 - **Every delivery carries all of it.** The exporter copies the value into its message, and the screen's side copies it out. A change to one byte sends every byte again, and so does a change to another field of a record that holds the value. So keep a large value in a state of its own, apart from fields that change often, and out of the rows of a keyed list that are replaced often.
 - **Every change is compared.** A state compares a new value with the last one delivered, as [Equality](#equality) says. Two values of different lengths compare at once, and so do two copies of one value, such as an unchanged field of a record copied with `with`; two different values of the same length are read until a byte differs, and two equal ones to the end.
 - **Copies while it is sent.** Copying an `OahuBytes` copies no bytes: every copy of the value shares one array, the view model's. The exporter writes the message into a buffer of its own and keeps that buffer for its next messages until the screen closes, so memory the size of the largest message it sent stays held while the screen is open. On Android the screen reads the message where it is and copies the value out into its own `OahuBytes`. On iOS the screen first copies the whole message, decodes its `Data` from that copy and then lets the copy go. So once the value has arrived, its bytes are held three times: by the view model, in the exporter's buffer until a later message writes over them, and by the screen.
 - **A preview fixture's bytes are in its capture**, in base64, and so in the catalogs that every build generating native code writes, as [In an app's build](previews.md#in-an-apps-build) says. Keep a fixture's image small.
 
-In Swift, generated code holds the value as Foundation's `Data`, which compares by its bytes. `UIImage(data:)` takes it as it is, and returns nil for bytes that are no image:
+In Swift, generated code holds the value as Foundation's `Data`, which compares by its bytes. `UIImage(data:)` takes it as it is, and returns nil for bytes that are no image. The task that decodes is on a `ZStack`, a view that is there before the image is. A `Group` is not one: it passes the task on to the views it holds, and before the image is decoded it holds none, so the task may never run.
 
 ```swift
 struct QrCodeView: View {
@@ -893,7 +893,7 @@ struct QrCodeView: View {
     @State private var image: UIImage?
 
     var body: some View {
-        Group {
+        ZStack {
             if let image { Image(uiImage: image).interpolation(.none).resizable().scaledToFit() }
         }
         .task(id: bytes) { image = UIImage(data: bytes) }
@@ -916,7 +916,7 @@ fun QrCode(bytes: OahuBytes) {
 }
 ```
 
-Both keep the decoded image for as long as the bytes are the same, and decode again only when they change. Decode a large image off the main thread.
+Both decode again when the bytes change. The Compose example keeps the decoded image for as long as it stays in the composition with the same bytes. The SwiftUI one also decodes each time the view appears, with the same bytes or not. Decode a large image off the main thread.
 
 ## Equality
 
