@@ -1,0 +1,4 @@
+oahu-generated 2
+tool AdamE.Oahu.Build
+language kotlinpreviews
+file conformance/catalog/CatalogPreviews.kt

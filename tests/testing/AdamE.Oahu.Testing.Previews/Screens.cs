@@ -219,7 +219,7 @@ internal sealed class HiddenViewModel : IHiddenViewModel
 }
 
 /// <summary>An internal class with a contract nested in it.</summary>
-internal static class Panels
+internal static class HiddenPanels
 {
     [OahuContract]
     internal interface IPanelViewModel

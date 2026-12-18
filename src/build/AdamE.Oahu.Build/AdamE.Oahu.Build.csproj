@@ -72,9 +72,20 @@
         <None Include="buildTransitive/*" Pack="true" PackagePath="buildTransitive/" />
     </ItemGroup>
 
-    <Target Name="PackNativeTool">
+    <!--
+        The preview runner, which the targets run to capture an app's preview fixtures, goes beside the tool with its
+        runtime settings. It runs with the fixtures' own dependencies file, so its own is not packed.
+    -->
+    <ItemGroup>
+        <ProjectReference Include="../AdamE.Oahu.Build.PreviewRunner/AdamE.Oahu.Build.PreviewRunner.csproj"
+                          ReferenceOutputAssembly="false" OutputItemType="_OahuPreviewRunner" />
+    </ItemGroup>
+
+    <Target Name="PackNativeTool" DependsOnTargets="ResolveProjectReferences">
         <ItemGroup>
             <TfmSpecificPackageFile Include="$(TargetPath);$(ProjectDepsFilePath);$(ProjectRuntimeConfigFilePath)"
+                                    PackagePath="tools/$(TargetFramework)/any/" />
+            <TfmSpecificPackageFile Include="@(_OahuPreviewRunner);@(_OahuPreviewRunner->'%(RootDir)%(Directory)%(Filename).runtimeconfig.json')"
                                     PackagePath="tools/$(TargetFramework)/any/" />
         </ItemGroup>
     </Target>

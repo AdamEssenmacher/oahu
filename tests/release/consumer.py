@@ -28,6 +28,9 @@ def guide_commands(text, platform, version):
                 "dotnet publish iOS -c Release -r ios-arm64 -p:EnableCodeSigning=false -p:BuildIpa=false"],
     }
     require(commands == [cmd.split() for cmd in expected[platform]], f"Check {platform} guide commands and version")
+    if platform != "Testing":
+        defaults = re.findall(r"(?:Set|Change) the default \x60OahuVersion\x60 to \x60([^\x60]+)\x60", text)
+        require(defaults == [version], f"Check {platform} guide OahuVersion against {version}")
     return commands
 
 
