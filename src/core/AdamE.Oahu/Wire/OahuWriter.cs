@@ -554,6 +554,27 @@ public sealed class OahuWriter
     }
 
     /// <summary>
+    /// Writes <paramref name="value"/> as its length, written as a count, followed by its bytes, unchanged.
+    /// </summary>
+    /// <remarks>
+    /// The bytes are copied into the message as they are, with no terminator, and nothing checks them. The empty value is
+    /// its length alone, one byte. The value's bytes, with its length and the bytes written before it, must fit in
+    /// <see cref="Array.MaxLength"/> bytes, which also keeps the length within the largest count; a write that does not
+    /// fit throws and leaves the written bytes as they were.
+    /// </remarks>
+    /// <param name="value">The value to write.</param>
+    /// <exception cref="InvalidOperationException">The message would be longer than <see cref="Array.MaxLength"/> bytes.</exception>
+    public void WriteBytes(OahuBytes value)
+    {
+        var bytes = value.AsSpan();
+        var prefixSize = VarUIntSize((ulong)bytes.Length);
+        EnsureCapacity((long)_count + prefixSize + bytes.Length);
+        WriteVarUInt(_buffer.AsSpan(_count, prefixSize), (ulong)bytes.Length);
+        bytes.CopyTo(_buffer.AsSpan(_count + prefixSize));
+        _count += prefixSize + bytes.Length;
+    }
+
+    /// <summary>
     /// Writes the presence byte of a nullable value: 0 when the value is absent, 1 when it is present.
     /// </summary>
     /// <remarks>

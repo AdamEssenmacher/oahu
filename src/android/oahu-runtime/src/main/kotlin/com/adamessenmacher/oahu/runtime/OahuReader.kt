@@ -168,6 +168,22 @@ public class OahuReader internal constructor(message: ByteBuffer) {
         return value
     }
 
+    /**
+     * A bytes value, in an array of its own: the value does not keep the message's buffer. The length is read as a
+     * count first, then compared with the bytes left.
+     */
+    public fun readBytes(): OahuBytes {
+        val start = input.position()
+        val length = readCount()
+        if (length > remaining) {
+            cursor.position(start)
+            throw OahuFormatException("bytes-length-exceeds-bytes", start)
+        }
+        val bytes = ByteArray(length)
+        input.get(bytes)
+        return OahuBytes.adopt(bytes)
+    }
+
     // Inline composite callbacks so a recursive codec can call DeepRecursiveScope.callRecursive
     // while a field, item or row is being read. Each callback must consume its whole value
     // and return to the reader. Only a non-local exit is detected: it skips the decrement,
