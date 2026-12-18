@@ -21,8 +21,8 @@ public sealed class MainActivity : ComponentActivity
         base.OnCreate(savedInstanceState);
         var mode = Intent?.GetStringExtra("oahu.planner");
         var directory = FilesDir!.AbsolutePath;
-        var store = PlannerStore.ForLaunch(directory, mode);
-        _container = OahuScreens.CreateContainer<IGalleryViewModel>(this, scope => _gallery = new Gallery(new Children(scope), store));
+        var plannerPath = PlannerStore.PathForLaunch(directory, mode);
+        _container = OahuScreens.CreateContainer<IGalleryViewModel>(this, scope => _gallery = new Gallery(new Children(scope), plannerPath));
         if (savedInstanceState is null)
             OpenLink(Intent);
         SetContentView(_container.View);

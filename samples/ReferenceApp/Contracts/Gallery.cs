@@ -10,7 +10,7 @@ public enum Workspace
 
 public sealed record TaskLink(Workspace Workspace, string Key, long Request);
 
-public enum StoragePhase { Loading, Ready, Saving, ReadFailed, WriteFailed }
+public enum StoragePhase { Loading, Ready, Saving, Saved, ReadFailed, WriteFailed, Conflict }
 
 public sealed record AgendaRow(string Key, string Title, DateTimeOffset Start, int Minutes,
     bool Completed, bool Conflict) : IOahuKeyed;

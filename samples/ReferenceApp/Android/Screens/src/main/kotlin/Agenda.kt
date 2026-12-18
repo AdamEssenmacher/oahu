@@ -21,6 +21,7 @@ internal fun Agenda(model: GalleryViewModel, open: (String) -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
         item { Text("${model.openMinutes} min remaining", style = MaterialTheme.typography.titleLarge) }
         if (model.storage == StoragePhase.Saving) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        if (model.storage == StoragePhase.Saved) item { Text("Changes saved") }
         if (rows.isEmpty()) item { Text("No appointments") }
         items(rows, key = { it.key }) { row ->
             Row(verticalAlignment = Alignment.CenterVertically) {

@@ -33,7 +33,10 @@ struct GalleryViewModelScreen: View {
             default:
                 tabs
                     .safeAreaInset(edge: .bottom) {
-                        if model.storage == .writeFailed {
+                        if model.storage == .conflict {
+                            Text("Another window changed the planner. These edits aren’t saved. Reopen the app to load the latest tasks.")
+                                .padding().background(.regularMaterial)
+                        } else if model.storage == .writeFailed {
                             Button("Changes unsaved. Retry") { model.retryWrite() }
                                 .buttonStyle(.bordered)
                         }

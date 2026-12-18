@@ -11,6 +11,8 @@ struct AgendaView: View {
                 .font(.headline)
             if model.storage == .saving {
                 ProgressView("Saving changes")
+            } else if model.storage == .saved {
+                Text("Changes saved").foregroundStyle(.secondary)
             }
             if rows.isEmpty {
                 Text("No appointments")

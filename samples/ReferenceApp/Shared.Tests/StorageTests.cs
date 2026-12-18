@@ -48,9 +48,8 @@ public sealed class StorageTests : IDisposable
         using var loop = new OahuTestLoop();
         loop.Run(async () =>
         {
-            var store = new PlannerStore(FileName);
             var children = new PlannerTests.Children(loop);
-            var gallery = new Gallery(children, store);
+            var gallery = new Gallery(children, FileName);
             await gallery.LoadPlanner(default);
             gallery.AddTask("Walk");
             var original = gallery.StudioTasks.Items.Last();
@@ -66,7 +65,7 @@ public sealed class StorageTests : IDisposable
             task.DraftTitle.Edit("Unsaved");
 
             var newChildren = new PlannerTests.Children(loop);
-            var next = new Gallery(newChildren, new PlannerStore(FileName));
+            var next = new Gallery(newChildren, FileName);
             Assert.True(next.OpenLink("oahu-reference://task/" + original.Key));
             await next.LoadPlanner(default);
             var link = Assert.IsType<TaskLink>(next.PendingLink.Current);
@@ -91,15 +90,46 @@ public sealed class StorageTests : IDisposable
         {
             File.WriteAllText(FileName, "{broken");
             var store = new PlannerStore(FileName);
-            var gallery = new Gallery(new PlannerTests.Children(loop), store);
+            var gallery = new Gallery(new PlannerTests.Children(loop), FileName);
             await gallery.LoadPlanner(default);
             Assert.Equal(StoragePhase.ReadFailed, gallery.Storage.Current);
             Assert.Empty(gallery.StudioTasks.Items);
+            File.Delete(FileName);
             await store.SaveAsync(PlannerDocument.Example() with { Studio = [] });
             await gallery.LoadPlanner(default);
             Assert.Equal(StoragePhase.Ready, gallery.Storage.Current);
             Assert.Empty(gallery.StudioTasks.Items);
             Assert.Equal(2, gallery.HomeTasks.Items.Count);
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Stale_gallery_cannot_replace_another_activitys_commit(bool existingFile)
+    {
+        using var loop = new OahuTestLoop();
+        loop.Run(async () =>
+        {
+            if (existingFile) await new PlannerStore(FileName).SaveAsync(PlannerDocument.Example());
+            var first = new Gallery(new PlannerTests.Children(loop), FileName);
+            var second = new Gallery(new PlannerTests.Children(loop), FileName);
+            await first.LoadPlanner(default);
+            await second.LoadPlanner(default);
+            Assert.Equal(StoragePhase.Ready, second.Storage.Current);
+
+            second.ToggleCompleted("studio-proof");
+            while (second.Storage.Current == StoragePhase.Saving) await Task.Yield();
+            Assert.Equal(StoragePhase.Saved, second.Storage.Current);
+            first.ToggleTaskFavorite("studio-references");
+            while (first.Storage.Current == StoragePhase.Saving) await Task.Yield();
+            Assert.Equal(StoragePhase.Conflict, first.Storage.Current);
+            await first.RetryWrite();
+            Assert.Equal(StoragePhase.Conflict, first.Storage.Current);
+
+            var saved = await new PlannerStore(FileName).LoadAsync();
+            Assert.True(saved.Studio.Single(t => t.Key == "studio-proof").Completed);
+            Assert.False(saved.Studio.Single(t => t.Key == "studio-references").Favorite);
         });
     }
 
@@ -110,7 +140,7 @@ public sealed class StorageTests : IDisposable
         loop.Run(async () =>
         {
             var store = new PlannerStore(FileName);
-            var gallery = new Gallery(new PlannerTests.Children(loop), store);
+            var gallery = new Gallery(new PlannerTests.Children(loop), FileName);
             await gallery.LoadPlanner(default);
             // A directory at the destination makes atomic replacement fail on every platform.
             Directory.CreateDirectory(FileName);
@@ -122,7 +152,7 @@ public sealed class StorageTests : IDisposable
 
             Directory.Delete(FileName);
             await gallery.RetryWrite();
-            Assert.Equal(StoragePhase.Ready, gallery.Storage.Current);
+            Assert.Equal(StoragePhase.Saved, gallery.Storage.Current);
             var copy = await store.LoadAsync();
             Assert.True(copy.Studio.First().Completed);
             Assert.Equal("Research", copy.Studio.Last().Title);

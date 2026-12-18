@@ -13,12 +13,12 @@ public sealed partial class Gallery : IGalleryViewModel
     private readonly TaskBoard _home;
     private TaskBoard Current => Selection.Current == Workspace.Studio ? _studio : _home;
 
-    public Gallery(IChildScreens children, PlannerStore? store)
+    public Gallery(IChildScreens children, string? plannerPath)
     {
         static StateSource<long> Id(OahuMount mount) => new(mount.Id);
         OahuMount MountTask(ITaskDetailViewModel task) => children.Mount(task);
 
-        _store = store;
+        _store = plannerPath is null ? null : new PlannerStore(plannerPath);
 
         _studio = new("studio", MountTask, Changed);
         _home = new("home", MountTask, Changed);

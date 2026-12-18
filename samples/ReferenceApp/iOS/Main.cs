@@ -28,8 +28,8 @@ public sealed class SceneDelegate : UIResponder, IUIWindowSceneDelegate
     {
         var mode = Environment.GetEnvironmentVariable("OAHU_PLANNER");
         var directory = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var store = PlannerStore.ForLaunch(directory, mode);
-        _container = OahuScreens.CreateContainer<IGalleryViewModel>(scope => _gallery = new Gallery(new Children(scope), store));
+        var plannerPath = PlannerStore.PathForLaunch(directory, mode);
+        _container = OahuScreens.CreateContainer<IGalleryViewModel>(scope => _gallery = new Gallery(new Children(scope), plannerPath));
         if (connectionOptions.UrlContexts is { Count: > 0 } contexts)
             OpenUrls(scene, contexts);
         Window = new UIWindow((UIWindowScene)scene) { RootViewController = _container.ViewController };

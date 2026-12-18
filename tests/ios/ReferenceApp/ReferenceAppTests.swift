@@ -23,6 +23,7 @@ final class ReferenceAppTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["180 min remaining"].waitForExistence(timeout: 5))
         app.buttons["Complete Check the proof"].tap()
         XCTAssertTrue(app.staticTexts["120 min remaining"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Changes saved"].waitForExistence(timeout: 5))
         app.terminate()
         openAgenda()
         XCTAssertTrue(app.staticTexts["120 min remaining"].waitForExistence(timeout: 5))
@@ -1073,9 +1074,11 @@ final class ReferenceAppTests: XCTestCase {
         let app = sampleApp()
         let proof = try XCTUnwrap(URL(string: "oahu-reference://task/studio-proof"))
         let garden = try XCTUnwrap(URL(string: "oahu-reference://task/home-seedlings"))
+        // Created tasks use 32 hex digits. This valid, unseeded key cannot be generated.
+        let missing = try XCTUnwrap(URL(string: "oahu-reference://task/studio-missingfixture"))
         app.terminate()
-        app.open(proof)
-        XCTAssertTrue(app.staticTexts["Check the proof"].waitForExistence(timeout: 10))
+        app.open(missing)
+        XCTAssertTrue(app.staticTexts["Task unavailable"].waitForExistence(timeout: 10))
         // A cold system URL launch can ignore XCTest's launch environment.
         // Start the mutating part with an isolated gallery.
         app.terminate()

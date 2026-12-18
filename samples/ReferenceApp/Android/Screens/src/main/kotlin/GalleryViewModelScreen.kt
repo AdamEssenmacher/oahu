@@ -49,7 +49,12 @@ fun GalleryViewModelScreen(model: GalleryViewModel) {
         }
         else -> Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f)) { Tabs(model) }
-            if (model.storage == StoragePhase.WriteFailed) {
+            if (model.storage == StoragePhase.Conflict) {
+                Text(
+                    "Another window changed the planner. These edits aren’t saved. Reopen the app to load the latest tasks.",
+                    Modifier.navigationBarsPadding().padding(16.dp),
+                )
+            } else if (model.storage == StoragePhase.WriteFailed) {
                 Button(onClick = { model.retryWrite() }, modifier = Modifier.navigationBarsPadding()) {
                     Text("Changes unsaved. Retry")
                 }

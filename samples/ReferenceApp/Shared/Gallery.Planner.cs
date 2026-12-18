@@ -44,13 +44,17 @@ public sealed partial class Gallery
 
     private async Task SaveSnapshot()
     {
-        if (_store is null || !_loaded) return;
+        if (_store is null || !_loaded || _storage.Current == StoragePhase.Conflict) return;
         long revision = ++_revision;
         _storage.Set(StoragePhase.Saving);
-        var result = StoragePhase.Ready;
+        var result = StoragePhase.Saved;
         try
         {
             await _store.SaveAsync(new PlannerDocument(1, _studio.Snapshot(), _home.Snapshot()));
+        }
+        catch (PlannerStore.ConflictException)
+        {
+            result = StoragePhase.Conflict;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
         {

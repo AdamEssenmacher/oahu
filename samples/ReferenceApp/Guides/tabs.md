@@ -26,14 +26,14 @@ To try two open visits on Android, open **Projects → Field guide → Check the
 
 [Gallery.cs](../Shared/Gallery.cs) mounts each child once and exposes its ID through the gallery contract. The generated models receive the IDs as 64-bit integers. Each placement resolves its own view of the registered screen. Popping a visit removes a placement. Disposing the registration there would also affect future visits from the other tab.
 
-The host supplies a [planner store](architecture.md) and a child screen factory. Pass a factory to `CreateContainer` on the UI thread. The host initializes the Oahu loop and supplies a scope. The sample keeps a reference to the gallery so it can deliver [task links](links.md) to the running app.
+The host supplies a [planner file path](architecture.md) and a child screen factory. Pass a factory to `CreateContainer` on the UI thread. The host initializes the Oahu loop and supplies a scope. The sample keeps a reference to the gallery so it can deliver [task links](links.md) to the running app.
 
 ```csharp
 // Android
-_container = OahuScreens.CreateContainer<IGalleryViewModel>(this, scope => _gallery = new Gallery(new Children(scope), store));
+_container = OahuScreens.CreateContainer<IGalleryViewModel>(this, scope => _gallery = new Gallery(new Children(scope), plannerPath));
 
 // iOS
-_container = OahuScreens.CreateContainer<IGalleryViewModel>(scope => _gallery = new Gallery(new Children(scope), store));
+_container = OahuScreens.CreateContainer<IGalleryViewModel>(scope => _gallery = new Gallery(new Children(scope), plannerPath));
 ```
 
 [MainActivity.cs](../Android/MainActivity.cs) disposes the container when the activity is destroyed. [Main.cs](../iOS/Main.cs) does the same when the scene disconnects. If the factory throws, the host closes the scope and releases children already registered.
