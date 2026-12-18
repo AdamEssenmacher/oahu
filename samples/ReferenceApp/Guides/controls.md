@@ -10,7 +10,7 @@
 
 ## Put the rules behind the editable
 
-[Controls.cs](../Contracts/Controls.cs) uses an accept function for each constrained value. The toggle checks the current permission. The volume function receives a continuous proposal from the slider, rounds it and bounds it using the current maximum. The stepper and its managed source both bound the number of plays.
+[Controls.cs](../Shared/Examples/Controls.cs) uses an accept function for each constrained value. The toggle checks the current permission. The volume function receives a continuous proposal from the slider, rounds it and bounds it using the current maximum. The stepper and its managed source both bound the number of plays.
 
 Changing a limit does not itself propose another volume. `LowerLimit` sets the limit and calls `Edit` with the current volume to apply the same rule again. Reset uses `Set` with known valid defaults. One derived state reads the four values to produce the summary.
 

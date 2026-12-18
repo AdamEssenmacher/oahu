@@ -21,6 +21,29 @@ struct GalleryViewModelScreen: View {
     }
 
     var body: some View {
+        Group {
+            switch model.storage {
+            case .loading: ProgressView("Opening planner")
+            case .readFailed:
+                ContentUnavailableView {
+                    Label("Couldn’t open planner", systemImage: "exclamationmark.triangle")
+                } actions: {
+                    Button("Try again") { model.loadPlanner() }
+                }
+            default:
+                tabs
+                    .safeAreaInset(edge: .bottom) {
+                        if model.storage == .writeFailed {
+                            Button("Changes unsaved. Retry") { model.retryWrite() }
+                                .buttonStyle(.bordered)
+                        }
+                    }
+            }
+        }
+        .task { await model.loadPlanner() }
+    }
+
+    @ViewBuilder private var tabs: some View {
         @Bindable var state = navigation
         TabView(selection: $selectedTab) {
             NavigationStack {
@@ -79,12 +102,16 @@ struct GalleryViewModelScreen: View {
                     NavigationLink(value: ProjectRoute.tasks) {
                         Label(model.project, systemImage: "folder")
                     }
+                    NavigationLink(value: ProjectRoute.agenda) {
+                        Label("Agenda", systemImage: "calendar")
+                    }
                     NavigationLink(value: ProjectRoute.inbox(model.inboxId)) {
                         Label("Task inbox", systemImage: "tray")
                     }
                 }
                 .navigationDestination(for: ProjectRoute.self) { route in
                     switch route {
+                    case .agenda: AgendaView(model: model)
                     case .tasks: TaskList(model: model).id(model.selection)
                     case .inbox(let id): OahuMountView(id: id)
                     case .task(let key, let visit):

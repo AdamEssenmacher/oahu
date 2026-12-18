@@ -10,7 +10,7 @@ Try the same edit between two letters. Switch to **Refuse**, press Backspace twi
 
 ## Decide in the view model
 
-In [Editing.cs](../Contracts/Editing.cs), an editable's accept function receives the current string and the proposal. Return the proposal to accept it, a transformed string to normalize it or the current string to refuse it. Changing the policy affects future proposals. The model can still set its own value directly with `_title.Set(...)`. Save reads `_title.Current`, so it sees the settled value even while the field is finishing an edit.
+In [Editing.cs](../Shared/Examples/Editing.cs), an editable's accept function receives the current string and the proposal. Return the proposal to accept it, a transformed string to normalize it or the current string to refuse it. Changing the policy affects future proposals. The model can still set its own value directly with `_title.Set(...)`. Save reads `_title.Current`, so it sees the settled value even while the field is finishing an edit.
 
 ## Bind a SwiftUI control
 

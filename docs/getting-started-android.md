@@ -4,11 +4,12 @@ Use .NET 11, the Android workload (`dotnet workload install android`), JDK 21, A
 
 ## Create the projects
 
-In an empty folder, copy these files from the [reference app](../samples/ReferenceApp) using their relative paths. This produces an independent .NET app, contracts library and Gradle module.
+In an empty folder, copy these files from the [reference app](../samples/ReferenceApp) using their relative paths. This produces an independent .NET app, two C# libraries and a Gradle module.
 
 - [Directory.Build.props](../samples/ReferenceApp/Directory.Build.props) sets nullable analysis and implicit usings. Change the default `OahuVersion` to `0.1.0-preview.1`.
+- [Shared/Shared.csproj](../samples/ReferenceApp/Shared/Shared.csproj) references Contracts. [Shared/Examples/Counter.cs](../samples/ReferenceApp/Shared/Examples/Counter.cs) implements the counter with a `StateSource<int>`.
 - [Contracts/Contracts.csproj](../samples/ReferenceApp/Contracts/Contracts.csproj) references `AdamE.Oahu`. [Contracts/Counter.cs](../samples/ReferenceApp/Contracts/Counter.cs) supplies a contract with observable Count, Increment and Reset.
-- [Android/ReferenceApp.csproj](../samples/ReferenceApp/Android/ReferenceApp.csproj) references Contracts, `AdamE.Oahu.Android`, `AdamE.Oahu.Build` and the AndroidX packages for the screen. Remove the `Compile` line for Shared. Keep [Android/Resources/values/styles.xml](../samples/ReferenceApp/Android/Resources/values/styles.xml) for the theme.
+- [Android/ReferenceApp.csproj](../samples/ReferenceApp/Android/ReferenceApp.csproj) references Contracts, Shared, `AdamE.Oahu.Android`, `AdamE.Oahu.Build` and the AndroidX packages for the screen. Keep [Android/Resources/values/styles.xml](../samples/ReferenceApp/Android/Resources/values/styles.xml) for the theme.
 - For the Gradle build, copy [Android/settings.gradle.kts](../samples/ReferenceApp/Android/settings.gradle.kts), [Android/build.gradle.kts](../samples/ReferenceApp/Android/build.gradle.kts), [Android/gradle.properties](../samples/ReferenceApp/Android/gradle.properties), [Android/gradlew](../samples/ReferenceApp/Android/gradlew), [Android/gradlew.bat](../samples/ReferenceApp/Android/gradlew.bat) and the entire [Android/gradle](../samples/ReferenceApp/Android/gradle) directory, including the wrapper JAR and version catalog. Preserve the executable bit on gradlew.
 - [Android/Screens/build.gradle.kts](../samples/ReferenceApp/Android/Screens/build.gradle.kts) configures the Compose module. [Android/Screens/src/main/kotlin/CounterViewModelScreen.kt](../samples/ReferenceApp/Android/Screens/src/main/kotlin/CounterViewModelScreen.kt) displays `model.count` and calls the generated methods.
 

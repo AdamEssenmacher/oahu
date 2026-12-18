@@ -1115,6 +1115,11 @@ jobs:
       - name: Verify packages
         run: python3 tests/release/check_packages.py artifacts/packages
 
+      - name: Exercise the shared planner against the packed core and test loop
+        run: |
+          version=$(dotnet msbuild src/core/AdamE.Oahu/AdamE.Oahu.csproj -getProperty:PackageVersion)
+          bash tests/ReferenceApp/check-shared.sh "$PWD/artifacts/packages" "$version"
+
       - name: Check keyed rows against the packed analyzer
         shell: bash
         run: |

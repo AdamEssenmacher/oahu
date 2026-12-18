@@ -4,7 +4,7 @@ using System.Collections.ObjectModel;
 namespace ReferenceApp;
 
 // The gallery can change the original model without calling through the form's adapter.
-internal sealed partial class Gallery
+public sealed partial class Gallery
 {
     private readonly DigestSettings _settings = new();
     private readonly StateSource<string> _previousDevices = new("");

@@ -2,7 +2,7 @@ using AdamE.Oahu;
 
 namespace ReferenceApp;
 
-internal sealed partial class Gallery
+public sealed partial class Gallery
 {
     // Keep the cold-launch request until the UI has a navigation stack to receive it.
     private readonly StateSource<TaskLink?> _pendingLink = new(null);

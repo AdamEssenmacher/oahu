@@ -100,7 +100,7 @@ try:
     window("Completed refreshes: 1", "Review delivery 1")
     print("PASS held request survived reverse landscape and Home and completed once")
     # Clear the activity task without force-stopping the process.
-    adb("shell", "am", "start", "-W", "-f", "0x10008000", "-n", activity)
+    adb("shell", "am", "start", "-W", "-f", "0x10008000", "-n", activity, "--es", "oahu.planner", "memory")
     wait_for("Explore")
     tap("Favorites")
     wait_for("No favorites")

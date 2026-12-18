@@ -1,5 +1,5 @@
 #:property PublishAot=false
-#:project Contracts/Contracts.csproj
+#:project Shared/Shared.csproj
 
 using System.Collections.Concurrent;
 using AdamE.Oahu.Hosting;
@@ -30,7 +30,7 @@ static async Task CheckAsync()
     if (editor.SavedTitle.Current != "\U00020000")
         throw new InvalidOperationException("Expected a supplementary letter to survive a refused digit.");
 
-    var task = new ProjectTask("Original");
+    var task = new ProjectTask(PlannedTask.Create("studio-example", "Original"), () => { });
     task.BeginEdit();
     task.DraftTitle.Edit("Revised");
     using var stop = new CancellationTokenSource();

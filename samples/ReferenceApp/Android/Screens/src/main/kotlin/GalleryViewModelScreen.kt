@@ -25,6 +25,7 @@ import com.adamessenmacher.oahu.compose.OahuMount
 
 private sealed class Page(val title: String) {
     object Drawer : Page("Workspace drawer")
+    object Agenda : Page("Agenda")
     object Inbox : Page("Task inbox")
     class Tasks(project: String) : Page(project)
     class Task(val key: String, val schedule: Boolean = false, val request: Long? = null)
@@ -38,6 +39,27 @@ private enum class Tab(val icon: ImageVector) {
 
 @Composable
 fun GalleryViewModelScreen(model: GalleryViewModel) {
+    LaunchedEffect(model) { model.awaitLoadPlanner() }
+    when (model.storage) {
+        StoragePhase.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+            CircularProgressIndicator()
+        }
+        StoragePhase.ReadFailed -> Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+            Button(onClick = { model.loadPlanner() }) { Text("Couldn’t open planner. Try again") }
+        }
+        else -> Column(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f)) { Tabs(model) }
+            if (model.storage == StoragePhase.WriteFailed) {
+                Button(onClick = { model.retryWrite() }, modifier = Modifier.navigationBarsPadding()) {
+                    Text("Changes unsaved. Retry")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Tabs(model: GalleryViewModel) {
     // Mount IDs belong to this gallery. Never restore an ID into a new activity.
     var tab by remember(model) { mutableStateOf(Tab.Explore) }
     val stacks = remember(model) { Tab.entries.associateWith { mutableStateListOf<Page>() } }
@@ -139,6 +161,7 @@ fun GalleryViewModelScreen(model: GalleryViewModel) {
                                 val openTask: (TaskRow) -> Unit = { stack.add(Page.Task(it.key)) }
                                 when (page) {
                                     Page.Drawer -> DrawerExample(model.selection, show)
+                                    Page.Agenda -> Agenda(model) { stack.add(Page.Task(it)) }
                                     Page.Inbox -> OahuMount(model.inboxId)
                                     is Page.Tasks -> TaskList(model, drafts, openTask)
                                     is Page.Task -> Form {
@@ -258,6 +281,7 @@ private fun Gallery(model: GalleryViewModel, tab: Tab, open: (Page) -> Unit) {
         Sample("Digest settings", model.digestId)
         Example(Page.Drawer.title) { open(Page.Drawer) }
     } else {
+        Example(Page.Agenda.title) { open(Page.Agenda) }
         Example(Page.Inbox.title) { open(Page.Inbox) }
         Example(model.project) { open(Page.Tasks(model.project)) }
     }

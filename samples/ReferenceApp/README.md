@@ -1,6 +1,8 @@
 # Oahu reference app
 
-[Run on Android](#run-on-android) or [run on iOS](#run-the-example). Both hosts compile the same [C# contracts](Contracts/Contracts.csproj) and [gallery](Shared/Gallery.cs). The [Compose gallery](Android/Screens/src/main/kotlin/GalleryViewModelScreen.kt) includes [Counter](Guides/counter.md), [View cancellation](Guides/cancellation.md), [Text editing](Guides/editing.md), [Password form](Guides/password.md), [Dependent controls](Guides/controls.md) and [Digest settings](Guides/adapters.md). On Android, open **Projects** for the [task inbox](Guides/refresh.md) and the current project’s [task list](Guides/collections.md). Change [workspaces](Guides/workspaces.md) in Projects or in **Explore → Workspace drawer**. Add tasks, search, filter, reorder, delete and undo. Star a task to see it in **Favorites**. Open a task to [edit its title and duration or rename it in place](Guides/sheets.md). Choose [Schedule](Guides/schedule.md) to edit the appointment, due date and daily reminder. [Open a task link](Guides/links.md) while editing to try guarded navigation.
+[Run on Android](#run-on-android) or [run on iOS](#run-the-example). Both hosts reference the same [contracts](Contracts/Contracts.csproj) and [shared application](Shared/Shared.csproj). The [Compose gallery](Android/Screens/src/main/kotlin/GalleryViewModelScreen.kt) includes [Counter](Guides/counter.md), [View cancellation](Guides/cancellation.md), [Text editing](Guides/editing.md), [Password form](Guides/password.md), [Dependent controls](Guides/controls.md) and [Digest settings](Guides/adapters.md). On Android, open **Projects** for the [task inbox](Guides/refresh.md) and the current project’s [task list](Guides/collections.md). Change [workspaces](Guides/workspaces.md) in Projects or in **Explore → Workspace drawer**. Add tasks, search, filter, reorder, delete and undo. Star a task to see it in **Favorites**. Open a task to [edit its title and duration or rename it in place](Guides/sheets.md). Choose [Schedule](Guides/schedule.md) to edit the appointment, due date and daily reminder. [Open a task link](Guides/links.md) while editing to try guarded navigation.
+
+[How do I share an application between SwiftUI and Compose?](Guides/architecture.md) Start with Projects → Agenda. Follow a change from a native control to shared scheduling rules, storage and desktop tests. The planner saves changes locally. Examples that use the original tasks assume a new installation.
 
 [How do I show my first screen?](Guides/counter.md) Start with a counter whose value lives in C# and whose buttons and label use SwiftUI or Compose.
 
@@ -85,6 +87,7 @@ Open **Counter** and increment 41 to 42. Press Android Back, reopen Counter and 
 | Inline rename and guarded navigation | `python3 tests/android/ReferenceApp/check_task_rename.py emulator-5554` |
 | Cold and warm task links, Back and missing tasks | `python3 tests/android/ReferenceApp/check_task_links.py emulator-5554` |
 | Deferred task links during editing and saving | `python3 tests/android/ReferenceApp/check_task_deferred.py emulator-5554` |
+| Agenda completion and relaunch | `python3 tests/android/ReferenceApp/check_agenda.py emulator-5554` |
 | Inbox refresh, import, cancellation and tab history | `python3 tests/android/ReferenceApp/check_inbox.py emulator-5554` |
 | Workspace menu, drawer and favorites | `python3 tests/android/ReferenceApp/check_workspaces.py emulator-5554` |
 | [Rotation, backgrounding and activity replacement](Guides/workspaces.md#rotate-and-resume-a-live-workspace) | `python3 tests/android/ReferenceApp/check_adaptive.py emulator-5554` |
@@ -92,7 +95,7 @@ Open **Counter** and increment 41 to 42. Press Android Back, reopen Counter and 
 
 Start the workspace checks on a portrait phone emulator. The resize and rotation checks temporarily change the emulated display and restore its original settings on exit.
 
-The gallery belongs to the activity. Rotation and window resizing update the Compose layout in place. Recreating the activity starts a new gallery with fresh example data.
+The gallery belongs to the activity. Rotation and window resizing update the Compose layout in place. Recreating the activity loads the saved planner into a new gallery.
 
 ## Try a screen reader
 

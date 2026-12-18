@@ -4,7 +4,7 @@
 
 ## Give C# the count
 
-The [contracts library](../Contracts/Contracts.csproj) references `AdamE.Oahu`. In [Counter.cs](../Contracts/Counter.cs), mark `ICounterViewModel` with `[OahuContract]`. Expose a read-only `IOahuState<int>` and two methods. The implementation keeps a private `StateSource<int>`. Only the implementation needs to know the initial value or how an increment works.
+The [contracts library](../Contracts/Contracts.csproj) references `AdamE.Oahu`. In [Counter.cs](../Contracts/Counter.cs), mark `ICounterViewModel` with `[OahuContract]`. Expose a read-only `IOahuState<int>` and two methods. [The implementation](../Shared/Examples/Counter.cs) keeps a private `StateSource<int>`. Only the implementation needs to know the initial value or how an increment works.
 
 ## Add the SwiftUI screen
 
@@ -16,7 +16,7 @@ Write [CounterViewModelScreen.swift](../iOS/Screens/Sources/Screens/CounterViewM
 
 Create the container on the main thread. The host initializes Oahu for you. For a single-screen app, create the root with `OahuScreens.CreateContainer<ICounterViewModel>(new Counter())`. Present its view controller as the window root, retain the container and dispose it when the scene disconnects.
 
-The reference app hosts a gallery instead. [Gallery.cs](../Shared/Gallery.cs) mounts the same counter with `OahuScreens.Mount<ICounterViewModel>`. The [Explore stack](../iOS/Screens/Sources/Screens/GalleryViewModelScreen.swift) places it with `OahuMountView(id: model.counterId)`. Navigate back and open Counter again. The count survives because the gallery still owns the mount. [See how the tabs work](tabs.md).
+The reference app hosts a gallery instead. [Gallery.cs](../Shared/Gallery.cs) mounts the same counter with `children.Mount<ICounterViewModel>`. The [Explore stack](../iOS/Screens/Sources/Screens/GalleryViewModelScreen.swift) places it with `OahuMountView(id: model.counterId)`. Navigate back and open Counter again. The count survives because the gallery still owns the mount. [See how the tabs work](tabs.md).
 
 Try changing the initial value in the C# implementation and rebuilding. The first label and the reset value should change together. If the Swift model is missing, check the contracts project reference and the path from `OahuSwiftPackage` to the manifest.
 

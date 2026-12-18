@@ -1,6 +1,6 @@
 # Exercise the counter without a phone
 
-Create a .NET 11 console project in an empty directory. Copy [Counter.cs](../samples/ReferenceApp/Contracts/Counter.cs) into the project and use the commands below. Before public indexing, use the [candidate feed](release.md).
+Create a .NET 11 console project in an empty directory. Copy [the contract](../samples/ReferenceApp/Contracts/Counter.cs) and [its implementation](../samples/ReferenceApp/Shared/Examples/Counter.cs) into the project under their respective folders and use the commands below. Before public indexing, use the [candidate feed](release.md).
 
 ```sh
 dotnet new console -f net11.0

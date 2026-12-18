@@ -19,7 +19,10 @@ public sealed class MainActivity : ComponentActivity
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
-        _container = OahuScreens.CreateContainer<IGalleryViewModel>(this, scope => _gallery = new Gallery(scope));
+        var mode = Intent?.GetStringExtra("oahu.planner");
+        var directory = FilesDir!.AbsolutePath;
+        var store = PlannerStore.ForLaunch(directory, mode);
+        _container = OahuScreens.CreateContainer<IGalleryViewModel>(this, scope => _gallery = new Gallery(new Children(scope), store));
         if (savedInstanceState is null)
             OpenLink(Intent);
         SetContentView(_container.View);
@@ -44,4 +47,9 @@ public sealed class MainActivity : ComponentActivity
         _gallery = null;
         base.OnDestroy();
     }
+}
+
+internal sealed class Children(OahuScope scope) : IChildScreens
+{
+    public OahuMount Mount<T>(T model) where T : class => scope.Add(OahuScreens.Mount<T>(model));
 }

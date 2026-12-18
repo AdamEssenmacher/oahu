@@ -55,6 +55,9 @@ struct TaskDetailViewModelScreen: View {
                 NavigationLink("Schedule") {
                     TaskSchedule(model: model)
                 }
+                Button(model.completed ? "Reopen task" : "Mark complete") {
+                    model.toggleCompleted()
+                }
             }
             .navigationTitle("Task")
         }

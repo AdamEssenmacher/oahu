@@ -2,8 +2,40 @@ import XCTest
 
 final class ReferenceAppTests: XCTestCase {
     @MainActor
-    private func largeTextApp() -> XCUIApplication {
+    private func sampleApp(persistent: Bool = false) -> XCUIApplication {
         let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        app.launchEnvironment["OAHU_PLANNER"] = persistent
+            ? UUID().uuidString.replacingOccurrences(of: "-", with: "") : "memory"
+        return app
+    }
+
+    @MainActor
+    func testAgendaAcrossLaunches() {
+        continueAfterFailure = false
+        let app = sampleApp(persistent: true)
+        defer { app.terminate() }
+        func openAgenda() {
+            app.launch()
+            app.buttons["Projects"].firstMatch.tap()
+            app.buttons["Agenda"].tap()
+        }
+        openAgenda()
+        XCTAssertTrue(app.staticTexts["180 min remaining"].waitForExistence(timeout: 5))
+        app.buttons["Complete Check the proof"].tap()
+        XCTAssertTrue(app.staticTexts["120 min remaining"].waitForExistence(timeout: 5))
+        app.terminate()
+        openAgenda()
+        XCTAssertTrue(app.staticTexts["120 min remaining"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Reopen Check the proof"].exists)
+        app.buttons["agenda.studio-proof"].tap()
+        app.buttons["Reopen task"].tap()
+        app.navigationBars["Task"].buttons.firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["180 min remaining"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    private func largeTextApp() -> XCUIApplication {
+        let app = sampleApp()
         app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         app.launch()
         return app
@@ -83,7 +115,7 @@ final class ReferenceAppTests: XCTestCase {
     @MainActor
     func testFilteredDeletionAcrossTabs() {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        let app = sampleApp()
         app.launch()
         defer { app.terminate() }
         app.buttons["Projects"].firstMatch.tap()
@@ -123,7 +155,7 @@ final class ReferenceAppTests: XCTestCase {
     @MainActor
     func testLinksDismissListSheets() throws {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        let app = sampleApp()
         let proof = try XCTUnwrap(URL(string: "oahu-reference://task/studio-proof"))
         let garden = try XCTUnwrap(URL(string: "oahu-reference://task/home-seedlings"))
         app.launch()
@@ -153,7 +185,7 @@ final class ReferenceAppTests: XCTestCase {
         continueAfterFailure = false
         let device = XCUIDevice.shared
         let original = device.orientation
-        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        let app = sampleApp()
         defer {
             app.terminate()
             device.orientation = original == .unknown ? .portrait : original
@@ -191,7 +223,7 @@ final class ReferenceAppTests: XCTestCase {
         continueAfterFailure = false
         let device = XCUIDevice.shared
         let original = device.orientation
-        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        let app = sampleApp(persistent: true)
         defer {
             app.terminate()
             device.orientation = original == .unknown ? .portrait : original
@@ -252,8 +284,8 @@ final class ReferenceAppTests: XCTestCase {
         if menu.exists { menu.tap() }
         app.buttons["Home"].tap()
         app.buttons["Garden"].tap()
-        app.buttons["Choose seedlings"].tap()
-        XCTAssertTrue(app.buttons["Add to Favorites"].exists)
+        app.buttons[draft].tap()
+        XCTAssertTrue(app.buttons["Remove from Favorites"].exists)
     }
 
     @MainActor
@@ -261,7 +293,7 @@ final class ReferenceAppTests: XCTestCase {
         continueAfterFailure = false
         let device = XCUIDevice.shared
         let original = device.orientation
-        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        let app = sampleApp()
         defer {
             app.terminate()
             device.orientation = original == .unknown ? .portrait : original
@@ -296,7 +328,7 @@ final class ReferenceAppTests: XCTestCase {
     @MainActor
     func testRemovingPreviewCancelsOnlyItsInvocation() {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        let app = sampleApp()
         app.launch()
         defer { app.terminate() }
         app.buttons["View cancellation"].tap()
@@ -325,7 +357,7 @@ final class ReferenceAppTests: XCTestCase {
     @MainActor
     func testCounterRoundTrip() {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        let app = sampleApp()
         app.launch()
         defer { app.terminate() }
         // Wait for the gallery entry or the standalone guide's root counter.
@@ -346,7 +378,7 @@ final class ReferenceAppTests: XCTestCase {
     @MainActor
     func testTwoVisitsShareAFavoriteButKeepTheirOwnHistory() {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        let app = sampleApp()
         app.launch()
         defer { app.terminate() }
 
@@ -376,7 +408,7 @@ final class ReferenceAppTests: XCTestCase {
     @MainActor
     func testTitleSettlementAndSave() {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        let app = sampleApp()
         app.launch()
         defer { app.terminate() }
         app.buttons["Text editing"].tap()
@@ -404,7 +436,7 @@ final class ReferenceAppTests: XCTestCase {
     @MainActor
     func testSelectiveRefusal() {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        let app = sampleApp()
         app.launch()
         defer { app.terminate() }
         app.buttons["Text editing"].tap()
@@ -460,7 +492,7 @@ final class ReferenceAppTests: XCTestCase {
     @MainActor
     private func checkSearch(burst: String, expectedMissingSuffix: String? = nil) {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        let app = sampleApp()
         app.launchEnvironment["OAHU_CHECK_SEARCH"] = "1"
         app.launch()
         defer { app.terminate() }
@@ -507,7 +539,7 @@ final class ReferenceAppTests: XCTestCase {
     @MainActor
     func testPasswordConfirmation() {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        let app = sampleApp()
         app.launch()
         defer { app.terminate() }
         app.buttons["Password form"].tap()
@@ -541,7 +573,7 @@ final class ReferenceAppTests: XCTestCase {
     @MainActor
     func testWorkspaceSelection() {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        let app = sampleApp()
         app.launch()
         defer { app.terminate() }
         app.buttons["Projects"].firstMatch.tap()
@@ -587,7 +619,7 @@ final class ReferenceAppTests: XCTestCase {
     @MainActor
     func testScheduleAcrossClockChange() {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        let app = sampleApp()
         app.launch()
         defer { app.terminate() }
         app.buttons["Projects"].firstMatch.tap()
@@ -623,7 +655,7 @@ final class ReferenceAppTests: XCTestCase {
     @MainActor
     func testReminderSurvivesZoneChangeAndReopen() {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        let app = sampleApp()
         app.launch()
         defer { app.terminate() }
         app.buttons["Projects"].firstMatch.tap()
@@ -654,7 +686,7 @@ final class ReferenceAppTests: XCTestCase {
     @MainActor
     func testEditorDismissal() throws {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        let app = sampleApp()
         app.launch()
         defer { app.terminate() }
         app.buttons["Projects"].firstMatch.tap()
@@ -710,7 +742,7 @@ final class ReferenceAppTests: XCTestCase {
     @MainActor
     func testNewTaskDraftAndShare() {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        let app = sampleApp()
         app.launch()
         defer { app.terminate() }
         app.buttons["Projects"].firstMatch.tap()
@@ -747,7 +779,7 @@ final class ReferenceAppTests: XCTestCase {
     @MainActor
     func testWorkspaceDrawer() {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        let app = sampleApp()
         app.launch()
         defer { app.terminate() }
         app.buttons["Workspace drawer"].tap()
@@ -763,7 +795,7 @@ final class ReferenceAppTests: XCTestCase {
     @MainActor
     func testNativeFilters() {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        let app = sampleApp()
         app.launch()
         defer { app.terminate() }
         app.buttons["Projects"].firstMatch.tap()
@@ -785,7 +817,7 @@ final class ReferenceAppTests: XCTestCase {
     @MainActor
     func testDependentControls() throws {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        let app = sampleApp()
         app.launch()
         defer { app.terminate() }
         app.buttons["Dependent controls"].tap()
@@ -822,7 +854,7 @@ final class ReferenceAppTests: XCTestCase {
     @MainActor
     func testMoveOpenTaskAndDeleteSelection() {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        let app = sampleApp()
         app.launch()
         defer { app.terminate() }
         app.tabBars.buttons["Projects"].tap()
@@ -883,7 +915,7 @@ final class ReferenceAppTests: XCTestCase {
     @MainActor
     func testSearchAndSwipeDelete() {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        let app = sampleApp()
         app.launch()
         defer { app.terminate() }
         app.tabBars.buttons["Projects"].tap()
@@ -910,7 +942,7 @@ final class ReferenceAppTests: XCTestCase {
     @MainActor
     func testInboxRefreshOrderRetryAndImport() {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        let app = sampleApp()
         app.launch()
         defer { app.terminate() }
         app.tabBars.buttons["Projects"].tap()
@@ -950,7 +982,7 @@ final class ReferenceAppTests: XCTestCase {
     @MainActor
     func testInboxPullCancelAndDismiss() {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        let app = sampleApp()
         app.launch()
         defer { app.terminate() }
         app.tabBars.buttons["Projects"].tap()
@@ -996,7 +1028,7 @@ final class ReferenceAppTests: XCTestCase {
     @MainActor
     func testExistingSettingsModel() {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        let app = sampleApp()
         app.launch()
         defer { app.terminate() }
         app.buttons["Digest settings"].tap()
@@ -1038,10 +1070,16 @@ final class ReferenceAppTests: XCTestCase {
     @MainActor
     func testTaskLinksAndBack() throws {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        let app = sampleApp()
         let proof = try XCTUnwrap(URL(string: "oahu-reference://task/studio-proof"))
         let garden = try XCTUnwrap(URL(string: "oahu-reference://task/home-seedlings"))
         app.terminate()
+        app.open(proof)
+        XCTAssertTrue(app.staticTexts["Check the proof"].waitForExistence(timeout: 10))
+        // A cold system URL launch can ignore XCTest's launch environment.
+        // Start the mutating part with an isolated gallery.
+        app.terminate()
+        app.launch()
         app.open(proof)
         defer { app.terminate() }
         XCTAssertTrue(app.staticTexts["Check the proof"].waitForExistence(timeout: 10))
@@ -1081,7 +1119,7 @@ final class ReferenceAppTests: XCTestCase {
     @MainActor
     func testTaskLinkDuringSheetAndAfterDeletion() throws {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        let app = sampleApp()
         let proof = try XCTUnwrap(URL(string: "oahu-reference://task/studio-proof"))
         let garden = try XCTUnwrap(URL(string: "oahu-reference://task/home-seedlings"))
         app.launch()
@@ -1121,7 +1159,7 @@ final class ReferenceAppTests: XCTestCase {
     @MainActor
     func testPlannerJourney() throws {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
+        let app = sampleApp()
         app.launch()
         defer { app.terminate() }
         let projects = app.tabBars.buttons["Projects"]

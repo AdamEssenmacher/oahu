@@ -10,6 +10,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.adamessenmacher.oahu.compose.OahuMount
 
@@ -62,7 +65,14 @@ internal fun TaskCard(model: GalleryViewModel, task: TaskRow, open: (TaskRow) ->
             Modifier.fillMaxWidth().heightIn(min = if (tile) 104.dp else 64.dp).padding(start = 16.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(task.label, Modifier.weight(1f).padding(vertical = 12.dp), style = MaterialTheme.typography.titleMedium)
+            Text(
+                task.label,
+                Modifier.weight(1f).padding(vertical = 12.dp).semantics {
+                    if (task.completed) stateDescription = "Completed"
+                },
+                style = MaterialTheme.typography.titleMedium,
+                textDecoration = if (task.completed) TextDecoration.LineThrough else null,
+            )
             Box {
                 IconButton(onClick = { expanded = true }) {
                     Icon(Icons.Default.MoreVert, contentDescription = "Actions for ${task.title}")

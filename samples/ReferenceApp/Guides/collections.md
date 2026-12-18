@@ -17,17 +17,17 @@ Use the sheet when trying this example on iOS 17.5. In an earlier version, a Swi
 
 ## Send identities across the seam
 
-[The gallery contract](../Contracts/Gallery.cs) exposes a keyed list per workspace. [TaskBoard.cs](../Contracts/TaskBoard.cs) assigns each task a stable key and mounts its detail once. Two tasks can have the same title. A rename replaces the row under the same key and preserves its mount. The [gallery scope](tabs.md#keep-the-registration-as-long-as-its-owner) holds each registration until deletion or container teardown.
+[The gallery contract](../Contracts/Gallery.cs) exposes a keyed list per workspace. [TaskBoard.cs](../Shared/Planner/TaskBoard.cs) assigns each task a stable key and mounts its detail once. Two tasks can have the same title. A rename replaces the row under the same key and preserves its mount. The [gallery scope](tabs.md#keep-the-registration-as-long-as-its-owner) holds each registration until deletion or container teardown.
 
 ## Keep a row in sync with its detail
 
 To try row updates [on Android](../README.md#run-on-android), open **Projects → Field guide → Check the proof**. Tap **Add to Favorites** and go back. The title now has a star. Reopen it, remove the favorite and go back to see the star disappear.
 
-Each mounted entry creates one row state. Derive it from the saved title and favorite flag, so typing in the editor leaves the list alone until Save succeeds.
+Each mounted entry creates one row state. Derive it from the saved title, favorite flag and completion status, so typing in the editor leaves the list alone until Save succeeds.
 
 ```csharp
-public IOahuState<TaskRow> Row { get; } = OahuState.Derive(task.Title, task.IsFavorite,
-    (title, favorite) => new TaskRow(key, title, favorite, mount.Id));
+public IOahuState<TaskRow> Row { get; } = OahuState.Derive(task.Title, task.IsFavorite, task.Completed,
+    (title, favorite, completed) => new TaskRow(key, title, favorite, completed, mount.Id));
 ```
 
 Create the board’s list once with `OahuKeyedList.FromCollection(_entries, entry => entry.Row)`. Return the same state on every read of that entry. Oahu follows each row while the list has observers. A detail can now change its favorite flag without calling back into the board to refresh the row.

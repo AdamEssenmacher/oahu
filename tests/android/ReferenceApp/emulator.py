@@ -62,11 +62,11 @@ def tap_node(node):
     adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
 
 
-def launch(*extras):
+def launch(*extras, planner="memory"):
     activity = adb("shell", "cmd", "package", "resolve-activity", "--brief", package).splitlines()[-1]
     if not activity.startswith(package + "/"):
         sys.exit("Install the reference APK first")
-    adb("shell", "am", "start", "-S", "-W", "-n", activity, *extras)
+    adb("shell", "am", "start", "-S", "-W", "-n", activity, "--es", "oahu.planner", planner, *extras)
     wait_for("Explore")
 
 
@@ -92,7 +92,7 @@ def open_task_link(key, after_tap=None):
         raise ValueError("Expected a sample task path")
     # Resolve the BROWSABLE filter through Android. Limit dispatch to the sample on this emulator.
     command = ("am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE "
-               f"-d oahu-reference://task/{key} -p {package}")
+               f"-d oahu-reference://task/{key} -p {package} --es oahu.planner memory")
     if after_tap is not None:
         # Send the intent on-device immediately after tapping Save, without waiting for UI idle.
         left, top, right, bottom = map(int, re.findall(r"-?\d+", after_tap.attrib["bounds"]))

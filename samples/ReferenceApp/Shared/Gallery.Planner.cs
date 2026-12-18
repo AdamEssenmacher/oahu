@@ -1,0 +1,62 @@
+using System.Text.Json;
+using AdamE.Oahu;
+
+namespace ReferenceApp;
+
+public sealed partial class Gallery
+{
+    private readonly PlannerStore? _store;
+    private readonly StateSource<StoragePhase> _storage = new(StoragePhase.Loading);
+    private long _revision;
+    private bool _loaded;
+
+    public IOahuState<StoragePhase> Storage => _storage;
+    public IOahuKeyedList<AgendaRow> StudioAgenda => _studio.Appointments;
+    public IOahuKeyedList<AgendaRow> HomeAgenda => _home.Appointments;
+    public IOahuState<int> OpenMinutes { get; }
+    public void ToggleCompleted(string key) => Current.ToggleCompleted(key);
+
+    public async Task LoadPlanner(CancellationToken cancellation)
+    {
+        if (_loaded) return;
+        _storage.Set(StoragePhase.Loading);
+        PlannerDocument document;
+        try
+        {
+            document = _store is null ? PlannerDocument.Example() : await _store.LoadAsync();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+        {
+            if (!cancellation.IsCancellationRequested && !_loaded) _storage.Set(StoragePhase.ReadFailed);
+            return;
+        }
+        cancellation.ThrowIfCancellationRequested();
+        if (_loaded) return;
+        _studio.Restore(document.Studio);
+        _home.Restore(document.Home);
+        _loaded = true;
+        _storage.Set(StoragePhase.Ready);
+    }
+
+    private void Changed() => _ = SaveSnapshot();
+
+    public Task RetryWrite() => _storage.Current == StoragePhase.WriteFailed ? SaveSnapshot() : Task.CompletedTask;
+
+    private async Task SaveSnapshot()
+    {
+        if (_store is null || !_loaded) return;
+        long revision = ++_revision;
+        _storage.Set(StoragePhase.Saving);
+        var result = StoragePhase.Ready;
+        try
+        {
+            await _store.SaveAsync(new PlannerDocument(1, _studio.Snapshot(), _home.Snapshot()));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+        {
+            result = StoragePhase.WriteFailed;
+        }
+        // A previous write finishing must never clear a newer pending write or failure.
+        if (revision == _revision) _storage.Set(result);
+    }
+}

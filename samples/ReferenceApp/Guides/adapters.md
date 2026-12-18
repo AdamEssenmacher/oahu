@@ -9,7 +9,7 @@
 
 ## Map the existing notifications
 
-[DigestSettings.cs](../Contracts/DigestSettings.cs) uses ordinary .NET interfaces. [DigestAdapter.cs](../Contracts/DigestAdapter.cs) declares the Oahu contract and implements it over that object. Create each adapter source once, as a property of the adapter. The original model owns the values.
+[DigestSettings.cs](../Shared/Digest/DigestSettings.cs) uses ordinary .NET interfaces. [DigestAdapter.cs](../Shared/Digest/DigestAdapter.cs) implements [the Oahu contract](../Contracts/DigestAdapter.cs) over that object. Create each adapter source once, as a property of the adapter. The original model owns the values.
 
 | Existing member | Oahu adapter | Native form |
 | --- | --- | --- |

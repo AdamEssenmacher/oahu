@@ -5,6 +5,7 @@
 | Example | Check | Expected behavior |
 | --- | --- | --- |
 | [Accessibility and large text](../../../samples/ReferenceApp/Guides/editing.md) | [check_accessibility.py](check_accessibility.py) | Check the selected tab, navigation label, touch targets, policy choices, settled title and secure fields at 200% text. |
+| [Shared application](../../../samples/ReferenceApp/Guides/architecture.md) | [check_agenda.py](check_agenda.py) | Complete a task, check the workload across a process restart, reopen and navigate to the detail. |
 | [Counter](../../../samples/ReferenceApp/Guides/counter.md) | [check_counter.py](check_counter.py) | Increment from 41 to 42, leave and return at 42, then reset to 41. |
 | [View cancellation](../../../samples/ReferenceApp/Guides/cancellation.md) | [check_cancellation.py](check_cancellation.py) | Hide a loading preview, release cleanup, retry and leave during cleanup on a later visit. |
 | [Text editing](../../../samples/ReferenceApp/Guides/editing.md) | [check_editing.py](check_editing.py) | Save immediately after typing, keep the next key after rejecting a digit, check the caret after refused backspaces, replace from C#, insert within a title, save from the keyboard, edit multiline notes and filter with a settled query. |
@@ -27,7 +28,7 @@
 | [Workspace menu and drawer](../../../samples/ReferenceApp/Guides/workspaces.md) | [check_workspaces.py](check_workspaces.py) | Switch projects, verify favorites and visits, dismiss by gesture, Close, scrim and Back. |
 | [Orientation and lifecycle](../../../samples/ReferenceApp/Guides/workspaces.md#rotate-and-resume-a-live-workspace) | [check_adaptive.py](check_adaptive.py) | Rotate a dirty sheet, resize, resume a held request and replace the activity in the same process. |
 | [Workspace sidebar](../../../samples/ReferenceApp/Guides/workspaces.md) | [check_workspace_resize.py](check_workspace_resize.py) | Widen a portrait phone emulator during an inbox request, change workspaces and restore the original display size. |
-| [Recreation](../../../samples/ReferenceApp/Guides/links.md) | [check_restore.py](check_restore.py) | Restore Favorites and Projects task routes, Schedule, Back and a hidden visit after process death. |
+| [Recreation](../../../samples/ReferenceApp/Guides/links.md) | [check_restore.py](check_restore.py) | Restore Favorites and Projects task routes, Schedule, Back, a saved star and a hidden visit after process death. |
 
 ## Minimum Android version
 

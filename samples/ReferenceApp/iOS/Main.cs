@@ -26,7 +26,10 @@ public sealed class SceneDelegate : UIResponder, IUIWindowSceneDelegate
     [Export("scene:willConnectToSession:options:")]
     public void WillConnect(UIScene scene, UISceneSession session, UISceneConnectionOptions connectionOptions)
     {
-        _container = OahuScreens.CreateContainer<IGalleryViewModel>(scope => _gallery = new Gallery(scope));
+        var mode = Environment.GetEnvironmentVariable("OAHU_PLANNER");
+        var directory = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var store = PlannerStore.ForLaunch(directory, mode);
+        _container = OahuScreens.CreateContainer<IGalleryViewModel>(scope => _gallery = new Gallery(new Children(scope), store));
         if (connectionOptions.UrlContexts is { Count: > 0 } contexts)
             OpenUrls(scene, contexts);
         Window = new UIWindow((UIWindowScene)scene) { RootViewController = _container.ViewController };
@@ -49,4 +52,9 @@ public sealed class SceneDelegate : UIResponder, IUIWindowSceneDelegate
         _gallery = null;
         Window = null;
     }
+}
+
+internal sealed class Children(OahuScope scope) : IChildScreens
+{
+    public OahuMount Mount<T>(T model) where T : class => scope.Add(OahuScreens.Mount<T>(model));
 }

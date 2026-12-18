@@ -9,7 +9,7 @@
     </PropertyGroup>
     <ItemGroup>
         <ProjectReference Include="../Contracts/Contracts.csproj" />
-        <Compile Include="../Shared/*.cs" />
+        <ProjectReference Include="../Shared/Shared.csproj" />
         <PackageReference Include="AdamE.Oahu.Android" Version="$(OahuVersion)" />
         <PackageReference Include="AdamE.Oahu.Build" Version="$(OahuVersion)" PrivateAssets="all" />
         <PackageReference Include="Xamarin.AndroidX.Activity.Compose" Version="1.13.0.1" />

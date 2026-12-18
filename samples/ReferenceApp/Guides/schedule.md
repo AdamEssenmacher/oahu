@@ -10,7 +10,7 @@
 
 ## Keep an appointment fixed when the display changes
 
-[The contract](../Contracts/Gallery.cs) exposes the start and duration as editables. [The task](../Contracts/Schedule.cs) derives the end. Picking an end proposes a duration measured from the start. The same C# rule bounds both ways of editing duration to 15 minutes through eight hours. Tap **Set end to start** to see a zero-length proposal settle at 15 minutes.
+[The contract](../Contracts/Gallery.cs) exposes the start and duration as editables. [The task](../Shared/Planner/ProjectTask.cs) derives the end. Picking an end proposes a duration measured from the start. The [same C# rule](../Shared/Planner/Planner.cs) bounds both ways of editing duration to 15 minutes through eight hours. Tap **Set end to start** to see a zero-length proposal settle at 15 minutes.
 
 The example begins at 06:30 UTC on March 8, 2026. With New York selected, the initial hour runs from 01:30 to 03:30 across the spring clock change. Choose London and the same interval reads 06:30 to 07:30. The wire carries UTC milliseconds. Each native visit owns its display zone. Reopening this screen starts with New York again.
 
@@ -18,7 +18,7 @@ The example begins at 06:30 UTC on March 8, 2026. With New York selected, the in
 
 Turn on Due date. It starts on the appointment's day in the current display zone. Pick March 9, 2026 and change the reminder to 09:15. Switch zones and verify that March 9 and 09:15 stay put. Go back to the task, reopen Schedule and verify both values. Turn off Due date to send a null value.
 
-The [shared model](../Contracts/Schedule.cs) holds a nullable `DateOnly` and a `TimeOnly`. Both types guarantee valid values. This task keeps reminders to whole minutes. The date and time have no zone. Scheduling a notification would also require a policy for skipped and repeated hours.
+The [shared model](../Shared/Planner/Schedule.cs) holds a nullable `DateOnly` and a `TimeOnly`. Both types guarantee valid values. This task keeps reminders to whole minutes. The date and time have no zone. Scheduling a notification would also require a policy for skipped and repeated hours.
 
 ## Connect SwiftUI pickers to the task
 

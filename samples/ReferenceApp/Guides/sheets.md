@@ -6,7 +6,7 @@ Reopen the editor, add 15 minutes and swipe down from medium. Choose **Keep edit
 
 ## Share the decision
 
-[The task contract](../Contracts/Gallery.cs) exposes draft fields separately from the saved title and schedule. [TaskEditor.cs](../Contracts/TaskEditor.cs) copies saved values when editing begins. It derives whether the draft differs and whether it is valid. An empty title can be dirty even though saving it is disabled. Save checks the decision again before starting an asynchronous write. The sheet stays open until the model reports success. Try [a failed save and retry](journey.md) to see how it preserves the draft. Discard restores the saved values. [TaskBoard](../Contracts/TaskBoard.cs) uses `OahuState.Derive` to build each row from the saved title and favorite flag. Saving a changed title updates that row. A draft never appears in search results.
+[The task contract](../Contracts/Gallery.cs) exposes draft fields separately from the saved title and schedule. [TaskEditor.cs](../Shared/Planner/TaskEditor.cs) copies saved values when editing begins. It derives whether the draft differs and whether it is valid. An empty title can be dirty even though saving it is disabled. Save checks the decision again before starting an asynchronous write. The sheet stays open until the model reports success. Try [a failed save and retry](journey.md) to see how it preserves the draft. Discard restores the saved values. [TaskBoard](../Shared/Planner/TaskBoard.cs) uses `OahuState.Derive` to build each row from the saved title and favorite flag. Saving a changed title updates that row. A draft never appears in search results.
 
 ## Guard a Material bottom sheet
 

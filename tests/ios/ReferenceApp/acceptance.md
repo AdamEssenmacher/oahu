@@ -4,10 +4,11 @@ Run the [packaged consumer check](../README.md#reference-app) from the repositor
 
 ## Find an example
 
-The guide filename identifies the example. Each guide links to compiled sources. [ReferenceAppTests.swift](ReferenceAppTests.swift) drives the corresponding native controls. Each test starts with a fresh app. The journey keeps one process running from task creation through deletion.
+The guide filename identifies the example. Each guide links to compiled sources. [ReferenceAppTests.swift](ReferenceAppTests.swift) drives the corresponding native controls. Each test starts with a fresh app. The journey keeps one process running from task creation through deletion. The Agenda and adaptive editor tests give each run a separate file and reopen it after termination. The other scripted launches use in-memory examples.
 
 | Guide | Start in the app | Acceptance cases |
 | --- | --- | --- |
+| [Shared application](../../../samples/ReferenceApp/Guides/architecture.md) | Projects → Agenda | `testAgendaAcrossLaunches`, `testAdaptiveEditorAndSession` |
 | [counter](../../../samples/ReferenceApp/Guides/counter.md) | Explore → Counter | `testCounterRoundTrip`, `testLargeTextCounter` |
 | [tabs](../../../samples/ReferenceApp/Guides/tabs.md) | Projects → Field guide | `testTwoVisitsShareAFavoriteButKeepTheirOwnHistory` |
 | [editing](../../../samples/ReferenceApp/Guides/editing.md) | Explore → Text editing | `testTitleSettlementAndSave`, `testLargeTextEditing`, `testSelectiveRefusal`, `testUppercaseSearch`, `testSearchDeliveryClassification`, `testSearchDeliveryRecovery` |
