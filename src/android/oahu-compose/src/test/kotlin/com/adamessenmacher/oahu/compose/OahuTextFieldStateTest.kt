@@ -902,7 +902,7 @@ class OahuTextFieldStateTest {
     }
 
     @Test
-    fun aModelChangeThenAKeyInOneTurnProposesTheKeyOnTheTextShown() {
+    fun aModelChangeThenAKeyInOneTurnMakesTheKeyToTheModelsValue() {
         val model = Model("ab")
         show(model)
         select(2)
@@ -910,9 +910,9 @@ class OahuTextFieldStateTest {
             model.change("zz")
             input.commitText("c", 1)
         }
-        assertShows("abc", TextRange(3))
-        assertEquals("abc", model.text)
-        assertEquals(listOf("abc"), model.proposals)
+        assertShows("zzc", TextRange(3))
+        assertEquals("zzc", model.text)
+        assertEquals(listOf("zzc"), model.proposals)
     }
 
     @Test
@@ -979,6 +979,197 @@ class OahuTextFieldStateTest {
         assertShows("", TextRange(0))
         assertEquals("", model.text)
         assertEquals(listOf("a", "ab", ""), model.proposals)
+    }
+
+    // A change the model makes, then an edit, in one turn: the effect has not shown the change, so the edit is made to
+    // the model's value and that text is proposed, with the caret after what was typed. When the edit has no place in
+    // the model's value, or a write is pending as well, the model's value wins and nothing is proposed.
+
+    /** Shows [model] selected from [start] to [end], then changes it to [changed] and makes [edit], in one turn. */
+    private fun changeThenEdit(model: Model, start: Int, end: Int, changed: String, edit: InputConnection.() -> Unit) {
+        show(model)
+        select(start, end)
+        ui.runOnIdle {
+            model.change(changed)
+            input.edit()
+        }
+    }
+
+    @Test
+    fun aModelChangeThenAKeyAtTheEndInOneTurnAddsTheKeyAfterTheModelsValue() {
+        val model = Model("ab")
+        changeThenEdit(model, 2, 2, "xab") { commitText("c", 1) }
+        assertShows("xabc", TextRange(4))
+        assertEquals(listOf("xabc"), model.proposals)
+    }
+
+    @Test
+    fun aModelChangeThenAKeyAtTheStartInOneTurnAddsTheKeyBeforeTheModelsValue() {
+        val model = Model("ab")
+        changeThenEdit(model, 0, 0, "abz") { commitText("c", 1) }
+        assertShows("cabz", TextRange(1))
+        assertEquals(listOf("cabz"), model.proposals)
+    }
+
+    @Test
+    fun aModelChangeThenAKeyInAPartItDidNotChangeInOneTurnAddsTheKeyThere() {
+        val model = Model("abcd")
+        changeThenEdit(model, 2, 2, "Abcd") { commitText("y", 1) }
+        assertShows("Abycd", TextRange(3))
+        assertEquals(listOf("Abycd"), model.proposals)
+    }
+
+    @Test
+    fun aModelChangeThenABackspaceInOneTurnDeletesFromTheModelsValue() {
+        val model = Model("abc")
+        changeThenEdit(model, 3, 3, "Zabc") { deleteSurroundingText(1, 0) }
+        assertShows("Zab", TextRange(3))
+        assertEquals(listOf("Zab"), model.proposals)
+    }
+
+    @Test
+    fun aModelChangeThenAForwardDeleteInOneTurnDeletesFromTheModelsValue() {
+        val model = Model("abc")
+        changeThenEdit(model, 0, 0, "abcZ") { deleteSurroundingText(0, 1) }
+        assertShows("bcZ", TextRange(0))
+        assertEquals(listOf("bcZ"), model.proposals)
+    }
+
+    @Test
+    fun aModelChangeThenAKeyOverASelectionInOneTurnReplacesItInTheModelsValue() {
+        val model = Model("abcd")
+        changeThenEdit(model, 1, 3, "abcdZ") { commitText("x", 1) }
+        assertShows("axdZ", TextRange(2))
+        assertEquals(listOf("axdZ"), model.proposals)
+    }
+
+    /** The buffer's text is replaced with the model's value and the key, which ends the composition. */
+    @Test
+    fun aModelChangeThenAComposingKeyInOneTurnEndsTheComposition() {
+        val model = Model("ab")
+        changeThenEdit(model, 2, 2, "zz") { setComposingText("n", 1) }
+        assertShows("zzn", TextRange(3))
+        ui.runOnIdle { assertNull(field.state.composition) }
+        assertEquals(listOf("zzn"), model.proposals)
+    }
+
+    @Test
+    fun aModelChangeThenAPasteInOneTurnAddsThePasteToTheModelsValue() {
+        val model = Model("ab")
+        changeThenEdit(model, 2, 2, "zz") { commitText("xyz", 1) }
+        assertShows("zzxyz", TextRange(5))
+        assertEquals(listOf("zzxyz"), model.proposals)
+    }
+
+    @Test
+    fun aModelChangeThenAnEmojiInOneTurnPutsTheCaretAfterTheWholeEmoji() {
+        val model = Model("ab")
+        changeThenEdit(model, 2, 2, "Zab") { commitText("👍🏽", 1) }
+        assertShows("Zab👍🏽", TextRange(7))
+        assertEquals(listOf("Zab👍🏽"), model.proposals)
+    }
+
+    @Test
+    fun aModelChangeOfAnEmojiThenAKeyBeforeItInOneTurnKeepsTheModelsEmoji() {
+        val model = Model("a👍🏽b")
+        changeThenEdit(model, 1, 1, "a👍b") { commitText("x", 1) }
+        assertShows("ax👍b", TextRange(2))
+        assertEquals(listOf("ax👍b"), model.proposals)
+    }
+
+    /** The end of the backspace is strictly inside the part where "Hello" and the model's value differ. */
+    @Test
+    fun aModelChangeThenAnEditInsideThePartItChangedInOneTurnShowsTheModelsValue() {
+        val model = Model("Hello")
+        changeThenEdit(model, 5, 5, "Goodbye world") { deleteSurroundingText(1, 0) }
+        assertShows("Goodbye world", TextRange(13))
+        assertEquals("Goodbye world", model.text)
+        assertEquals(emptyList<String>(), model.proposals)
+    }
+
+    /** The "c" could go before or after the "c" the model added, so the key has no place. */
+    @Test
+    fun aModelChangeThatAddsTextThenAKeyWhereItAddedItInOneTurnShowsTheModelsValue() {
+        val model = Model("ab")
+        changeThenEdit(model, 2, 2, "abc") { commitText("c", 1) }
+        assertShows("abc", TextRange(3))
+        assertEquals("abc", model.text)
+        assertEquals(emptyList<String>(), model.proposals)
+    }
+
+    @Test
+    fun aModelChangeThenAKeyTheModelRefusesInOneTurnShowsTheModelsValue() {
+        val model = Model("ab", noDigits)
+        changeThenEdit(model, 2, 2, "zz") { commitText("1", 1) }
+        assertShows("zz", TextRange(2))
+        assertEquals("zz", model.text)
+        assertEquals(listOf("zz1"), model.proposals)
+    }
+
+    @Test
+    fun aModelChangeThenAKeyTheModelUpperCasesInOneTurnShowsItUpperCased() {
+        val model = Model("ab", upper)
+        changeThenEdit(model, 2, 2, "zz") { commitText("c", 1) }
+        assertShows("ZZC", TextRange(3))
+        assertEquals(listOf("zzc"), model.proposals)
+    }
+
+    @Test
+    fun aModelChangeThenAKeyTheModelCutsInOneTurnKeepsTheCaretAfterTheKey() {
+        val model = Model("ab", atMostFour)
+        changeThenEdit(model, 0, 0, "wxyz") { commitText("c", 1) }
+        assertShows("cwxy", TextRange(1))
+        assertEquals("cwxy", model.text)
+        assertEquals(listOf("cwxyz"), model.proposals)
+    }
+
+    /** A clear and a model change both start from "ab", so there is no one text to make the key to. */
+    private fun aWriteAndAModelChangeThenAKeyInOneTurnShowTheModelsValue(clearFirst: Boolean) {
+        val model = Model("ab")
+        show(model)
+        ui.runOnIdle {
+            if (clearFirst) field.state.clearText()
+            model.change("zz")
+            if (!clearFirst) field.state.clearText()
+            input.commitText("x", 1)
+        }
+        assertShows("zz", TextRange(2))
+        assertEquals("zz", model.text)
+        assertEquals(emptyList<String>(), model.proposals)
+    }
+
+    @Test
+    fun aClearThenAModelChangeThenAKeyInOneTurnShowTheModelsValue() =
+        aWriteAndAModelChangeThenAKeyInOneTurnShowTheModelsValue(clearFirst = true)
+
+    @Test
+    fun aModelChangeThenAClearThenAKeyInOneTurnShowTheModelsValue() =
+        aWriteAndAModelChangeThenAKeyInOneTurnShowTheModelsValue(clearFirst = false)
+
+    @Test
+    fun aModelChangeThenTwoKeysInOneTurnMakesBothToTheModelsValue() {
+        val model = Model("ab")
+        changeThenEdit(model, 2, 2, "zz") {
+            commitText("c", 1)
+            commitText("d", 1)
+        }
+        assertShows("zzcd", TextRange(4))
+        assertEquals(listOf("zzc", "zzcd"), model.proposals)
+    }
+
+    @Test
+    fun aModelChangeThenAKeyThenAnotherModelChangeInOneTurnShowsTheLastValue() {
+        val model = Model("ab")
+        show(model)
+        select(2)
+        ui.runOnIdle {
+            model.change("zz")
+            input.commitText("c", 1)
+            model.change("yy")
+        }
+        assertShows("yy", TextRange(2))
+        assertEquals("yy", model.text)
+        assertEquals(listOf("zzc"), model.proposals)
     }
 
     // Three events in one turn after which the field's text and the model's value are both back where the effect last
