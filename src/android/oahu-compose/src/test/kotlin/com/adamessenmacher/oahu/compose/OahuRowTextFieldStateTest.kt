@@ -316,6 +316,39 @@ class OahuRowTextFieldStateTest {
     }
 
     @Test
+    fun aRowRemovedAndAddedBackWithOtherTextThenAKeyInOneTurnMakesTheKeyToTheNewText() {
+        val model = Answers(Answer("a", "A"), Answer("b", "B"))
+        showLazy(model)
+        focus("a")
+        type("1")
+        ui.runOnIdle {
+            model.rows = model.rows.drop(1)
+            model.rows = listOf(Answer("a", "fresh")) + model.rows
+            input.commitText("3", 1)
+        }
+        assertShows("a", "fresh3", TextRange(6))
+        assertEquals("fresh3", model.text("a"))
+        assertEquals(listOf("a" to "A1", "a" to "fresh3"), model.proposals)
+    }
+
+    /** The returned row only adds text where the key goes, so the key has no place and the new row keeps its text. */
+    @Test
+    fun aRowAddedBackWithTextAddedWhereAKeyInTheSameTurnGoesKeepsItsText() {
+        val model = Answers(Answer("a", "A"), Answer("b", "B"))
+        showLazy(model)
+        focus("a")
+        type("1")
+        ui.runOnIdle {
+            model.rows = model.rows.drop(1)
+            model.rows = listOf(Answer("a", "A1 fresh")) + model.rows
+            input.commitText("3", 1)
+        }
+        assertShows("a", "A1 fresh", TextRange(8))
+        assertEquals("A1 fresh", model.text("a"))
+        assertEquals(listOf("a" to "A1"), model.proposals)
+    }
+
+    @Test
     fun aRowRemovedAndAddedBackInSeparateTurnsStartsFromTheModelsText() {
         val model = Answers(Answer("a", "A"), Answer("b", "B"))
         showLazy(model)

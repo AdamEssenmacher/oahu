@@ -1,5 +1,6 @@
 package com.adamessenmacher.oahu.compose
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.foundation.text.input.TextFieldState
@@ -30,7 +31,13 @@ import kotlin.reflect.KMutableProperty0
  * do nothing, as that settles back on the text from before it: such a model handles that deletion itself, or adds the
  * text only with the next key. A text written to [state] past the input transformation, by undo or by the app's own
  * code, is proposed once the code that wrote it has run, and the field then shows what the model settled on. A change
- * the model makes on its own is shown at once, focused or not.
+ * the model makes on its own is shown at once, focused or not. A single edit made after such a change, before the
+ * field has shown it, in text the model did not change, is made to the model's value, and that text is proposed: "c"
+ * typed at the end of "ab" once the model holds "zz" proposes "zzc". An edit that touches what the model changed, as
+ * "q" typed over "bc" of "abcd" once the model holds "aXYZd", several edits at once, or an edit while a text written
+ * past the input transformation has not been proposed yet, leaves the model's value: nothing is proposed, and the
+ * field shows that value. So does an edit whose selection, from before it or after it, has an end inside what the
+ * model changed or where the model only added text, unless the selection lies within the edit's own text.
  *
  * Get one from [rememberOahuTextFieldState]. One state binds one model: its text, undo history and composition are that
  * model's. The state is remembered, not saved: when a screen is created again, the model is the source of the text.
@@ -65,17 +72,63 @@ public class OahuTextFieldState internal constructor(value: () -> String, propos
      * the model settled back on the text from before the edit, the caret stays where the edit put it if the edit moved
      * it forward, the typed text up to it starts the settled text and it is between two of that text's graphemes, and
      * goes to the end of the selection from before the edit otherwise; when it settled on another text, the selection
-     * is mapped by [TextDifference.map]. A call in which only the selection or the composition changed proposes
-     * nothing.
+     * is mapped by [TextDifference.map]. If the model's value changed and the field does not show it yet, a single
+     * change in text the model did not change is first made to that value, by [TextDifference.place], with the
+     * selections from before the edit and after it carried into it. An edit that touches what the model changed, one
+     * whose selection has an end that cannot be given one place there, several changes at once, or an edit while a
+     * write is pending, leaves the model's value. A call in which only the selection or the
+     * composition changed proposes nothing.
      */
     public val inputTransformation: InputTransformation = InputTransformation { settle() }
 
+    // TextFieldBuffer.changes is experimental in Compose foundation 1.11. It gives the edit itself, which no comparison
+    // of the texts before and after it can: which of two equal letters a backspace deleted, and whether a batch made
+    // one change or several.
+    @OptIn(ExperimentalFoundationApi::class)
     private fun TextFieldBuffer.settle() {
         val typed = asCharSequence().toString()
-        if (originalText.contentEquals(typed)) return
+        val shown = originalText.toString()
+        if (shown == typed) return
+        val current = value()
+        // The field shows the model's value, or a text written past the input transformation, as by a clear or an
+        // undo, that the effect has not proposed yet: the key is typed on that text.
+        if (current == shown || current == agreed) return settle(shown, originalSelection, typed, selection)
+        // The model changed, and the effect has not shown it. With no write pending, a single change the user made in
+        // text the model did not change is made to the model's value. Otherwise the model wins: the edit is dropped,
+        // and the field shows the model's value as for a change of its own. The change is read from the buffer's
+        // change list before anything here changes the buffer.
+        val placed = if (shown == agreed && changes.changeCount == 1) {
+            val replaced = changes.getOriginalRange(0)
+            val made = changes.getRange(0)
+            val replacement = typed.substring(made.min, made.max)
+            TextDifference.place(shown, current, replaced.min, replaced.max, replacement, originalSelection, selection)
+        } else {
+            null
+        }
+        // Both selections are carried by the lengths alone: the change and each end of the selections lie in text the
+        // model did not change, so the typed text and the text made differ only by the model's change, which the
+        // user's does not touch.
+        if (placed != null) return settle(current, placed.selectionBefore, placed.text, placed.selectionAfter)
+        replace(0, length, current)
+        selection = TextDifference.map(originalSelection, graphemes(shown), graphemes(current))
+        agreed = current
+    }
+
+    /**
+     * Proposes [typed], an edit of [before] that leaves [selectionAfter], and shows the value the model settled on in
+     * the buffer, which holds [typed] or another edit made of [before]. [selectionBefore] is the selection of
+     * [before]. The buffer's text is replaced only when it is not what the model settled on, so an edit the model
+     * settles as typed keeps its composition.
+     */
+    private fun TextFieldBuffer.settle(
+        before: String,
+        selectionBefore: TextRange,
+        typed: String,
+        selectionAfter: TextRange,
+    ) {
         propose(typed)
         val settled = value()
-        if (originalText.contentEquals(settled)) {
+        if (before == settled) {
             // The model settled back on the text from before the edit. If the edit moved the caret forward, the typed
             // text up to it starts the settled text, and it is between two graphemes of that text, the caret stays
             // there: a key a length limit cut, as "0" typed at the start of "0000" kept at 4 characters, moves the
@@ -85,14 +138,17 @@ public class OahuTextFieldState internal constructor(value: () -> String, propos
             // normalizing the key back to the replaced text, as an upper-casing model does for "a" typed over "A", so
             // nothing stays selected, and the next key goes after it. TextDifference.map is not used: deleting the
             // first "ab" of "abab" maps to 0.
-            val caret = selection.max
-            val kept = caret > originalSelection.min && settled.startsWith(typed.substring(0, caret)) &&
+            val caret = selectionAfter.max
+            val kept = caret > selectionBefore.min && settled.startsWith(typed.substring(0, caret)) &&
                 isGraphemeBoundary(caret, settled)
-            val end = if (kept) caret else originalSelection.max
+            val end = if (kept) caret else selectionBefore.max
             replace(0, length, settled)
             selection = TextRange(end)
-        } else if (settled != typed) {
-            replaceWith(typed, settled)
+        } else if (settled != typed || !asCharSequence().contentEquals(typed)) {
+            // The model changed the edit, or the edit was made to the model's value in place of the buffer's text.
+            val mapped = TextDifference.map(selectionAfter, graphemes(typed), graphemes(settled))
+            replace(0, length, settled)
+            selection = mapped
         }
         // The field now shows the model's value. Agreeing on it here, not when the effect next runs, keeps a model
         // change or an app's write made before the effect runs from being judged against the text before this edit.
@@ -184,11 +240,12 @@ public fun rememberOahuTextFieldState(property: KMutableProperty0<String>): Oahu
  *
  * Once the list has no row of that key, the field shows the text of [row] as last composed, and an edit is proposed to
  * nothing. A row the list gains later with the key is shown with its own text once the state has seen it; a key typed
- * in the same turn as the row's return is made to the text still shown, as for any change of the model's just before a
- * key. The state belongs to the key of [row] alone: a row of another key gets a state of its own in the composition that
- * gives it, as for the property overload, even in a list the app does not key, and rows of another model with the same
- * keys share it, so its undo history would reach that model: give each model its own with `key(model)` around the list.
- * The latest [rows], [key], [text] and [propose] are used. Each read searches [rows] from the start.
+ * in the same turn as the row's return is made to the returned row's text, or dropped when it touches what changed,
+ * as for any change of the model's just before a key. The state belongs to the key of [row] alone: a row of another key
+ * gets a state of its own in the composition that gives it, as for the property overload, even in a list the app does
+ * not key, and rows of another model with the same keys share it, so its undo history would reach that model: give
+ * each model its own with `key(model)` around the list. The latest [rows], [key], [text] and [propose] are used. Each
+ * read searches [rows] from the start.
  */
 @Composable
 public fun <T> rememberOahuTextFieldState(
