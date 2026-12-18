@@ -811,10 +811,10 @@ struct SettledTextTests {
     }
 
     // SwiftUI is told to read the binding again when a hold starts and when the text held changes, so that it records
-    // the held text even when the model does not notify; not for an edit settled as typed, nor for a set of the text
-    // held already.
+    // the held text even when the model does not notify; not at an edit settled as typed, which is read again only
+    // once the field has drawn it, nor for a set of the text held already.
     @available(macOS 14, *)
-    @Test func swiftUIReadsAgainWhenAHoldStartsOrTheHeldTextChangesAndNotForAnAcceptedEdit() {
+    @Test func swiftUIReadsAgainWhenAHoldStartsOrTheHeldTextChangesAndNotAtAnAcceptedEdit() {
         let harness = Harness()
         let start = harness.settled.revision
         harness.type("x")
@@ -827,6 +827,105 @@ struct SettledTextTests {
         #expect(harness.settled.revision == start + 2)
         harness.type("xab")
         #expect(harness.settled.revision == start + 2)
+    }
+
+    // An edit settled as typed holds nothing, and SwiftUI reads again 50 ms after it, not before: the read updates
+    // the field's view, which draws what it was given during the edit, such as a style that reads the model. The two
+    // sets of one keystroke ask for one read.
+    @available(macOS 14, *)
+    @Test func anAcceptedEditHasSwiftUIReadAgainOnceTheHoldTimeHasPassed() {
+        let harness = Harness()
+        let start = harness.settled.revision
+        harness.keystroke("a")
+        harness.advance(milliseconds: 49)
+        #expect(harness.settled.revision == start)
+        harness.advance(milliseconds: 1)
+        #expect(harness.settled.revision == start + 1)
+        #expect(harness.shown == "a")
+        #expect(harness.settled.held == nil)
+        #expect(!harness.settled.checking)
+        harness.advance(milliseconds: 500)
+        #expect(harness.settled.revision == start + 1)
+        #expect(harness.proposals == ["a"])
+    }
+
+    // "ab" typed 30 ms after "a": the read "a" asked for, due 50 ms after it, is not made, and "ab" has its own.
+    @available(macOS 14, *)
+    @Test func anAcceptedEditThatFollowsWithinTheWaitTakesTheReadOfTheOneBefore() {
+        let harness = Harness()
+        let start = harness.settled.revision
+        harness.type("a")
+        harness.advance(milliseconds: 30)
+        harness.type("ab")
+        harness.advance(milliseconds: 49)
+        #expect(harness.settled.revision == start)
+        harness.advance(milliseconds: 1)
+        #expect(harness.settled.revision == start + 1)
+    }
+
+    // A refused key 30 ms after an accepted one: the accepted key's read is not made, as the refusal's hold reads at
+    // its start and at its release, 50 ms after the refused key.
+    @available(macOS 14, *)
+    @Test func aRefusedEditThatFollowsWithinTheWaitLeavesTheReadToItsRelease() {
+        let harness = Harness()
+        harness.answer = { $0.contains(where: \.isNumber) ? harness.value : $0 }
+        let start = harness.settled.revision
+        harness.type("a")
+        harness.advance(milliseconds: 30)
+        harness.type("a1")
+        #expect(harness.settled.revision == start + 1)
+        harness.advance(milliseconds: 49)
+        #expect(harness.settled.revision == start + 1)
+        #expect(harness.shown == "a1")
+        harness.advance(milliseconds: 1)
+        #expect(harness.settled.revision == start + 2)
+        #expect(harness.shown == "a")
+    }
+
+    // An accepted key 30 ms after a refused one: the hold's release still comes 50 ms after the refused key, and the
+    // accepted key's read 50 ms after it.
+    @available(macOS 14, *)
+    @Test func anAcceptedEditInsideAHoldIsReadAgainAfterTheRelease() {
+        let harness = Harness()
+        harness.answer = { $0.contains(where: \.isNumber) ? harness.value : $0 }
+        harness.type("1")
+        let held = harness.settled.revision
+        harness.advance(milliseconds: 30)
+        harness.type("a")
+        #expect(harness.settled.held == nil)
+        harness.advance(milliseconds: 20)
+        #expect(harness.settled.revision == held + 1)
+        harness.advance(milliseconds: 29)
+        #expect(harness.settled.revision == held + 1)
+        harness.advance(milliseconds: 1)
+        #expect(harness.settled.revision == held + 2)
+        #expect(harness.shown == "a")
+    }
+
+    // The read of an accepted edit while the field composes gives the field its own text and starts no hold.
+    @available(macOS 14, *)
+    @Test func theReadOfAnAcceptedEditWhileTheFieldComposesGivesItsOwnTextAndHoldsNothing() {
+        let harness = Harness()
+        harness.composing = "ka"
+        let start = harness.settled.revision
+        harness.type("ka")
+        harness.advance(milliseconds: 50)
+        #expect(harness.settled.revision == start + 1)
+        #expect(harness.shown == "ka")
+        #expect(harness.settled.held == nil)
+        #expect(!harness.settled.checking)
+    }
+
+    // The view leaves 30 ms after an accepted edit: its read is not made.
+    @available(macOS 14, *)
+    @Test func resetForgetsTheReadOfAnAcceptedEdit() {
+        let harness = Harness()
+        harness.type("a")
+        harness.advance(milliseconds: 30)
+        harness.settled.reset()
+        let revision = harness.settled.revision
+        harness.advance(milliseconds: 500)
+        #expect(harness.settled.revision == revision)
     }
 
     // A backspace during the hold of "ab", which the model holds as "AB": the change ends inside the part that
