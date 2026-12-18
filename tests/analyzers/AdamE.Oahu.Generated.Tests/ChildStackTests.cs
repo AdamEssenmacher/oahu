@@ -1,12 +1,11 @@
 using System.Reflection;
-using System.Text.RegularExpressions;
 using AdamE.Oahu.Testing;
 using Xunit;
 
 namespace AdamE.Oahu.Generated.Tests;
 
 /// <summary>The example of docs/child-screens.md, whose first test fails when the two differ.</summary>
-public sealed partial class ChildStackTests
+public sealed class ChildStackTests
 {
     [Fact]
     public void Each_code_block_of_the_page_but_the_hosts_call_is_compiled_here_as_it_is_written()
@@ -16,7 +15,7 @@ public sealed partial class ChildStackTests
         var page = Normalized(File.ReadAllText(Path.Combine(root, "docs", "child-screens.md")));
         var compiled = Normalized(File.ReadAllText(
             Path.Combine(root, "tests", "analyzers", "AdamE.Oahu.Generated.Tests", "ChildStackTests.cs")));
-        var blocks = CodeBlock().Matches(page).Select(match => match.Groups[1].Value).ToList();
+        var blocks = PageBlocks.Of(page, "csharp");
 
         // The host's call is not compiled here: OahuScreens belongs to the iOS and Android hosts, which this project
         // does not build. It is the one block left out, so a second block that names OahuScreens fails the count.
@@ -133,9 +132,6 @@ public sealed partial class ChildStackTests
     }
 
     private static string Normalized(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal);
-
-    [GeneratedRegex("```csharp\\n(.*?)```", RegexOptions.Singleline)]
-    private static partial Regex CodeBlock();
 }
 
 [OahuContract]

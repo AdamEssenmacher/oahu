@@ -1,5 +1,5 @@
 using System.Reflection;
-using System.Text.RegularExpressions;
+using AdamE.Oahu.Generated.Tests;
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Testing;
 using AdamE.Oahu.Wire;
@@ -7,7 +7,7 @@ using Xunit;
 
 namespace AdamE.Oahu.AdapterSeam.Tests.Guide;
 
-public sealed partial class AdapterGuideTests
+public sealed class AdapterGuideTests
 {
     [Fact]
     public void Each_code_block_of_the_guide_is_compiled_here_as_it_is_written()
@@ -23,8 +23,8 @@ public sealed partial class AdapterGuideTests
 
         // A block from inside a class, as the test below, is on the page without the class's indentation; so is a
         // project's item group.
-        AssertAllIn(CodeBlock().Matches(page), compiled);
-        AssertAllIn(ProjectBlock().Matches(page), project);
+        AssertAllIn(PageBlocks.Of(page, "csharp"), compiled);
+        AssertAllIn(PageBlocks.Of(page, "xml"), project);
     }
 
     // The edit-settlement check the page sets for this project is on, and an edit of the draft from a screen passes it.
@@ -284,9 +284,8 @@ public sealed partial class AdapterGuideTests
         test.Finish();
     }
 
-    private static void AssertAllIn(MatchCollection matches, string text)
+    private static void AssertAllIn(List<string> blocks, string text)
     {
-        var blocks = matches.Select(match => match.Groups[1].Value).ToList();
         Assert.NotEmpty(blocks);
         Assert.All(blocks, block => Assert.True(
             text.Contains(block, StringComparison.Ordinal) || text.Contains(Indented(block), StringComparison.Ordinal),
@@ -297,12 +296,6 @@ public sealed partial class AdapterGuideTests
         string.Join("\n", block.Split('\n').Select(line => line.Length == 0 ? line : "    " + line));
 
     private static string Normalized(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal);
-
-    [GeneratedRegex("```csharp\\n(.*?)```", RegexOptions.Singleline)]
-    private static partial Regex CodeBlock();
-
-    [GeneratedRegex("```xml\\n(.*?)```", RegexOptions.Singleline)]
-    private static partial Regex ProjectBlock();
 
     private sealed class Sink : IOahuSink
     {
