@@ -324,8 +324,12 @@ final class ReferenceAppTests: XCTestCase {
         let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
         app.launch()
         defer { app.terminate() }
-        app.buttons["Counter"].tap()
+        // Wait for the gallery entry or the standalone guide's root counter.
         let count = app.descendants(matching: .any)["counter.value"]
+        let entry = NSPredicate(format: "identifier == 'counter.value' OR (elementType == %d AND label == 'Counter')",
+                                XCUIElement.ElementType.button.rawValue)
+        XCTAssertTrue(app.descendants(matching: .any).matching(entry).firstMatch.waitForExistence(timeout: 15))
+        if !count.exists { app.buttons["Counter"].tap() }
         XCTAssertTrue(count.waitForExistence(timeout: 15))
         XCTAssertEqual(count.label, "Count")
         XCTAssertEqual(count.value as? String, "41")

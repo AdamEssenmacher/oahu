@@ -1,5 +1,6 @@
 """Build the guide examples or a phone build from an isolated candidate feed."""
 import argparse
+import json
 import os
 import plistlib
 from pathlib import Path
@@ -111,6 +112,24 @@ def isolated(app, feed, platform, version, manifest):
     return {name: cache / name.lower() / version / f"{name.lower()}.{version}.nupkg" for name in names}
 
 
+def check_restore(app, packages, manifest, version):
+    # Only the application's own projects and the isolated NuGet cache may supply Oahu.
+    restores = list(app.rglob("project.assets.json"))
+    require(restores, "Missing restore results")
+    for assets in restores:
+        project = json.loads(assets.read_text())
+        for entry, library in project["libraries"].items():
+            name, number = entry.split("/", 1)
+            if name.lower().startswith(CORE.lower()):
+                require(name in packages and number == version and library["type"] == "package",
+                        f"Unexpected Oahu reference {entry} in {assets}")
+        for reference in project["project"]["restore"]["frameworks"].values():
+            for path in reference.get("projectReferences", {}):
+                require(Path(path).resolve().is_relative_to(app), f"External project {path}")
+    for name, path in packages.items():
+        check_bytes(path, manifest, name, version)
+
+
 def android_product(app):
     output = app / "Android/bin/Release/net11.0-android/android-arm64/publish"
     for ext in ("apk", "aab"):
@@ -147,6 +166,7 @@ def main():
     parser.add_argument("version")
     parser.add_argument("--feed", type=Path, help="Omit for a public NuGet.org installation")
     parser.add_argument("--gallery", action="store_true", help="Build the full reference app")
+    parser.add_argument("--output", type=Path, help="Copy the guide simulator app or x64 APK here")
     parser.add_argument("--device", help="Local device identifier, never an emulator")
     parser.add_argument("--digest", help="Approved SHA-256 of manifest.json")
     args = parser.parse_args()
@@ -194,8 +214,16 @@ def main():
             subprocess.run(command, cwd=app, check=True)
         product = app / "iOS/bin/Release/net11.0-ios" / rid / "ReferenceApp.app"
         require((product / "ReferenceApp").is_file(), "No iOS executable")
-    for name, path in packages.items():
-        check_bytes(path, manifest, name, version)
+    check_restore(app, packages, manifest, version)
+    if args.output:
+        require(not args.device and not args.gallery and platform != "Testing", "Expected a guide app")
+        if platform == "Android":
+            subprocess.run(["dotnet", "build", "Android", "-c", "Release", "-r", "android-x64"], cwd=app, check=True)
+            check_restore(app, packages, manifest, version)
+            apk = app / "Android/bin/Release/net11.0-android/android-x64" / f"{ANDROID_ID}-Signed.apk"
+            shutil.copy2(apk, args.output)
+        else:
+            shutil.copytree(product, args.output, symlinks=True)
     if args.device and platform == "Android":
         install_android(args.device, product)
     elif args.device:

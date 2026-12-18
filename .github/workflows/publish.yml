@@ -1,0 +1,120 @@
+name: Publish an approved preview
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful candidate run ID
+        type: string
+        required: true
+      digest:
+        description: SHA-256 of its manifest.json
+        type: string
+        required: true
+      mode:
+        type: choice
+        description: Verify without publication or request maintainer approval
+        options: [verify, publish]
+        default: verify
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: nuget-promotion
+  cancel-in-progress: false
+env:
+  RUN_ID: ${{ inputs.run_id }}
+  DIGEST: ${{ inputs.digest }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      revision: ${{ steps.check.outputs.revision }}
+    steps:
+      - name: Validate the requested source
+        run: |
+          [[ $GITHUB_REF == refs/heads/main && $RUN_ID =~ ^[0-9]+$ && $DIGEST =~ ^[a-f0-9]{64}$ ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: candidate
+          path: feed
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Verify run, manifest and both phone records
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(python3 -B tests/release/promote.py feed "$DIGEST" "$RUN_ID")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "revision=$(jq -r .commit feed/manifest.json)" >> "$GITHUB_OUTPUT"
+          cat feed/manifest.json >> "$GITHUB_STEP_SUMMARY"
+          cat "docs/releases/$version.json" >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    needs: verify
+    if: inputs.mode == 'publish'
+    runs-on: ubuntu-latest
+    environment: nuget
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: candidate
+          path: feed
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+      - uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841
+        id: login
+        with:
+          user: ${{ vars.NUGET_USER }}
+      - name: Recheck and publish only approved files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: python3 -B tests/release/promote.py feed "$DIGEST" "$RUN_ID" --publish
+
+  public-install:
+    needs: [verify, publish]
+    uses: ./.github/workflows/installation.yml
+    with:
+      version: ${{ needs.verify.outputs.version }}
+      candidate: false
+
+  release:
+    needs: [verify, public-install]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Publish the prerelease notes at the qualified revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          REVISION: ${{ needs.verify.outputs.revision }}
+        run: |
+          python3 -B tests/release/release_tag.py "$VERSION" "$REVISION"
+          gh release create "v$VERSION" --verify-tag --prerelease --title "Oahu $VERSION" \
+            --notes-file "docs/releases/$VERSION.md"

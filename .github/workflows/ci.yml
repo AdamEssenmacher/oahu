@@ -7,6 +7,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      skip-android-native-aot:
+        description: Omit the Android Native AOT smoke APK for the standard Release preview
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,7 +21,7 @@ concurrency:
   # Retrying an older commit must not cancel the current build on the same ref. A push to main is never cancelled
   # either: the simulator jobs run there alone, and a run cancelled by the next merge would only be run again by
   # the one after.
-  group: ${{ github.workflow }}-${{ (github.event_name != 'pull_request' || github.run_attempt > 1) && github.run_id || github.ref }}
+  group: ci-${{ github.workflow }}-${{ (github.event_name != 'pull_request' || github.run_attempt > 1) && github.run_id || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -285,11 +291,11 @@ jobs:
 
       # The smoke app with NativeAOT, in folders of its own beside the Release build's. A NativeAOT build uses the
       # SDK's trimmable type map, which calls the hand-written run and runAwaited callbacks by name and not through
-      # their connectors, so a callback under another name builds here and ends the app at Kotlin's first run. Built
-      # under the same conditions as the probe.
+      # their connectors, so a callback under another name builds here and ends the app at Kotlin's first run.
+      # Ordinary CI exercises this APK. The first preview qualifies standard Android Release only.
       - name: Publish the x86-64 smoke APK with NativeAOT
         id: smoke-aot-apk
-        if: ${{ !cancelled() && steps.workload.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.skip-android-native-aot && steps.workload.outcome == 'success' }}
         run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet publish "$SMOKE_PROJECT" -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Release -r android-x64 -p:AndroidPackageFormats=apk -p:SmokeAot=true
 
       # The Android package, packed from the Release build above, holds the Kotlin modules as a Maven repository whose
@@ -1224,6 +1230,7 @@ jobs:
           # The same app with the package and the folder for one framework alone, as NuGet then imports the targets in
           # that framework's build alone: it builds, and generates once.
           mkdir One
+          # shellcheck disable=SC2016 # TargetFramework is an MSBuild property.
           sed -e 's#<PackageReference Include="AdamE.Oahu.Build" Version="\*-\*" />#<PackageReference Include="AdamE.Oahu.Build" Version="*-*" Condition="'"'"'$(TargetFramework)'"'"' == '"'"'net11.0'"'"'" />#' \
             -e 's#<OahuNativeLanguage Include="swift"#<OahuNativeLanguage Condition="'"'"'$(TargetFramework)'"'"' == '"'"'net11.0'"'"'" Include="swift"#' \
             Both/Both.csproj > One/One.csproj

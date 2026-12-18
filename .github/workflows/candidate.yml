@@ -1,0 +1,182 @@
+name: Qualify a coordinated preview
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Preview version
+        default: 0.1.0-preview.1
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  VERSION: ${{ inputs.version }}
+  PYTHONDONTWRITEBYTECODE: 1
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Require a main build and validate the NuGet and Maven version
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          test -s "docs/releases/$VERSION.md"
+          cd tests/release
+          python3 -c 'import candidate, os; candidate.validate_version(os.environ["VERSION"])'
+          python3 -m unittest -v
+
+  regression:
+    needs: validate
+    uses: ./.github/workflows/ci.yml
+    with:
+      skip-android-native-aot: true
+  compose:
+    needs: validate
+    uses: ./.github/workflows/android-compose.yml
+  filenames:
+    needs: validate
+    uses: ./.github/workflows/native-source-filenames.yml
+
+  pack:
+    needs: validate
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kind: shared
+            runner: ubuntu-latest
+          - kind: android
+            runner: ubuntu-latest
+          - kind: ios
+            runner: xcode-27
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+      - if: matrix.kind == 'android'
+        run: bash tests/release/setup-android.sh
+      - if: matrix.kind == 'ios'
+        run: |
+          dotnet workload install ios
+          bash tests/ios/select-xcode.sh tests/analyzers/RegistrationProbe
+      - run: bash tests/release/pack.sh "${{ matrix.kind }}" "$VERSION" "$GITHUB_SHA" artifacts/pack
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pack-${{ matrix.kind }}
+          path: |
+            artifacts/pack/feed/
+            artifacts/pack/*.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  assemble:
+    name: Assemble candidate
+    needs: pack
+    outputs:
+      digest: ${{ steps.manifest.outputs.digest }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          pattern: pack-*
+          path: artifacts/pack
+      - name: Check every archive before combining the feed
+        id: manifest
+        run: |
+          mkdir artifacts/feed
+          for file in artifacts/pack/*/feed/*; do
+            test ! -e "artifacts/feed/${file##*/}"
+            cp "$file" artifacts/feed/
+          done
+          python3 tests/release/candidate.py artifacts/feed create "$VERSION" "$GITHUB_SHA" artifacts/pack/*/*.txt
+          digest=$(sha256sum artifacts/feed/manifest.json | cut -d' ' -f1)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "Candidate manifest SHA-256 $digest" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: candidate
+          path: artifacts/feed
+          if-no-files-found: error
+          retention-days: 90
+
+  android:
+    needs: assemble
+    uses: ./.github/workflows/android-reference.yml
+    with:
+      version: ${{ inputs.version }}
+      digest: ${{ needs.assemble.outputs.digest }}
+
+  guides:
+    needs: assemble
+    uses: ./.github/workflows/installation.yml
+    with:
+      version: ${{ inputs.version }}
+      digest: ${{ needs.assemble.outputs.digest }}
+      candidate: true
+
+  simulator:
+    needs: guides
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - device: iPhone
+            runtime: "17.5"
+            runner: macos-15
+          - device: iPhone
+            runtime: newest
+            runner: xcode-27
+          - device: iPad
+            runtime: newest
+            runner: xcode-27
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: simulator
+          path: artifacts
+      - name: Run the same trimmed application
+        run: |
+          ditto -x -k artifacts/ReferenceApp.zip artifacts
+          bash tests/release/simulator.sh "${{ matrix.device }}" "${{ matrix.runtime }}" artifacts/ReferenceApp.app
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: results-${{ matrix.device }}-${{ matrix.runtime }}-${{ github.run_attempt }}
+          path: artifacts/results.txt
+          retention-days: 90
+          if-no-files-found: warn
+
+  qualified:
+    name: Qualified preview
+    needs: [regression, compose, filenames, assemble, android, guides, simulator]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Reject any missing platform result
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -e 'length == 7 and all(.[]; .result == "success")'
+          echo "Complete the phone checklist against the candidate artifact before promoting $VERSION." >> "$GITHUB_STEP_SUMMARY"

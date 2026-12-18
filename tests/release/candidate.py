@@ -56,6 +56,7 @@ def inspect(path, name, version, commit):
             subprocess.run(["dotnet", "run", "--file", ROOT / "tests/release/VerifySymbols.cs",
                             "--", path.resolve(), pdb], cwd=ROOT, check=True, stdout=sys.stderr)
             return
+        require(package.read("README.md") == (ROOT / "README.md").read_bytes(), f"Stale README in {path}")
         require(metadata.findtext("{*}license") == "MIT" and metadata.findtext("{*}readme") == "README.md"
                 and package.read("README.md").strip() and metadata.findtext("{*}authors") == "Adam Essenmacher",
                 f"Missing package metadata in {path}")

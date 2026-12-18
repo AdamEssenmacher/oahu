@@ -1,6 +1,6 @@
 """Shared package checks for CI and release candidates."""
-import sys
 import json
+import sys
 from pathlib import Path
 from xml.etree import ElementTree
 from zipfile import ZipFile

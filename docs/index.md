@@ -3,6 +3,7 @@
 Start with the same C# counter on [iOS](getting-started-ios.md) and [Android](getting-started-android.md), then [test it without a device](getting-started-testing.md).
 
 - [Architecture](architecture.md): the design, the path of one change, the wire format and the fixed interface, the layers in build order, package boundaries and invariants.
+- [Qualify and publish a preview](release.md) covers the installation checks, phone checklist and promotion workflow.
 - [Roadmap](roadmap.md): the order in which Oahu is being built, and what is done.
 - [Reference app](../samples/ReferenceApp/README.md) shows how SwiftUI and Compose use the same C# gallery and counter.
 - [Milestone 12A plan](ios-reference-app.md) covers the iOS reference app, its acceptance tests and the how-to guides that ship with each example.
