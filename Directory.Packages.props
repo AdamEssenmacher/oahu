@@ -5,6 +5,7 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <PackageVersion Include="Markdig" Version="1.6.0" />
         <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="5.12.0" />
         <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
         <PackageVersion Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" Version="5.6.0" />

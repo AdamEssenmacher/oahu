@@ -20,6 +20,12 @@
         <PackageReference Include="xunit.v3" />
     </ItemGroup>
 
+    <!-- Reads a page of docs as Markdown, for PageBlocks, which finds the page's code blocks for the tests that
+         compare a page with its example. -->
+    <ItemGroup>
+        <PackageReference Include="Markdig" />
+    </ItemGroup>
+
     <ItemGroup>
         <ProjectReference Include="../../../src/core/AdamE.Oahu/AdamE.Oahu.csproj" />
         <ProjectReference Include="../../../src/testing/AdamE.Oahu.Testing/AdamE.Oahu.Testing.csproj" />

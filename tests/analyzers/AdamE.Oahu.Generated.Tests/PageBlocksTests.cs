@@ -3,6 +3,10 @@ using Xunit.Sdk;
 
 namespace AdamE.Oahu.Generated.Tests;
 
+/// <summary>
+/// What the tests of a page rely on in <see cref="PageBlocks"/>: every code block of the page has a tag the pages
+/// use, and a block is the one the page shows, in each case where reading the fences line by line would differ.
+/// </summary>
 public sealed class PageBlocksTests
 {
     [Fact]
@@ -24,25 +28,38 @@ public sealed class PageBlocksTests
     [InlineData("``` csharp title")]
     [InlineData("```")]
     [InlineData("~~~cs")]
+    [InlineData("> ```cs")]
+    [InlineData("- ```cs")]
+    [InlineData("1. ```cs")]
     public void A_block_with_a_tag_the_pages_do_not_use_fails_whichever_tag_is_asked_for(string fence)
     {
-        var page = $"```csharp\nvar a = 1;\n```\n\n{fence}\nvar b = 2;\n{fence[..3]}\n";
+        var page = $"```csharp\nvar a = 1;\n```\n\n{fence}\nvar b = 2;\n";
 
         var failure = Assert.ThrowsAny<XunitException>(() => PageBlocks.Of(page, "xml"));
 
-        Assert.Contains("Line 5 of the page", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("Line 5 of the page starts a code block with the tag", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_code_block_written_by_indentation_fails()
+    {
+        var failure = Assert.ThrowsAny<XunitException>(() => PageBlocks.Of("Text.\n\n    var a = 1;\n", "csharp"));
+
+        Assert.Contains("Line 3 of the page starts a code block written by indentation", failure.Message, StringComparison.Ordinal);
     }
 
     [Theory]
-    [InlineData("```csharp ")]
-    [InlineData("``` csharp")]
-    [InlineData("````csharp")]
-    [InlineData("~~~csharp")]
-    public void A_block_whose_fence_is_written_another_way_is_read(string fence)
+    [InlineData("```csharp \nvar a = 1;\n```\n")]
+    [InlineData("``` csharp\nvar a = 1;\n```\n")]
+    [InlineData("````csharp\nvar a = 1;\n````\n")]
+    [InlineData("~~~csharp\nvar a = 1;\n~~~\n")]
+    [InlineData("> ```csharp\n> var a = 1;\n> ```\n")]
+    [InlineData("- ```csharp\n  var a = 1;\n  ```\n")]
+    [InlineData("1. A step:\n\n    ```csharp\n    var a = 1;\n    ```\n\n2. Another.\n")]
+    [InlineData("Text.\n\n```csharp\nvar a = 1;\n")]
+    public void A_block_is_read_however_its_fences_are_written_and_wherever_it_is(string page)
     {
-        var close = fence.TrimEnd(' ', 'c', 's', 'h', 'a', 'r', 'p');
-
-        Assert.Equal(["var a = 1;\n"], PageBlocks.Of($"{fence}\nvar a = 1;\n{close}\n", "csharp"));
+        Assert.Equal(["var a = 1;\n"], PageBlocks.Of(page, "csharp"));
     }
 
     [Fact]
@@ -53,42 +70,13 @@ public sealed class PageBlocksTests
         Assert.Equal(["if (a)\n    b();\n\n"], PageBlocks.Of(page, "csharp"));
     }
 
-    // In each of these Markdown has a block, of C# or of something else, that a reader of fences after spaces alone
-    // would pass over.
-    [Theory]
-    [InlineData("> ```cs")]
-    [InlineData(">```csharp")]
-    [InlineData("- ```csharp")]
-    [InlineData("* ~~~csharp")]
-    [InlineData("1. ```csharp")]
-    [InlineData("12) ```csharp")]
-    [InlineData("  > - ```text")]
-    [InlineData("\t```csharp")]
-    [InlineData("  \t ```csharp")]
-    public void A_fence_after_a_quotes_mark_a_list_items_marker_or_a_tab_fails(string fence)
-    {
-        var failure = Assert.ThrowsAny<XunitException>(() => PageBlocks.Of($"Text.\n\n{fence}\nvar b = 2;\n", "xml"));
-
-        Assert.Contains("Line 3 of the page starts a code block after", failure.Message, StringComparison.Ordinal);
-    }
-
-    [Theory]
-    [InlineData("- a list item")]
-    [InlineData("> a quote with `code`")]
-    [InlineData("--- ```")]
-    [InlineData("1.```csharp")]
-    [InlineData("a line that ends with ```")]
-    public void A_line_that_Markdown_starts_no_block_at_starts_none(string line)
-    {
-        Assert.Empty(PageBlocks.Of($"{line}\n", "csharp"));
-    }
-
     // Markdown ends a block at a fence followed by spaces or tabs. Read as the block's text, that line would hide
     // every block up to the next fence: here, the C# one.
     [Theory]
     [InlineData("```\t")]
     [InlineData("``` \t ")]
     [InlineData("````")]
+    [InlineData("   ```")]
     public void A_block_ends_at_a_fence_followed_by_spaces_or_tabs(string close)
     {
         var page = $"```text\nabc\n{close}\n\n```csharp\nbroken();\n```\n";
@@ -97,19 +85,25 @@ public sealed class PageBlocksTests
         Assert.Equal(["abc\n"], PageBlocks.Of(page, "text"));
     }
 
+    // Markdown does not end a block at a fence indented four spaces or more, and shows what follows as the block's
+    // text, up to the next fence at the margin. The block read is that whole one, not the part before the line.
+    [Fact]
+    public void A_fence_indented_four_spaces_does_not_end_its_block()
+    {
+        const string page = "```csharp\nvar a = 1;\n    ```\n\nProse the page shows as code.\n\n```\n";
+
+        Assert.Equal(["var a = 1;\n    ```\n\nProse the page shows as code.\n\n"], PageBlocks.Of(page, "csharp"));
+    }
+
     // The list item ends at the line at the margin, and Markdown ends its block there with no fence. Read on to the
     // next fence, the block would hide the C# one after it.
-    [Theory]
-    [InlineData("Not in the list.")]
-    [InlineData("```")]
-    [InlineData("  half as far in")]
-    public void A_line_indented_less_than_its_blocks_fence_fails(string line)
+    [Fact]
+    public void A_block_in_a_list_item_ends_where_the_item_ends()
     {
-        var page = $"1. A step:\n\n    ```text\n    abc\n\n{line}\n\n```csharp\nbroken();\n```\n";
+        const string page = "1. A step:\n\n    ```text\n    abc\nNot in the list.\n\n```csharp\nbroken();\n```\n";
 
-        var failure = Assert.ThrowsAny<XunitException>(() => PageBlocks.Of(page, "csharp"));
-
-        Assert.Contains("Line 6 of the page is in the code block that starts on line 3", failure.Message, StringComparison.Ordinal);
+        Assert.Equal(["broken();\n"], PageBlocks.Of(page, "csharp"));
+        Assert.Equal(["abc\n"], PageBlocks.Of(page, "text"));
     }
 
     [Fact]
@@ -125,13 +119,5 @@ public sealed class PageBlocksTests
     public void A_line_of_text_that_starts_with_a_code_span_starts_no_block()
     {
         Assert.Empty(PageBlocks.Of("```cs``` is not a tag the pages use.\n", "csharp"));
-    }
-
-    [Fact]
-    public void A_block_that_does_not_end_fails()
-    {
-        var failure = Assert.ThrowsAny<XunitException>(() => PageBlocks.Of("Text.\n\n```csharp\nvar a = 1;\n", "csharp"));
-
-        Assert.Contains("line 3", failure.Message, StringComparison.Ordinal);
     }
 }
