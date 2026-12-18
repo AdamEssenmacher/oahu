@@ -48,6 +48,7 @@ for package in sorted(Path(sys.argv[1]).glob("*.nupkg")):
                 if tool + name not in names:
                     errors.append(f"Missing {tool}{name} in {package.name}")
             for name in ["buildTransitive/AdamE.Oahu.Build.props", "buildTransitive/AdamE.Oahu.Build.targets",
+                         "buildTransitive/AdamE.Oahu.Build.Kotlin.targets", "buildTransitive/oahu-gradle.init.gradle.kts",
                          "buildTransitive/AdamE.Oahu.Build.Swift.targets", "buildTransitive/oahu-swift-build.sh"]:
                 if name not in names:
                     errors.append(f"Missing {name} in {package.name}")
