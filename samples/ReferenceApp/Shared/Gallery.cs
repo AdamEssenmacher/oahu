@@ -2,37 +2,41 @@ using AdamE.Oahu;
 
 namespace ReferenceApp;
 
-internal sealed partial class Gallery : IGalleryViewModel
+public interface IChildScreens
+{
+    OahuMount Mount<[AdamE.Oahu.Hosting.OahuContractLookup] T>(T model) where T : class;
+}
+
+public sealed partial class Gallery : IGalleryViewModel
 {
     private readonly TaskBoard _studio;
     private readonly TaskBoard _home;
     private TaskBoard Current => Selection.Current == Workspace.Studio ? _studio : _home;
 
-    public Gallery(OahuScope scope)
+    public Gallery(IChildScreens children, string? plannerPath)
     {
-        StateSource<long> Register(OahuMount mount) => new(scope.Add(mount).Id);
-        OahuMount MountTask(ITaskDetailViewModel task) => scope.Add(OahuScreens.Mount<ITaskDetailViewModel>(task));
+        static StateSource<long> Id(OahuMount mount) => new(mount.Id);
+        OahuMount MountTask(ITaskDetailViewModel task) => children.Mount(task);
 
-        _studio = new("studio", MountTask);
-        _home = new("home", MountTask);
-        var studioInbox = Register(OahuScreens.Mount<IInboxViewModel>(new Inbox(_studio.Add)));
-        var homeInbox = Register(OahuScreens.Mount<IInboxViewModel>(new Inbox(_home.Add)));
+        _store = plannerPath is null ? null : new PlannerStore(plannerPath);
+
+        _studio = new("studio", MountTask, Changed);
+        _home = new("home", MountTask, Changed);
+        var studioInbox = Id(children.Mount<IInboxViewModel>(new Inbox(_studio.Add)));
+        var homeInbox = Id(children.Mount<IInboxViewModel>(new Inbox(_home.Add)));
         InboxId = OahuState.Derive(Selection, choice =>
             choice == Workspace.Studio ? studioInbox.Current : homeInbox.Current);
-        DigestId = Register(OahuScreens.Mount<IDigestViewModel>(new DigestAdapter(_settings)));
-        CounterId = Register(OahuScreens.Mount<ICounterViewModel>(new Counter()));
-        _studio.Add("Check the proof", "proof");
-        _studio.Add("Review illustrations", "illustrations");
-        _studio.Add("Update references", "references");
-        _home.Add("Choose seedlings", "seedlings");
-        _home.Add("Prepare the soil", "soil");
+        DigestId = Id(children.Mount<IDigestViewModel>(new DigestAdapter(_settings)));
+        CounterId = Id(children.Mount<ICounterViewModel>(new Counter()));
+        OpenMinutes = OahuState.Derive(Selection, _studio.OpenMinutes, _home.OpenMinutes,
+            (workspace, studio, home) => workspace == Workspace.Studio ? studio : home);
         CanUndoDelete = OahuState.Derive(Selection, _studio.CanUndoDelete, _home.CanUndoDelete,
             (workspace, studio, home) => workspace == Workspace.Studio ? studio : home);
         Project = OahuState.Derive(Selection, choice => choice == Workspace.Studio ? "Field guide" : "Garden");
-        EditingId = Register(OahuScreens.Mount<IEditingViewModel>(new Editing()));
-        ControlsId = Register(OahuScreens.Mount<IControlsViewModel>(new Controls()));
-        LoadsId = Register(OahuScreens.Mount<ILoadsViewModel>(new Loads()));
-        PasswordFormId = Register(OahuScreens.Mount<IPasswordFormViewModel>(new PasswordForm()));
+        EditingId = Id(children.Mount<IEditingViewModel>(new Editing()));
+        ControlsId = Id(children.Mount<IControlsViewModel>(new Controls()));
+        LoadsId = Id(children.Mount<ILoadsViewModel>(new Loads()));
+        PasswordFormId = Id(children.Mount<IPasswordFormViewModel>(new PasswordForm()));
     }
 
     public IOahuState<long> InboxId { get; }

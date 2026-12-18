@@ -67,7 +67,6 @@ def guide(platform, app, version):
         info.pop("CFBundleURLTypes", None)
         plist.write_bytes(plistlib.dumps(info))
     project = app / platform / "ReferenceApp.csproj"
-    project.write_text(re.sub(r' *<Compile Include="\.\./Shared/.*\n', '', project.read_text()))
     set_default(app / "Directory.Build.props", version)
     (project.parent / ("Main.cs" if platform == "iOS" else "MainActivity.cs")).write_text(source)
     return commands

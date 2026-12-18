@@ -1,34 +1,96 @@
 # Oahu reference app
 
-[Run on Android](#run-on-android) or [run on iOS](#run-the-example). Both hosts compile the same [C# contracts](Contracts/Contracts.csproj) and [gallery](Shared/Gallery.cs). The [Compose gallery](Android/Screens/src/main/kotlin/GalleryViewModelScreen.kt) includes [Counter](Guides/counter.md), [View cancellation](Guides/cancellation.md), [Text editing](Guides/editing.md), [Password form](Guides/password.md), [Dependent controls](Guides/controls.md) and [Digest settings](Guides/adapters.md). On Android, open **Projects** for the [task inbox](Guides/refresh.md) and the current project’s [task list](Guides/collections.md). Change [workspaces](Guides/workspaces.md) in Projects or in **Explore → Workspace drawer**. Add tasks, search, filter, reorder, delete and undo. Star a task to see it in **Favorites**. Open a task to [edit its title and duration or rename it in place](Guides/sheets.md). Choose [Schedule](Guides/schedule.md) to edit the appointment, due date and daily reminder. [Open a task link](Guides/links.md) while editing to try guarded navigation.
+The planner has two native UIs and one [shared C# application](Shared/Shared.csproj). In **Projects**, schedule work and track what remains. In **Favorites**, open the same tasks with a separate navigation history. **Explore** has smaller examples you can try individually.
 
-[How do I show my first screen?](Guides/counter.md) Start with a counter whose value lives in C# and whose buttons and label use SwiftUI or Compose.
+[Run on iOS](#run-the-example) · [Run on Android](#run-on-android) · [Test the planner without a mobile SDK](Guides/architecture.md#test-without-a-mobile-sdk)
 
-[How do I put Oahu screens in tabs?](Guides/tabs.md) Share one task across two navigation stacks while preserving each tab's history.
+## Start with the planner
 
-[How do I settle typed text?](Guides/editing.md) Accept, transform and refuse proposals in title, multiline and search fields.
+1. On a fresh installation, open **Projects → Agenda** in the **Studio** workspace. Three one-hour tasks start at the same time. They conflict, but each still takes an hour of work. The total is **180 min remaining**.
+2. Complete **Check the proof** using the circle or checkbox beside its title. The task moves below the open appointments. The two remaining tasks still conflict and the total drops to **120 min remaining**.
+3. Wait for **Changes saved**, then quit and relaunch the app. Return to Agenda. The total is still 120 minutes. Tap the task title, choose **Reopen task** and go back. The total returns to 180 minutes.
 
-[How do I validate two secure fields?](Guides/password.md) Derive submit availability from two editables and keep focus and visibility native.
+Each installation saves its own planner locally. Changes stay on that device.
 
-[How do I add a flyout or sidebar?](Guides/workspaces.md) Use a menu in compact windows, a sidebar in wide windows and a custom drawer in Explore.
+## One action in two native screens
 
-[How do I schedule a task?](Guides/schedule.md) Bind optional dates, clock times and elapsed durations across a daylight-saving change.
+Both controls send the task’s key through the generated `GalleryViewModel`. These excerpts from [SwiftUI](iOS/Screens/Sources/Screens/AgendaView.swift) and [Compose](Android/Screens/src/main/kotlin/Agenda.kt) omit styling and accessibility modifiers.
 
-[How do I guard a draft in a sheet?](Guides/sheets.md) Compare a managed editor with a local filter sheet.
+<table>
+<thead>
+<tr>
+<th>SwiftUI · AgendaView.swift</th>
+<th>Compose · Agenda.kt</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td valign="top">
 
-[How do I bind dependent controls?](Guides/controls.md) Refuse a toggle, round slider edits and reset a form from C#.
+```swift
+Button {
+    model.toggleCompleted(row.key)
+} label: {
+    Image(systemName: row.completed
+        ? "checkmark.circle.fill"
+        : "circle")
+}
+```
 
-[How do I search and reorder a list?](Guides/collections.md) Share keyed rows with a favorites grid, drag to reorder, delete a selection and undo the deletion.
+</td>
+<td valign="top">
 
-[How do I stop work when a view disappears?](Guides/cancellation.md) Cancel one awaited call while another finishes on the same screen.
+```kotlin
+Checkbox(
+    checked = row.completed,
+    onCheckedChange = {
+        model.toggleCompleted(row.key)
+    },
+)
+```
 
-[How do I refresh, cancel and report errors?](Guides/refresh.md) Await a specific refresh, handle late replies and count successful events independently.
+</td>
+</tr>
+</tbody>
+</table>
 
-[How do I reuse an existing view model?](Guides/adapters.md) Bind .NET properties, command availability and a replaceable observable collection to a settings form.
+The [C# contract](Contracts/Gallery.cs) exposes `ToggleCompleted(string key)`, the agenda rows and the remaining minutes. [Gallery](Shared/Gallery.Planner.cs) routes the key to the selected workspace.
 
-[How do I open a task from a link?](Guides/links.md) Open a workspace by key, guard a dirty edit and handle a missing task.
+```csharp
+public void ToggleCompleted(string key) => Current.ToggleCompleted(key);
+```
 
-[How do I combine these pieces?](Guides/journey.md) Schedule a task, recover from a failed save, edit it from Favorites and delete it from Projects.
+The board finds the task by key, so moving the row doesn’t change which task the user tapped. [ProjectTask](Shared/Planner/ProjectTask.cs) handles completion from both Agenda and task detail.
+
+```csharp
+public void ToggleCompleted() => Commit(Saved with { Completed = !Saved.Completed });
+```
+
+On each committed edit, [TaskBoard](Shared/Planner/TaskBoard.cs) runs the [scheduling rules](Shared/Planner/Planner.cs) and publishes the updated rows and total.
+
+```csharp
+private void RefreshAgenda()
+{
+    var agenda = Agenda.Build(Snapshot());
+    _agenda.Reconcile(agenda.Items.Select(a => new AgendaRow(a.Task.Key, a.Task.Title,
+        a.Task.Start, a.Task.Minutes, a.Task.Completed, a.Conflict)));
+    _openMinutes.Set(agenda.OpenMinutes);
+}
+```
+
+The screens read `row.conflict` and `model.openMinutes`. SwiftUI shows a warning label with an icon. Compose uses the Material theme’s error color for the warning text. You can change how overlaps are calculated in C# and [test the rule on the desktop](Shared.Tests/PlannerTests.cs) without editing either screen.
+
+## Planner guides
+
+- [Follow the change from the contract to local storage](Guides/architecture.md) and see where each project fits.
+- [Walk through the full planner journey](Guides/journey.md) from scheduling to a failed save, retry, rename and deletion.
+- [Use tabs](Guides/tabs.md) and [switch workspaces](Guides/workspaces.md) with a menu, sidebar or drawer.
+- [Search, reorder and undo deletion](Guides/collections.md) or [refresh the task inbox](Guides/refresh.md).
+- [Schedule a task](Guides/schedule.md), [protect a draft in a sheet](Guides/sheets.md) and [handle an incoming task link](Guides/links.md).
+
+## Explore one technique
+
+Open **Explore** for focused examples. Start with [Counter](Guides/counter.md) to show a first screen, then try [text editing and settlement](Guides/editing.md), [password confirmation](Guides/password.md), [dependent controls](Guides/controls.md), [view cancellation](Guides/cancellation.md) or [adapting an existing .NET view model](Guides/adapters.md).
 
 ## Run the example
 
@@ -65,10 +127,11 @@ bash tests/android/ReferenceApp/run.sh emulator-5554
 
 The script packs the three Oahu packages and builds an isolated copy with its own NuGet cache. It checks the restored archives against the feed, replaces the sample APK on that emulator and opens Explore. To reuse a candidate feed, append the feed directory and version to the command. The first output line gives the workspace. Open `app/Android` there to inspect the Gradle project and generated Kotlin.
 
-Open **Counter** and increment 41 to 42. Press Android Back, reopen Counter and check that 42 survived. Reset returns to 41. Each of these checks restarts the installed sample.
+Switch to **Projects → Agenda** to [try the planner](#start-with-the-planner). For automated checks, use the same emulator serial. Each check restarts the installed sample.
 
 | Interaction | Command |
 | --- | --- |
+| Agenda completion and relaunch | `python3 tests/android/ReferenceApp/check_agenda.py emulator-5554` |
 | Counter and navigation | `python3 tests/android/ReferenceApp/check_counter.py emulator-5554` |
 | View cancellation and cleanup | `python3 tests/android/ReferenceApp/check_cancellation.py emulator-5554` |
 | Text settlement, saving and search | `python3 tests/android/ReferenceApp/check_editing.py emulator-5554` |
@@ -92,7 +155,7 @@ Open **Counter** and increment 41 to 42. Press Android Back, reopen Counter and 
 
 Start the workspace checks on a portrait phone emulator. The resize and rotation checks temporarily change the emulated display and restore its original settings on exit.
 
-The gallery belongs to the activity. Rotation and window resizing update the Compose layout in place. Recreating the activity starts a new gallery with fresh example data.
+The gallery belongs to the activity. Rotation and window resizing update the Compose layout in place. Recreating the activity loads the saved planner into a new gallery.
 
 ## Try a screen reader
 

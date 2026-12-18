@@ -1,6 +1,8 @@
 # Exercise the counter without a phone
 
-Create a .NET 11 console project in an empty directory. Copy [Counter.cs](../samples/ReferenceApp/Contracts/Counter.cs) into the project and use the commands below. Before public indexing, use the [candidate feed](release.md).
+The tests for the [reference app](../samples/ReferenceApp) exercise scheduling and persistence on the desktop. Start here with a single counter to see how a C# test observes the values a native screen receives.
+
+Create a .NET 11 console project in an empty directory. Copy [the contract](../samples/ReferenceApp/Contracts/Counter.cs) and [its implementation](../samples/ReferenceApp/Shared/Examples/Counter.cs) into the project under their respective folders and use the commands below. Before public indexing, use the [candidate feed](release.md).
 
 ```sh
 dotnet new console -f net11.0

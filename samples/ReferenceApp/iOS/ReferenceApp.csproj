@@ -13,7 +13,7 @@
         <PackageReference Include="AdamE.Oahu.iOS" Version="$(OahuVersion)" />
         <PackageReference Include="AdamE.Oahu.Build" Version="$(OahuVersion)" PrivateAssets="all" />
         <ProjectReference Include="../Contracts/Contracts.csproj" />
-        <Compile Include="../Shared/*.cs" />
+        <ProjectReference Include="../Shared/Shared.csproj" />
         <OahuSwiftPackage Include="Screens" />
     </ItemGroup>
 </Project>

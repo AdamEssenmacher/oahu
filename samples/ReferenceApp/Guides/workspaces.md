@@ -34,7 +34,7 @@ The drawer example uses `ModalNavigationDrawer` and shares its list of `Navigati
 
 All three controls read `model.selection`. A different choice updates the generated editable and clears the Projects and Favorites histories, including their saved visits. Choosing the current workspace closes the picker without popping a page. Explore keeps its own history. The [managed gallery](../Shared/Gallery.cs) retains each workspace’s tasks, stars and inbox. Removing the inbox from composition cancels its pending request.
 
-[MainActivity.cs](../Android/MainActivity.cs) handles size and orientation changes in place. Compose measures the new window without rebuilding the gallery. The sample keeps this state in memory for the activity lifetime. Process death starts a fresh gallery.
+[MainActivity.cs](../Android/MainActivity.cs) handles size and orientation changes in place. Compose measures the new window without rebuilding the gallery. After process death the gallery reloads committed data and Compose can restore routes by key.
 
 ## Rotate and resume a live workspace
 
@@ -42,4 +42,4 @@ Open **Projects**, select **Home** and open **Garden → Choose seedlings**. Sta
 
 In **Task inbox**, choose **Hold next reply** and rotate. On a short screen, scroll to see the refresh status. Go Home, return to the app and release the reply. The completion count should increase once. Switching tabs cancels the request but keeps the Projects history. Changing workspace removes the inbox route.
 
-On iOS, [the scene delegate](../iOS/Main.cs) creates a gallery per scene connection. iPhone supports portrait and both landscape orientations. iPad also supports upside-down portrait. The sidebar and compact menu share the same workspace selection. On Android, the activity keeps the same gallery as the window changes size. A backgrounded app can resume the same session. A new scene connection, a replacement activity or a fresh launch starts again with Studio and the seed tasks. The sample has no persistent store.
+On iOS, [the scene delegate](../iOS/Main.cs) creates a gallery per scene connection. iPhone supports portrait and both landscape orientations. iPad also supports upside-down portrait. The sidebar and compact menu share the same workspace selection. On Android, the activity keeps the same gallery as the window changes size. A backgrounded app can resume the same session. On a fresh launch select Home and open Garden again. The saved title, duration and star survive. See [shared storage](architecture.md).

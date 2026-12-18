@@ -32,7 +32,7 @@ Try it with the app closed, then again from Explore. You should land on **Projec
 3. Keep editing, send the same link again, then choose **Discard**. Check that **Choose seedlings** opens and Back takes you to **Garden**.
 4. Try the same thing with the **Edit task** sheet. On a wide Android display or iPad, try choosing Home in the sidebar while renaming a Studio task.
 
-[The managed edit session](../Contracts/TaskEditor.cs) decides whether the draft differs from saved values. [The inline editor](../iOS/Screens/Sources/Screens/TaskDetailViewModelScreen.swift) keeps the native Back button for an unchanged title. While the title is dirty or saving, a guarded Back button routes the request through the edit session. During that guard, use the button instead of the system edge swipe. [The sheet coordinator](../iOS/Screens/Sources/Screens/TaskEditorButton.swift) waits for dismissal to finish before applying an accepted route. Keep editing drops the proposed navigation. It never saves or discards the draft.
+[The managed edit session](../Shared/Planner/TaskEditor.cs) decides whether the draft differs from saved values. [The inline editor](../iOS/Screens/Sources/Screens/TaskDetailViewModelScreen.swift) keeps the native Back button for an unchanged title. While the title is dirty or saving, a guarded Back button routes the request through the edit session. During that guard, use the button instead of the system edge swipe. [The sheet coordinator](../iOS/Screens/Sources/Screens/TaskEditorButton.swift) waits for dismissal to finish before applying an accepted route. Keep editing drops the proposed navigation. It never saves or discards the draft.
 
 ## Defer a link during a save
 
@@ -54,12 +54,12 @@ Open **Edit task**, increase the duration and turn on **Fail next save**. Send t
 
 ## Return after Android reclaims memory
 
-Open **Home → Garden → Choose seedlings**, star it, then put the app in the background. When Android recreates the process from the saved task, Compose restores the workspace, selected tab and open task in each of Projects and Favorites, including a Schedule page. Back from Schedule returns to the detail. Back from the detail returns to Garden in Projects or the grid in Favorites. Switch to Explore before backgrounding to try returning to a hidden task. The star is gone because the gallery recreates its seeded data. The [recreation check](../../../tests/android/ReferenceApp/check_restore.py) exercises this on an emulator. Editor drafts and navigation history are local to the old visit.
+Open **Home → Garden → Choose seedlings**, star it, then put the app in the background. When Android recreates the process from the saved task, Compose restores the workspace, selected tab and open task in each of Projects and Favorites, including a Schedule page. Back from Schedule returns to the detail. Back from the detail returns to Garden in Projects or the grid in Favorites. Switch to Explore before backgrounding to try returning to a hidden task. The star survives because the shared planner reloads saved tasks before Compose restores its routes. The [recreation check](../../../tests/android/ReferenceApp/check_restore.py) exercises this on an emulator. Editor drafts and navigation history are local to the old visit.
 
 ## Try a missing task
 
-Delete Check the proof and create another task with that title. Open the old link again. You should see **Task unavailable**. Back returns to the list, where the new task still opens. [TaskBoard.cs](../Contracts/TaskBoard.cs) retires the deleted task’s mount and gives new tasks distinct keys.
+Delete Check the proof and create another task with that title. Open the old link again. You should see **Task unavailable**. Back returns to the list, where the new task still opens. [TaskBoard.cs](../Shared/Planner/TaskBoard.cs) retires the deleted task’s mount and gives new tasks distinct keys.
 
-The sample stores changes in memory. [Seeded tasks](../Shared/Gallery.cs) have fixed keys and are recreated on launch. A newly created task’s link works for the lifetime of that data. For links across devices or launches, load the task from persistent storage by its domain key before resolving a mount.
+The [shared planner](architecture.md) saves task keys with the task data. A link to a newly created task works across launches on this installation. Another installation needs the same key in its own data.
 
 An applied link closes New task or Filters. The project list has a separate identity per workspace, so a search in Field guide cannot hide tasks when a link takes you to Garden. The two tabs can each show a detail for the same model. SwiftUI identifies the inline editor by its tab and model so only the tab that started the edit shows the draft.

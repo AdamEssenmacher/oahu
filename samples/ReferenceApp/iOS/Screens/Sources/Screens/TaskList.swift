@@ -78,6 +78,8 @@ struct TaskList: View {
     private func row(_ task: TaskRow) -> some View {
         NavigationLink(value: ProjectRoute.task(task.id, visit: 0)) {
             Label(task.title, systemImage: task.isFavorite ? "star.fill" : "doc.text")
+                .strikethrough(task.completed)
+                .accessibilityValue(task.completed ? "Completed" : "")
         }
         .tag(task.id)
         .contextMenu { TaskActions(model: model, task: task) }
@@ -220,7 +222,8 @@ struct FavoritesGrid: View {
                     NavigationLink(destination: TaskDestination(model: model, key: task.id)) {
                         VStack(alignment: .leading, spacing: 12) {
                             Image(systemName: "star.fill").foregroundStyle(.yellow).accessibilityHidden(true)
-                            Text(task.title).font(.headline)
+                            Text(task.title).font(.headline).strikethrough(task.completed)
+                                .accessibilityValue(task.completed ? "Completed" : "")
                         }
                         .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
                         .padding()

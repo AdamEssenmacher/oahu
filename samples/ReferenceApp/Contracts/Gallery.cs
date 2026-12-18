@@ -10,9 +10,22 @@ public enum Workspace
 
 public sealed record TaskLink(Workspace Workspace, string Key, long Request);
 
+public enum StoragePhase { Loading, Ready, Saving, Saved, ReadFailed, WriteFailed, Conflict }
+
+public sealed record AgendaRow(string Key, string Title, DateTimeOffset Start, int Minutes,
+    bool Completed, bool Conflict) : IOahuKeyed;
+
 [OahuContract]
 public interface IGalleryViewModel
 {
+    IOahuState<StoragePhase> Storage { get; }
+    Task LoadPlanner(CancellationToken cancellation);
+    Task RetryWrite();
+    IOahuKeyedList<AgendaRow> StudioAgenda { get; }
+    IOahuKeyedList<AgendaRow> HomeAgenda { get; }
+    IOahuState<int> OpenMinutes { get; }
+    void ToggleCompleted(string key);
+
     IOahuState<TaskLink?> PendingLink { get; }
     void ConsumeLink(long request);
 
@@ -46,6 +59,8 @@ public interface ITaskDetailViewModel
     IOahuState<string> Title { get; }
     IOahuState<bool> IsFavorite { get; }
     void ToggleFavorite();
+    IOahuState<bool> Completed { get; }
+    void ToggleCompleted();
 
     IOahuEditable<string> DraftTitle { get; }
     IOahuEditable<int> DraftMinutes { get; }
@@ -62,17 +77,4 @@ public interface ITaskDetailViewModel
     IOahuEditable<TimeSpan> Duration { get; }
     IOahuState<DateTimeOffset> End { get; }
     void SetEnd(DateTimeOffset proposed);
-}
-
-public sealed partial class ProjectTask : ITaskDetailViewModel
-{
-    private readonly StateSource<bool> _favorite = new(false);
-
-    public IOahuState<string> Title => _title;
-    public IOahuState<bool> IsFavorite => _favorite;
-
-    public void ToggleFavorite()
-    {
-        _favorite.Set(!_favorite.Current);
-    }
 }

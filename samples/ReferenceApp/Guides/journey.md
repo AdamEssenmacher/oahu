@@ -1,6 +1,6 @@
 # How do I combine these pieces?
 
-[Run on Android](../README.md#run-on-android) or [run on iOS](../README.md#run-the-example) and open **Projects → Field guide**. Start with a fresh launch and leave the app running throughout. The planner stores tasks in memory and simulates the delay and failure of a save. It needs no account or server.
+[Run on Android](../README.md#run-on-android) or [run on iOS](../README.md#run-the-example) and open **Projects → Field guide**. Start with an empty Favorites grid and leave the app running throughout. The editor simulates the delay and failure of a save. Committed changes go to [local storage](architecture.md). It needs no account or server.
 
 ## Follow one task through both tabs
 
@@ -22,7 +22,7 @@ The [Android check](../../../tests/android/ReferenceApp/check_planner_journey.py
 
 ## Commit the draft only after success
 
-[The task contract](../Contracts/Gallery.cs) exposes the saved values, editable draft, save eligibility and edit phase. [TaskEditor.cs](../Contracts/TaskEditor.cs) snapshots the accepted title and duration before awaiting the simulated write. During the write, the managed model rejects further edits, duplicate saves and discard. The [Save button](../iOS/Screens/Sources/Screens/TaskEditorButton.swift) starts an independent Swift task to await the write. Removing the button leaves the write running. Cancelling that task or closing the mount requests cancellation through the supplied token. For work that should stop as soon as its view disappears, [await directly in the view’s task](cancellation.md).
+[The task contract](../Contracts/Gallery.cs) exposes the saved values, editable draft, save eligibility and edit phase. [TaskEditor.cs](../Shared/Planner/TaskEditor.cs) snapshots the accepted title and duration before awaiting the simulated write. During the write, the managed model rejects further edits, duplicate saves and discard. The [Save button](../iOS/Screens/Sources/Screens/TaskEditorButton.swift) starts an independent Swift task to await the write. Removing the button leaves the write running. Cancelling that task or closing the mount requests cancellation through the supplied token. For work that should stop as soon as its view disappears, [await directly in the view’s task](cancellation.md).
 
 On failure, the saved values stay intact. The native switch resets when starting the request, so Retry can succeed. The user can also keep editing or discard. On success, the model updates both saved values, refreshes the keyed row and publishes the saved phase.
 
@@ -32,4 +32,4 @@ In [Compose](../Android/Screens/src/main/kotlin/TaskDetailViewModelScreen.kt), b
 
 ## Keep identity stable
 
-[TaskBoard.cs](../Contracts/TaskBoard.cs) keeps one registered detail per task. [SwiftUI](../iOS/Screens/Sources/Screens/TaskList.swift) and [Compose](../Android/Screens/src/main/kotlin/TaskActions.kt) resolve the same key in both tabs. Each new detail registration belongs to the [gallery scope](tabs.md#keep-the-registration-as-long-as-its-owner). A title change replaces the row and preserves the mount. Deleting the row retires its registration. A visit can then show a missing task and offer Back without ever reusing that registration.
+[TaskBoard.cs](../Shared/Planner/TaskBoard.cs) keeps one registered detail per task. [SwiftUI](../iOS/Screens/Sources/Screens/TaskList.swift) and [Compose](../Android/Screens/src/main/kotlin/TaskActions.kt) resolve the same key in both tabs. Each new detail registration belongs to the [gallery scope](tabs.md#keep-the-registration-as-long-as-its-owner). A title change replaces the row and preserves the mount. Deleting the row retires its registration. A visit can then show a missing task and offer Back without ever reusing that registration.

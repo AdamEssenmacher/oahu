@@ -84,6 +84,9 @@ fun TaskDetailViewModelScreen(model: TaskDetailViewModel) {
     }
     FilledTonalButton(onClick = { editing.begin(model, inPlace = false) }) { Text("Edit task") }
     OutlinedButton(onClick = { editing.begin(model, inPlace = true) }) { Text("Rename in place") }
+    OutlinedButton(onClick = model::toggleCompleted) {
+        Text(if (model.completed) "Reopen task" else "Mark complete")
+    }
 }
 
 @Composable

@@ -2,6 +2,7 @@
 
 import subprocess
 import time
+import uuid
 
 from emulator import adb, check_selected, launch, open_task_link, package, screen, tap, wait_for
 
@@ -34,7 +35,7 @@ def back():
     adb("shell", "input", "keyevent", "BACK")
 
 
-launch()
+launch(planner=uuid.uuid4().hex)
 open_task_link("home-seedlings")
 wait_for("Choose seedlings")
 tap("Add to Favorites")
@@ -46,9 +47,9 @@ wait_for("Appointment")
 recreate("Favorites", "Appointment")
 back()
 wait_for("Choose seedlings")
-wait_for("Add to Favorites")
+wait_for("Remove from Favorites")
 back()
-wait_for("No favorites")
+wait_for("★  Choose seedlings")
 print("PASS Schedule restored above a fresh Favorites detail and grid")
 
 tap("Projects")
@@ -62,9 +63,9 @@ tap("Projects")
 wait_for("Appointment")
 back()
 wait_for("Choose seedlings")
-wait_for("Add to Favorites")
-tap("Add to Favorites")
 wait_for("Remove from Favorites")
+tap("Remove from Favorites")
+wait_for("Add to Favorites")
 back()
 wait_for("Garden")
-print("PASS restored Home and a working task by key, with fresh seeded data")
+print("PASS restored Home and a working task by key, with its persisted favorite")

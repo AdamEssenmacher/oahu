@@ -3,6 +3,7 @@ import SwiftUI
 
 enum GalleryTab { case explore, projects, favorites }
 enum ProjectRoute: Hashable {
+    case agenda
     case tasks
     case inbox(Int64)
     case task(OahuKey, visit: Int64)

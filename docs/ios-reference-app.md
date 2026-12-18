@@ -13,7 +13,9 @@ Use a native tab view with a stack per tab on iPhone. Offer a workspace menu on 
 | Planned location | Contents |
 | --- | --- |
 | `samples/ReferenceApp/README.md` | One local run command, prerequisites, a first run and a searchable “How do I …?” index linking to the guides |
-| `samples/ReferenceApp/Contracts/` | Platform-independent C# contracts, view models, seeded data and an existing view model exposed through adapters |
+| `samples/ReferenceApp/Contracts/` | Public C# contracts and seam values |
+| `samples/ReferenceApp/Shared/` | Cross-platform view models, planner data, scheduling, persistence and adapters |
+| `samples/ReferenceApp/Shared.Tests/` | Desktop tests against the packed core and testing library |
 | `samples/ReferenceApp/iOS/` | .NET iOS host, app-owned Swift package under `Screens/`, native shell and SwiftUI examples |
 | `samples/ReferenceApp/Guides/` | One page per task, linked to the working source and the corresponding gallery destination |
 | `tests/ios/ReferenceApp/` | Package restore and build scripts, external XCUITest runner, acceptance cases and manual checks |

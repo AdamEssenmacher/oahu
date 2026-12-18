@@ -10,7 +10,7 @@ Return to the inbox and pull down to refresh. Hold another reply and cancel it. 
 
 ## Separate a result from an occurrence
 
-[Inbox.cs](../Contracts/Inbox.cs) defines the contract, its implementation and a service that can pause one response. The suggestion, busy indicator, pending reply and error have current values. A view that opens later needs those values. The generated Swift and Kotlin models expose them as observable properties.
+[Inbox.cs](../Shared/Planner/Inbox.cs) implements [the contract](../Contracts/Inbox.cs) using a service that can pause one response. The suggestion, busy indicator, pending reply and error have current values. A view that opens later needs those values. The generated Swift and Kotlin models expose them as observable properties.
 
 Each outcome of the current refresh goes through `IOahuEvents<RefreshOutcome>`. [InboxViewModelScreen.swift](../iOS/Screens/Sources/Screens/InboxViewModelScreen.swift) listens with SwiftUI’s `.task` and counts successes in `@State`. The [Projects stack](workspaces.md#keep-one-projects-stack-in-swiftui) stays mounted when the sidebar appears, so rotation keeps the counts. Two equal successes count twice. Going Back and reopening the inbox starts a new visit at zero. Keep information that must survive a missed event in managed state.
 

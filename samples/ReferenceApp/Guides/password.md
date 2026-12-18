@@ -9,7 +9,7 @@
 
 ## Share the decision
 
-[PasswordForm.cs](../Contracts/PasswordForm.cs) exposes two editable strings. `OahuState.Derive` computes whether they match and are nonempty. The action rechecks that decision before clearing the fields. Reset is available while either value is nonempty. No status label needs to display the underlying values.
+[PasswordForm.cs](../Shared/Examples/PasswordForm.cs) exposes two editable strings. `OahuState.Derive` computes whether they match and are nonempty. The action rechecks that decision before clearing the fields. Reset is available while either value is nonempty. No status label needs to display the underlying values.
 
 ## Keep focus and visibility local
 
