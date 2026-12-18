@@ -1249,6 +1249,50 @@ class OahuTextFieldStateTest {
         assertEquals(emptyList<String>(), model.proposals)
     }
 
+    // The model added "Z" between "a" and "b": the caret goes with the edit, after the "Z" for an edit after it and
+    // before the "Z" for one before it.
+
+    /** raf:7d1c904215. */
+    @Test
+    fun aModelChangeThenABackspaceAfterTextItAddedInOneTurnLeavesTheCaretAfterThatText() {
+        val model = Model("ab")
+        changeThenEdit(model, 2, 2, "aZb") { deleteSurroundingText(1, 0) }
+        assertShows("aZ", TextRange(2))
+        type("x")
+        assertShows("aZx", TextRange(3))
+        assertEquals(listOf("aZ", "aZx"), model.proposals)
+    }
+
+    @Test
+    fun aModelChangeThenABackspaceBeforeTextItAddedInOneTurnLeavesTheCaretBeforeThatText() {
+        val model = Model("ab")
+        changeThenEdit(model, 1, 1, "aZb") { deleteSurroundingText(1, 0) }
+        assertShows("Zb", TextRange(0))
+        type("x")
+        assertShows("xZb", TextRange(1))
+        assertEquals(listOf("Zb", "xZb"), model.proposals)
+    }
+
+    @Test
+    fun aModelChangeThenAKeyAfterTextItAddedInOneTurnLeavesTheCaretAfterTheKey() {
+        val model = Model("ab")
+        changeThenEdit(model, 2, 2, "aZb") { commitText("c", 1) }
+        assertShows("aZbc", TextRange(4))
+        type("x")
+        assertShows("aZbcx", TextRange(5))
+        assertEquals(listOf("aZbc", "aZbcx"), model.proposals)
+    }
+
+    @Test
+    fun aModelChangeThenAKeyBeforeTextItAddedInOneTurnLeavesTheCaretAfterTheKey() {
+        val model = Model("ab")
+        changeThenEdit(model, 0, 0, "aZb") { commitText("c", 1) }
+        assertShows("caZb", TextRange(1))
+        type("x")
+        assertShows("cxaZb", TextRange(2))
+        assertEquals(listOf("caZb", "cxaZb"), model.proposals)
+    }
+
     /** raf:e44ddd8c9b. The key goes before the "Z" the model added. */
     @Test
     fun aModelChangeThatAddsTextThenAKeyBeforeItInOneTurnMakesTheKeyToTheModelsValue() {

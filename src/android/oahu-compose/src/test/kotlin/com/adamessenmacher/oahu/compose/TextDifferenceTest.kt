@@ -266,6 +266,10 @@ class TextDifferenceTest {
         Carry("an emoji after text the model added", "ab", "Zab", 2, 2, "👍🏽", TextRange(6), TextRange(7)),
         Carry("a range stays a range", "abcd", "abcdZ", 2, 2, "x", TextRange(2, 3), TextRange(2, 3)),
         Carry("a reversed range stays reversed", "ab", "abZ", 0, 0, "xy", TextRange(2, 0), TextRange(2, 0)),
+        Carry("a backspace after text the model added, raf:7d1c904215", "ab", "aZb", 1, 2, "", TextRange(1), TextRange(2)),
+        Carry("a backspace before text the model added", "ab", "aZb", 0, 1, "", TextRange(0), TextRange(0)),
+        Carry("a key after text the model added", "ab", "aZb", 2, 2, "c", TextRange(3), TextRange(4)),
+        Carry("a key before text the model added", "ab", "aZb", 0, 0, "c", TextRange(1), TextRange(1)),
     )
 
     @Test
@@ -344,6 +348,36 @@ class TextDifferenceTest {
         }
         assertTrue("${failures.size} cases, first ${failures.take(5)}", failures.isEmpty())
         assertTrue(placed > 0 && refused > 0)
+    }
+
+    /**
+     * For random texts and changes, every UTF-16 offset of the change's own text in the typed text, from its start to
+     * its end, keeps its place in that text once carried, also where the model's part is empty on either side.
+     */
+    @Test
+    fun anOffsetInTheChangesOwnTextKeepsItsPlaceInIt() {
+        val changes = Changes(9053)
+        val failures = mutableListOf<String>()
+        var placed = 0
+        var emptyBefore = 0
+        var emptyAfter = 0
+        repeat(5000) {
+            val base = changes.text()
+            val model = changes.text()
+            if (model == base) return@repeat
+            val (start, end) = changes.range(base)
+            val r = changes.replacement()
+            val result = TextDifference.place(base, model, start, end, r) ?: return@repeat
+            placed++
+            if (result.typedStart == result.typedEnd) if (result.before) emptyBefore++ else emptyAfter++
+            for (offset in start..start + r.length) {
+                if (result.carry(offset) - result.at != offset - start) {
+                    failures += "\"$base\" to \"$model\", $start..$end with \"$r\" at $offset: ${result.carry(offset)}"
+                }
+            }
+        }
+        assertTrue("${failures.size} cases, first ${failures.take(5)}", failures.isEmpty())
+        assertTrue("$placed placed, $emptyBefore empty before, $emptyAfter empty after", emptyBefore > 0 && emptyAfter > 0)
     }
 
     private fun words(length: Int): List<String> =

@@ -81,7 +81,7 @@ internal object TextDifference {
         val partEnd = typedEnd + shift
         if (utf16(units(partStart, textUnits), textUnits) != partStart) return null
         if (utf16(units(partEnd, textUnits), textUnits) != partEnd) return null
-        return Placed(text, at, typedStart, typedEnd, shift)
+        return Placed(text, at, typedStart, typedEnd, shift, before)
     }
 
     /**
@@ -151,17 +151,29 @@ internal data class Affixes(val prefix: Int, val suffix: Int)
 /**
  * A user's change made to the model's value by [TextDifference.place]: the [text] made, the UTF-16 offset [at] of the
  * replacement in it, and, in the text the user typed, the UTF-16 range [typedStart] to [typedEnd] of the part of the
- * text the model changed, which [shift] UTF-16 units of the model's change move in [text].
+ * text the model changed, which [shift] UTF-16 units of the model's change move in [text]. [before] says whether the
+ * change was placed before the model's part or after it.
  */
-internal data class Placed(val text: String, val at: Int, val typedStart: Int, val typedEnd: Int, val shift: Int) {
+internal data class Placed(
+    val text: String,
+    val at: Int,
+    val typedStart: Int,
+    val typedEnd: Int,
+    val shift: Int,
+    val before: Boolean,
+) {
     /**
      * Where an offset of the typed text is in [text], with no comparison of texts: one up to the model's part stays,
      * one from its end moves by [shift], and one inside it, which only a selection the keyboard set apart from the
-     * change can be, goes to the end of the model's part.
+     * change can be, goes to the end of the model's part. Where the part is empty in the typed text, an offset at it
+     * goes with the change, staying when the change was placed before the part and moving when it was placed after,
+     * so every offset in the change's own text, and at its ends, keeps its place in that text: a backspace of the "b"
+     * of "ab" over the model's "aZb" leaves the caret after the "Z".
      */
     fun carry(offset: Int): Int = when {
-        offset <= typedStart -> offset
+        before && offset <= typedStart -> offset
         offset >= typedEnd -> offset + shift
+        offset <= typedStart -> offset
         else -> typedEnd + shift
     }
 
