@@ -165,6 +165,23 @@ class NameResolutionTest {
         }
     }
 
+    // A type named as the runtime's OahuBytes, beside bytes values of the runtime's own: a value, a nullable one and a list.
+    @Test
+    fun aTypeNamedAsTheRuntimesBytesStandsApart() {
+        val blobs: conformance.names.OahuBytes = conformance.names.OahuBytes(
+            com.adamessenmacher.oahu.runtime.OahuBytes(byteArrayOf(1, 2)),
+            null,
+            listOf(com.adamessenmacher.oahu.runtime.OahuBytes.EMPTY, com.adamessenmacher.oahu.runtime.OahuBytes(byteArrayOf(-1))),
+        )
+        val content: com.adamessenmacher.oahu.runtime.OahuBytes = blobs.content
+        val maybe: com.adamessenmacher.oahu.runtime.OahuBytes? = blobs.maybe
+        val parts: kotlin.collections.List<com.adamessenmacher.oahu.runtime.OahuBytes> = blobs.parts
+        assertEquals(listOf<Any?>(2, null, listOf(0, 1)), listOf(content.size, maybe, parts.map { it.size }))
+        for (value in listOf(blobs, blobs.copy(maybe = com.adamessenmacher.oahu.runtime.OahuBytes(byteArrayOf(9))))) {
+            assertEquals(value, roundTrip(value, conformance.names.OahuBytesCodec::read, conformance.names.OahuBytesCodec::write))
+        }
+    }
+
     private companion object {
         // Kotlin 2.4.0's keywords as its lexer lists them, hard ones first, then soft and modifier ones, then it.
         val KEYWORDS: kotlin.collections.List<kotlin.String> = listOf(

@@ -6,7 +6,9 @@ import java.time.LocalDate
 import java.time.LocalTime
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OahuWriterTest {
@@ -108,5 +110,44 @@ class OahuWriterTest {
             assertThrows(IllegalArgumentException::class.java) { OahuColor(0, 0, 0, bad) }
         }
         assertEquals(255, OahuColor(0, 0, 0).alpha)
+    }
+
+    @Test
+    fun bytesRoundTripAtTheLengthsWhereTheCountGrows() {
+        for (length in listOf(0, 1, 127, 128, 16_383, 16_384, 1_048_577)) {
+            val content = ByteArray(length) { (it * 31 + 7).toByte() }
+            val bytes = OahuWriter.encode { it.writeBytes(OahuBytes(content)) }
+            val countBytes = when {
+                length < 128 -> 1
+                length < 16_384 -> 2
+                else -> 3
+            }
+            assertEquals("$length", countBytes + length, bytes.size)
+            val reader = OahuReader(ByteBuffer.wrap(bytes))
+            assertEquals(length, reader.readCount())
+            assertArrayEquals("$length", content, bytes.copyOfRange(countBytes, bytes.size))
+            val read = OahuReader(ByteBuffer.wrap(bytes)).let { it.readBytes().also { _ -> it.expectEnd() } }
+            assertEquals("$length", OahuBytes(content), read)
+            assertArrayEquals("$length", content, read.toByteArray())
+        }
+    }
+
+    @Test
+    fun bytesAreWrittenUnchangedAfterTheFieldsBeforeThem() {
+        val bytes = OahuWriter.encode {
+            it.writeString("a")
+            it.writeBytes(OahuBytes(byteArrayOf(0xc3.toByte(), 0x28, 0, -1)))
+            it.writeBytes(OahuBytes.EMPTY)
+            it.writeBool(true)
+        }
+        assertEquals("0161" + "04c32800ff" + "00" + "01", bytes.toHexString())
+    }
+
+    @Test
+    fun previewStatesWithEqualBytesAreTheSameValue() {
+        fun preview(vararg content: Byte) = OahuWriter.encodePreview(true) { it.writeBytes(OahuBytes(content)) }
+        assertEquals("020102", preview(1, 2).bytes.toHexString())
+        assertTrue(preview(1, 2).sameValue(preview(1, 2)))
+        assertFalse(preview(1, 2).sameValue(preview(1, 3)))
     }
 }

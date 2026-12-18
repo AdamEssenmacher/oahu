@@ -3,9 +3,9 @@
   "format": 1,
   "session": "refused-batch",
   "contract": "SessionViewModel",
-  "hash": "04a26ac6359e0a32",
+  "hash": "a557aa5ae89ef66f",
   "signature": [
-    "oahu 3 contract SessionViewModel",
+    "oahu 4 contract SessionViewModel",
     "stream 0 state Level: Reading",
     "stream 1 editable Title: string",
     "stream 2 events Notices: Notice",
@@ -16,7 +16,7 @@
     "member 2 method Choose(shade: Shade?)",
     "member 3 method Load(query: Query) task",
     "member 4 method Fail()",
-    "type Reading = record {Count: int, Total: long, Ratio: double, Label: string, At: instant, Took: duration, Due: day, Opens: time, Tint: color, On: bool, Shade: Shade?, Tags: list<string>}",
+    "type Reading = record {Count: int, Total: long, Ratio: double, Label: string, At: instant, Took: duration, Due: day, Opens: time, Content: bytes, Tint: color, On: bool, Shade: Shade?, Tags: list<string>}",
     "type Shade = enum {Light, Dark}",
     "type Notice = union {Saved {Name: string, Size: int}, Lost {}}",
     "type Entry = keyed record {Key: string, Text: string, Rank: int}",
@@ -37,7 +37,7 @@
     {"number": 4, "kind": "method", "name": "Fail", "type": null}
   ],
   "types": [
-    {"name": "Reading", "record": [{"name": "Count", "type": "int"}, {"name": "Total", "type": "long"}, {"name": "Ratio", "type": "double"}, {"name": "Label", "type": "string"}, {"name": "At", "type": "instant"}, {"name": "Took", "type": "duration"}, {"name": "Due", "type": "day"}, {"name": "Opens", "type": "time"}, {"name": "Tint", "type": "color"}, {"name": "On", "type": "bool"}, {"name": "Shade", "type": "Shade?"}, {"name": "Tags", "type": "list<string>"}]},
+    {"name": "Reading", "record": [{"name": "Count", "type": "int"}, {"name": "Total", "type": "long"}, {"name": "Ratio", "type": "double"}, {"name": "Label", "type": "string"}, {"name": "At", "type": "instant"}, {"name": "Took", "type": "duration"}, {"name": "Due", "type": "day"}, {"name": "Opens", "type": "time"}, {"name": "Content", "type": "bytes"}, {"name": "Tint", "type": "color"}, {"name": "On", "type": "bool"}, {"name": "Shade", "type": "Shade?"}, {"name": "Tags", "type": "list<string>"}]},
     {"name": "Shade", "enum": ["Light", "Dark"]},
     {"name": "Notice", "union": [{"name": "Saved", "fields": [{"name": "Name", "type": "string"}, {"name": "Size", "type": "int"}]}, {"name": "Lost", "fields": []}]},
     {"name": "Entry", "record": [{"name": "Key", "type": "string"}, {"name": "Text", "type": "string"}, {"name": "Rank", "type": "int"}]},
@@ -45,7 +45,7 @@
   ],
   "steps": [
     {"step": 0, "direction": "to-csharp", "action": "subscribe", "stream": 0, "name": "Level", "inside": null},
-    {"step": 1, "direction": "to-native", "action": "message", "stream": 0, "name": "Level", "inside": 0, "hex": "ffffffff0ffeffffffffffffffff01000000000000008000ffdfe6a2e2a01cffffffffffffffffff01f3e4570000000000000000", "value": {"Count": -2147483648, "Total": "9223372036854775807", "Ratio": "8000000000000000", "Label": "", "At": "-62135596800000", "Took": "-9223372036854775808", "Due": -719162, "Opens": "0", "Tint": {"red": 0, "green": 0, "blue": 0, "alpha": 0}, "On": false, "Shade": null, "Tags": []}},
+    {"step": 1, "direction": "to-native", "action": "message", "stream": 0, "name": "Level", "inside": 0, "hex": "ffffffff0ffeffffffffffffffff01000000000000008000ffdfe6a2e2a01cffffffffffffffffff01f3e457000000000000000000", "value": {"Count": -2147483648, "Total": "9223372036854775807", "Ratio": "8000000000000000", "Label": "", "At": "-62135596800000", "Took": "-9223372036854775808", "Due": -719162, "Opens": "0", "Content": "", "Tint": {"red": 0, "green": 0, "blue": 0, "alpha": 0}, "On": false, "Shade": null, "Tags": []}},
     {"step": 2, "direction": "to-csharp", "action": "subscribe", "stream": 1, "name": "Title", "inside": null},
     {"step": 3, "direction": "to-native", "action": "message", "stream": 1, "name": "Title", "inside": 2, "hex": "08756e7469746c6564", "value": "untitled"},
     {"step": 4, "direction": "to-csharp", "action": "subscribe", "stream": 2, "name": "Notices", "inside": null},

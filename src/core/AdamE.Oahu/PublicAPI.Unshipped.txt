@@ -97,6 +97,15 @@ AdamE.Oahu.ListOp<T>.Replace.Index.init -> void
 AdamE.Oahu.ListOp<T>.Replace.Item.get -> T
 AdamE.Oahu.ListOp<T>.Replace.Item.init -> void
 AdamE.Oahu.ListOp<T>.Replace.Replace(int Index, T Item) -> void
+AdamE.Oahu.OahuBytes
+AdamE.Oahu.OahuBytes.AsMemory() -> System.ReadOnlyMemory<byte>
+AdamE.Oahu.OahuBytes.AsSpan() -> System.ReadOnlySpan<byte>
+AdamE.Oahu.OahuBytes.Equals(AdamE.Oahu.OahuBytes other) -> bool
+AdamE.Oahu.OahuBytes.IsEmpty.get -> bool
+AdamE.Oahu.OahuBytes.Length.get -> int
+AdamE.Oahu.OahuBytes.OahuBytes() -> void
+AdamE.Oahu.OahuBytes.OpenRead() -> System.IO.Stream!
+AdamE.Oahu.OahuBytes.ToArray() -> byte[]!
 AdamE.Oahu.OahuColor
 AdamE.Oahu.OahuColor.Alpha.get -> byte
 AdamE.Oahu.OahuColor.Blue.get -> byte
@@ -149,6 +158,7 @@ AdamE.Oahu.Wire.OahuReader.OahuReader() -> void
 AdamE.Oahu.Wire.OahuReader.OahuReader(System.ReadOnlySpan<byte> input) -> void
 AdamE.Oahu.Wire.OahuReader.ReadBatch<T>(AdamE.Oahu.Wire.OahuReadFunc<T>! readRow) -> System.Collections.Generic.IReadOnlyList<AdamE.Oahu.ListOp<T>!>!
 AdamE.Oahu.Wire.OahuReader.ReadBool() -> bool
+AdamE.Oahu.Wire.OahuReader.ReadBytes() -> AdamE.Oahu.OahuBytes
 AdamE.Oahu.Wire.OahuReader.ReadColor() -> AdamE.Oahu.OahuColor
 AdamE.Oahu.Wire.OahuReader.ReadCount() -> int
 AdamE.Oahu.Wire.OahuReader.ReadDay() -> System.DateOnly
@@ -177,6 +187,7 @@ AdamE.Oahu.Wire.OahuWriter.GetCompletedSpan() -> System.ReadOnlySpan<byte>
 AdamE.Oahu.Wire.OahuWriter.Reset() -> void
 AdamE.Oahu.Wire.OahuWriter.WriteBatch<T>(System.Collections.Generic.IReadOnlyList<AdamE.Oahu.ListOp<T>!>! batch, System.Action<AdamE.Oahu.Wire.OahuWriter!, T>! writeRow) -> void
 AdamE.Oahu.Wire.OahuWriter.WriteBool(bool value) -> void
+AdamE.Oahu.Wire.OahuWriter.WriteBytes(AdamE.Oahu.OahuBytes value) -> void
 AdamE.Oahu.Wire.OahuWriter.WriteColor(AdamE.Oahu.OahuColor value) -> void
 AdamE.Oahu.Wire.OahuWriter.WriteCount(int count) -> void
 AdamE.Oahu.Wire.OahuWriter.WriteDay(System.DateOnly value) -> void
@@ -221,6 +232,9 @@ override AdamE.Oahu.ListOp<T>.Replace.Equals(object? obj) -> bool
 override AdamE.Oahu.ListOp<T>.Replace.GetHashCode() -> int
 override AdamE.Oahu.ListOp<T>.Replace.ToString() -> string!
 override AdamE.Oahu.ListOp<T>.ToString() -> string!
+override AdamE.Oahu.OahuBytes.Equals(object? obj) -> bool
+override AdamE.Oahu.OahuBytes.GetHashCode() -> int
+override AdamE.Oahu.OahuBytes.ToString() -> string!
 override AdamE.Oahu.OahuColor.Equals(object? obj) -> bool
 override AdamE.Oahu.OahuColor.GetHashCode() -> int
 override AdamE.Oahu.OahuColor.ToString() -> string!
@@ -249,6 +263,10 @@ static AdamE.Oahu.ListOp<T>.Remove.operator !=(AdamE.Oahu.ListOp<T>.Remove? left
 static AdamE.Oahu.ListOp<T>.Remove.operator ==(AdamE.Oahu.ListOp<T>.Remove? left, AdamE.Oahu.ListOp<T>.Remove? right) -> bool
 static AdamE.Oahu.ListOp<T>.Replace.operator !=(AdamE.Oahu.ListOp<T>.Replace? left, AdamE.Oahu.ListOp<T>.Replace? right) -> bool
 static AdamE.Oahu.ListOp<T>.Replace.operator ==(AdamE.Oahu.ListOp<T>.Replace? left, AdamE.Oahu.ListOp<T>.Replace? right) -> bool
+static AdamE.Oahu.OahuBytes.Create(System.ReadOnlySpan<byte> bytes) -> AdamE.Oahu.OahuBytes
+static AdamE.Oahu.OahuBytes.Empty.get -> AdamE.Oahu.OahuBytes
+static AdamE.Oahu.OahuBytes.operator !=(AdamE.Oahu.OahuBytes left, AdamE.Oahu.OahuBytes right) -> bool
+static AdamE.Oahu.OahuBytes.operator ==(AdamE.Oahu.OahuBytes left, AdamE.Oahu.OahuBytes right) -> bool
 static AdamE.Oahu.OahuColor.operator !=(AdamE.Oahu.OahuColor left, AdamE.Oahu.OahuColor right) -> bool
 static AdamE.Oahu.OahuColor.operator ==(AdamE.Oahu.OahuColor left, AdamE.Oahu.OahuColor right) -> bool
 static AdamE.Oahu.OahuEditable.FromProperty<T>(System.ComponentModel.INotifyPropertyChanged! owner, string! propertyName, System.Func<T>! read, System.Action<T>! write) -> AdamE.Oahu.IOahuEditable<T>!
@@ -374,3 +392,4 @@ AdamE.Oahu.Hosting.OahuScopeOwner.Dispose() -> void
 AdamE.Oahu.Hosting.OahuScopeOwner.OahuScopeOwner() -> void
 AdamE.Oahu.OahuScope
 AdamE.Oahu.OahuScope.Add<T>(T! resource) -> T!
+AdamE.Oahu.KeyedListSource<T>.Update(string! key, System.Func<T, T>! change) -> bool

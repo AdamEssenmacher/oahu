@@ -31,6 +31,8 @@ internal sealed record Swatch(string Name, OahuColor Fill, OahuColor? Border);
 
 internal sealed record Schedule(DateOnly? Due, TimeOnly Reminder, OahuList<DateOnly> Closed);
 
+internal sealed record Attachment(string Name, OahuBytes Content, OahuBytes? Preview);
+
 // The numbers are not the positions, and are never written.
 internal enum Priority
 {
@@ -77,6 +79,13 @@ internal abstract record Paint
     public sealed record None : Paint;
 
     public sealed record Solid(OahuColor Fill) : Paint;
+}
+
+internal abstract record Payload
+{
+    public sealed record None : Payload;
+
+    public sealed record Raw(OahuBytes Content) : Payload;
 }
 
 // A union that is a row: each case takes the key and passes it to the union's record.

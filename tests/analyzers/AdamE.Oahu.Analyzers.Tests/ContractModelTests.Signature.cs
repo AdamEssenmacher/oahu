@@ -235,19 +235,19 @@ public sealed partial class ContractModelTests
     // First lines that hold the reason's words, or stop after the version, or name a version past any number: only a
     // version that is not this one is refused for it, before the rest of the line is read.
     [Theory]
-    [InlineData("oahu 3 contract")]
-    [InlineData("oahu 3 contract The signature is of version 4")]
-    [InlineData("The signature is of version 4, and this reads version 3.")]
+    [InlineData("oahu 4 contract")]
+    [InlineData("oahu 4 contract The signature is of version 5")]
+    [InlineData("The signature is of version 5, and this reads version 4.")]
     [InlineData("oahu 1")]
-    [InlineData("oahu 2")]
-    [InlineData("oahu 4")]
+    [InlineData("oahu 3")]
+    [InlineData("oahu 5")]
     [InlineData("oahu 99999999999999999999 contract Screen")]
     public void A_first_line_is_refused_for_its_version_only_when_it_names_another(string signature)
     {
         var problem = ContractSignature.Parse(signature).Problem!;
 
         Assert.Equal(1, problem.Line);
-        Assert.Equal(!signature.StartsWith("oahu 3", StringComparison.Ordinal) && signature.StartsWith("oahu ", StringComparison.Ordinal), problem.IsOtherVersion);
+        Assert.Equal(!signature.StartsWith("oahu 4", StringComparison.Ordinal) && signature.StartsWith("oahu ", StringComparison.Ordinal), problem.IsOtherVersion);
     }
 
     // A text that breaks a rule of the contract model that is not the signature's grammar: each row names the rule,
@@ -624,7 +624,7 @@ public sealed partial class ContractModelTests
     public void A_chain_of_types_too_long_for_the_stack_is_read_from_a_signature(string chain, string link, string line)
     {
         const int Length = 1_500;
-        var signature = new StringBuilder("oahu 3 contract Deep\nstream 0 state Top: T0\n");
+        var signature = new StringBuilder("oahu 4 contract Deep\nstream 0 state Top: T0\n");
         for (var i = 0; i < Length; i++)
             signature.AppendFormat(CultureInfo.InvariantCulture, line, i, i + 1).Append('\n');
         signature.Append(CultureInfo.InvariantCulture, $"type T{Length} = record {{End: int}}");

@@ -115,6 +115,9 @@ internal static class VectorCodec
             case Primitive.Color:
                 writer.WriteColor(VectorValues.ToColor(value));
                 break;
+            case Primitive.Bytes:
+                writer.WriteBytes(OahuBytes.Create(VectorValues.ToBytes(value)));
+                break;
             case Primitive.String:
                 writer.WriteString(VectorValues.ToText(value));
                 break;
@@ -224,6 +227,8 @@ internal static class VectorCodec
                 return JsonValue.Create(VectorValues.DoubleBits(reader.ReadDouble()));
             case Primitive.Color:
                 return VectorValues.ColorNode(reader.ReadColor());
+            case Primitive.Bytes:
+                return VectorValues.BytesNode(reader.ReadBytes());
             case Primitive.String:
                 return VectorValues.TextNode(reader.ReadString());
             case Primitive.Unit:

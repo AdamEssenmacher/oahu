@@ -72,7 +72,7 @@ public sealed class WireVectorTests
             (vector.Kind == "refuse" && vector.IsBatch && vector.Reason != "too-deep"),
             vector.Name));
         Assert.Equal(
-            ["bool", "day", "double", "instant", "int", "long", "string", "time"],
+            ["bool", "bytes", "day", "double", "instant", "int", "long", "string", "time"],
             VectorFile.Current.Vectors.Where(IsInScope).Select(vector => vector.Type).Where(type => type.All(char.IsAsciiLetterLower) && type is not ("unit" or "color" or "duration")).Distinct().Order(StringComparer.Ordinal));
         Assert.Contains(VectorFile.Current.Vectors, vector => IsInScope(vector) && vector is { Kind: "refuse", IsBatch: true });
     }

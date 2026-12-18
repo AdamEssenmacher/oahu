@@ -36,6 +36,7 @@ internal sealed class ContractValues
         Keyed = core.GetTypeByMetadataName("AdamE.Oahu.IOahuKeyed");
         Unit = core.GetTypeByMetadataName("AdamE.Oahu.OahuUnit");
         Color = core.GetTypeByMetadataName("AdamE.Oahu.OahuColor");
+        Bytes = core.GetTypeByMetadataName("AdamE.Oahu.OahuBytes");
         var framework = Framework(compilation);
         Task = framework.GetTypeByMetadataName("System.Threading.Tasks.Task");
         CancellationToken = framework.GetTypeByMetadataName("System.Threading.CancellationToken");
@@ -43,6 +44,8 @@ internal sealed class ContractValues
         TimeSpan = framework.GetTypeByMetadataName("System.TimeSpan");
         DateOnly = framework.GetTypeByMetadataName("System.DateOnly");
         TimeOnly = framework.GetTypeByMetadataName("System.TimeOnly");
+        Memory = framework.GetTypeByMetadataName("System.Memory`1");
+        ReadOnlyMemory = framework.GetTypeByMetadataName("System.ReadOnlyMemory`1");
     }
 
     // The framework's own types are looked up in the assembly that defines object. A compilation looks a name up in
@@ -148,6 +151,8 @@ internal sealed class ContractValues
 
     internal INamedTypeSymbol? Color { get; }
 
+    internal INamedTypeSymbol? Bytes { get; }
+
     internal INamedTypeSymbol? Task { get; }
 
     internal INamedTypeSymbol? CancellationToken { get; }
@@ -159,6 +164,12 @@ internal sealed class ContractValues
     internal INamedTypeSymbol? DateOnly { get; }
 
     internal INamedTypeSymbol? TimeOnly { get; }
+
+    // Memory<T> and ReadOnlyMemory<T>, which are no value: read only to tell binary data that a contract holds as an
+    // OahuBytes.
+    internal INamedTypeSymbol? Memory { get; }
+
+    internal INamedTypeSymbol? ReadOnlyMemory { get; }
 
     /// <summary>
     /// The compilation's values, or null when it does not reference the core. A compilation the analyzer reads, or one

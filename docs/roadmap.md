@@ -64,7 +64,8 @@ These milestones add the Swift side and the iOS host. The first preview packages
 
 - [x] **Awaiting a method.** An `async` form of each `Task` method in the generated Swift model, beside the form that returns at once, with which a screen awaits one call: it returns when that call's `Task` has ended, or when the screen closes. It returns no value and does not throw. Cancelling the Swift task that awaits a call cancels the token of a method that takes one, and does not end the wait. A contract's signature says which methods return `Task`. [Awaiting a call](contracts.md#awaiting-a-call) describes it.
 - [x] **Scopes in the hosts.** Added to milestone 11 after it closed: a form of each iOS host method that shows a screen that takes a factory, which builds the view model with a scope through `OahuScopeOwner.Build`, and passes the owner as the screen's owned resource. The Android host of milestone 17 takes the same forms.
-- [ ] **13. iOS release gate.** Package inspection; a guide to setting up an iOS app by hand; a clean consumer app, built from the packed packages for device and simulator, with Native AOT, and run on a simulator; the release workflow; and the first preview packages of `AdamE.Oahu`, `AdamE.Oahu.Build` and `AdamE.Oahu.iOS`.
+- [ ] **12A. iOS reference app and how-to guides.** Build [a clean consumer](ios-reference-app.md) from the three packed packages. Exercise the public APIs through native SwiftUI navigation, input, presentation and collections in a working app. Each example includes a guide and an acceptance check. Run the fully trimmed app on a simulator and publish it for a device with Native AOT in CI.
+- [ ] **13. iOS release gate.** Inspect the release packages, verify them with the 12A app, and check the guide to setting up an iOS app by hand against its first example. Run the release workflow and publish the first previews of `AdamE.Oahu`, `AdamE.Oahu.Build` and `AdamE.Oahu.iOS`.
 - [ ] **14. iOS 16.** Support for apps that opt in to iOS 16, in a later preview: a second form of the generated model, and the runtime's fallbacks for it.
 
 ## Android
@@ -87,7 +88,7 @@ The Kotlin runtime, the Kotlin emitter and the Android host build on the shared 
 
 - [x] **17. Android host.** The binding, the port, screen lookup, and showing a container or a mount in a .NET Android app; the build targets for the app's Gradle module; the `AdamE.Oahu.Android` package. A small sample app, built from the packed packages and run on an emulator in continuous integration. The same job builds and runs the Android variant of the [registration probe](../tests/analyzers/RegistrationProbe), which checks that exporter lookup survives trimming.
 - [x] **Awaiting a method in Kotlin.** A `suspend` form `awaitX` of each `Task` method beside the form that returns at once; cancelling its coroutine cancels the token of a method that takes one, and does not end the wait. [Awaiting a call](contracts.md#awaiting-a-call) describes it.
-- [ ] **18. Android release gate.** The checks of milestone 13 for Android, and the first preview package of `AdamE.Oahu.Android`.
+- [ ] **18. Android release gate.** The consumer and release checks of milestones 12A and 13 for Android, and the first preview package of `AdamE.Oahu.Android`.
 
 ## Building and diagnosing an app's screens
 
@@ -96,8 +97,9 @@ These need no new platform. Each starts in C# and covers iOS and Android togethe
 - [x] **Previews from C# fixtures.** A preview's state written once, in C#, as a method that returns a view model. A build runs it through the generated exporter, captures what its screen would first receive, and generates a catalog of named previews for SwiftUI and for Compose, in debug builds only. An app declares its fixtures' project, and its build [captures them and generates the catalogs](previews.md#in-an-apps-build).
 - [x] **A test screen.** A stand-in for the native side of a contract in a C# test: it shows what crossed the seam, in the contract's own types, and edits and calls through the exporter.
 - [x] **Failures and faults that say where they came from.** The contract and the member or stream of each, and why a screen could not show.
-- [ ] **Tracing.** Events for a screen's opening and closing, and a list of the screens that are open.
+- [x] **Tracing.** Events for a screen's opening and closing, and a list of the screens that are open.
 - [x] **Builds at scale.** Generation and the native builds measured with the contracts of a large app, and a check that a change rebuilds only what it must.
+- [x] **Text fields in keyed-list rows.** A text field in a row of a keyed list, on SwiftUI and Compose, bound to the row's text. The edit is an ordinary method of the contract, in which the view model replaces the row, in C# with `KeyedListSource<T>.Update(key, change)`. SwiftUI's `Binding.row(...)` and the row form of Compose's `rememberOahuTextFieldState` bind a field to the row by its key, so the field shows the settled text as the user types. [Text fields in rows](architecture.md#text-fields-in-rows) and [Text fields in Compose rows](architecture.md#text-fields-in-compose-rows) describe the two bindings.
 
 ## Not scheduled
 
@@ -107,7 +109,6 @@ These are expected to follow, with no commitment and no place in the order yet. 
 - Services, by which C# calls native code that the app writes
 - Recording and playing back sessions
 - Localization and culture
-- Text fields inside keyed-list rows
 - An `oahu` command for setting up and diagnosing a project, and a project template
 - Hosts for other platforms, including macOS
 - Larger sample applications

@@ -73,6 +73,24 @@ public final class com/adamessenmacher/oahu/runtime/ListOp$Replace : com/adamess
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/adamessenmacher/oahu/runtime/OahuBytes {
+	public static final field Companion Lcom/adamessenmacher/oahu/runtime/OahuBytes$Companion;
+	public static final field EMPTY Lcom/adamessenmacher/oahu/runtime/OahuBytes;
+	public fun <init> ([BII)V
+	public synthetic fun <init> ([BIIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun asByteBuffer ()Ljava/nio/ByteBuffer;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun get (I)B
+	public final fun getSize ()I
+	public fun hashCode ()I
+	public final fun isEmpty ()Z
+	public final fun toByteArray ()[B
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/adamessenmacher/oahu/runtime/OahuBytes$Companion {
+}
+
 public final class com/adamessenmacher/oahu/runtime/OahuCaptured {
 	public static final field INSTANCE Lcom/adamessenmacher/oahu/runtime/OahuCaptured;
 	public final fun rows ([Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Ljava/util/List;
@@ -181,6 +199,7 @@ public final class com/adamessenmacher/oahu/runtime/OahuReader {
 	public final fun nested (Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
 	public final fun readBool ()Z
 	public final fun readBounded-4PLdz1A (JLjava/lang/String;)I
+	public final fun readBytes ()Lcom/adamessenmacher/oahu/runtime/OahuBytes;
 	public final fun readCallback (Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
 	public final fun readColor ()Lcom/adamessenmacher/oahu/runtime/OahuColor;
 	public final fun readDay ()Ljava/time/LocalDate;
@@ -221,6 +240,7 @@ public final class com/adamessenmacher/oahu/runtime/OahuWriter {
 	public final fun setOpenComposites (I)V
 	public final fun setReadingAccessor (Z)V
 	public final fun writeBool (Z)V
+	public final fun writeBytes (Lcom/adamessenmacher/oahu/runtime/OahuBytes;)V
 	public final fun writeColor (Lcom/adamessenmacher/oahu/runtime/OahuColor;)V
 	public final fun writeCount (I)V
 	public final fun writeDay (Ljava/time/LocalDate;)V

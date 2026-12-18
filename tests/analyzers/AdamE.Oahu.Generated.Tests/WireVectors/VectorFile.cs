@@ -89,6 +89,8 @@ internal sealed class VectorFile
                 return DateOnly.FromDayNumber(DateOnly.FromDateTime(DateTime.UnixEpoch).DayNumber + json.GetInt32());
             case "time":
                 return new TimeOnly(Long(json));
+            case "bytes":
+                return OahuBytes.Create(Convert.FromHexString(json.GetString()!));
             case "color":
                 return new OahuColor(
                     json.GetProperty("red").GetByte(), json.GetProperty("green").GetByte(), json.GetProperty("blue").GetByte(), json.GetProperty("alpha").GetByte());

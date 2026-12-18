@@ -2,6 +2,7 @@
 
 package conformance.values
 
+import com.adamessenmacher.oahu.runtime.OahuBytes
 import com.adamessenmacher.oahu.runtime.OahuColor
 import com.adamessenmacher.oahu.runtime.OahuGeneratedApi
 import com.adamessenmacher.oahu.runtime.OahuReader
@@ -95,6 +96,7 @@ internal object Values {
         codec("Sampler", SamplerCodec::read, SamplerCodec::write),
         codec("Swatch", SwatchCodec::read, SwatchCodec::write),
         codec("Schedule", ScheduleCodec::read, ScheduleCodec::write),
+        codec("Attachment", AttachmentCodec::read, AttachmentCodec::write),
         codec("Priority", PriorityCodec::read, PriorityCodec::write),
         codec("Solo", SoloCodec::read, SoloCodec::write),
         codec("Wide", WideCodec::read, WideCodec::write),
@@ -102,6 +104,7 @@ internal object Values {
         codec("Screen", ScreenCodec::read, ScreenCodec::write),
         codec("Wrapper", WrapperCodec::read, WrapperCodec::write),
         codec("Paint", PaintCodec::read, PaintCodec::write),
+        codec("Payload", PayloadCodec::read, PayloadCodec::write),
         codec("Row", RowCodec::read, RowCodec::write),
         codec("TaskRow", TaskRowCodec::read, TaskRowCodec::write),
         codec("Tree", TreeCodec::read, TreeCodec::write),
@@ -161,6 +164,7 @@ internal object Values {
             "day" -> LocalDate.ofEpochDay(json.asLong)
             "time" -> LocalTime.ofNanoOfDay(json.asString.toLong() * 100)
             "color" -> json.asJsonObject.let { OahuColor(it["red"].asInt, it["green"].asInt, it["blue"].asInt, it["alpha"].asInt) }
+            "bytes" -> OahuBytes(json.asString.hexToByteArray())
             else -> declared(types.getValue(type), json)
         }
     }
@@ -205,6 +209,7 @@ internal object Values {
                     addProperty("alpha", it.alpha)
                 }
             }
+            "bytes" -> JsonPrimitive((value as OahuBytes).toByteArray().toHexString())
             else -> declaredJson(types.getValue(type), checkNotNull(value))
         }
     }
@@ -245,6 +250,7 @@ internal object Values {
             "long", "instant", "duration", "time" -> JsonPrimitive(json.asString.toLong().toString())
             "double" -> JsonPrimitive(json.asString.lowercase())
             "string" -> JsonPrimitive(text(json))
+            "bytes" -> JsonPrimitive(json.asString.lowercase())
             "color" -> JsonObject().apply { listOf("red", "green", "blue", "alpha").forEach { addProperty(it, json.asJsonObject[it].asInt) } }
             else -> types.getValue(type).let { declaration ->
                 when {

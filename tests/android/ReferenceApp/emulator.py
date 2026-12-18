@@ -1,0 +1,102 @@
+"""Exercise the installed Release APK through the emulator's accessibility tree."""
+
+import os
+import re
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+
+package = "com.adamessenmacher.referenceapp"
+if len(sys.argv) != 2 or not re.fullmatch(r"emulator-\d+", sys.argv[1]):
+    sys.exit(f"Usage: {sys.argv[0]} emulator-PORT")
+
+
+def adb(*args):
+    return subprocess.check_output(["adb", "-s", sys.argv[1], *args], timeout=60, text=True)
+
+
+def screen():
+    # During a window transition Android may briefly have no root. Only repeat
+    # the observation. An input event must always be sent exactly once.
+    deadline = time.monotonic() + 10
+    while True:
+        nodes = read_window()
+        if nodes or time.monotonic() >= deadline:
+            return nodes
+
+
+def read_window():
+    if os.environ.get("OAHU_API28_READER") == "1":
+        reply = adb("shell", "am", "instrument", "-w", "com.adamessenmacher.testreader/.Snapshot")
+        start = reply.find("<hierarchy")
+        if start < 0:
+            raise AssertionError("Missing API 28 instrumentation snapshot")
+        tree = reply[start:]
+        if tree.startswith("<hierarchy />"):
+            return []
+    else:
+        tree = adb("exec-out", "uiautomator", "dump", "/dev/tty")
+    if "</hierarchy>" not in tree:
+        return []
+    root = ET.fromstring(tree.split("</hierarchy>")[0] + "</hierarchy>")
+    return [node for node in root.iter("node") if node.get("package") == package]
+
+
+def wait_for(label):
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        for node in screen():
+            if node.get("text") == label:
+                return node
+        time.sleep(0.3)
+    sys.exit(f"Expected {label!r} in {package}")
+
+
+def tap(label):
+    tap_node(wait_for(label))
+
+
+def tap_node(node):
+    left, top, right, bottom = map(int, re.findall(r"-?\d+", node.attrib["bounds"]))
+    adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
+
+
+def launch(*extras):
+    activity = adb("shell", "cmd", "package", "resolve-activity", "--brief", package).splitlines()[-1]
+    if not activity.startswith(package + "/"):
+        sys.exit("Install the reference APK first")
+    adb("shell", "am", "start", "-S", "-W", "-n", activity, *extras)
+    wait_for("Explore")
+
+
+def button(nodes, label, enabled=True):
+    for node in nodes:
+        if node.get("clickable") == "true" and any(child.get("text") == label for child in node.iter()):
+            if (node.get("enabled") == "true") != enabled:
+                raise AssertionError(f"Expected {label} enabled={enabled}")
+            return node
+    raise AssertionError(f"Missing control {label}")
+
+
+def check_selected(nodes, label):
+    # A selected Material navigation item need not advertise another click action.
+    for node in nodes:
+        if node.get("selected") == "true" and any(child.get("text") == label for child in node.iter()):
+            return
+    raise AssertionError(f"Expected {label} selected")
+
+
+def open_task_link(key, after_tap=None):
+    if not re.fullmatch(r"[A-Za-z0-9/-]+", key):
+        raise ValueError("Expected a sample task path")
+    # Resolve the BROWSABLE filter through Android. Limit dispatch to the sample on this emulator.
+    command = ("am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE "
+               f"-d oahu-reference://task/{key} -p {package}")
+    if after_tap is not None:
+        # Send the intent on-device immediately after tapping Save, without waiting for UI idle.
+        left, top, right, bottom = map(int, re.findall(r"-?\d+", after_tap.attrib["bounds"]))
+        command = f"input tap {(left + right) // 2} {(top + bottom) // 2} && {command}"
+    result = adb("shell", command)
+    if "Status: ok" not in result:
+        raise AssertionError(result)

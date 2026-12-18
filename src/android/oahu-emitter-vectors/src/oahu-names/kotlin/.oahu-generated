@@ -21,6 +21,7 @@ file conformance/names/Mode.kt
 file conformance/names/MutableState.kt
 file conformance/names/Names.kt
 file conformance/names/Nothing.kt
+file conformance/names/OahuBytes.kt
 file conformance/names/OahuConnection.kt
 file conformance/names/OahuGeneratedApi.kt
 file conformance/names/OahuPort.kt

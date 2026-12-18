@@ -245,6 +245,7 @@ internal static class KotlinLimits
             ValueKind.Day => "Ljava/time/LocalDate;",
             ValueKind.Time => "Ljava/time/LocalTime;",
             ValueKind.Color => $"L{KotlinSymbol.OahuColor.Package.Replace('.', '/')}/{KotlinSymbol.OahuColor.Name};",
+            ValueKind.Bytes => $"L{KotlinSymbol.OahuBytes.Package.Replace('.', '/')}/{KotlinSymbol.OahuBytes.Name};",
             ValueKind.List => Signature(type),
             ValueKind.Named => $"L{package}/{type.Name};",
             _ => throw new InvalidOperationException($"A value of a record or a union's case is never {type.Kind}."),

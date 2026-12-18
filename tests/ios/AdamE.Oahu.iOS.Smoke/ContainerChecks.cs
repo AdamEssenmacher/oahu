@@ -330,7 +330,7 @@ internal static partial class ContainerChecks
         // The core's message starts with the hashes; what it then advises is the core's to word.
         if (failure is not InvalidOperationException ||
             !failure.Message.StartsWith(
-                "Contract SmokeMismatch has exporter hash 0f1133c39567b073 and screen provider hash 0123456789abcdef. ",
+                "Contract SmokeMismatch has exporter hash ba50b33fea9151de and screen provider hash 0123456789abcdef. ",
                 StringComparison.Ordinal))
             throw new InvalidOperationException("A hash mismatch did not throw the core's exception.", failure);
         if (Screens.MismatchCreateCount() != 0 || Screens.LastPort() is not null)

@@ -201,6 +201,13 @@ public struct OahuWriter: ~Copyable {
         bytes.append(contentsOf: utf8)
     }
 
+    /// Writes the byte count and the bytes, unchanged. An oversized count is refused before any of its bytes.
+    @inlinable
+    public mutating func writeBytes(_ value: Data) throws(OahuWriteError) {
+        try writeCount(value.count)
+        value.withUnsafeBytes { bytes.append(contentsOf: $0) }
+    }
+
     /// Writes Unix milliseconds, rounding down between representable wire instants.
     /// A nonfinite or out-of-range date is refused before any of its bytes.
     public mutating func writeInstant(_ value: Date) throws(OahuWriteError) {

@@ -156,6 +156,7 @@ extension OahuFormatError.Reason {
         case .dayOutOfRange: "day-range"
         case .timeOutOfRange: "time-range"
         case .invalidUTF8: "string-utf8"
+        case .bytesLengthExceedsBytes: "bytes-length-exceeds-bytes"
         case .listCountExceedsBytes: "list-count-exceeds-bytes"
         case .indexOutOfRange: "index-range"
         case .emptyBatch: "batch-empty"

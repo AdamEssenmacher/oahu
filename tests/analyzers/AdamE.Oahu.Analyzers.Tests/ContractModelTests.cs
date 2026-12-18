@@ -127,7 +127,7 @@ public sealed partial class ContractModelTests
     [Fact]
     public void The_vectors_can_be_generated_together()
     {
-        const string Starts = "oahu 3 contract ";
+        const string Starts = "oahu 4 contract ";
         var signatures = Directory.GetDirectories(VectorsDirectory)
             .Select(vector => File.ReadAllText(Path.Combine(vector, "signature.txt")).TrimEnd('\n').Split('\n'))
             .ToArray();
@@ -634,7 +634,7 @@ public sealed partial class ContractModelTests
             public enum Mood { Calm }
             """;
         const string Signature = """
-            oahu 3 contract Screen
+            oahu 4 contract Screen
             stream 0 state Plain: Plain
             stream 1 state Row: Row
             stream 2 events Small: Small?
@@ -797,7 +797,7 @@ public sealed partial class ContractModelTests
         var top = chain == "records through a field" ? "T0?" : "T0";
         var source = new System.Text.StringBuilder(
             $"using AdamE.Oahu;\nnamespace Deep;\n[OahuContract]\npublic interface IDeep {{ IOahuState<{top}> Top {{ get; }} }}\n");
-        var signature = new System.Text.StringBuilder($"oahu 3 contract Deep\nstream 0 state Top: {top}\n");
+        var signature = new System.Text.StringBuilder($"oahu 4 contract Deep\nstream 0 state Top: {top}\n");
         for (var i = 0; i < Length; i++)
         {
             source.AppendFormat(culture, link, i, i + 1).Append('\n');
@@ -1142,7 +1142,7 @@ public sealed partial class ContractModelTests
     {
         {
             "System", "TimeSpan", """
-            oahu 3 contract Clock
+            oahu 4 contract Clock
             stream 0 state Lap: Lap
             member 0 method Wait() task
             type Lap = record {Elapsed: TimeSpan, At: instant}
@@ -1151,7 +1151,7 @@ public sealed partial class ContractModelTests
         },
         {
             "System", "DateTimeOffset", """
-            oahu 3 contract Clock
+            oahu 4 contract Clock
             stream 0 state Lap: Lap
             member 0 method Wait() task
             type Lap = record {Elapsed: duration, At: DateTimeOffset}
@@ -1160,7 +1160,7 @@ public sealed partial class ContractModelTests
         },
         {
             "System.Threading", "CancellationToken", """
-            oahu 3 contract Clock
+            oahu 4 contract Clock
             stream 0 state Lap: Lap
             member 0 method Wait(until: CancellationToken) task
             type Lap = record {Elapsed: duration, At: instant}
@@ -1238,7 +1238,7 @@ public sealed partial class ContractModelTests
     public void A_DateOnly_is_a_day_and_a_TimeOnly_a_time_wherever_a_value_may_be()
     {
         const string Signature = """
-            oahu 3 contract PlannerViewModel
+            oahu 4 contract PlannerViewModel
             stream 0 state Today: day
             stream 1 editable Alarm: time?
             stream 2 events Holidays: list<day>
@@ -1259,6 +1259,129 @@ public sealed partial class ContractModelTests
         Assert.Null(problem);
         Assert.Equal(Signature, read!.Signature);
         Assert.Equal(model.Streams, read.Streams);
+    }
+
+    // A contract of bytes wherever a value may be: a state, an editable, an events stream, a row's field, a record's
+    // field, a union case's field, a method's value, nullable and in a list. The generator's tests run its exporter.
+    internal const string BytesSource = """
+        using System.Threading.Tasks;
+        using AdamE.Oahu;
+
+        namespace Album;
+
+        [OahuContract]
+        public interface IAlbumViewModel
+        {
+            IOahuState<OahuBytes> Photo { get; }
+            IOahuEditable<OahuBytes?> Draft { get; }
+            IOahuEvents<OahuList<OahuBytes>> Received { get; }
+            IOahuKeyedList<Picture> Pictures { get; }
+            IOahuState<Upload> Upload { get; }
+            Task Attach(OahuBytes? content);
+            void Send(OahuList<OahuBytes?> parts);
+        }
+
+        public sealed record Picture(string Key, OahuBytes Thumbnail) : IOahuKeyed;
+
+        public abstract record Upload
+        {
+            public sealed record Idle : Upload;
+
+            public sealed record Sending(OahuBytes Content, OahuBytes? Preview) : Upload;
+        }
+        """;
+
+    [Fact]
+    public void An_OahuBytes_is_bytes_wherever_a_value_may_be()
+    {
+        const string Signature = """
+            oahu 4 contract AlbumViewModel
+            stream 0 state Photo: bytes
+            stream 1 editable Draft: bytes?
+            stream 2 events Received: list<bytes>
+            stream 3 list Pictures: Picture
+            stream 4 state Upload: Upload
+            member 0 edit Draft: stream 1
+            member 1 method Attach(content: bytes?) task
+            member 2 method Send(parts: list<bytes?>)
+            type Picture = keyed record {Key: string, Thumbnail: bytes}
+            type Upload = union {Idle {}, Sending {Content: bytes, Preview: bytes?}}
+            """;
+
+        Assert.All(Readings(BytesSource), model => Assert.Equal(Signature, model.Signature));
+        var model = FromSource(BytesSource);
+        Assert.Equal(new ValueTypeModel(ValueKind.Bytes, false), model.Streams[0].Type);
+        Assert.Equal(new ValueTypeModel(ValueKind.Bytes, true), model.Streams[1].Type);
+        var (read, problem) = ContractSignature.Parse(Signature);
+        Assert.Null(problem);
+        Assert.Equal(Signature, read!.Signature);
+        Assert.Equal(model.Streams, read.Streams);
+    }
+
+    // Binary data in a shape the wire format has no word for is refused as a value, wherever it is, and the message
+    // names the type that holds it: an array of bytes, a memory of them, read-only or not, or an OahuList of bytes,
+    // each also nullable, which the message names without its `?`. A lone byte is no value either, but not binary data.
+    [Theory]
+    [InlineData("IOahuState<byte[]> Data { get; }", "byte[]")]
+    [InlineData("IOahuState<byte[]?> Data { get; }", "byte[]")]
+    [InlineData("IOahuState<System.ReadOnlyMemory<byte>> Data { get; }", "System.ReadOnlyMemory<byte>")]
+    [InlineData("IOahuState<System.ReadOnlyMemory<byte>?> Data { get; }", "System.ReadOnlyMemory<byte>")]
+    [InlineData("IOahuState<System.Memory<byte>> Data { get; }", "System.Memory<byte>")]
+    [InlineData("IOahuState<System.Memory<byte>?> Data { get; }", "System.Memory<byte>")]
+    [InlineData("IOahuState<OahuList<byte>> Data { get; }", "AdamE.Oahu.OahuList<byte>")]
+    [InlineData("IOahuState<OahuList<byte>?> Data { get; }", "AdamE.Oahu.OahuList<byte>")]
+    [InlineData("IOahuEditable<byte[]> Data { get; }", "byte[]")]
+    [InlineData("IOahuState<Blob> Data { get; }", "byte[]")]
+    [InlineData("IOahuState<Blob?> Data { get; }", "byte[]")]
+    [InlineData("IOahuState<Chunks> Data { get; }", "System.ReadOnlyMemory<byte>")]
+    [InlineData("IOahuState<Words> Data { get; }", "AdamE.Oahu.OahuList<byte>")]
+    [InlineData("IOahuState<OahuList<byte[]>> Data { get; }", "byte[]")]
+    [InlineData("IOahuState<OahuList<System.Memory<byte>?>> Data { get; }", "System.Memory<byte>")]
+    [InlineData("IOahuState<OahuList<OahuList<byte>>> Data { get; }", "AdamE.Oahu.OahuList<byte>")]
+    [InlineData("void Put(byte[] data);", "byte[]")]
+    [InlineData("void Put(byte[]? data);", "byte[]")]
+    [InlineData("Task Put(System.ReadOnlyMemory<byte> data);", "System.ReadOnlyMemory<byte>")]
+    [InlineData("void Put(System.Memory<byte>? data);", "System.Memory<byte>")]
+    [InlineData("void Put(OahuList<byte> data);", "AdamE.Oahu.OahuList<byte>")]
+    public void Binary_data_that_is_not_an_OahuBytes_is_OAHU019_with_a_hint(string member, string shown)
+    {
+        var source = Base.Replace("void Save();", member + "\n    void Save();", StringComparison.Ordinal) + """
+
+            public sealed record Blob(byte[] Content);
+            public readonly record struct Chunks(int Count, System.ReadOnlyMemory<byte>? Last);
+            public sealed record Words(OahuList<byte> Parts);
+            """;
+
+        var (model, problems) = Build(Compile(source), "Base.IScreen");
+
+        Assert.Null(model);
+        var problem = Assert.Single(problems);
+        Assert.Equal(ContractRules.NotAValue, problem.Rule);
+        Assert.StartsWith($"{shown} is not a type a contract value may have.", problem.Message, StringComparison.Ordinal);
+        Assert.Contains("an OahuColor, an OahuBytes, an enum", problem.Message, StringComparison.Ordinal);
+        Assert.EndsWith(" Binary data is an OahuBytes, made with OahuBytes.Create.", problem.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("IOahuState<byte> Data { get; }", "byte")]
+    [InlineData("IOahuState<byte?> Data { get; }", "byte")]
+    [InlineData("void Put(byte data);", "byte")]
+    [InlineData("IOahuState<OahuList<int[]>> Data { get; }", "int[]")]
+    [InlineData("IOahuState<System.ReadOnlyMemory<int>> Data { get; }", "System.ReadOnlyMemory<int>")]
+    public void A_value_that_is_not_binary_data_has_no_hint(string member, string shown)
+    {
+        var source = Base.Replace("void Save();", member + "\n    void Save();", StringComparison.Ordinal);
+
+        var (model, problems) = Build(Compile(source), "Base.IScreen");
+
+        Assert.Null(model);
+        var problem = Assert.Single(problems);
+        Assert.Equal(ContractRules.NotAValue, problem.Rule);
+        Assert.Equal(
+            $"{shown} is not a type a contract value may have. A value is a bool, an int, a long, a double, a string, a " +
+            "DateTimeOffset, a TimeSpan, a DateOnly, a TimeOnly, an OahuColor, an OahuBytes, an enum, a record, a union, " +
+            "an OahuList<T> of values, or a nullable value of one of them.",
+            problem.Message);
     }
 
     // A method that returns a record the contract's assembly declares as System.Threading.Tasks.Task returns no task.
@@ -1304,7 +1427,7 @@ public sealed partial class ContractModelTests
             public readonly record struct Marker;
             """;
         const string signature = """
-            oahu 3 contract View
+            oahu 4 contract View
             stream 0 state Current: Marker
             type Marker = record {}
             """;
@@ -1342,7 +1465,7 @@ public sealed partial class ContractModelTests
             }
             """;
         const string signature = """
-            oahu 3 contract View
+            oahu 4 contract View
             stream 0 state Item: Item
             stream 1 state Shape: Shape
             type Item = record {Name: string, Count: int}

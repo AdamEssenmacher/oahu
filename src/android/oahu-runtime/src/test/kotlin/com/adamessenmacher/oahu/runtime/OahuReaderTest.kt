@@ -1,7 +1,10 @@
 package com.adamessenmacher.oahu.runtime
 
 import java.nio.ByteBuffer
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
@@ -119,5 +122,87 @@ class OahuReaderTest {
         assertEquals("string-utf8", failure.reason)
         assertEquals(1, failure.offset)
         assertEquals(3, reader.remaining)
+    }
+
+    @Test
+    fun aBytesValueDoesNotKeepTheMessagesBuffer() {
+        val message = byteArrayOf(3, 1, 2, 3, 2, 4, 5)
+        val reader = OahuReader(ByteBuffer.wrap(message))
+        val first = reader.readBytes()
+        val second = reader.readBytes()
+        reader.expectEnd()
+        message.fill(9)
+        assertEquals(OahuBytes(byteArrayOf(1, 2, 3)), first)
+        assertEquals(OahuBytes(byteArrayOf(4, 5)), second)
+        assertArrayEquals(byteArrayOf(1, 2, 3), first.toByteArray())
+        assertEquals(2, second.asByteBuffer().capacity())
+    }
+
+    @Test
+    fun anEmptyBytesValueIsTheSharedEmptyValue() {
+        val reader = OahuReader(ByteBuffer.wrap(byteArrayOf(0)))
+        assertSame(OahuBytes.EMPTY, reader.readBytes())
+        reader.expectEnd()
+    }
+
+    @Test
+    fun readsBytesFromTheBorrowedWindowOfADirectBuffer() {
+        val buffer = ByteBuffer.allocateDirect(6)
+            .put(byteArrayOf(99, 2, 0xde.toByte(), 0xad.toByte(), 0, 99))
+            .position(1).limit(5).asReadOnlyBuffer()
+        val reader = OahuReader(buffer)
+        assertEquals(OahuBytes(byteArrayOf(0xde.toByte(), 0xad.toByte())), reader.readBytes())
+        assertSame(OahuBytes.EMPTY, reader.readBytes())
+        reader.expectEnd()
+        assertEquals(1, buffer.position())
+        assertEquals(5, buffer.limit())
+    }
+
+    @Test
+    fun aRejectedBytesValueLeavesTheReaderAtItsLength() {
+        val cases = listOf<Pair<(OahuWriter) -> Unit, String>>(
+            { w: OahuWriter -> w.writeCount(2); w.writeBool(true) } to "bytes-length-exceeds-bytes",
+            { w: OahuWriter -> w.writeCount(1) } to "bytes-length-exceeds-bytes",
+            { w: OahuWriter -> w.writeCount(128); repeat(127) { w.writeBool(true) } } to "bytes-length-exceeds-bytes",
+            { w: OahuWriter -> w.writeVarUInt(Int.MAX_VALUE.toULong() + 1uL) } to "count-too-large",
+        )
+        for ((write, reason) in cases) {
+            val bytes = OahuWriter.encode {
+                it.writeCount(42)
+                write(it)
+            }
+            val reader = OahuReader(ByteBuffer.wrap(bytes))
+            assertEquals(42, reader.readCount())
+            val failure = assertThrows(reason, OahuFormatException::class.java) { reader.readBytes() }
+            assertEquals(reason, failure.reason)
+            assertEquals(1, failure.offset)
+            assertEquals(bytes.size - 1, reader.remaining)
+        }
+    }
+
+    @Test
+    fun aBytesValuesLengthCutShortIsATruncatedCount() {
+        val reader = OahuReader(ByteBuffer.wrap(byteArrayOf(0, 0x80.toByte())))
+        assertEquals(false, reader.readBool())
+        val failure = assertThrows(OahuFormatException::class.java) { reader.readBytes() }
+        assertEquals("varuint-truncated", failure.reason)
+        assertEquals(1, failure.offset)
+        assertEquals(1, reader.remaining)
+    }
+
+    @Test
+    fun bytesRoundTripAsNullableValuesAndListItems() {
+        val items = listOf(OahuBytes.EMPTY, OahuBytes(byteArrayOf(0xab.toByte())), OahuBytes(byteArrayOf(1, 2)))
+        val bytes = OahuWriter.encode { writer ->
+            writer.writeNullable<OahuBytes>(null) { w, value -> w.writeBytes(value) }
+            writer.writeNullable(OahuBytes.EMPTY) { w, value -> w.writeBytes(value) }
+            writer.writeList(items) { w, value -> w.writeBytes(value) }
+        }
+        assertEquals("00" + "0100" + "030001ab020102", bytes.toHexString())
+        val reader = OahuReader(ByteBuffer.wrap(bytes))
+        assertNull(reader.readNullable { it.readBytes() })
+        assertEquals(OahuBytes.EMPTY, reader.readNullable { it.readBytes() })
+        assertEquals(items, reader.readList { it.readBytes() })
+        reader.expectEnd()
     }
 }

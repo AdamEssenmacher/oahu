@@ -1,5 +1,6 @@
 package conformance.catalog
 
+import com.adamessenmacher.oahu.runtime.OahuBytes
 import com.adamessenmacher.oahu.runtime.OahuColor
 import java.time.Duration
 import java.time.Instant
@@ -44,6 +45,8 @@ class CatalogTest {
         assertEquals(listOf(CatalogRow("a", "Alpha"), CatalogRow("b", "Beta")), model.rows)
         assertEquals(LocalDate.of(2024, 2, 29), model.due)
         assertEquals(LocalTime.ofNanoOfDay(86_399_999_999_900), model.alarm)
+        // Its base64 is in two of the catalog's string constants, which the read joins.
+        assertEquals(OahuBytes(ByteArray(49_152) { it.toByte() }), model.picture)
         model._close()
     }
 
@@ -66,6 +69,7 @@ class CatalogTest {
         assertEquals(emptyList<CatalogRow>(), model.rows)
         assertEquals(LocalDate.of(1, 1, 1), model.due)
         assertEquals(LocalTime.MIDNIGHT, model.alarm)
+        assertEquals(OahuBytes.EMPTY, model.picture)
         model._close()
     }
 

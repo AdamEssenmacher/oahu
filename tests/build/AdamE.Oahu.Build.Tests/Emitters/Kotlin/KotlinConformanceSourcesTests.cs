@@ -24,15 +24,15 @@ public sealed class KotlinConformanceSourcesTests
     /// <summary>
     /// Names Kotlin takes only as the emitter writes them. Types named as what generated code refers to: Kotlin's
     /// <c>String</c>, <c>List</c>, <c>Unit</c>, <c>Any</c> and <c>Nothing</c>, the runtime's <c>OahuReader</c> and
-    /// <c>OahuGeneratedApi</c>, <c>java.time.Duration</c>, <c>Instant</c>, <c>LocalDate</c> and <c>LocalTime</c>,
-    /// <c>JvmField</c>. Fields named for hard
+    /// <c>OahuGeneratedApi</c> and <c>OahuBytes</c>, <c>java.time.Duration</c>, <c>Instant</c>, <c>LocalDate</c> and
+    /// <c>LocalTime</c>, <c>JvmField</c>. Fields named for hard
     /// keywords, for packages and for a data class's own members. A union with a case named as a record another case
     /// holds; a row's union with a case named <c>Companion</c>. An enum whose entries are every Kotlin keyword, of
     /// <see cref="KotlinEmitterTests.Keywords"/>, and a record with a field of each; an enum whose entries are the enum's
     /// own functions, <c>Companion</c> and the enum's name.
     /// </summary>
     internal static readonly string Names = """
-        oahu 3 contract Names
+        oahu 4 contract Names
         stream 0 state Text: String
         stream 1 state Outcome: Results
         stream 2 state Boxes: Box
@@ -44,6 +44,7 @@ public sealed class KotlinConformanceSourcesTests
         stream 8 state Words: Keyword
         stream 9 state Spellings: Keywords
         stream 10 state Days: LocalDate
+        stream 11 state Blobs: OahuBytes
         type String = record {Value: string, In: int, Fun: list<string>, When: list<String>?}
         type Results = union {Destination {Where: Destination, Kotlin: string}, Error {Message: string, Java: Duration?}}
         type Destination = record {Folder: string, Com: List}
@@ -63,14 +64,15 @@ public sealed class KotlinConformanceSourcesTests
         $"type Keyword = enum {{{string.Join(", ", KotlinEmitterTests.Keywords)}}}\n" +
         $"type Keywords = record {{{string.Join(", ", KotlinEmitterTests.Keywords.Select(word => $"{char.ToUpperInvariant(word[0])}{word[1..]}: int"))}}}\n" +
         "type LocalDate = record {On: day, At: time, Clock: LocalTime?}\n" +
-        "type LocalTime = enum {Early, Late}";
+        "type LocalTime = enum {Early, Late}\n" +
+        "type OahuBytes = record {Content: bytes, Maybe: bytes?, Parts: list<bytes>}";
 
     /// <summary>
     /// The widest data classes the JVM loads: a record, and a union's case, of 124 non-null <c>long</c> fields and an
     /// <c>int</c>, whose <c>copy$default</c> takes 255 parameter slots, the most a method may have.
     /// </summary>
     internal static readonly string Limits =
-        "oahu 3 contract Limits\nstream 0 state Widest: Widest\nstream 1 state Cases: Wide\n" +
+        "oahu 4 contract Limits\nstream 0 state Widest: Widest\nstream 1 state Cases: Wide\n" +
         $"type Widest = record {{{Widest}}}\n" +
         $"type Wide = union {{Widest {{{Widest}}}, Narrow {{}}}}";
 
@@ -87,7 +89,7 @@ public sealed class KotlinConformanceSourcesTests
     /// value, of a list and of a record; CallAwaited is named as what each suspend form calls on the connection.
     /// </summary>
     internal static readonly string Members = """
-        oahu 3 contract Members
+        oahu 4 contract Members
         stream 0 state Fun: Flow
         stream 1 editable Is: string
         stream 2 editable IsOpen: bool
@@ -130,9 +132,9 @@ public sealed class KotlinConformanceSourcesTests
     /// Two models named as the nested classes of a model, whose own names those classes hide inside them: the preview
     /// factory of each still builds and returns the model.
     /// </summary>
-    internal static readonly string Preview = "oahu 3 contract Preview\nstream 0 state Shown: Shown\ntype Shown = record {Size: int}";
+    internal static readonly string Preview = "oahu 4 contract Preview\nstream 0 state Shown: Shown\ntype Shown = record {Size: int}";
 
-    internal static readonly string Companion = "oahu 3 contract Companion\nstream 0 editable Title: string\nmember 0 edit Title: stream 0";
+    internal static readonly string Companion = "oahu 4 contract Companion\nstream 0 editable Title: string\nmember 0 edit Title: stream 0";
 
     /// <summary>
     /// The contract of the recorded sessions in <c>tests/conformance/sessions</c>, as each session file gives its
@@ -152,22 +154,22 @@ public sealed class KotlinConformanceSourcesTests
     /// state named as its preview function's parameter, value, and a method named, and taking a value named, as its
     /// preview handler's parameter, handler.
     /// </summary>
-    internal static readonly string Connection = "oahu 3 contract OahuConnection\nstream 0 state Value: int\nmember 0 method Handler(handler: int)";
+    internal static readonly string Connection = "oahu 4 contract OahuConnection\nstream 0 state Value: int\nmember 0 method Handler(handler: int)";
 
     /// <summary>
     /// Two contracts whose screen providers the Compose module compiles and runs against its test screens: Welcome, and
     /// Context, named as the Android type a provider refers to, which its provider imports under an alias.
     /// </summary>
-    internal static readonly string Welcome = "oahu 3 contract Welcome\nstream 0 state Greeting: string\nmember 0 method Wave()";
+    internal static readonly string Welcome = "oahu 4 contract Welcome\nstream 0 state Greeting: string\nmember 0 method Wave()";
 
-    internal static readonly string Context = "oahu 3 contract Context\nstream 0 state Shown: int";
+    internal static readonly string Context = "oahu 4 contract Context\nstream 0 state Shown: int";
 
     /// <summary>
     /// The contract of the examples in docs/contracts.md's Awaiting a call and Cancelling an awaited call, whose
     /// Kotlin the Compose module's tests compile against its generated model.
     /// </summary>
     internal static readonly string Editor =
-        "oahu 3 contract Editor\nstream 0 state Status: SaveStatus\nmember 0 method Save() task\nmember 1 method Load() task\n" +
+        "oahu 4 contract Editor\nstream 0 state Status: SaveStatus\nmember 0 method Save() task\nmember 1 method Load() task\n" +
         "type SaveStatus = enum {Editing, Saving, Saved, Refused}";
 
     public static TheoryData<string> Folders => new() { "oahu", "oahu-catalog", "oahu-catalog-previews", "oahu-names", "oahu-nested", "oahu-screens", "oahu-sessions" };
@@ -408,7 +410,7 @@ public sealed class KotlinConformanceSourcesTests
     internal static string Signature()
     {
         var types = VectorTypes().ToDictionary(type => (string)type!["name"]!, type => type!.AsObject(), StringComparer.Ordinal);
-        var text = new StringBuilder("oahu 3 contract WireValues");
+        var text = new StringBuilder("oahu 4 contract WireValues");
         var stream = 0;
         foreach (var name in types.Keys)
             text.Append('\n').Append($"stream {Count(stream++)} state Of{name}: {name}");
