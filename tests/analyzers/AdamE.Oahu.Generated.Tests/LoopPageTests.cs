@@ -18,8 +18,14 @@ public sealed partial class LoopPageTests
 
         // The shelf's book and its contract are those of docs/child-screens.md, which ChildStackTests.cs has: one
         // assembly cannot hold two contracts named IBookViewModel, so the two pages show the same two types.
-        var compiled = Normalized(File.ReadAllText(Path.Combine(tests, "LoopPageTests.cs"))) +
-            Normalized(File.ReadAllText(Path.Combine(tests, "ChildStackTests.cs")));
+        string[] files = ["LoopPageTests.cs", "ChildStackTests.cs"];
+
+        // What the tests declare: each file's declarations, and the members of each, which are the tests of a class.
+        // The page and the files are split in the same way, at a blank line before a line at the margin, or for a
+        // member at a class's indentation.
+        var declared = files.Select(file => Normalized(File.ReadAllText(Path.Combine(tests, file))).TrimEnd('\n'))
+            .SelectMany(text => Declaration().Split(text)).ToHashSet(StringComparer.Ordinal);
+        var members = declared.SelectMany(declaration => Member().Split(declaration)).ToHashSet(StringComparer.Ordinal);
 
         // What each example of the page declares, in the page's order. The page's other C# blocks are a line or a few
         // of a class, which do not compile alone. The names are here so that an example cannot leave the check by
@@ -37,11 +43,12 @@ public sealed partial class LoopPageTests
         Assert.Equal(expected, examples.Select(example => example.Select(Name).ToArray()));
 
         // An example is its types and then its test. Here the types are at the top level and the tests in this class,
-        // so each declaration is looked for alone: a type as it is written, a test with this class's indentation.
+        // so each declaration is looked for alone: a type as it is written, a test with this class's indentation. It
+        // is the whole of one of the tests' declarations, from its first attribute to its last line: a declaration
+        // that had lost its attribute on the page, or its last lines, would still be a part of one.
         Assert.All(examples.SelectMany(example => example), declaration => Assert.True(
-            compiled.Contains("\n" + declaration + "\n", StringComparison.Ordinal) ||
-            compiled.Contains("\n" + Indented(declaration) + "\n", StringComparison.Ordinal),
-            "The page's declaration is not in the tests as it is written:\n" + declaration));
+            declared.Contains(declaration) || members.Contains(Indented(declaration)),
+            "The page's declaration is not one of the tests' as it is written:\n" + declaration));
     }
 
     [Fact]
@@ -113,6 +120,10 @@ public sealed partial class LoopPageTests
     // A blank line and then a line that starts at the margin: where one declaration of a block ends and the next starts.
     [GeneratedRegex("\\n\\n(?=\\S)")]
     private static partial Regex Declaration();
+
+    // The same for a member of a class at the margin, such as a test of this class.
+    [GeneratedRegex("\\n\\n(?=    \\S)")]
+    private static partial Regex Member();
 
     [GeneratedRegex("\\b(?:interface|class|record|void) (\\w+)")]
     private static partial Regex Declared();
