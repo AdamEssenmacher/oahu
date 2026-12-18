@@ -1848,4 +1848,276 @@ class OahuTextFieldStateTest {
         assertEquals(listOf("first!", "first!?"), first.proposals)
         assertEquals(listOf("second."), second.proposals)
     }
+
+    // A half of a surrogate pair of the text from before the edit that the edit left unpaired is removed too. A
+    // keyboard's deleteSurroundingText counts UTF-16 units, so a backspace after an emoji removes only its second half.
+
+    @Test
+    fun aBackspaceAfterAnEmojiTakesItsWholeSurrogatePair() {
+        val model = Model("a👍")
+        show(model)
+        select(3)
+        backspace()
+        assertShows("a", TextRange(1))
+        assertEquals(listOf("a"), model.proposals)
+    }
+
+    @Test
+    fun aForwardDeleteBeforeAnEmojiTakesItsWholeSurrogatePair() {
+        val model = Model("👍a")
+        show(model)
+        select(0)
+        forwardDelete()
+        assertShows("a", TextRange(0))
+        assertEquals(listOf("a"), model.proposals)
+    }
+
+    /** The backspace takes the skin tone's whole pair, and leaves the thumb: how much it takes is the keyboard's. */
+    @Test
+    fun aBackspaceAfterAnEmojiWithASkinToneTakesTheToneWhole() {
+        val model = Model("a👍🏽")
+        show(model)
+        select(5)
+        backspace()
+        assertShows("a👍", TextRange(3))
+        assertEquals(listOf("a👍"), model.proposals)
+    }
+
+    @Test
+    fun aDeletionOfThreeUnitsAfterAnEmojiWithASkinToneTakesTheWholeEmoji() {
+        val model = Model("a👍🏽")
+        show(model)
+        select(5)
+        ui.runOnIdle { input.deleteSurroundingText(3, 0) }
+        assertShows("a", TextRange(1))
+        assertEquals(listOf("a"), model.proposals)
+    }
+
+    /** Compose lets the caret sit between the two halves of a pair; a key typed there replaces the pair. */
+    @Test
+    fun aKeyTypedBetweenTheHalvesOfAPairTakesThePair() {
+        val model = Model("a👍b")
+        show(model)
+        select(2)
+        type("x")
+        assertShows("axb", TextRange(2))
+        assertEquals(listOf("axb"), model.proposals)
+    }
+
+    @Test
+    fun aKeyTypedOverASelectionThatStartsBetweenTheHalvesOfAPairTakesThePair() {
+        val model = Model("a👍b")
+        show(model)
+        select(2, 4)
+        type("x")
+        assertShows("ax", TextRange(2))
+        assertEquals(listOf("ax"), model.proposals)
+    }
+
+    @Test
+    fun aRefusedBackspaceAfterAnEmojiIsProposedOnceAsTheWholePair() {
+        val model = Model("a👍", refuseAll)
+        show(model)
+        select(3)
+        backspace()
+        assertShows("a👍", TextRange(3))
+        assertEquals(listOf("a"), model.proposals)
+    }
+
+    /** Only pairs of the text from before the edit count: the model's own lone half stays. */
+    @Test
+    fun aKeyAfterALoneHalfTheModelHoldsLeavesIt() {
+        val model = Model("a\uD83D")
+        show(model)
+        select(2)
+        type("b")
+        assertShows("a\uD83Db", TextRange(3))
+        assertEquals(listOf("a\uD83Db"), model.proposals)
+    }
+
+    @Test
+    fun aPairCommittedAsTwoHalvesIsProposedHalfByHalf() {
+        val model = Model("")
+        show(model)
+        type("\uD83D", "\uDC4D")
+        assertShows("👍", TextRange(2))
+        assertEquals(listOf("\uD83D", "👍"), model.proposals)
+    }
+
+    @Test
+    fun aDeletionInCodePointsAfterAnEmojiIsProposedAsItIs() {
+        val model = Model("a👍")
+        show(model)
+        select(3)
+        ui.runOnIdle { input.deleteSurroundingTextInCodePoints(1, 0) }
+        assertShows("a", TextRange(1))
+        assertEquals(listOf("a"), model.proposals)
+    }
+
+    /** Runs [edit] as one batch of the keyboard's, in one edit of the field. */
+    private fun batch(edit: InputConnection.() -> Unit) = ui.runOnIdle {
+        input.beginBatchEdit()
+        input.edit()
+        input.endBatchEdit()
+    }
+
+    /** Two changes far apart, each splitting its own pair: the half each leaves unpaired is removed. */
+    @Test
+    fun twoDeletionsInOneBatchThatEachSplitAPairTakeBothPairs() {
+        val model = Model("👍a👍")
+        show(model)
+        batch {
+            setSelection(5, 5)
+            deleteSurroundingText(1, 0)
+            setSelection(1, 1)
+            deleteSurroundingText(0, 1)
+        }
+        assertShows("a", TextRange(0))
+        assertEquals(listOf("a"), model.proposals)
+    }
+
+    /** The two stray halves are next to each other, between the two changes, and both go. */
+    @Test
+    fun twoDeletionsInOneBatchThatLeaveTwoStrayHalvesSideBySideTakeBothPairs() {
+        val model = Model("👍👍")
+        show(model)
+        batch {
+            setSelection(4, 4)
+            deleteSurroundingText(1, 0)
+            setSelection(0, 0)
+            deleteSurroundingText(0, 1)
+        }
+        assertShows("", TextRange(0))
+        assertEquals(listOf(""), model.proposals)
+    }
+
+    /** Taking the pair makes the key's change touch the deletion after it, and the two become one. */
+    @Test
+    fun aKeyBetweenTheHalvesOfAPairAndADeletionJustAfterItInOneBatchTakeThePair() {
+        val model = Model("👍b")
+        show(model)
+        batch {
+            setSelection(1, 1)
+            commitText("x", 1)
+            setSelection(4, 4)
+            deleteSurroundingText(1, 0)
+        }
+        assertShows("x", TextRange(1))
+        assertEquals(listOf("x"), model.proposals)
+    }
+
+    /** Both halves are gone already, so nothing more is taken: the "a" stays. */
+    @Test
+    fun twoBackspacesInOneBatchThatDeleteBothHalvesOfAPairTakeNothingMore() {
+        val model = Model("a👍")
+        show(model)
+        select(3)
+        batch {
+            deleteSurroundingText(1, 0)
+            deleteSurroundingText(1, 0)
+        }
+        assertShows("a", TextRange(1))
+        assertEquals(listOf("a"), model.proposals)
+    }
+
+    /** The widened backspace is made to the model's value by the rule for an edit after a model's change. */
+    @Test
+    fun aModelChangeThenABackspaceAfterAnEmojiInOneTurnTakesTheWholePairFromTheModelsValue() {
+        val model = Model("a👍")
+        changeThenEdit(model, 3, 3, "za👍") { deleteSurroundingText(1, 0) }
+        assertShows("za", TextRange(2))
+        type("x")
+        assertShows("zax", TextRange(3))
+        assertEquals(listOf("za", "zax"), model.proposals)
+    }
+
+    // Compose reports a change by the units it changed, so a pair the edit leaves whole, or makes whole, is left as
+    // it is: only a half that the edit left unpaired is removed.
+
+    /** A key typed between the halves of a pair and deleted again in one batch leaves the pair whole. */
+    @Test
+    fun aKeyTypedBetweenTheHalvesOfAPairAndDeletedInOneBatchLeavesThePair() {
+        val model = Model("a👍b")
+        show(model)
+        batch {
+            setSelection(2, 2)
+            commitText("x", 1)
+            deleteSurroundingText(1, 0)
+        }
+        assertShows("a👍b", TextRange(2))
+        assertEquals(emptyList<String>(), model.proposals)
+    }
+
+    /** The empty change left between the halves takes nothing, and the key after it is proposed. */
+    @Test
+    fun aKeyTypedBetweenTheHalvesOfAPairAndDeletedThenAKeyAtTheEndInOneBatchLeavesThePair() {
+        val model = Model("a👍b")
+        show(model)
+        batch {
+            setSelection(2, 2)
+            commitText("x", 1)
+            deleteSurroundingText(1, 0)
+            setSelection(4, 4)
+            commitText("!", 1)
+        }
+        assertShows("a👍b!", TextRange(5))
+        assertEquals(listOf("a👍b!"), model.proposals)
+    }
+
+    /** Compose reports only the low half as changed, as both emoji start with U+D83D: the high half is kept. */
+    @Test
+    fun anEmojiCommittedOverAnotherThatSharesItsHighHalfIsProposedWhole() {
+        val model = Model("👍")
+        show(model)
+        select(0, 2)
+        type("😀")
+        assertShows("😀", TextRange(2))
+        assertEquals(listOf("😀"), model.proposals)
+    }
+
+    @Test
+    fun anEmojiComposedOverAnotherThatSharesItsHighHalfIsProposedWhole() {
+        val model = Model("")
+        show(model)
+        ui.runOnIdle { input.setComposingText("👍", 1) }
+        ui.runOnIdle { input.setComposingText("😀", 1) }
+        ui.runOnIdle { input.finishComposingText() }
+        assertShows("😀", TextRange(2))
+        assertEquals(listOf("👍", "😀"), model.proposals)
+    }
+
+    @Test
+    fun anEmojiCommittedOverAnotherBetweenLettersIsProposedWhole() {
+        val model = Model("a👍b")
+        show(model)
+        select(1, 3)
+        type("😀")
+        assertShows("a😀b", TextRange(3))
+        assertEquals(listOf("a😀b"), model.proposals)
+    }
+
+    /** The two halves left, of two pairs, make "😀": a valid text, proposed as it is. */
+    @Test
+    fun aDeletionOfTheHalvesBetweenTwoEmojiThatLeavesAValidTextIsProposedAsItIs() {
+        val model = Model("👍😀")
+        show(model)
+        select(1, 3)
+        type("")
+        assertShows("😀", TextRange(1))
+        assertEquals(listOf("😀"), model.proposals)
+    }
+
+    /** The low half deleted and committed again in one batch makes the pair whole: the text is as before. */
+    @Test
+    fun aLowHalfDeletedAndCommittedAgainInOneBatchProposesNothing() {
+        val model = Model("a👍b")
+        show(model)
+        batch {
+            setSelection(3, 3)
+            deleteSurroundingText(1, 0)
+            commitText("\uDC4D", 1)
+        }
+        assertShows("a👍b", TextRange(3))
+        assertEquals(emptyList<String>(), model.proposals)
+    }
 }
