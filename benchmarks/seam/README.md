@@ -23,10 +23,11 @@ For `rows` and `document` the driver also times a read of every character of wha
 
 Each case runs its transports in turn, in four blocks each. Before a block C# collects, and the block's first samples are not kept. A sample of the three small cases is 100 calls. The summary gives the time of one call.
 
-On Android the run does two more things, which the iOS run has no need of:
+On Android the run does three more things, which the iOS run has no need of:
 
-- **It runs the cases twice and reports the second pass.** .NET compiles on the device there, and recompiles the code a run uses most while the first pass runs. Until it has, a small call takes two to five times as long. The summary gives the first pass beside the second. The iOS builds compile nothing on the device, and their blocks of samples are level from the first.
-- **It keeps the UI thread on the processor with the highest top frequency.** A phone's processors are of several speeds, and a thread that moves between them takes a different time for the same work. Before this, two measurements of the same call in one run differed by more than two times.
+- **It keeps the UI thread on the processor with the highest top frequency.** A phone's processors are of several speeds, and a thread that moves between them takes a different time for the same work.
+- **It keeps that processor busy for a fifth of a second before each block.** While C# collects, the UI thread waits, and a block of short calls that starts right after is over before the processor is back at speed. Without this the 1,000 rows read 918 µs timed and 572 µs counted in one run, and two runs of a small case differed by a third or more. With it three runs agree within 4%. That the phone slows the waiting processor is the likely reason, and was not measured.
+- **It runs the cases twice and reports the second pass.** The default build compiles on the device, and its first pass is slower for some cases: 1.5 to 1.8 times for the call that does nothing, 1.7 times for Oahu's rows, 1.3 to 1.4 times for Oahu's megabyte and 1.3 times for the peered `int`. The other cases are within 9%. The NativeAOT build compiles nothing on the device, and its two passes are within 12% of each other in every case. The summary gives the first pass beside the second.
 
 ## Where an Oahu call's time goes
 
@@ -62,13 +63,13 @@ The highest figures are read after every call of `rows` and `document` and every
 
 On iOS each counted call is in an autorelease pool of its own, as a call from an app's event is in the event's. Without one, the loop kept every native row the peered handler had made until the block ended, 25 MB of them, which no app does. The timed cases have no such pool, so on iOS whatever a call autoreleases is released outside its sample.
 
-Before a block the driver keeps the processor busy for a fifth of a second. The collection before a block leaves the processor slowed, and without this the iPhone's small cases took about twice as long counted as timed.
+Before a block the driver keeps the processor busy for a fifth of a second, on both platforms. A block here starts after a collection and, on iOS, a wait for the main thread's loop to turn, and without this the iPhone's small cases took about twice as long counted as timed.
 
 ## What it leaves out
 
 - **Drawing.** The screen reads none of the values, so nothing is laid out or drawn. Both models store into the platform's own observable state (`@Observable` on iOS, Compose snapshot state on Android), so both pay for a change's notification and neither for what a view does with it.
 - **Changes that start in C#.** Every change here answers a native call on the main thread. A change from a timer or from another thread is not measured.
-- **Bytes.** The megabyte is text because the bytes value is not merged yet. Text is validated and transcoded on the way; bytes would be copied.
+- **Bytes.** The megabyte is text. Text is validated and transcoded on the way, and bytes would be copied. The bytes value merged while this benchmark was being made and has no case here.
 - **Swift's allocations.** Swift has no collector and the run does not count its allocations one by one. On iOS the native side shows only in the time, the footprint and the malloc blocks in use.
 - **A device that is short of memory.** Nothing here makes the system reclaim memory or measures what either transport does when it must.
 - **Peers of C# classes.** Every peer here is of a native class that C# makes or calls. A C# class that native code holds, as a delegate or a listener is, has a peer of another kind, which the collectors treat differently. The run has one, the handler, and does not vary it.
@@ -88,7 +89,7 @@ A run needs a device. The iOS build is for `ios-arm64`, which no simulator runs,
 
 `pack.sh` packs the repository's packages into `.work`, which Git ignores, and the apps build from those packages as an app that installs them does. Run it again after a change under `src`.
 
-`default` is the SDK's own Release build and `aot` is NativeAOT. Anything after the form goes to the build: `-p:TieredCompilation=false` is how the run in `results` with tiering off was made. A run writes `result.csv`, `host.txt` and `summary.md` to `results/<platform>/<time>-<form>/`, and fails if a check after any case finds the two models holding different values.
+`default` is the SDK's own Release build and `aot` is NativeAOT. Anything after the form goes to the build, as `-p:TieredCompilation=false` would. A run writes `result.csv`, `host.txt` and `summary.md` to `results/<platform>/<time>-<form>/`, and fails if a check after any case finds the two models holding different values.
 
 `summarize.py` writes the summary from a `result.csv`. With `--across` and several runs of one build it writes one summary of them all: each time is the median of the runs' medians, with the lowest and the highest run beside it.
 
@@ -96,105 +97,110 @@ A run needs a device. The iOS build is for `ios-arm64`, which no simulator runs,
 
 ## Results
 
-Three runs of each build on each device, made on 2026-12-18 at commit `6a6edce3`, with the library as it is at `125bff94`. Each figure is the median of the three runs' own medians. The summaries of each build's three runs are in `results/<platform>/`, with the lowest and the highest run beside every time. "Peered against Oahu" below 1 means peered was faster.
+Three runs of each build on each phone, made on 2026-12-18 with the library as it is at `5b3802a0`. Each figure is the median of the three runs' own medians. The summaries of each build's three runs are in `results/<platform>/`, with the lowest and the highest run beside every time. "Peered against Oahu" below 1 means peered was faster.
 
 ### Time
 
-iPhone SE (2nd generation), iOS 27.2.1. The three runs' medians are within 4% of each other in every row:
+iPhone SE (2nd generation), iOS 27.2.1. The three runs' medians are within 4% of each other in every row but the default build's peered megabyte, which ran from 1.19 to 1.29 ms:
 
 | Case | Oahu, default | Peered, default | Peered against Oahu | Oahu, NativeAOT | Peered, NativeAOT | Peered against Oahu |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `noop` | 898 ns | 82 ns | 0.09× | 743 ns | 54 ns | 0.07× |
-| `count` | 2.20 µs | 874 ns | 0.40× | 1.87 µs | 1.60 µs | 0.86× |
-| `status`, four property sets | 2.56 µs | 3.97 µs | 1.55× | 2.20 µs | 7.33 µs | 3.33× |
-| `status`, one call | 2.56 µs | 1.45 µs | 0.57× | 2.20 µs | 1.93 µs | 0.88× |
-| `rows` | 1.73 ms | 3.28 ms | 1.89× | 1.56 ms | 4.99 ms | 3.20× |
+| `noop` | 888 ns | 83 ns | 0.09× | 774 ns | 54 ns | 0.07× |
+| `count` | 2.24 µs | 868 ns | 0.39× | 1.91 µs | 1.61 µs | 0.85× |
+| `status`, four property sets | 2.60 µs | 3.96 µs | 1.52× | 2.21 µs | 7.36 µs | 3.33× |
+| `status`, one call | 2.60 µs | 1.42 µs | 0.55× | 2.21 µs | 1.94 µs | 0.88× |
+| `rows` | 1.73 ms | 3.27 ms | 1.89× | 1.57 ms | 4.99 ms | 3.18× |
 | `rows`, read as UTF-8 | 259 µs | 424 µs | | 258 µs | 424 µs | |
-| `document` | 2.46 ms | 1.24 ms | 0.50× | 2.46 ms | 1.25 ms | 0.51× |
-| `document`, read as UTF-8 | 1.57 ms | 10.64 ms | | 1.57 ms | 10.64 ms | |
+| `document` | 2.54 ms | 1.28 ms | 0.50× | 2.54 ms | 1.25 ms | 0.49× |
+| `document`, read as UTF-8 | 1.57 ms | 10.64 ms | | 1.58 ms | 10.64 ms | |
 | `document`, read as UTF-16 | 2.44 ms | 11.82 ms | | 2.45 ms | 11.82 ms | |
 
-Pixel 9 Pro XL, Android 17, default build, second pass, with the lowest and the highest run:
+Pixel 9 Pro XL, Android 17, second pass. The three runs' medians are within 4% of each other in every row of the default build, and within 7% in the NativeAOT build but for Oahu's megabyte, which ran from 1.25 to 1.40 ms:
 
-| Case | Oahu | Peered | Peered against Oahu |
-| --- | ---: | ---: | ---: |
-| `noop` | 740 ns (704 to 787) | 214 ns (204 to 240) | 0.29× |
-| `count` | 1.99 µs (1.69 to 2.22) | 484 ns (437 to 634) | 0.24× |
-| `status`, four property sets | 5.03 µs (4.56 to 5.19) | 1.17 µs (1.15 to 1.19) | 0.23× |
-| `status`, one call | 5.03 µs (4.56 to 5.19) | 829 ns (801 to 1,080) | 0.16× |
-| `rows` | 5.51 ms (5.49 to 5.86) | 2.02 ms (1.89 to 2.13) | 0.37× |
-| `rows`, read | 63 µs | 61 µs | |
-| `document` | 4.16 ms (3.97 to 4.23) | 1.64 ms (1.53 to 1.68) | 0.39× |
-| `document`, read | 1.47 ms | 1.57 ms | |
+| Case | Oahu, default | Peered, default | Peered against Oahu | Oahu, NativeAOT | Peered, NativeAOT | Peered against Oahu |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `noop` | 737 ns | 209 ns | 0.28× | 861 ns | 295 ns | 0.34× |
+| `count` | 1.74 µs | 431 ns | 0.25× | 2.04 µs | 543 ns | 0.27× |
+| `status`, four property sets | 1.96 µs | 1.17 µs | 0.60× | 2.27 µs | 1.47 µs | 0.65× |
+| `status`, one call | 1.96 µs | 834 ns | 0.43× | 2.27 µs | 1.02 µs | 0.45× |
+| `rows` | 573 µs | 1.95 ms | 3.40× | 683 µs | 2.46 ms | 3.60× |
+| `rows`, read | 56 µs | 57 µs | | 56 µs | 57 µs | |
+| `document` | 1.40 ms | 1.59 ms | 1.13× | 1.39 ms | 1.62 ms | 1.17× |
+| `document`, read | 1.37 ms | 1.39 ms | | 1.37 ms | 1.41 ms | |
 
-The Pixel's split of an Oahu call. Each cell is the median of three runs, so a row's parts need not add up to its whole:
+The Pixel's split of an Oahu call in the default build. Each cell is the median of three runs, so a row's parts need not add up to its whole:
 
 | Case | Whole call | Kotlin: encode and call | C#: run and encode | Kotlin: decode and apply | Crossing, by subtraction |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `noop` | 765 ns | 322 ns | 59 ns | | 393 ns |
-| `count` | 2.66 µs | 465 ns | 153 ns | 268 ns | 1.58 µs |
-| `status` | 5.17 µs | 329 ns | 167 ns | 3.12 µs | 1.27 µs |
-| `rows` | 5.64 ms | 326 ns | 277 µs | 5.28 ms | 13 µs (−152 to 171) |
-| `document` | 4.05 ms | 427 ns | 177 µs | 4.03 ms | −157 µs (−189 to −108) |
+| `noop` | 745 ns | 346 ns | 58 ns | | 339 ns |
+| `count` | 1.69 µs | 330 ns | 120 ns | 213 ns | 1.04 µs |
+| `status` | 1.92 µs | 333 ns | 149 ns | 403 ns | 1.04 µs |
+| `rows` | 554 µs | 285 ns | 271 µs | 305 µs | −11 µs (−20 to −9) |
+| `document` | 1.71 ms (1.47 to 1.79) | 285 ns | 551 µs | 1.11 ms | 41 µs (−195 to 189) |
 
 What the times say:
 
-- A call through Oahu costs more than a call through a binding when the call does little. With nothing to do, the Oahu call takes 0.7 to 0.9 µs on the iPhone and 0.7 µs on the Pixel, against 0.05 to 0.08 µs and 0.2 µs.
-- On the iPhone Oahu is ahead once C# would otherwise cross several times for one change: four property sets, or a peer for each of 1,000 rows.
-- On the iPhone the megabyte arrives sooner as a peered string and is far slower to read, in either encoding. Arriving and one read together, Oahu takes about 4 ms and peered about 12 ms.
-- On the Pixel peered is ahead in every case, by between 2.5 and 6 times. Both transports give a Java string, so the read costs the same.
-- On the Pixel, C# is the small part of an Oahu call: 3% to 8% of it in every case, and 0.28 µs a row to change and encode 1,000 rows.
-- On the Pixel, a value with text in it spends its time in Kotlin's decoding. An `int` takes 0.27 µs to decode and apply, a row with two strings 5.3 µs, and the record with one string 3.1 µs. That is more than nine tenths of the call for the rows and the megabyte, and three fifths of it for the record. The run does not time string decoding by itself. `OahuReader.readString` makes a new `CharsetDecoder` for each string, which is the likely reason, and the memory figures below point the same way.
-- On the Pixel, a call that carries little is mostly crossing: half of the call that does nothing, and 1.2 to 1.8 µs of the call that changes an `int`. Kotlin's side of making the call, which allocates a direct buffer for the argument each time, is 0.3 to 0.5 µs more.
-- On the Pixel the first pass is slower than the second by 1.4 to 6 times for the small cases, for both transports, and by 1.1 to 1.2 times for Oahu's rows, which Kotlin's decoding decides. With .NET's tiered compilation off (`results/android/20261217-191158-default-tiering-off`, one run), the `int` and the rows take the same time in both passes, to within 1%, for both transports, and the second pass is slower than with tiering on: 2.58 µs for Oahu's `int`, against 1.69 to 2.22 µs. The record did not follow: with tiering off its second pass was the slower one, which the run does not explain.
+- **A call that does little costs more through Oahu, on both phones.** With nothing to do, the Oahu call takes 0.7 to 0.9 µs, against 0.05 to 0.08 µs peered on the iPhone and 0.2 to 0.3 µs on the Pixel. Changing an `int` takes 1.7 to 2.2 µs through Oahu and 0.4 to 1.6 µs peered.
+- **1,000 rows are faster through Oahu on both phones**, by 1.9 to 3.2 times on the iPhone and 3.4 to 3.6 times on the Pixel. Peered makes a native row through a peer for each.
+- **The record of four values goes either way.** On the iPhone Oahu is ahead of four property sets and behind one call that takes all four. On the Pixel peered is ahead both ways, by 1.5 to 2.4 times.
+- **The megabyte goes either way.** On the iPhone it arrives in half the time as a peered string and is far slower to read: arriving and one read together, Oahu takes about 4 ms and peered about 12 ms. On the Pixel Oahu is ahead by 1.1 to 1.2 times, and both give a Java string, so the read costs the same.
+- **On the Pixel, a call that carries little is mostly crossing**: 0.3 µs of the call that does nothing and 1.0 µs of the call that changes an `int` or the record, which is between a little under half and three fifths of each. Kotlin's side of making the call, which allocates a direct buffer for the argument each time, is 0.3 µs more. C# is 7% to 8% of these calls.
+- **On the Pixel, the rows divide evenly**: 0.27 µs a row for C# to change and encode it, and 0.30 µs a row for Kotlin to decode and apply it. For the megabyte Kotlin's side is 1.1 ms and C#'s 0.55 ms.
+- **The split's whole megabyte call does not agree with the timed case**: 1.71 ms against 1.40 ms, with the split's own runs from 1.47 to 1.79 ms. The run does not explain it. Every megabyte now allocates its own buffer in C#, as the memory figures show, and what that costs may differ from one block to the next.
+
+The Kotlin reader's strings are why the Pixel's figures are what they are. Until `5b3802a0` the reader made a `CharsetDecoder` for each string, and this benchmark's runs of that morning, made without the warm-up before each block, gave 5.5 ms for the rows, 4.2 ms for the megabyte and 5.0 µs for the record, with peered ahead in every case.
 
 ### Memory
 
-Pixel 9 Pro XL, default build. "Highest" is over the block's start:
+Pixel 9 Pro XL, default build. "Highest" is over the block's start. The NativeAOT build allocates and collects the same, and its figures are in its summary:
 
 | Case | Transport | Time, a call | C# allocated, a call | C# collections, and their pauses in all | Java allocated, a call | ART collections, and their time in all | Native heap, highest | Java heap, highest | Global references, highest |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `noop` | Oahu | 867 ns | 56 B | 0 | 263 B | 0 | 1 KB | 5.0 MB | 45 |
-| `noop` | Peered | 243 ns | 0 B | 0 | 0 B | 0 | 0 KB | 0.03 MB | 45 |
-| `count` | Oahu | 1.81 µs | 56 B | 0 | 560 B | 0 | 9 KB | 10.7 MB | 45 |
-| `count` | Peered | 502 ns | 0 B | 0 | 15 B | 0 | 1 KB | 0.3 MB | 45 |
-| `status` | Oahu | 4.68 µs | 56 B | 0 | 1.2 KB | 0 | 8.9 MB | 23.8 MB | 45 |
-| `status` | Peered, four property sets | 1.26 µs | 0 B | 0 | 64 B | 0 | 1 KB | 1.2 MB | 45 |
-| `status` | Peered, one call | 949 ns | 0 B | 0 | 64 B | 0 | 0 KB | 1.2 MB | 45 |
-| `rows` | Oahu | 6.47 ms | 118 KB | 5, 4.7 ms | 868 KB | 0 | 172 MB | 170 MB | 45 |
-| `rows` | Peered | 2.06 ms | 63 KB | 3, 15.4 ms | 107 KB | 0 | 0.8 MB | 20.8 MB | 45 |
-| `rows` | Peered, peers kept | 29.61 ms | 144 KB | 9, all of everything, 1.29 s | 109 KB | 5, 52 ms | 14.9 MB | 4.8 MB | 46,045 |
-| `document` | Oahu | 4.12 ms | 56 B | 0 | 6.7 MB | 5, 134 ms | 19 KB | 222 MB | 45 |
-| `document` | Peered | 1.65 ms | 0 B | 0 | 1.0 MB | 0 | 0 KB | 100 MB | 45 |
+| `noop` | Oahu | 694 ns | 56 B | 0 | 263 B | 0 | 1 KB | 5.0 MB | 45 |
+| `noop` | Peered | 200 ns | 0 B | 0 | 0 B | 0 | 0 KB | 0.03 MB | 45 |
+| `count` | Oahu | 1.67 µs | 56 B | 0 | 568 B | 0 | 10 KB | 10.9 MB | 45 |
+| `count` | Peered | 422 ns | 0 B | 0 | 15 B | 0 | 1 KB | 0.3 MB | 45 |
+| `status` | Oahu | 1.93 µs | 56 B | 0 | 712 B | 0 | 9 KB | 13.6 MB | 45 |
+| `status` | Peered, four property sets | 1.14 µs | 0 B | 0 | 64 B | 0 | 1 KB | 1.2 MB | 45 |
+| `status` | Peered, one call | 796 ns | 0 B | 0 | 64 B | 0 | 0 KB | 1.2 MB | 45 |
+| `rows` | Oahu | 557 µs | 118 KB | 5, 2.9 ms | 180 KB | 0 | 4 KB | 35.2 MB | 45 |
+| `rows` | Peered | 1.91 ms | 63 KB | 3, 13.8 ms | 107 KB | 0 | 0.8 MB | 20.8 MB | 45 |
+| `rows` | Peered, peers kept | 27.26 ms | 144 KB | 8, all of everything, 1.15 s | 109 KB | 5, 54 ms | 12.2 MB | 4.8 MB | 46,045 |
+| `document` | Oahu | 1.33 ms | 1.0 MB | 1, 0.7 ms | 2.0 MB | 0 | 6 KB | 201 MB | 45 |
+| `document` | Peered | 1.54 ms | 0 B | 0 | 1.0 MB | 0 | 0 KB | 100 MB | 45 |
 
-iPhone SE (2nd generation). The small cases and `document` set off no collection in either build, and the footprint did not move by more than 0.3 MB in any of them, so the table gives `rows`:
+iPhone SE (2nd generation). The small cases set off no collection in either build and their footprint did not move, so the table gives `rows` and `document`:
 
-| Build | Transport | Time, a call | C# allocated, a call | C# collections, and their pauses in all | Footprint, highest | Footprint after collecting | Collecting after |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| default | Oahu | 1.88 ms | 118 KB | 5, 2.2 ms | 0.2 MB | 0.2 MB | 1.2 ms |
-| default | Peered | 3.72 ms | 100 KB | 3, 27.3 ms | 9.1 MB | 7.6 MB | 10.9 ms |
-| default | Peered, peers kept | 3.61 ms | 241 KB | 4, 44.8 ms | 50.0 MB | 38.4 MB | 32.2 ms |
-| NativeAOT | Oahu | 1.70 ms | 118 KB | 5, 2.1 ms | 0 MB | 0 MB | 1.1 ms |
-| NativeAOT | Peered | 5.53 ms | 403 KB | 19, 45.1 ms | 9.2 MB | 6.3 MB | 10.3 ms |
-| NativeAOT | Peered, peers kept | 5.80 ms | 552 KB | 21, 127.8 ms | 51.2 MB | 40.2 MB | 26.1 ms |
+| Case | Build | Transport | Time, a call | C# allocated, a call | C# collections, and their pauses in all | Footprint, highest | Footprint after collecting | Collecting after |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `rows` | default | Oahu | 1.88 ms | 118 KB | 5, 2.3 ms | 0.3 MB | 0.2 MB | 1.2 ms |
+| `rows` | default | Peered | 3.74 ms | 106 KB | 3, 28.4 ms | 9.8 MB | 8.0 MB | 7.7 ms |
+| `rows` | default | Peered, peers kept | 3.58 ms | 228 KB | 4, 38.5 ms | 46.8 MB | 35.4 MB | 34.3 ms |
+| `rows` | NativeAOT | Oahu | 1.72 ms | 118 KB | 5, 2.1 ms | 0.1 MB | 0.1 MB | 1.1 ms |
+| `rows` | NativeAOT | Peered | 5.53 ms | 403 KB | 19, 45.0 ms | 9.0 MB | 6.1 MB | 10.4 ms |
+| `rows` | NativeAOT | Peered, peers kept | 5.80 ms | 552 KB | 21, 128.4 ms | 51.2 MB | 40.2 MB | 25.5 ms |
+| `document` | default | Oahu | 2.78 ms | 1.0 MB | 2, 2.0 ms | 55.0 MB | 1.0 MB | 2.3 ms |
+| `document` | default | Peered | 1.29 ms | 97 B | 0 | 0 MB | 0 MB | 2.2 ms |
+| `document` | NativeAOT | Oahu | 2.78 ms | 1.0 MB | 2, 2.1 ms | 55.0 MB | 1.0 MB | 2.2 ms |
+| `document` | NativeAOT | Peered | 1.28 ms | 0 B | 0 | 0 MB | 0 MB | 2.1 ms |
 
 A small call on the iPhone allocates 152 B in C# through Oahu and 96 B peered in the default build, and 48 B and nothing in the NativeAOT build.
 
 What the memory figures say:
 
-- **Small calls cost little either way.** In 20,000 calls neither transport set off a collection on either device. Oahu allocates 48 to 152 B in C# for a call and peered 0 to 96 B. On the Pixel, Oahu's Kotlin side allocates 0.3 to 1.2 KB for a call where peered allocates 0 to 64 B, so the Java heap grew by 5 to 24 MB over a block, against 0.03 to 1.2 MB.
-- **Oahu's use of global references does not grow with what it carries.** It held 45 through every case, the app's own. Peered holds one for each native object C# has a peer of.
-- **Peers left to the collectors are the costliest thing measured.** On the Pixel the block reached 46,045 global references. .NET for Android collects everything each time nine tenths of Android's 51,200 are in use, and the log has "46080 outstanding GREFs. Performing a full GC!" for each of those collections. A call took 29.6 ms where the same call took 2.06 ms with its peers disposed. On the iPhone there is no such limit and the call took about the same time, and the footprint rose by 50 MB, 38 to 40 MB of which was still held after a collection.
-- **A C# collection pauses for longer with peered rows, though every peer was disposed.** In the default builds each collection paused about 0.4 ms on the iPhone and 0.9 ms on the Pixel with Oahu, and about 9 ms and 5 ms with peered. Oahu collected more often, five times against three, and paused for less in all.
-- **On the iPhone, Oahu's rows are lighter in every figure but the bytes C# allocates in the default build**, where it allocates 118 KB against 100 KB. In the NativeAOT build peered allocates 403 KB and collects 19 times.
-- **On the Pixel, Oahu's Kotlin side is the heaviest allocator in the run.** For the rows it allocates 868 KB of Java objects a call against peered's 107 KB, and for the megabyte 6.7 MB against 1.0 MB, with five ART collections in the 100 calls where peered had none.
-- **On the Pixel, each string Oahu decodes also holds native memory until ART collects.** The native heap grew by nothing for the `int`, 464 B a call for the record with its one string, and 880 KB a call for 1,000 rows with two strings each: 450 to 464 B a string, the same in all three runs. ART did not collect during the rows' 200 calls, so the native heap was 172 MB up at their end, and collecting both sides after them took 79 ms, against 41 ms after peered's. The run did not isolate the cause. A `CharsetDecoder` made for each string, each with a native converter, fits it.
+- **Small calls cost little either way.** In 20,000 calls neither transport set off a collection on either phone. Oahu allocates 48 to 152 B in C# for a call and peered 0 to 96 B. On the Pixel, Oahu's Kotlin side allocates 0.3 to 0.7 KB for a call where peered allocates 0 to 64 B, so the Java heap grew by 5 to 14 MB over a block, against 0.03 to 1.2 MB.
+- **Oahu's use of global references does not grow with what it carries.** It held the app's own 45 through every case. Peered holds one for each native object C# has a peer of.
+- **Peers left to the collectors are the costliest thing measured.** On the Pixel the block reached 46,045 global references. .NET for Android collects everything each time nine tenths of Android's 51,200 are in use, and the log has "46080 outstanding GREFs. Performing a full GC!" for those collections. A call took 27 ms where the same call took 1.9 ms with its peers disposed. On the iPhone there is no such limit and the call took about the same time, and the footprint rose by 47 to 51 MB, 35 to 40 MB of which was still held after a collection.
+- **A C# collection pauses for longer with peered rows, though every peer was disposed.** In the default builds each collection paused about 0.5 ms on the iPhone and 0.6 ms on the Pixel with Oahu, and about 9 ms and 5 ms with peered. Oahu collected more often, five times against three, and paused for less in all.
+- **For the rows Oahu allocates more than peered and holds less.** It allocates 118 KB in C# against 63 to 106 KB in the default builds, and on the Pixel 180 KB of Java objects against 107 KB. The iPhone's footprint rose by 0.3 MB at most, against 9 to 10 MB peered. In the iPhone's NativeAOT build peered allocates 403 KB in C# and collects 19 times.
+- **Every megabyte through Oahu allocates a megabyte in C#.** The exporter keeps a writer for the next message only while its buffer is 1 MB or smaller, and this message is a few bytes over, so each call allocates a new one. In 100 calls that made one or two collections of everything, paused 0.5 to 2.1 ms in all, and on the iPhone a footprint 55 MB over its start at the highest. How much shorter a string must be to allocate nothing depends on how the writer's buffer grows, which the run did not try. Peered allocates nothing in C# for it.
+- **On the Pixel the megabyte is two megabytes of Java objects through Oahu and one peered**, and neither made ART collect in 100 calls.
 
 ### What the figures do not say
 
 - What decides the crossing's time on the Pixel, or how it divides between the way in and the way out. It is a remainder, not a measurement.
 - Where an Oahu call's time goes on the iPhone. The split is in the Android run only.
-- Anything about NativeAOT on Android. On this branch the app builds and ends at its first call from Kotlin, because the type map NativeAOT uses calls the port's connector by a name `AdamE.Oahu.Android` does not give it.
-- How either does on another device. Each table is one device, and three runs of it made within fifteen minutes.
-- How long the collectors pause the app when peers are kept on the Pixel. The pauses .NET counted came to 1.22 to 1.31 s in the three runs here and to 0.11 s in a fourth run of the same code that is not kept, while a call took 29 ms in all four. The time is steady and the count of pauses is not.
+- How either does on another device. Each table is one phone, and three runs of it made within ten minutes.
+- How long the collectors pause the app when peers are kept on the Pixel. The pauses .NET counted came to between 0.09 and 2.2 s in the six runs here, while a call took 27 to 30 ms in all of them. The time is steady and the count of pauses is not.
 - What an app that makes fewer peers at a time would see. 1,000 peers a call, 200 times, is chosen to reach Android's limit. An app that makes a few hundred in its life never gets near it.
+- Why the default build's first pass is slower for some cases. That the NativeAOT build's passes are level points at compiling on the device, and no run here turned that compiling off with the warm-up in place.

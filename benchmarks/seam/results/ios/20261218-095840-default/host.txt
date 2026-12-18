@@ -1,5 +1,0 @@
-build: default
-build arguments: none
-commit: 6a6edce366a498bd2e5ca75cc36dda2096573eef
-xcode: Xcode 27.2 Build version 27B52 
-dotnet: 11.0.100

@@ -14,10 +14,9 @@ set -euo pipefail
 # The app writes its result to its external files folder when the run is done. The script installs the app, has the
 # device compile all of its Java and Kotlin ahead of time, as an installed app's hot code is and a fresh install's is
 # not, deletes a result an earlier run left, starts the app and waits for the file. It changes nothing else of the
-# device, and leaves the app installed. It does none of that, and ends with status 3, unless the device is idle. It fails unless the run wrote its last line and the summary finds samples and
-# no failed check.
-#
-# The script prints the app's last errors when the app ends before its result.
+# device, and leaves the app installed. It does none of that, and ends with status 3, unless the device is idle. It
+# fails unless the run wrote its last line and the summary finds samples and no failed check, and prints the app's
+# last errors when the app ends before its result.
 if (( $# < 1 )); then
     echo 'Usage: run-android.sh SERIAL [default|aot] [BUILD_ARGUMENT...]' >&2
     exit 2

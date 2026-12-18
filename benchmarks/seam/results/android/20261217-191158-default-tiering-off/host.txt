@@ -1,6 +1,0 @@
-build: default
-build arguments: -p:TieredCompilation=false
-commit: 1f7ca914d6f1f67d286c6b71b41bd3e42f103e1d with changes
-dotnet: 11.0.100
-java: openjdk version "21.0.12.1" 2026-08-18 LTS
-dexopt: status=speed
