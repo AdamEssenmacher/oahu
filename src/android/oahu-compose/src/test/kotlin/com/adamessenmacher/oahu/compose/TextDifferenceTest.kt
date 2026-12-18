@@ -239,10 +239,17 @@ class TextDifferenceTest {
 
     @Test
     fun aChangeInTextTheModelDidNotChangeIsMadeToTheModelsValue() = check(places, { it.label }) {
-        TextDifference.place(it.base, it.model, it.start, it.end, it.r)?.text == it.placed
+        place(it.base, it.model, it.start, it.end, it.r)?.text == it.placed
     }
 
-    /** As [Place], with the selection the edit left in the typed text, in UTF-16, and where it is in the text made. */
+    /** [TextDifference.place] with the selections a key leaves: the replaced range before it and a caret after it. */
+    private fun place(base: String, model: String, start: Int, end: Int, r: String) =
+        TextDifference.place(base, model, start, end, r, TextRange(start, end), TextRange(start + r.length))
+
+    /**
+     * As [Place], with the selection from before the edit, of [base], and the one it left in the typed text, in UTF-16,
+     * and where each is carried, or null for both where the model's value wins.
+     */
     private class Carry(
         val label: String,
         val base: String,
@@ -250,31 +257,64 @@ class TextDifferenceTest {
         val start: Int,
         val end: Int,
         val r: String,
-        val selection: TextRange,
-        val carried: TextRange,
+        val before: TextRange,
+        val after: TextRange,
+        val carriedBefore: TextRange?,
+        val carriedAfter: TextRange?,
     )
 
     private val carries = listOf(
-        Carry("a key at the end", "ab", "zz", 2, 2, "c", TextRange(3), TextRange(3)),
-        Carry("a key that leaves the caret before it", "ab", "zz", 2, 2, "c", TextRange(2), TextRange(2)),
-        Carry("a caret set inside the part the model changed", "ab", "zzzz", 2, 2, "c", TextRange(1), TextRange(4)),
-        Carry("a key in a run of equal letters", "ab", "Zab", 1, 1, "b", TextRange(2), TextRange(3)),
-        Carry("a backspace in a run of equal letters", "aab", "aabZ", 0, 1, "", TextRange(0), TextRange(0)),
-        Carry("a backspace of the first of two equal letters", "aab", "aZb", 0, 1, "", TextRange(0), TextRange(0)),
-        Carry("a key before text the model added", "ab", "abZ", 1, 1, "b", TextRange(2), TextRange(2)),
-        Carry("a key at the start of the part the model changed", "aXa", "bXa", 0, 0, "a", TextRange(1), TextRange(1)),
-        Carry("an emoji after text the model added", "ab", "Zab", 2, 2, "👍🏽", TextRange(6), TextRange(7)),
-        Carry("a range stays a range", "abcd", "abcdZ", 2, 2, "x", TextRange(2, 3), TextRange(2, 3)),
-        Carry("a reversed range stays reversed", "ab", "abZ", 0, 0, "xy", TextRange(2, 0), TextRange(2, 0)),
-        Carry("a backspace after text the model added, raf:7d1c904215", "ab", "aZb", 1, 2, "", TextRange(1), TextRange(2)),
-        Carry("a backspace before text the model added", "ab", "aZb", 0, 1, "", TextRange(0), TextRange(0)),
-        Carry("a key after text the model added", "ab", "aZb", 2, 2, "c", TextRange(3), TextRange(4)),
-        Carry("a key before text the model added", "ab", "aZb", 0, 0, "c", TextRange(1), TextRange(1)),
+        Carry("a key at the end", "ab", "zz", 2, 2, "c", TextRange(2), TextRange(3), TextRange(2), TextRange(3)),
+        Carry("a key that leaves the caret before it", "ab", "zz", 2, 2, "c", TextRange(2), TextRange(2), TextRange(2), TextRange(2)),
+        Carry("a caret set inside the part the model changed", "ab", "zzzz", 2, 2, "c", TextRange(2), TextRange(1), null, null),
+        Carry("a key in a run of equal letters", "ab", "Zab", 1, 1, "b", TextRange(1), TextRange(2), TextRange(2), TextRange(3)),
+        Carry("a backspace in a run of equal letters", "aab", "aabZ", 0, 1, "", TextRange(1), TextRange(0), TextRange(1), TextRange(0)),
+        Carry("a backspace of the first of two equal letters", "aab", "aZb", 0, 1, "", TextRange(1), TextRange(0), TextRange(1), TextRange(0)),
+        Carry("a key before text the model added", "ab", "abZ", 1, 1, "b", TextRange(1), TextRange(2), TextRange(1), TextRange(2)),
+        Carry("a key at the start of the part the model changed", "aXa", "bXa", 0, 0, "a", TextRange(0), TextRange(1), TextRange(0), TextRange(1)),
+        Carry("an emoji after text the model added", "ab", "Zab", 2, 2, "👍🏽", TextRange(2), TextRange(6), TextRange(3), TextRange(7)),
+        Carry("a range stays a range", "abcd", "abcdZ", 2, 2, "x", TextRange(2), TextRange(2, 3), TextRange(2), TextRange(2, 3)),
+        Carry("a reversed range stays reversed", "ab", "abZ", 0, 0, "xy", TextRange(0), TextRange(2, 0), TextRange(0), TextRange(2, 0)),
+        Carry(
+            "a backspace after text the model added, raf:7d1c904215 and the mirror of raf:b93a656826", "ab", "aZb", 1, 2,
+            "", TextRange(2), TextRange(1), TextRange(3), TextRange(2),
+        ),
+        Carry(
+            "a backspace before text the model added, raf:b93a656826", "ab", "aZb", 0, 1, "", TextRange(1), TextRange(0),
+            TextRange(1), TextRange(0),
+        ),
+        Carry("a key after text the model added", "ab", "aZb", 2, 2, "c", TextRange(2), TextRange(3), TextRange(3), TextRange(4)),
+        Carry("a key before text the model added", "ab", "aZb", 0, 0, "c", TextRange(0), TextRange(1), TextRange(0), TextRange(1)),
+        Carry(
+            "a selection after the edit that ends where the model added text, raf:cbf844b5d6", "abc", "aZbc", 3, 3, "x",
+            TextRange(3), TextRange(0, 1), null, null,
+        ),
+        Carry(
+            "a selection before the edit that starts where the model added text, raf:cbf844b5d6", "abc", "aZbc", 0, 0,
+            "x", TextRange(0), TextRange(2, 3), null, null,
+        ),
+        Carry(
+            "a selection that ends inside the part the model replaced", "abcd", "aXYZd", 4, 4, "x", TextRange(4),
+            TextRange(0, 2), null, null,
+        ),
+        Carry(
+            "a selection from before the edit that ends where the model added text", "abc", "aZbc", 3, 3, "x",
+            TextRange(0, 1), TextRange(4), null, null,
+        ),
+        Carry(
+            "a selection that holds the whole of the part the model replaced", "abcd", "aXYZd", 4, 4, "x", TextRange(4),
+            TextRange(0, 5), TextRange(5), TextRange(0, 6),
+        ),
+        Carry(
+            "a selection from before the edit that holds the whole of the part", "abcd", "aXYZd", 4, 4, "x",
+            TextRange(0, 4), TextRange(5), TextRange(0, 5), TextRange(6),
+        ),
     )
 
     @Test
-    fun theSelectionAnEditLeftIsCarriedByTheLengths() = check(carries, { it.label }) {
-        TextDifference.place(it.base, it.model, it.start, it.end, it.r)?.carry(it.selection) == it.carried
+    fun eachSelectionIsCarriedByTheLengthsOrTheModelsValueWins() = check(carries, { it.label }) {
+        val placed = TextDifference.place(it.base, it.model, it.start, it.end, it.r, it.before, it.after)
+        placed?.selectionBefore == it.carriedBefore && placed?.selectionAfter == it.carriedAfter
     }
 
     /** Random texts over letters, an emoji, a letter with a combining mark and regional indicators. */
@@ -292,6 +332,33 @@ class TextDifferenceTest {
             val ends = List(2) { random.nextInt(units.size + 1) }.sorted()
             return TextDifference.utf16(ends[0], units) to TextDifference.utf16(ends[1], units)
         }
+
+        /** A selection of [text] between graphemes, sometimes reversed. */
+        fun selection(text: String): TextRange {
+            val units = graphemes(text)
+            return TextRange(
+                TextDifference.utf16(random.nextInt(units.size + 1), units),
+                TextDifference.utf16(random.nextInt(units.size + 1), units),
+            )
+        }
+
+        /** A selection with both ends from [from] to [to], sometimes reversed. */
+        fun within(from: Int, to: Int) = TextRange(from + random.nextInt(to - from + 1), from + random.nextInt(to - from + 1))
+    }
+
+    /** The part of [base] the model may have changed in [model], in UTF-16, and whether the model only added text. */
+    private class Part(val from: Int, val to: Int, val onlyAdded: Boolean)
+
+    private fun part(base: String, model: String): Part {
+        val b = graphemes(base)
+        val m = graphemes(model)
+        val shorter = minOf(b.size, m.size)
+        val prefix = (0..shorter).last { b.subList(0, it) == m.subList(0, it) }
+        val suffix = (0..shorter).last { b.subList(b.size - it, b.size) == m.subList(m.size - it, m.size) }
+        val overlap = maxOf(0, prefix + suffix - shorter)
+        val from = TextDifference.utf16(prefix - overlap, b)
+        val to = TextDifference.utf16(b.size - (suffix - overlap), b)
+        return Part(from, to, m.size > b.size && prefix + suffix >= b.size)
     }
 
     /** For random texts and changes, putting the replaced range of the shown text back in place of the change gives the model's value. */
@@ -306,7 +373,7 @@ class TextDifferenceTest {
             if (model == base) return@repeat
             val (start, end) = changes.range(base)
             val r = changes.replacement()
-            val result = TextDifference.place(base, model, start, end, r) ?: return@repeat
+            val result = place(base, model, start, end, r) ?: return@repeat
             placed++
             val back = result.text.substring(0, result.at) + base.substring(start, end) +
                 result.text.substring(result.at + r.length)
@@ -331,53 +398,109 @@ class TextDifferenceTest {
             val model = changes.text()
             if (model == base) return@repeat
             val (start, end) = changes.range(base)
-            if (TextDifference.place(base, model, start, end, changes.replacement()) == null) {
+            if (place(base, model, start, end, changes.replacement()) == null) {
                 refused++
                 return@repeat
             }
             placed++
-            val b = graphemes(base)
-            val m = graphemes(model)
-            val shorter = minOf(b.size, m.size)
-            val prefix = (0..shorter).last { b.subList(0, it) == m.subList(0, it) }
-            val suffix = (0..shorter).last { b.subList(b.size - it, b.size) == m.subList(m.size - it, m.size) }
-            val overlap = maxOf(0, prefix + suffix - shorter)
-            val us = TextDifference.units(start, b)
-            val ue = TextDifference.units(end, b)
-            if (ue > prefix - overlap && us < b.size - (suffix - overlap)) failures += "\"$base\" to \"$model\", $start..$end"
+            val part = part(base, model)
+            if (end > part.from && start < part.to) failures += "\"$base\" to \"$model\", $start..$end"
         }
         assertTrue("${failures.size} cases, first ${failures.take(5)}", failures.isEmpty())
         assertTrue(placed > 0 && refused > 0)
     }
 
     /**
-     * For random texts and changes, every UTF-16 offset of the change's own text in the typed text, from its start to
-     * its end, keeps its place in that text once carried, also where the model's part is empty on either side.
+     * For random texts and changes, a selection that lies within the change's own text, in the shown text or in the
+     * typed text, keeps its place in that text once carried, on either side of the model's part.
      */
     @Test
-    fun anOffsetInTheChangesOwnTextKeepsItsPlaceInIt() {
+    fun aSelectionWithinTheChangesOwnTextKeepsItsPlaceInIt() {
         val changes = Changes(9053)
         val failures = mutableListOf<String>()
-        var placed = 0
-        var emptyBefore = 0
-        var emptyAfter = 0
+        var placedBefore = 0
+        var placedAfter = 0
         repeat(5000) {
             val base = changes.text()
             val model = changes.text()
             if (model == base) return@repeat
             val (start, end) = changes.range(base)
             val r = changes.replacement()
-            val result = TextDifference.place(base, model, start, end, r) ?: return@repeat
-            placed++
-            if (result.typedStart == result.typedEnd) if (result.before) emptyBefore++ else emptyAfter++
-            for (offset in start..start + r.length) {
-                if (result.carry(offset) - result.at != offset - start) {
-                    failures += "\"$base\" to \"$model\", $start..$end with \"$r\" at $offset: ${result.carry(offset)}"
-                }
+            if (place(base, model, start, end, r) == null) return@repeat
+            val before = changes.within(start, end)
+            val after = changes.within(start, start + r.length)
+            val result = TextDifference.place(base, model, start, end, r, before, after)
+            val label = "\"$base\" to \"$model\", $start..$end with \"$r\", $before and $after"
+            if (result == null) {
+                failures += "$label: no place"
+                return@repeat
+            }
+            if (result.before) placedBefore++ else placedAfter++
+            val baseAt = result.at - start
+            val keptBefore = TextRange(before.start + baseAt, before.end + baseAt)
+            val keptAfter = TextRange(after.start - start + result.at, after.end - start + result.at)
+            if (result.selectionBefore != keptBefore || result.selectionAfter != keptAfter) {
+                failures += "$label: ${result.selectionBefore} and ${result.selectionAfter}"
             }
         }
         assertTrue("${failures.size} cases, first ${failures.take(5)}", failures.isEmpty())
-        assertTrue("$placed placed, $emptyBefore empty before, $emptyAfter empty after", emptyBefore > 0 && emptyAfter > 0)
+        assertTrue("$placedBefore before, $placedAfter after", placedBefore > 0 && placedAfter > 0)
+    }
+
+    /**
+     * For random texts, changes and selections, each carried selection holds the same text as the range it came from,
+     * or, where that range held the whole of the model's part, that text with the model's part in its place, and never
+     * a piece of the model's part. Cases are met where a selection lies within the change, where its ends are each
+     * carried by themselves, and where an end has no place inside a part the model replaced or where it only added.
+     */
+    @Test
+    fun aCarriedSelectionHoldsTheTextItHeldOrTheModelsWholePart() {
+        val changes = Changes(9054)
+        val failures = mutableListOf<String>()
+        var within = 0
+        var apart = 0
+        var refusedReplaced = 0
+        var refusedAdded = 0
+        repeat(20000) {
+            val base = changes.text()
+            val model = changes.text()
+            if (model == base) return@repeat
+            val (start, end) = changes.range(base)
+            val r = changes.replacement()
+            val typed = base.substring(0, start) + r + base.substring(end)
+            val placedAlone = place(base, model, start, end, r) ?: return@repeat
+            val before = if (changes.random.nextBoolean()) changes.within(start, end) else changes.selection(base)
+            val after = if (changes.random.nextBoolean()) changes.within(start, start + r.length) else changes.selection(typed)
+            val part = part(base, model)
+            val result = TextDifference.place(base, model, start, end, r, before, after)
+            if (result == null) {
+                if (part.onlyAdded) refusedAdded++ else refusedReplaced++
+                return@repeat
+            }
+            val inEdit = before.min >= start && before.max <= end && after.min >= start && after.max <= start + r.length
+            if (inEdit) within++ else apart++
+            val shift = model.length - base.length
+            val grown = if (placedAlone.before) r.length - (end - start) else 0
+            val label = "\"$base\" to \"$model\", $start..$end with \"$r\", $before and $after"
+            fun holds(from: String, range: TextRange, fromPart: IntRange, to: String, carried: TextRange, toPart: IntRange) {
+                val held = from.substring(range.min, range.max)
+                val now = to.substring(carried.min, carried.max)
+                val whole = range.min <= fromPart.first && range.max >= fromPart.last
+                val withPart = if (!whole) null else from.substring(range.min, fromPart.first) +
+                    to.substring(toPart.first, toPart.last) + from.substring(fromPart.last, range.max)
+                val piece = carried.min < toPart.last && carried.max > toPart.first &&
+                    !(carried.min <= toPart.first && carried.max >= toPart.last)
+                if (piece || (now != held && !(whole && now == withPart))) failures += "$label: $range to $carried"
+            }
+            holds(base, before, part.from..part.to, model, result.selectionBefore, part.from..part.to + shift)
+            val typedPart = part.from + grown..part.to + grown
+            holds(typed, after, typedPart, result.text, result.selectionAfter, typedPart.first..typedPart.last + shift)
+        }
+        assertTrue("${failures.size} cases, first ${failures.take(5)}", failures.isEmpty())
+        assertTrue(
+            "$within within, $apart apart, $refusedReplaced refused in a replaced part, $refusedAdded where only added",
+            within > 0 && apart > 0 && refusedReplaced > 0 && refusedAdded > 0,
+        )
     }
 
     private fun words(length: Int): List<String> =

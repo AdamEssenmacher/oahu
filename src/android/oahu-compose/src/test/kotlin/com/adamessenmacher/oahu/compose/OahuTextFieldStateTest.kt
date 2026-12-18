@@ -1157,12 +1157,9 @@ class OahuTextFieldStateTest {
         assertEquals(listOf("zzc", "zzxc"), model.proposals)
     }
 
-    /**
-     * The batch is one edit, which leaves the caret at 1 of "abc", inside the part the model replaced with "zzzz": the
-     * caret rule puts it at the end of what replaced it, before the "c".
-     */
+    /** The batch is one edit, which leaves the caret at 1 of "abc", inside the part the model replaced with "zzzz". */
     @Test
-    fun aModelChangeThenAKeyAndASelectionInOneBatchCarriesTheSelectionIntoTheModelsValue() {
+    fun aModelChangeThenAKeyAndASelectionInsideWhatItChangedInOneBatchShowTheModelsValue() {
         val model = Model("ab")
         changeThenEdit(model, 2, 2, "zzzz") {
             beginBatchEdit()
@@ -1170,10 +1167,74 @@ class OahuTextFieldStateTest {
             setSelection(1, 1)
             endBatchEdit()
         }
-        assertShows("zzzzc", TextRange(4))
-        type("x")
-        assertShows("zzzzxc", TextRange(5))
-        assertEquals(listOf("zzzzc", "zzzzxc"), model.proposals)
+        assertShows("zzzz", TextRange(4))
+        assertEquals(emptyList<String>(), model.proposals)
+    }
+
+    // A selection set apart from the edit must have one place in the model's value, or the model's value wins.
+
+    /** raf:cbf844b5d6. The selected "a" ends where the model added the "Z". */
+    @Test
+    fun aModelChangeThenAKeyAndASelectionEndingWhereItAddedTextInOneBatchShowTheModelsValue() {
+        val model = Model("abc")
+        changeThenEdit(model, 3, 3, "aZbc") {
+            beginBatchEdit()
+            commitText("x", 1)
+            setSelection(0, 1)
+            endBatchEdit()
+        }
+        assertShows("aZbc", TextRange(4))
+        assertEquals(emptyList<String>(), model.proposals)
+    }
+
+    @Test
+    fun aModelChangeThenAKeyAndASelectionStartingWhereItAddedTextInOneBatchShowTheModelsValue() {
+        val model = Model("abc")
+        changeThenEdit(model, 0, 0, "aZbc") {
+            beginBatchEdit()
+            commitText("x", 1)
+            setSelection(2, 3)
+            endBatchEdit()
+        }
+        assertShows("aZbc", TextRange(0))
+        assertEquals(emptyList<String>(), model.proposals)
+    }
+
+    @Test
+    fun aModelChangeThenAKeyAndASelectionEndingInsideWhatItReplacedInOneBatchShowTheModelsValue() {
+        val model = Model("abcd")
+        changeThenEdit(model, 4, 4, "aXYZd") {
+            beginBatchEdit()
+            commitText("x", 1)
+            setSelection(0, 2)
+            endBatchEdit()
+        }
+        assertShows("aXYZd", TextRange(5))
+        assertEquals(emptyList<String>(), model.proposals)
+    }
+
+    /**
+     * raf:b93a656826. The caret from before the backspace goes with it, before the "Z" the model added, so the next
+     * backspace meets the "a" again.
+     */
+    @Test
+    fun aModelChangeThenARefusedBackspaceBeforeTextItAddedInOneTurnRestoresTheCaretBeforeThatText() {
+        val model = Model("ab", refuseAll)
+        changeThenEdit(model, 1, 1, "aZb") { deleteSurroundingText(1, 0) }
+        assertShows("aZb", TextRange(1))
+        backspace()
+        assertShows("aZb", TextRange(1))
+        assertEquals(listOf("Zb", "Zb"), model.proposals)
+    }
+
+    @Test
+    fun aModelChangeThenARefusedBackspaceAfterTextItAddedInOneTurnRestoresTheCaretAfterThatText() {
+        val model = Model("ab", refuseAll)
+        changeThenEdit(model, 2, 2, "aZb") { deleteSurroundingText(1, 0) }
+        assertShows("aZb", TextRange(3))
+        backspace()
+        assertShows("aZb", TextRange(3))
+        assertEquals(listOf("aZ", "aZ"), model.proposals)
     }
 
     // An edit made of text the model did not change is made to its value; one that touches what the model changed, or

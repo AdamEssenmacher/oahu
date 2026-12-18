@@ -36,7 +36,8 @@ import kotlin.reflect.KMutableProperty0
  * typed at the end of "ab" once the model holds "zz" proposes "zzc". An edit that touches what the model changed, as
  * "q" typed over "bc" of "abcd" once the model holds "aXYZd", several edits at once, or an edit while a text written
  * past the input transformation has not been proposed yet, leaves the model's value: nothing is proposed, and the
- * field shows that value.
+ * field shows that value. So does an edit whose selection, from before it or after it, has an end inside what the
+ * model changed or where the model only added text, unless the selection lies within the edit's own text.
  *
  * Get one from [rememberOahuTextFieldState]. One state binds one model: its text, undo history and composition are that
  * model's. The state is remembered, not saved: when a screen is created again, the model is the source of the text.
@@ -73,8 +74,9 @@ public class OahuTextFieldState internal constructor(value: () -> String, propos
      * goes to the end of the selection from before the edit otherwise; when it settled on another text, the selection
      * is mapped by [TextDifference.map]. If the model's value changed and the field does not show it yet, a single
      * change in text the model did not change is first made to that value, by [TextDifference.place], with the
-     * selection the edit left carried into it. An edit that touches what the model changed, several changes at once,
-     * or an edit while a write is pending, leaves the model's value. A call in which only the selection or the
+     * selections from before the edit and after it carried into it. An edit that touches what the model changed, one
+     * whose selection has an end that cannot be given one place there, several changes at once, or an edit while a
+     * write is pending, leaves the model's value. A call in which only the selection or the
      * composition changed proposes nothing.
      */
     public val inputTransformation: InputTransformation = InputTransformation { settle() }
@@ -95,20 +97,20 @@ public class OahuTextFieldState internal constructor(value: () -> String, propos
         // text the model did not change is made to the model's value. Otherwise the model wins: the edit is dropped,
         // and the field shows the model's value as for a change of its own. The change is read from the buffer's
         // change list before anything here changes the buffer.
-        val before = TextDifference.map(originalSelection, graphemes(shown), graphemes(current))
         val placed = if (shown == agreed && changes.changeCount == 1) {
             val replaced = changes.getOriginalRange(0)
             val made = changes.getRange(0)
-            TextDifference.place(shown, current, replaced.min, replaced.max, typed.substring(made.min, made.max))
+            val replacement = typed.substring(made.min, made.max)
+            TextDifference.place(shown, current, replaced.min, replaced.max, replacement, originalSelection, selection)
         } else {
             null
         }
-        // The selection the edit left is carried by the lengths alone: the change lies in text the model did not
-        // change, so the typed text and the text made differ only by the model's change, which the user's does not
-        // touch.
-        if (placed != null) return settle(current, before, placed.text, placed.carry(selection))
+        // Both selections are carried by the lengths alone: the change and each end of the selections lie in text the
+        // model did not change, so the typed text and the text made differ only by the model's change, which the
+        // user's does not touch.
+        if (placed != null) return settle(current, placed.selectionBefore, placed.text, placed.selectionAfter)
         replace(0, length, current)
-        selection = before
+        selection = TextDifference.map(originalSelection, graphemes(shown), graphemes(current))
         agreed = current
     }
 
