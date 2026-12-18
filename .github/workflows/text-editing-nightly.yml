@@ -1,0 +1,29 @@
+name: Text editing on the newest iOS
+
+# The text-editing UI tests on the newest iOS a hosted image has, once a night and when started by hand. CI runs the
+# same steps on iOS 17 and on the oldest hosted iOS for each push to main that changes what they build or run. On the
+# newest image they need 35 to 40 minutes, so there they run once a night, on main as it then is, whatever changed. A
+# scheduled run is always of the default branch. CI's own newest leg covers a run started by hand there and the
+# qualification of a candidate.
+on:
+  schedule:
+    # 08:17 UTC, in the small hours in North America, and off the hour, when scheduled runs start late.
+    - cron: '17 8 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  newest:
+    name: Test text editing on the newest iOS
+    runs-on: xcode-27
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/text-editing
+        with:
+          pick: newest

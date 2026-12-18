@@ -921,8 +921,9 @@ jobs:
         with:
           persist-credentials: false
 
-      # The two Swift packages, the harness, this workflow and the script that decides. Git matches them as pathspecs, so a path it would
-      # print quoted, such as one with a non-ASCII character, a quote or a line break, is still seen.
+      # The two Swift packages, the harness, the steps that run it, this workflow and the script that decides. Git
+      # matches them as pathspecs, so a path it would print quoted, such as one with a non-ASCII character, a quote or
+      # a line break, is still seen.
       - name: Compare the changed paths with the UI tests' inputs
         id: paths
         env:
@@ -934,13 +935,15 @@ jobs:
           bash tests/ci/changed-on-main.sh "$EVENT" "$REPOSITORY" "$JOB" \
             src/swift/ \
             tests/swift/TextEditing/ \
+            .github/actions/text-editing/ \
             .github/workflows/ci.yml \
             tests/ci/ >> "$GITHUB_OUTPUT"
 
-  # The harness types into a SwiftUI text field with the simulator's keyboard: on iOS 17, the deployment target, on the
-  # oldest iOS a hosted image has and on the newest. No hosted image has an iOS 17 simulator, so that leg downloads
-  # the runtime each run; at several gigabytes it is too large to keep in the Actions cache. The oldest on an image
-  # is iOS 18.5, on macos-15, with Xcode 26.3, the newest Xcode there, which also runs the iOS 17 simulator.
+  # The harness types into a SwiftUI text field with the simulator's keyboard: on iOS 17, the deployment target, and on
+  # the oldest iOS a hosted image has. No hosted image has an iOS 17 simulator, so that leg downloads the runtime
+  # each run; at several gigabytes it is too large to keep in the Actions cache. The oldest on an image is iOS 18.5,
+  # on macos-15, with Xcode 26.3, the newest Xcode there, which also runs the iOS 17 simulator. The steps are the
+  # text-editing action's, which the newest leg below and the nightly workflow run too.
   text-editing:
     name: Test text editing on iOS ${{ matrix.name }}
     needs: text-editing-changes
@@ -961,118 +964,37 @@ jobs:
             xcode: /Applications/Xcode_26.3.app
             download: ""
             pick: oldest
-          - name: newest
-            runner: xcode-27
-            xcode: ""
-            download: ""
-            pick: newest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Select Xcode
-        if: matrix.xcode != ''
-        env:
-          XCODE: ${{ matrix.xcode }}
-        run: |
-          sudo xcode-select -s "$XCODE/Contents/Developer"
-          xcodebuild -version
+      - uses: ./.github/actions/text-editing
+        with:
+          xcode: ${{ matrix.xcode }}
+          download: ${{ matrix.download }}
+          pick: ${{ matrix.pick }}
 
-      # A failed download, or one that leaves no runtime of that version, fails the job. The runtime comes with no
-      # simulator, so this creates an iPhone on it. Right after the Xcode switch the download can fail with "Unable
-      # to connect to simulator", as CoreSimulatorService is not up yet: simctl starts it, and a failed download is
-      # tried twice more. A failure prints xcodebuild's output and the runtimes simctl knows. iOS 17 runtimes exist
-      # only as universal images: asking for the arm64 variant gets "iOS 17.5 (arm64Only) is not available".
-      - name: Download the iOS ${{ matrix.download }} simulator runtime
-        if: matrix.download != ''
-        env:
-          VERSION: ${{ matrix.download }}
-        run: |
-          xcrun simctl list runtimes
-          start=$SECONDS
-          downloaded=false
-          for attempt in 1 2 3; do
-            if xcodebuild -downloadPlatform iOS -buildVersion "$VERSION" > "$RUNNER_TEMP/download.log" 2>&1; then
-              downloaded=true
-              break
-            fi
-            echo "::group::Attempt $attempt failed: xcodebuild's output"
-            cat "$RUNNER_TEMP/download.log"
-            echo "::endgroup::"
-            sleep 15
-          done
-          if [ "$downloaded" != true ]; then
-            echo "::error::Downloading the iOS $VERSION simulator runtime failed three times; the output is above."
-            xcrun simctl runtime list || true
-            exit 1
-          fi
-          cat "$RUNNER_TEMP/download.log"
-          echo "Downloaded in $((SECONDS - start)) s."
-          runtime=$(xcrun simctl list runtimes --json | python3 -c '
-          import json, os, sys
-          version = os.environ["VERSION"]
-          print(next((runtime["identifier"] for runtime in json.load(sys.stdin)["runtimes"]
-                      if runtime["platform"] == "iOS" and runtime["version"] == version and runtime["isAvailable"]), ""))
-          ')
-          if [ -z "$runtime" ]; then
-            echo "::error::No available iOS $VERSION simulator runtime after the download."
-            xcrun simctl list runtimes
-            exit 1
-          fi
-          xcrun simctl create "iPhone 15 (iOS $VERSION)" com.apple.CoreSimulator.SimDeviceType.iPhone-15 "$runtime"
+  # The same tests on the newest iOS a hosted image has. That image runs each step of the harness about twice as
+  # slowly as macos-15 and takes four times as long to start the app again for a test, so the tests need 35 to 40
+  # minutes there, where the other legs need about 20. So this leg does not run for a push: it runs when the workflow
+  # is started by hand or called to qualify a candidate, and text-editing-nightly.yml runs the same steps each night.
+  # Its name does not start as the two legs' names do, so the script that decides leaves it out: a failure of it in a
+  # run started by hand on main would otherwise run the two legs again for the next push, which cannot run this one.
+  text-editing-newest:
+    name: Test text editing on the newest iOS
+    needs: text-editing-changes
+    if: needs.text-editing-changes.outputs.run == 'true' && github.event_name != 'push'
+    runs-on: xcode-27
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      # The iOS runtime the leg names (by version, or the oldest or the newest on the image), and its first available
-      # iPhone. A missing simulator fails the job rather than skipping the tests.
-      - name: Choose an iPhone simulator
-        id: simulator
-        env:
-          PICK: ${{ matrix.pick }}
-        run: |
-          udid=$(xcrun simctl list devices available --json | python3 -c '
-          import json, os, re, sys
-          runtimes = json.load(sys.stdin)["devices"]
-          def version(name):
-              match = re.search(r"SimRuntime\.iOS-([0-9-]+)$", name)
-              return tuple(int(part) for part in match.group(1).split("-")) if match else None
-          ios = sorted(((version(name), devices) for name, devices in runtimes.items() if version(name) and devices),
-                       key=lambda runtime: runtime[0])
-          pick = os.environ["PICK"]
-          if pick == "oldest" or pick == "newest":
-              chosen = (ios[0] if pick == "oldest" else ios[-1]) if ios else None
-          else:
-              wanted = tuple(int(part) for part in pick.split("."))
-              chosen = next((runtime for runtime in ios if runtime[0] == wanted), None)
-          phones = [device for device in (chosen[1] if chosen else []) if device["name"].startswith("iPhone")]
-          if phones:
-              print("iOS " + ".".join(map(str, chosen[0])) + ", " + phones[0]["name"], file=sys.stderr)
-          print(phones[0]["udid"] if phones else "")
-          ')
-          if [ -z "$udid" ]; then
-            echo "::error::No available iPhone simulator on the iOS runtime '$PICK' of this image."
-            xcrun simctl list devices available
-            exit 1
-          fi
-          echo "udid=$udid" >> "$GITHUB_OUTPUT"
-
-      # xcodebuild's exit status decides, with its "** TEST SUCCEEDED **" line, and the summary must count at least
-      # one test, so a run that finds none fails. Expected failures (XCTExpectFailure, the plain field before iOS 18)
-      # do not fail the run, and the summary's failure count leaves them out.
-      - name: Run the text-editing UI tests
-        working-directory: tests/swift/TextEditing
-        env:
-          UDID: ${{ steps.simulator.outputs.udid }}
-        run: |
-          set -o pipefail
-          xcodebuild test -scheme TextEditing -destination "platform=iOS Simulator,id=$UDID" 2>&1 \
-            | tee "$RUNNER_TEMP/text-editing.log"
-          grep -q '^\*\* TEST SUCCEEDED \*\*' "$RUNNER_TEMP/text-editing.log"
-          grep -Eq "Executed [1-9][0-9]* tests?, with" "$RUNNER_TEMP/text-editing.log"
-          # A test types again the keys UIKit never received and passes, so a run that did so is marked: whether
-          # the simulator dropped them or the keyboard discarded them as an answer replaced the text is not known.
-          if retyped=$(grep -c 'UIKit received [0-9]* of the keys of' "$RUNNER_TEMP/text-editing.log"); then
-            echo "::warning title=Typed keys did not reach UIKit::The text-editing tests typed keys again $retyped times; search the log for 'UIKit received'."
-          fi
+      - uses: ./.github/actions/text-editing
+        with:
+          pick: newest
 
   format-and-pack:
     name: Format and pack
