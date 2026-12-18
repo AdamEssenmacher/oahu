@@ -17,9 +17,7 @@ set -euo pipefail
 # device, and leaves the app installed. It does none of that, and ends with status 3, unless the device is idle. It fails unless the run wrote its last line and the summary finds samples and
 # no failed check.
 #
-# The aot form builds, and today the app ends at its first call from Kotlin: the type map NativeAOT uses calls the
-# port's connector by a name AdamE.Oahu.Android does not give it. The script prints the app's last errors when the
-# app ends before its result.
+# The script prints the app's last errors when the app ends before its result.
 if (( $# < 1 )); then
     echo 'Usage: run-android.sh SERIAL [default|aot] [BUILD_ARGUMENT...]' >&2
     exit 2

@@ -15,7 +15,7 @@ import kotlinx.coroutines.yield
  *
  * Each case runs its transports in turn, in four blocks each, with a managed collection before every block and a few
  * samples that are not kept at its start, so that neither a warm device nor one transport's garbage counts against
- * the other.
+ * the other. After the collection the processor is kept busy for a moment, so that the block starts on one at speed.
  *
  * The cases run twice, and the first pass's samples are named apart from the second's: .NET recompiles the code a run
  * uses most while the first pass runs, so the second is the one a summary reports. After the cases, [Memory] counts
@@ -123,6 +123,7 @@ object Driver {
         for (block in 0 until BLOCKS) {
             for ((index, transport) in each.transports.withIndex()) {
                 handler.settle()
+                Processor.spin()
                 val readAll = transport.read
                 val step = transport.step
                 repeat(each.preroll * each.batch) { step() }

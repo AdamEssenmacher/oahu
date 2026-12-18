@@ -72,7 +72,7 @@ internal object Memory {
 
     private fun measure(each: Case, block: Block, handler: PeeredHandler, lines: StringBuilder) {
         settle(handler)
-        spin()
+        Processor.spin()
         val step = block.step
         val calls = each.calls
         val stride = each.stride
@@ -142,22 +142,6 @@ internal object Memory {
     private fun settle(handler: PeeredHandler) {
         handler.settle()
         runtime.gc()
-    }
-
-    private var spun = 1L
-
-    /**
-     * Keeps the processor busy for a fifth of a second, allocating nothing. The collections before a block leave the
-     * processor slowed, and a block that started on it would time that, where the timed cases' warm-up leaves it at
-     * speed.
-     */
-    private fun spin() {
-        val end = System.nanoTime() + 200_000_000
-        var value = spun
-        while (System.nanoTime() < end) {
-            repeat(1000) { value = value * 6364136223846793005L + 1442695040888963407L }
-        }
-        spun = value
     }
 
     private fun javaHeap(): Long = runtime.totalMemory() - runtime.freeMemory()

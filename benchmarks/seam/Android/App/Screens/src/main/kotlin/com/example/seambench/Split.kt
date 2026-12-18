@@ -138,6 +138,7 @@ internal object Split {
         for (block in 0 until BLOCKS) {
             for (part in parts) {
                 handler.settle()
+                Processor.spin()
                 repeat(each.preroll) { part.sample(each.batch) }
                 for (sample in 0 until perBlock) taken[sample] = part.sample(each.batch)
                 for (sample in 0 until perBlock) {
