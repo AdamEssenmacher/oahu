@@ -3,7 +3,6 @@ package com.adamessenmacher.oahu.runtime
 import java.nio.Buffer
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.nio.charset.CharacterCodingException
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -14,6 +13,9 @@ internal val instantMilliseconds = -62_135_596_800_000L..253_402_300_799_999L
 internal val epochDays = -719_162L..2_932_896L
 internal val timeTicks = 0L..863_999_999_999L
 @PublishedApi internal const val MAX_NESTING_DEPTH: Int = 64
+private const val MIN_STRING_SCRATCH = 64
+private val NO_BYTES = ByteArray(0)
+private val NO_CHARS = CharArray(0)
 
 /** A malformed message. The offset is relative to the start of the message. */
 public class OahuFormatException @PublishedApi internal constructor(public val reason: String, public val offset: Int) :
@@ -34,6 +36,9 @@ public class OahuReader internal constructor(message: ByteBuffer) {
     private val cursor: Buffer get() = input
     @PublishedApi internal var depth: Int = 0
     @PublishedApi internal var openCallbacks: Int = 0
+    // What readString copies a string's bytes to and decodes them into, kept for the next string of the message.
+    private var stringBytes: ByteArray = NO_BYTES
+    private var stringChars: CharArray = NO_CHARS
 
     @PublishedApi internal val remaining: Int get() = input.remaining()
 
@@ -155,17 +160,27 @@ public class OahuReader internal constructor(message: ByteBuffer) {
             cursor.position(start)
             throw OahuFormatException("string-length-exceeds-bytes", start)
         }
-        // A decoder reports malformed sequences. The String constructor would silently repair them.
-        val bytes = input.slice()
-        (bytes as Buffer).limit(length)
-        val value = try {
-            Charsets.UTF_8.newDecoder().decode(bytes).toString()
-        } catch (_: CharacterCodingException) {
+        // One bulk copy, also out of a direct buffer, where reading byte by byte costs far more than the copy.
+        var bytes = stringBytes
+        if (bytes.size < length) {
+            bytes = ByteArray(maxOf(length, MIN_STRING_SCRATCH))
+            stringBytes = bytes
+        }
+        input.get(bytes, 0, length)
+        // Each ASCII byte is its own char, which is how this constructor reads every byte.
+        if (isAscii(bytes, length)) return String(bytes, 0, length, Charsets.ISO_8859_1)
+        var chars = stringChars
+        if (chars.size < length) {
+            // UTF-8 never decodes to more chars than it has bytes.
+            chars = CharArray(maxOf(length, MIN_STRING_SCRATCH))
+            stringChars = chars
+        }
+        val count = decodeUtf8(bytes, length, chars)
+        if (count < 0) {
             cursor.position(start)
             throw OahuFormatException("string-utf8", start)
         }
-        cursor.position(input.position() + length)
-        return value
+        return String(chars, 0, count)
     }
 
     // Inline composite callbacks so a recursive codec can call DeepRecursiveScope.callRecursive
