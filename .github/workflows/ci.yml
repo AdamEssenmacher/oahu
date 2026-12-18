@@ -1112,6 +1112,11 @@ jobs:
       - name: Exercise the offline release checks
         run: python3 -B -m unittest discover -s tests/release -v
 
+      # How the Android reference checks classify delivered keys, and what check.sh keeps of a failed check, with a
+      # stand-in for adb. The checks themselves need an emulator and run in the Android reference workflow.
+      - name: Exercise the Android reference checks' offline rules
+        run: python3 -B -m unittest discover -s tests/android/ReferenceApp -p 'test_*.py' -v
+
       - name: Verify packages
         run: python3 tests/release/check_packages.py artifacts/packages
 

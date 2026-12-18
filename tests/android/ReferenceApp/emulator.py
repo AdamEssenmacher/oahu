@@ -26,9 +26,19 @@ def screen():
             return nodes
 
 
+def keep(tree):
+    # check.sh names the file and keeps it when the check fails: the last tree the check read is what it saw
+    # when it gave up, before any display setting it restores on the way out.
+    last = os.environ.get("REFERENCE_LAST_SCREEN")
+    if last:
+        with open(last, "w", encoding="utf-8") as file:
+            file.write(tree)
+    return tree
+
+
 def read_window():
     if os.environ.get("OAHU_API28_READER") == "1":
-        reply = adb("shell", "am", "instrument", "-w", "com.adamessenmacher.testreader/.Snapshot")
+        reply = keep(adb("shell", "am", "instrument", "-w", "com.adamessenmacher.testreader/.Snapshot"))
         start = reply.find("<hierarchy")
         if start < 0:
             raise AssertionError("Missing API 28 instrumentation snapshot")
@@ -36,7 +46,7 @@ def read_window():
         if tree.startswith("<hierarchy />"):
             return []
     else:
-        tree = adb("exec-out", "uiautomator", "dump", "/dev/tty")
+        tree = keep(adb("exec-out", "uiautomator", "dump", "/dev/tty"))
     if "</hierarchy>" not in tree:
         return []
     root = ET.fromstring(tree.split("</hierarchy>")[0] + "</hierarchy>")
