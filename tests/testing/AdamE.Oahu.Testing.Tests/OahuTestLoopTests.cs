@@ -1520,7 +1520,10 @@ public sealed class OahuTestLoopTests
         public void OnCompleted(Action continuation) => new Thread(() => continuation()) { IsBackground = true }.Start();
     }
 
-    /// <summary>The view model of the example in docs/loop.md.</summary>
+    /// <summary>
+    /// The view model of the example in docs/loop.md, without its contract. The page's own code is compiled and run by
+    /// LoopPageTests, in AdamE.Oahu.Generated.Tests.
+    /// </summary>
     private sealed class Editor
     {
         public StateSource<string> Title { get; } = new("");

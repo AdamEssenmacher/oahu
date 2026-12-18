@@ -30,6 +30,8 @@ public struct OahuFormatError: Error, Equatable {
         case stringLengthExceedsBytes
         /// The string payload contained malformed UTF-8.
         case invalidUTF8
+        /// The bytes value's length exceeded the bytes available after it.
+        case bytesLengthExceedsBytes
         /// The instant fell outside UTC years 0001 through 9999.
         case instantOutOfRange
         /// The day fell outside 0001-01-01 through 9999-12-31.
@@ -269,6 +271,21 @@ public struct OahuReader: ~Copyable {
         }
         offset = end
         return text
+    }
+
+    /// Reads a byte count followed by exactly that many bytes, of any content, into a `Data` of their own.
+    @inlinable
+    public mutating func readBytes() throws(OahuFormatError) -> Data {
+        let start = offset
+        let length = try readCount()
+        guard length <= remaining else {
+            offset = start
+            throw OahuFormatError(reason: .bytesLengthExceedsBytes, offset: start)
+        }
+        let end = offset + length
+        let bytes = Data(input[offset..<end])
+        offset = end
+        return bytes
     }
 
     /// Reads a Unix millisecond instant in UTC years 0001 through 9999.

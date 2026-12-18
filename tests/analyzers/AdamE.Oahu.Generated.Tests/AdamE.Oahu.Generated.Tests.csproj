@@ -43,10 +43,15 @@
         <None Include="../../conformance/wire-format/vectors.json" Link="WireFormat/vectors.json" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 
+    <!-- The repository's root, for each test that reads the repository's files: the recorded sessions' test, and a test
+         that compares a page of docs with its example, which is compiled here. -->
+    <ItemGroup>
+        <AssemblyMetadata Include="RepositoryRoot" Value="$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../..'))" />
+    </ItemGroup>
+
     <!-- The recorded sessions: the test reads and writes tests/conformance/sessions in the repository, and writes each
          value in the wire format's vector form with the wire format harness's own codec, so one reader serves both. -->
     <ItemGroup>
-        <AssemblyMetadata Include="RepositoryRoot" Value="$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../..'))" />
         <Compile Include="../../core/AdamE.Oahu.Tests/Conformance/VectorCodec.cs" Link="Sessions/Vectors/VectorCodec.cs" />
         <Compile Include="../../core/AdamE.Oahu.Tests/Conformance/VectorFileLayout.cs" Link="Sessions/Vectors/VectorFileLayout.cs" />
         <Compile Include="../../core/AdamE.Oahu.Tests/Conformance/VectorTypes.cs" Link="Sessions/Vectors/VectorTypes.cs" />

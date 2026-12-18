@@ -110,6 +110,14 @@ internal static partial class VectorValues
         ["alpha"] = (int)color.Alpha,
     };
 
+    // A bytes value is its bytes in lowercase hex, two digits for each, and the empty value is "".
+    public static byte[] ToBytes(JsonNode? value) =>
+        TextOf(value) is { } text && BytesPattern().IsMatch(text)
+            ? Convert.FromHexString(text)
+            : throw Invalid("a bytes value is a string of its bytes in lowercase hex, two digits for each", value);
+
+    public static JsonValue BytesNode(OahuBytes bytes) => JsonValue.Create(Convert.ToHexStringLower(bytes.AsSpan()));
+
     public static string ToText(JsonNode? value)
     {
         if (TextOf(value) is { } text)
@@ -338,6 +346,7 @@ internal static partial class VectorValues
             Primitive.VarUInt => VectorFileLayout.Quote(ToVarUInt(value).ToString(CultureInfo.InvariantCulture)),
             Primitive.Double => VectorFileLayout.Quote(DoubleBits(ToDouble(value))),
             Primitive.Color => VectorFileLayout.Inline(ColorNode(ToColor(value))),
+            Primitive.Bytes => VectorFileLayout.Quote(Convert.ToHexStringLower(ToBytes(value))),
             Primitive.Unit => UnitText(value),
             Primitive.String => VectorFileLayout.Inline(TextNode(ToText(value))),
             _ => throw new InvalidOperationException($"Unknown primitive {kind}."),
@@ -389,4 +398,7 @@ internal static partial class VectorValues
 
     [GeneratedRegex("^[0-9a-f]{16}$")]
     private static partial Regex DoubleBitsPattern();
+
+    [GeneratedRegex("^([0-9a-f]{2})*$")]
+    private static partial Regex BytesPattern();
 }
