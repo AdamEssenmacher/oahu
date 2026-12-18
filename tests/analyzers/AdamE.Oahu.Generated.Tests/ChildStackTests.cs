@@ -23,10 +23,11 @@ public sealed partial class ChildStackTests
         var here = blocks.Where(block => !block.Contains("OahuScreens.", StringComparison.Ordinal)).ToList();
 
         Assert.Equal(blocks.Count - 1, here.Count);
-        Assert.NotEmpty(here);
-        Assert.All(here, block => Assert.True(
-            compiled.Contains(block, StringComparison.Ordinal),
-            "The page's block is not in ChildStackTests.cs as it is written:\n" + block));
+
+        // The example is the whole of this file after this class, and the page's block is compared with all of it: a
+        // block that had lost its first attribute, or its last type, would still be a part of the file.
+        var example = compiled[(compiled.IndexOf("\n}\n\n", StringComparison.Ordinal) + 4)..];
+        Assert.Equal(example, Assert.Single(here));
     }
 
     [Fact]
