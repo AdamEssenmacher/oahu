@@ -2,7 +2,7 @@
 
 A contract is what an app author writes to connect a view model to its native screen. This page describes the vocabulary a contract is written in and the rules a contract follows. The [wire format](wire-format.md) gives the bytes of the values a contract carries, and the [architecture](architecture.md) describes how the rest of Oahu uses a contract.
 
-> **Status:** the vocabulary is complete. What exists, in the `AdamE.Oahu` namespace: `[OahuContract]`, the four stream interfaces `IOahuState<T>`, `IOahuEditable<T>`, `IOahuEvents<T>` and `IOahuKeyedList<T>`, the row interface `IOahuKeyed`, the list operations `ListOp<T>`, the no-value type `OahuUnit`, the color type `OahuColor`, and the list type `OahuList<T>`, through which contract values compare by content, as [Equality](#equality) says. The wire format gives the bytes of a keyed list's batch, in [Keyed-list batches](wire-format.md#keyed-list-batches). A contract's methods need no type of their own: they are ordinary methods of the interface, and [Methods](#methods) gives their rules. Of the sources that implement the stream interfaces, the state source, `StateSource<T>`, the editable source, `EditableSource<T>`, the event source, `EventSource<T>`, and the keyed-list source, `KeyedListSource<T>`, exist, as [the loop](loop.md#sources-and-their-loop) says. With a positive `hold` capacity, `EventSource<T>` keeps the newest occurrences for its first observer and releases them in a later pass of the loop, as [Holding events for the first observer](#holding-events-for-the-first-observer) describes. The analyzer included in `AdamE.Oahu` checks the contract interface, its methods and the values it uses, as [What is not allowed](#what-is-not-allowed) says. The generator included in `AdamE.Oahu` writes an `OahuExporter` subclass for each contract and registers it, so that a host can look it up with `OahuExporter.Create`, as [The generated exporter](#the-generated-exporter) says. The checks the native emitters make and the generation of native code come in later milestones of the [roadmap](roadmap.md).
+> **Status:** the vocabulary is complete. What exists, in the `AdamE.Oahu` namespace: `[OahuContract]`, the four stream interfaces `IOahuState<T>`, `IOahuEditable<T>`, `IOahuEvents<T>` and `IOahuKeyedList<T>`, the row interface `IOahuKeyed`, the list operations `ListOp<T>`, the no-value type `OahuUnit`, the color type `OahuColor`, the bytes type `OahuBytes`, and the list type `OahuList<T>`, through which contract values compare by content, as [Equality](#equality) says. The wire format gives the bytes of a keyed list's batch, in [Keyed-list batches](wire-format.md#keyed-list-batches). A contract's methods need no type of their own: they are ordinary methods of the interface, and [Methods](#methods) gives their rules. Of the sources that implement the stream interfaces, the state source, `StateSource<T>`, the editable source, `EditableSource<T>`, the event source, `EventSource<T>`, and the keyed-list source, `KeyedListSource<T>`, exist, as [the loop](loop.md#sources-and-their-loop) says. With a positive `hold` capacity, `EventSource<T>` keeps the newest occurrences for its first observer and releases them in a later pass of the loop, as [Holding events for the first observer](#holding-events-for-the-first-observer) describes. The analyzer included in `AdamE.Oahu` checks the contract interface, its methods and the values it uses, as [What is not allowed](#what-is-not-allowed) says. The generator included in `AdamE.Oahu` writes an `OahuExporter` subclass for each contract and registers it, so that a host can look it up with `OahuExporter.Create`, as [The generated exporter](#the-generated-exporter) says. The checks the native emitters make and the generation of native code come in later milestones of the [roadmap](roadmap.md).
 
 ## What a contract is
 
@@ -621,7 +621,7 @@ A stream carries values of these types. Each links to the section of the wire fo
 | [Day](wire-format.md#days-and-times-of-day) | `DateOnly`, as [Days and times of day](#days-and-times-of-day) says |
 | [Time of day](wire-format.md#days-and-times-of-day) | `TimeOnly`, as [Days and times of day](#days-and-times-of-day) says |
 | [Color](wire-format.md#colors) | `OahuColor`, as [Colors](#colors) says |
-| [Bytes](wire-format.md#bytes) | `OahuBytes` |
+| [Bytes](wire-format.md#bytes) | `OahuBytes`, as [Bytes](#bytes) says |
 | [Enum](wire-format.md#enums) | An enum |
 | [Record](wire-format.md#records) | A positional `sealed record` or `readonly record struct`, or one with no state and no parameter list, as **One primary constructor** in [Rules for values](#rules-for-values) says |
 | [Union](wire-format.md#unions) | An abstract record with its cases nested directly in it |
@@ -851,6 +851,73 @@ Foundation has no type for either, so a screen converts at the control that need
 
 In Kotlin, generated code holds a day as a `java.time.LocalDate`, whose calendar is the same one, and a time of day as a `java.time.LocalTime`.
 
+## Bytes
+
+Binary data in a contract value is an `OahuBytes`, in the `AdamE.Oahu` namespace: an image the view model made or loaded, or the content of a file the user picked.
+
+```csharp
+public sealed record Avatar(string Name, OahuBytes Image);
+
+[OahuContract]
+public interface IProfileViewModel
+{
+    IOahuState<Avatar> Owner { get; }
+    IOahuState<OahuBytes?> QrCode { get; }
+    void AttachPhoto(OahuBytes photo);
+}
+
+var avatar = new Avatar("Sam", OahuBytes.Create(File.ReadAllBytes(path)));
+```
+
+Use `OahuBytes` when the bytes are the application's data and the screen cannot get them for itself: a QR code the model drew, a thumbnail from the app's database, an attachment the model decrypted, a photo the screen hands to the model. An image the screen can load on its own is better sent as its name or its URL: an asset in the app's bundle, or a picture on a server, which the platform's image loader fetches, scales and caches. See [Minimize the cost of the seam](architecture.md#minimize-the-cost-of-the-seam).
+
+- **Building one.** `OahuBytes.Create` takes an array or a span and copies it, so changing the array afterwards does not change the value. Nothing builds a value around an array without a copy. `byte[]`, `ReadOnlyMemory<byte>`, `Memory<byte>` and `OahuList<byte>` are not contract values, as `OAHU019` reports: declare `OahuBytes`.
+- **Reading one.** `AsSpan()` and `AsMemory()` read the bytes in place, `ToArray()` copies them, and `OpenRead()` is a read-only stream over them. `Length` and `IsEmpty` say how much there is. Writing `AsMemory()` to a stream gives that stream the value's own array when the stream does not override the `WriteAsync` that takes memory. A stream that only reads what it is given to write, as every stream should, leaves the value as it was. To write a value to a stream that may change what it is given, copy it there from `OpenRead()`.
+- **Immutable.** A value never changes; different bytes are a new value. It is a `readonly struct`, so a bytes field is never null. It is not a record of the contract: the wire format writes it as bytes, and it adds no nesting depth.
+- **`default` is the empty value**, and so are `new OahuBytes()`, `OahuBytes.Empty` and a value created from no bytes. Bytes that may be absent are an `OahuBytes?`, which has a presence byte on the wire; absent bytes and empty bytes are different values.
+- **`ToString`** gives the length alone, such as `OahuBytes(1024 bytes)`, and never the bytes, which may be a secret.
+- **On the wire**, a value is its length, then its bytes, unchanged, as [Bytes](wire-format.md#bytes) says. Nothing checks them: Oahu carries the bytes, and does not decode, scale or cache an image.
+
+Oahu sets no limit of its own on a value's size. The limits are the wire format's and the platform's: a value's length is a count, so at most 2,147,483,647 bytes, and in C# the whole message, with the value's length and everything written before it, must fit one array, as [Bytes](wire-format.md#bytes) says. A value too large for one message is not an exception the view model can catch: the set succeeds, and encoding the message is a [fault](loop.md#faults), which ends the app. What a large value costs long before that:
+
+- **Every delivery carries all of it.** The exporter copies the value into its message, and the screen's side copies it out. A change to one byte sends every byte again, and so does a change to another field of a record that holds the value. So keep a large value in a state of its own, apart from fields that change often, and out of the rows of a keyed list that are replaced often.
+- **Every change is compared.** A state compares a new value with the last one delivered, as [Equality](#equality) says. Two values of different lengths compare at once, and so do two copies of one value, such as an unchanged field of a record copied with `with`; two different values of the same length are read until a byte differs, and two equal ones to the end.
+- **Copies while it is sent.** Copying an `OahuBytes` copies no bytes: every copy of the value shares one array, the view model's. The exporter writes the message into a buffer of its own and keeps that buffer for its next messages. It lets go of a buffer that a message grew past 1 MB once that message has been sent, as step 3 of [The path of one change](architecture.md#the-path-of-one-change) says, so a large value's message does not stay held; a buffer of 1 MB or less stays for as long as the screen is open. On Android the screen reads the message where it is and copies the value out into its own `OahuBytes`. On iOS the screen first copies the whole message, decodes its `Data` from that copy and then lets the copy go. So once the value has arrived, its bytes are held twice, by the view model and by the screen. A value whose message fits a buffer the exporter keeps is held a third time there, until a later message writes over it.
+- **A preview fixture's bytes are in its capture**, in base64, and so in the catalogs that every build generating native code writes, as [In an app's build](previews.md#in-an-apps-build) says. Keep a fixture's image small.
+
+In Swift, generated code holds the value as Foundation's `Data`, which compares by its bytes. `UIImage(data:)` takes it as it is, and returns nil for bytes that are no image. The task that decodes is on a `ZStack`, a view that is there before the image is. A `Group` is not one: it passes the task on to the views it holds, and before the image is decoded it holds none, so the task may never run.
+
+```swift
+struct QrCodeView: View {
+    let bytes: Data
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            if let image { Image(uiImage: image).interpolation(.none).resizable().scaledToFit() }
+        }
+        .task(id: bytes) { image = UIImage(data: bytes) }
+    }
+}
+```
+
+In Kotlin, generated code holds it as the runtime's `OahuBytes`, which compares by its bytes too, as a `ByteArray` does not. `size` is its length, `toByteArray()` copies it, and `asByteBuffer()` is a read-only buffer over it with no copy. `BitmapFactory.decodeByteArray` takes an array, and returns null for bytes that are no image:
+
+```kotlin
+@Composable
+fun QrCode(bytes: OahuBytes) {
+    val image = remember(bytes) {
+        val array = bytes.toByteArray()
+        BitmapFactory.decodeByteArray(array, 0, array.size)?.asImageBitmap()
+    }
+    if (image != null) {
+        Image(bitmap = image, contentDescription = null, filterQuality = FilterQuality.None)
+    }
+}
+```
+
+Both decode again when the bytes change. The Compose example keeps the decoded image for as long as it stays in the composition with the same bytes. The SwiftUI one also decodes each time the view appears, with the same bytes or not. Decode a large image off the main thread.
+
 ## Equality
 
 A state or an editable delivers a value only when it differs from the last value that observer received, and an edit that settles on a value equal to the one held changes nothing. Equal means equal as C# compares it:
@@ -859,6 +926,7 @@ A state or an editable delivers a value only when it differs from the last value
 - **Doubles.** A NaN equals any other NaN, whatever its bits, and 0.0 equals -0.0. This is `double.Equals`, not the `==` operator on two doubles, under which a NaN differs from itself. Each pair has different bytes on the wire, so a change from 0.0 to -0.0, or from one NaN to another, delivers nothing, and the screen goes on showing the value it had: 0, not -0.
 - **Instants.** A `DateTimeOffset` compares by instant, whatever its offset: 15:00 at +00:00 equals 05:00 the next day at +14:00. The wire format does not carry the offset, so the screen loses nothing.
 - **Colors** compare by their four components: two colors are equal when their red, green, blue and alpha are. Transparent white and transparent black are different colors, though neither can be seen, so a change from one to the other is delivered.
+- **Bytes** compare by their content: two `OahuBytes` values are equal when they have the same length and the same byte at each position. A value built again from the same bytes equals the one before, and setting a state to it delivers nothing.
 - **Strings** compare ordinally, by their UTF-16 code units, with no culture and no Unicode normalization. A composed é (U+00E9) and a decomposed one (`e` followed by U+0301) are different values, and a change from one to the other is delivered.
 
 Equal is not the same as having the same bytes. The doubles above are equal but have different bytes, and these values are not equal but have the same bytes, so a change from one to the other delivers a message the screen already has. Each costs at most a redundant delivery:
