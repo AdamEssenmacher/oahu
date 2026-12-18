@@ -9,6 +9,9 @@
         <ImplicitUsings>enable</ImplicitUsings>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
+        <!-- The NativeAOT form of the app, which Directory.Build.props gives folders of its own. A property of the
+             project, not of the command line, where it would reach the generator's project too. -->
+        <PublishAot Condition="'$(SmokeAot)' == 'true'">true</PublishAot>
     </PropertyGroup>
 
     <ItemGroup>

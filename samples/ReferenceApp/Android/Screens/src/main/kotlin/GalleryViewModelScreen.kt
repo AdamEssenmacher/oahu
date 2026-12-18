@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -64,7 +65,45 @@ fun GalleryViewModelScreen(model: GalleryViewModel) {
         clear(Tab.Projects)
         clear(Tab.Favorites)
     }
+    // Save only domain keys. A new activity owns a new gallery and fresh registrations.
+    var workspace by rememberSaveable { mutableStateOf(model.selection.name) }
+    var activeTab by rememberSaveable { mutableStateOf(Tab.Explore.name) }
+    var projectTask by rememberSaveable { mutableStateOf<String?>(null) }
+    var projectSchedule by rememberSaveable { mutableStateOf(false) }
+    var favoriteTask by rememberSaveable { mutableStateOf<String?>(null) }
+    var favoriteSchedule by rememberSaveable { mutableStateOf(false) }
     val link = model.pendingLink
+    var restored by remember(model) { mutableStateOf(false) }
+    LaunchedEffect(model) {
+        if (model.pendingLink == null) {
+            select(Workspace.valueOf(workspace))
+            tab = Tab.valueOf(activeTab)
+            fun restoreTask(owner: Tab, key: String?, schedule: Boolean) {
+                if (key == null) return
+                stacks.getValue(owner).apply {
+                    if (owner == Tab.Projects) add(Page.Tasks(model.project))
+                    add(Page.Task(key, request = 0L))
+                    if (schedule) add(Page.Task(key, schedule = true))
+                }
+            }
+            restoreTask(Tab.Projects, projectTask, projectSchedule)
+            restoreTask(Tab.Favorites, favoriteTask, favoriteSchedule)
+        }
+        restored = true
+    }
+    // Do not overwrite restored keys with the empty stack of the initial composition.
+    SideEffect {
+        if (restored) {
+            workspace = model.selection.name
+            activeTab = tab.name
+            val project = stacks.getValue(Tab.Projects).lastOrNull() as? Page.Task
+            val favorite = stacks.getValue(Tab.Favorites).lastOrNull() as? Page.Task
+            projectTask = project?.key
+            projectSchedule = project?.schedule == true
+            favoriteTask = favorite?.key
+            favoriteSchedule = favorite?.schedule == true
+        }
+    }
     LaunchedEffect(link?.request) {
         if (link == null) return@LaunchedEffect
         editing.leave {

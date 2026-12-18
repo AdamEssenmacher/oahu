@@ -1,5 +1,6 @@
 """Exercise the installed Release APK through the emulator's accessibility tree."""
 
+import os
 import re
 import subprocess
 import sys
@@ -16,7 +17,26 @@ def adb(*args):
 
 
 def screen():
-    tree = adb("exec-out", "uiautomator", "dump", "/dev/tty")
+    # During a window transition Android may briefly have no root. Only repeat
+    # the observation. An input event must always be sent exactly once.
+    deadline = time.monotonic() + 10
+    while True:
+        nodes = read_window()
+        if nodes or time.monotonic() >= deadline:
+            return nodes
+
+
+def read_window():
+    if os.environ.get("OAHU_API28_READER") == "1":
+        reply = adb("shell", "am", "instrument", "-w", "com.adamessenmacher.testreader/.Snapshot")
+        start = reply.find("<hierarchy")
+        if start < 0:
+            raise AssertionError("Missing API 28 instrumentation snapshot")
+        tree = reply[start:]
+        if tree.startswith("<hierarchy />"):
+            return []
+    else:
+        tree = adb("exec-out", "uiautomator", "dump", "/dev/tty")
     if "</hierarchy>" not in tree:
         return []
     root = ET.fromstring(tree.split("</hierarchy>")[0] + "</hierarchy>")
