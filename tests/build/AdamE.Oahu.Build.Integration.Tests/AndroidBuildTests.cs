@@ -41,7 +41,10 @@ public sealed class AndroidBuildTests : IDisposable
                 <OahuAndroidMavenRepository>$(MSBuildProjectDirectory)/../maven</OahuAndroidMavenRepository>
                 <OahuAndroidVersion>1.0.0</OahuAndroidVersion>
                 """,
-            appItems: """<OahuGradleModule Include="Screens" Package="com.example.screens" />""");
+            appItems: """
+                <OahuGradleModule Include="Screens" Package="com.example.screens" />
+                <ProjectReference Include="../Previews/Previews.csproj" OahuPreview="true" ReferenceOutputAssembly="false" Condition="'$(Previews)' == 'true'" />
+                """);
         Directory.CreateDirectory(Path.Combine(_app.Root, "App", "Screens"));
         File.WriteAllText(Path.Combine(_app.Root, "App", "Screens", "build.gradle.kts"), "plugins { }\n");
         Directory.CreateDirectory(Path.Combine(_app.Root, "maven"));
@@ -83,6 +86,52 @@ public sealed class AndroidBuildTests : IDisposable
         Assert.Single(_gradle.Runs);
         Assert.True(At(run, "_CategorizeAndroidLibraries") < At(run, "ResolveReferences"));
         Assert.True(At(run, "ResolveReferences") < At(run, "CoreCompile"));
+    }
+
+    // The preview project is built before its capture, which is before the generator, in a cold build and in one after a
+    // change to a library the fixtures use; its catalog is in the module's debug source set; it builds as a library of
+    // no runtime identifier, also for an app built for one; and nothing of it is in the app's output.
+    [Fact]
+    public void An_Android_build_builds_the_preview_project_before_it_captures_and_keeps_none_of_it()
+    {
+        PreviewBuildTests.WritePreviews(_app.Root);
+
+        var cold = _app.Build("-p:Previews=true", "-v:d", "-m:1").Succeeded();
+
+        void InOrder(BuildRun run)
+        {
+            var built = run.Output.Split('\n').Select((text, index) => (text, index)).First(entry =>
+                entry.text.Contains("Previews -> ", StringComparison.Ordinal) && entry.text.Contains("Previews.dll", StringComparison.Ordinal)).index;
+            Assert.True(built < At(run, "_OahuCapturePreview"));
+            Assert.True(At(run, "_OahuCapturePreview") < At(run, "OahuGenerateNative"));
+            Assert.True(At(run, "OahuGenerateNative") < At(run, "_CategorizeAndroidLibraries"));
+        }
+
+        InOrder(cold);
+        var catalog = Path.Combine(_app.Root, "App", "Screens", "src", "debug", "kotlin", "generated", "com", "example", "screens", "CounterViewModelPreviews.kt");
+        Assert.True(File.Exists(catalog));
+
+        PreviewBuildTests.WriteSeed(_app.Root, 4);
+        var changed = _app.Build("-p:Previews=true", "-v:d", "-m:1").Succeeded();
+        InOrder(changed);
+        Assert.Contains("App: captures the previews of ", changed.Output, StringComparison.Ordinal);
+
+        _app.Build("-p:Previews=true", "-r", "android-arm64").Succeeded();
+        Assert.Equal(["Debug"], Directory.EnumerateDirectories(Path.Combine(_app.Root, "Previews", "bin")).Select(Path.GetFileName));
+        Assert.Equal([AppBuild.Framework], Directory.EnumerateDirectories(Path.Combine(_app.Root, "Previews", "bin", "Debug")).Select(Path.GetFileName));
+
+        var kept = Directory.EnumerateFiles(Path.Combine(_app.Root, "App", "bin"), "*", SearchOption.AllDirectories)
+            .Concat(Directory.EnumerateFiles(Path.Combine(_app.Root, "App", "obj"), "*.dll", SearchOption.AllDirectories))
+            .Select(Path.GetFileName)
+            .Where(name => name!.StartsWith("Previews", StringComparison.Ordinal) || name.StartsWith("Seeds", StringComparison.Ordinal) || name.StartsWith("AdamE.Oahu.Testing", StringComparison.Ordinal));
+        Assert.Empty(kept);
+        foreach (var apk in Directory.EnumerateFiles(Path.Combine(_app.Root, "App", "bin"), "*.apk", SearchOption.AllDirectories))
+        {
+            using var zip = System.IO.Compression.ZipFile.OpenRead(apk);
+            var names = string.Join('\n', zip.Entries.Select(entry => entry.FullName));
+            Assert.DoesNotContain("Previews", names, StringComparison.Ordinal);
+            Assert.DoesNotContain("AdamE.Oahu.Testing", names, StringComparison.Ordinal);
+        }
     }
 
     // The SDK compiles once, in the app's build, and then runs a build for each identifier that resolves what it

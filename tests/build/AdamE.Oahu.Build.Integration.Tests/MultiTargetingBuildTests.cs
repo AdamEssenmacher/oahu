@@ -159,6 +159,34 @@ public sealed class MultiTargetingBuildTests
         }
     }
 
+    // The previews folder of the Kotlin an Android build adds, against another framework's item into it: the same check
+    // as the generated folder's, as in the test above.
+    [Fact]
+    public void The_Kotlin_previews_folder_an_Android_build_adds_is_one_of_its_folders()
+    {
+        using var app = new AppBuild(targetFrameworks: Both, appItems: $"""
+            <OahuGradleModule Include="Screens" Package="com.example.screens" />
+            <OahuNativeLanguage Include="swift" Name="Screens" Folder="Screens/src/debug/kotlin/generated" Condition="'$(TargetFramework)' == '{Earlier}'" />
+            """);
+        Directory.CreateDirectory(Path.Combine(app.Root, "App", "Screens"));
+        File.WriteAllText(Path.Combine(app.Root, "App", "Screens", "build.gradle.kts"), "plugins { }\n");
+        File.WriteAllText(Path.Combine(app.Root, "App", "Directory.Build.targets"), $"""
+            <Project>
+              <PropertyGroup Condition="'$(TargetFramework)' == '{AppBuild.Framework}'"><TargetPlatformIdentifier>android</TargetPlatformIdentifier></PropertyGroup>
+            </Project>
+            """);
+
+        foreach (var framework in new[] { AppBuild.Framework, Earlier })
+        {
+            var run = app.MSBuild("-t:_OahuCheckFrameworkFolders", $"-p:TargetFramework={framework}", "-clp:NoSummary");
+
+            Assert.NotEqual(0, run.ExitCode);
+            Assert.Contains(
+                $"error OAHU225: App generates kotlin previews and swift into Screens/src/debug/kotlin/generated in its builds for {AppBuild.Framework} and {Earlier},",
+                run.Output, StringComparison.Ordinal);
+        }
+    }
+
     // An app for Android and iOS that declares both its Gradle module and its Swift package: each framework's build
     // adds its own language, into its own folder, and neither refuses. This framework stands in for the Android one
     // and the earlier for the iOS one, as above, and each framework's languages and check run alone, as they do

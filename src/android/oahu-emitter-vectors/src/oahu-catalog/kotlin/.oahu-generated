@@ -1,0 +1,8 @@
+oahu-generated 2
+tool AdamE.Oahu.Build
+language kotlin
+file conformance/catalog/Catalog.kt
+file conformance/catalog/CatalogRow.kt
+file conformance/catalog/CatalogShape.kt
+file conformance/catalog/CatalogSize.kt
+file conformance/catalog/CatalogSpot.kt

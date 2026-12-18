@@ -1,0 +1,158 @@
+using AdamE.Oahu.Testing;
+using Xunit;
+
+namespace AdamE.Oahu.Generated.Tests;
+
+/// <summary>The example of docs/child-screens.md. Keep the two the same.</summary>
+public sealed class ChildStackTests
+{
+    [Fact]
+    public void A_pop_of_several_screens_closes_them_top_first_and_keeps_the_rest()
+    {
+        using var test = new OahuTestLoop();
+        var shown = new Shown(test);
+        shown.Open("Emma", "Persuasion", "Sanditon");
+        var path = shown.Library.Path.Current;
+
+        test.RunAsNativeCall(() => shown.Library.PopTo(1));
+
+        Assert.Equal([path[0]], shown.Library.Path.Current);
+        Assert.Equal(["Sanditon", "Persuasion"], shown.Closed);
+        Assert.Equal([OahuMountState.Open, OahuMountState.Closed, OahuMountState.Closed], shown.Books.Select(book => book.State));
+        shown.Mount.Dispose();
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_pop_the_view_model_starts_outside_a_native_call_closes_the_screen()
+    {
+        using var test = new OahuTestLoop();
+        var shown = new Shown(test);
+        shown.Open("Emma", "Persuasion");
+
+        test.Run(() => shown.Library.PopTo(1));
+
+        Assert.Equal([shown.Books[0].Id], shown.Library.Path.Current);
+        Assert.Equal(["Persuasion"], shown.Closed);
+        shown.Mount.Dispose();
+        test.Finish();
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void A_count_that_is_not_shorter_than_the_path_changes_nothing(int count)
+    {
+        using var test = new OahuTestLoop();
+        var shown = new Shown(test);
+        shown.Open("Emma", "Persuasion");
+        var path = shown.Library.Path.Current;
+
+        test.RunAsNativeCall(() => shown.Library.PopTo(count));
+
+        Assert.Equal(path, shown.Library.Path.Current);
+        Assert.Empty(shown.Closed);
+        shown.Mount.Dispose();
+        test.Finish();
+    }
+
+    [Fact]
+    public void Closing_the_library_closes_the_books_still_open_and_none_twice()
+    {
+        using var test = new OahuTestLoop();
+        var shown = new Shown(test);
+        shown.Open("Emma", "Persuasion", "Sanditon");
+        test.RunAsNativeCall(() => shown.Library.PopTo(2));
+
+        shown.Mount.Dispose();
+
+        Assert.Equal(["Sanditon", "Persuasion", "Emma"], shown.Closed);
+        test.Finish();
+    }
+
+    // A library on a test loop, the mount of each book it opened, and the titles of those that closed, in order.
+    private sealed class Shown
+    {
+        private readonly OahuTestLoop _test;
+        private Library? _library;
+
+        public Shown(OahuTestLoop test)
+        {
+            _test = test;
+            Mount = test.Mount<ILibraryViewModel>(scope => _library = new Library(scope, title =>
+            {
+                var book = test.Mount<IBookViewModel>(new Book(title), new OnDispose(() => Closed.Add(title)));
+                Books.Add(book);
+                return book;
+            }));
+        }
+
+        public OahuMount Mount { get; }
+
+        public Library Library => _library!;
+
+        public List<OahuMount> Books { get; } = [];
+
+        public List<string> Closed { get; } = [];
+
+        public void Open(params string[] titles)
+        {
+            foreach (var title in titles)
+                _test.RunAsNativeCall(() => Library.Open(title));
+        }
+    }
+
+    private sealed class OnDispose(Action action) : IDisposable
+    {
+        public void Dispose() => action();
+    }
+}
+
+[OahuContract]
+public interface IBookViewModel
+{
+    IOahuState<string> Title { get; }
+}
+
+public sealed class Book(string title) : IBookViewModel
+{
+    public IOahuState<string> Title { get; } = new StateSource<string>(title);
+}
+
+[OahuContract]
+public interface ILibraryViewModel
+{
+    IOahuState<OahuList<long>> Path { get; }
+
+    void Open(string title);
+    void PopTo(int count);
+}
+
+public sealed class Library(OahuScope scope, Func<string, OahuMount> mountBook) : ILibraryViewModel
+{
+    private readonly StateSource<OahuList<long>> _path = new([]);
+    private readonly List<OahuMount> _books = [];
+
+    public IOahuState<OahuList<long>> Path => _path;
+
+    public void Open(string title)
+    {
+        _books.Add(scope.Add(mountBook(title)));
+        Publish();
+    }
+
+    public void PopTo(int count)
+    {
+        if (count < 0 || count >= _books.Count)
+            return;
+
+        var popped = _books[count..];
+        _books.RemoveRange(count, popped.Count);
+        Publish();
+        for (var index = popped.Count - 1; index >= 0; index--)
+            popped[index].Dispose();
+    }
+
+    private void Publish() => _path.Set(_books.Select(book => book.Id).ToOahuList());
+}

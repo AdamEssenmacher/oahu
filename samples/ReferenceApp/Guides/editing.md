@@ -45,3 +45,7 @@ The sample makes Title single-line. Both the keyboard's **Done** action and **Sa
 ## Let the native controls wrap
 
 At accessibility text sizes SwiftUI replaces the segmented policy control with a menu and stacks Save title and Replace vertically. Replace uses the same managed method as Replace from C#. The [picker](../iOS/Screens/Sources/Screens/GalleryViewModelScreen.swift) takes the same binding in both layouts. In Compose, a FlowRow wraps the policy chips between words. Every chip reads its checked state from the same policy, so changing the layout needs no extra state in C#.
+
+## Diagnose a failed search check
+
+The example’s optional delivery observers are for the [iOS](../../../tests/ios/ReferenceApp/acceptance.md) and [Android](../../../tests/android/ReferenceApp/acceptance.md) acceptance harnesses. In your own search field, pass the binding straight to `OahuSettled` or use the Compose field’s `inputTransformation` directly. A repeated letter is valid user input. Leave it intact when diagnosing a keyboard timeout.

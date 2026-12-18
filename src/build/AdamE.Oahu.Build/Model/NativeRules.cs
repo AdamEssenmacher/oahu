@@ -151,4 +151,11 @@ internal static class NativeRules
     /// build's error at its file, line and column, without an ID; this one names the log.
     /// </summary>
     internal const string GradleBuildFailed = "OAHU228";
+
+    /// <summary>
+    /// A preview capture that no catalog can be generated from: a file that cannot be read, is not the capture format, or
+    /// is of another version; a value that is not base64; a preview of a contract the run does not have, or of another
+    /// version of it, which says the capture is stale; or two previews of one ID.
+    /// </summary>
+    internal const string PreviewsInvalid = "OAHU229";
 }

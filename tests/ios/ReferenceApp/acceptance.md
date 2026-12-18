@@ -10,7 +10,7 @@ The guide filename identifies the example. Each guide links to compiled sources.
 | --- | --- | --- |
 | [counter](../../../samples/ReferenceApp/Guides/counter.md) | Explore → Counter | `testCounterRoundTrip`, `testLargeTextCounter` |
 | [tabs](../../../samples/ReferenceApp/Guides/tabs.md) | Projects → Field guide | `testTwoVisitsShareAFavoriteButKeepTheirOwnHistory` |
-| [editing](../../../samples/ReferenceApp/Guides/editing.md) | Explore → Text editing | `testTitleSettlementAndSave`, `testLargeTextEditing`, `testSelectiveRefusal`, `testUppercaseSearch` |
+| [editing](../../../samples/ReferenceApp/Guides/editing.md) | Explore → Text editing | `testTitleSettlementAndSave`, `testLargeTextEditing`, `testSelectiveRefusal`, `testUppercaseSearch`, `testSearchDeliveryClassification`, `testSearchDeliveryRecovery` |
 | [password](../../../samples/ReferenceApp/Guides/password.md) | Explore → Password form | `testPasswordConfirmation`, `testLargeTextPassword` |
 | [workspaces](../../../samples/ReferenceApp/Guides/workspaces.md) | Projects → Studio or sidebar, Explore → Workspace drawer | `testRenameAcrossSizeClasses`, `testWorkspaceSelection`, `testWorkspaceDrawer`, `testAdaptiveEditorAndSession` |
 | [schedule](../../../samples/ReferenceApp/Guides/schedule.md) | Task → Schedule | `testScheduleAcrossClockChange`, `testReminderSurvivesZoneChangeAndReopen` |
@@ -163,6 +163,8 @@ The phone target now declares both landscape orientations alongside portrait. Th
 
 The Home workspace and dirty title survived landscape, backgrounding and return to portrait. Keep editing and Save retained the 75-minute duration. The Favorites and Projects visits showed the same updated task after rotating the other way. Relaunching started in Studio with the original Home task and favorite state. A held inbox request returned once after rotation and resume. On iPad the split view kept Home selected when hiding and showing its sidebar.
 
+On the iPhone 15 Pro Max (17.5), the original inbox check failed at **Refreshing inbox** after the stack changed to a split view. After moving cancellation and counters to the navigation visit, the strengthened check passed on that device and the iPhone 18 Pro (27.2). It completes one refresh before holding the next, then verifies delivery 2, two completions and one held return after rotation, backgrounding and release. The Max also passed explicit cancellation, tab changes, Back and refresh ordering. The iPad Pro passed workspace replacement with a held reply.
+
 The first SE run checked Save before the rotation transition settled. The final checks wait for the window bounds and a hittable Save button, and accept background or suspended before reactivation. These checks cover app relaunch and foreground transitions. They do not simulate scene eviction under memory pressure or dragging an iPad window divider.
 
 ## Accessibility and large text · December 17, 2026
@@ -184,3 +186,26 @@ Run `testRenameAcrossSizeClasses` on a Max-size iPhone. The iPhone 15 Pro Max on
 On both tested runtimes, opening a link dismissed New task and Filters. Back from a link into Garden showed Garden without the prior search. Bulk deletion kept the task unstarred in the other tab, and the destructive action was disabled when only that hidden task remained marked.
 
 The packaged check also runs [contract checks](../../ReferenceApp/ContractChecks.cs) on a single-threaded Oahu loop. They check a supplementary Unicode letter, a refused digit, cancellation during a write, preservation of the draft and successful retry.
+
+## Inbox Back transition · December 17, 2026
+
+Record the simulator during `testInboxRefreshOrderRetryAndImport`. Step through Back immediately after **Add to project**. While the outgoing labels are visible, **Completed refreshes** should stay at 2 and **Held calls returned** at 1. Checking only the destination misses a reset during the slide.
+
+On the iPhone 18 Pro (27.2), both labels changed to zero during Back at `1af63d0f`. With a fresh visit created on the next push, the recording showed 2 and 1 until the labels slid out of view. The three inbox tests passed on that phone and the iPhone 15 Pro Max (17.5). Workspace replacement passed on the iPad Pro (27.2).
+
+`testInboxPullCancelAndDismiss` checks the next visit. Both counters start at zero, the last suggestion survives, and one new refresh counts once.
+
+## Search input delivery · December 17, 2026
+
+`testUppercaseSearch` still sends `map` as one XCTest burst. On simulator launches with `OAHU_CHECK_SEARCH=1`, [SearchDelivery](../../../samples/ReferenceApp/iOS/Screens/Sources/Screens/SearchDelivery.swift) exposes two bounded sequences on the Query label. One records changes from the focused search field. The other records proposals reaching the model binding. Only the expected search prefixes are recognized. A UIKit notification alone can be stale during a SwiftUI write.
+
+| Evidence after the original burst | Action |
+| --- | --- |
+| Field and managed query both show `MAP` | Check the filtered results. |
+| Both traces show only `m`, or both show `m` then `ma`, and both outputs show exactly the corresponding uppercase prefix | Fail as **Search input delivery failure** with the missing suffix. Do not retry. |
+| Either trace saw `map` but settlement is wrong, or the outputs disagree | Fail as a settlement mismatch without typing again. |
+| Evidence for a short result is missing, duplicated or ambiguous | Fail as inconclusive without typing again. |
+
+`testSearchDeliveryClassification` exercises the decisions. `testSearchDeliveryRecovery` deliberately supplies just `m`. Only this control types `ap` once after confirming the expected prefix, then checks both outputs and filtering. A short burst does not establish whether the cause was automation or an app stall. The [contract checks](../../ReferenceApp/ContractChecks.cs) also supply the proposals for `MAP` and `MMAP` without a keyboard, including a legitimate repeated letter.
+
+On the same packed feed, the six focused cases passed on the iPhone SE (17.5) and iPhone 18 Pro (27.2). They cover classification, recovery, the original search burst, immediate Save, selective refusal and large text. The unsigned Native AOT publish passed. In a temporary 17.5 build with an 80 ms pause after the first UIKit edit, the earlier harness recovered three of three short bursts and passed. Against that same fixture, the strict test failed with `UIKit m / Binding m, field=M, Query: M` and reported missing `ap` without retrying. The separate recovery control passed. In a separate temporary build, deliberately settling `map` as `MA` failed without recovery. Neither fault is in the sample.

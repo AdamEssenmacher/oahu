@@ -770,7 +770,7 @@ public sealed class EmitContextTests
 
     internal static OutputPath Swift(string[] directories, string stem) => new(directories.ToImmutableArray(), stem, ".swift");
 
-    private static ContractModel Parsed(string signature)
+    internal static ContractModel Parsed(string signature)
     {
         var (model, problem) = ContractSignature.Parse(signature);
         Assert.Null(problem);
