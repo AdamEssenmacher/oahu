@@ -131,6 +131,12 @@ public class OahuWriter private constructor(private val previewFields: MutableLi
         }
     }
 
+    /** Writes a bytes value: its length as a count, then its bytes, unchanged. */
+    public fun writeBytes(value: OahuBytes): Unit = writing {
+        writeCount(value.size)
+        value.writeTo(output)
+    }
+
     // Inline the callbacks so recursive codecs can suspend in callRecursive. A non-local
     // return from a callback leaves the composite open and encode must refuse its bytes.
     @PublishedApi internal inline fun composite(block: () -> Unit): Unit = writing {

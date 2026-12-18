@@ -31,6 +31,8 @@ public sealed partial class WireVectorTests
         ["color-truncated"] = ["The input ends inside a color"],
         ["string-length-exceeds-bytes"] = ["The string at byte offset {0} is {0} byte(s) long, but only {0} byte(s) remain"],
         ["string-utf8"] = ["The string at byte offset {0} is not well-formed UTF-8"],
+        ["bytes-length-exceeds-bytes"] =
+            ["The bytes value at byte offset {0} is {0} byte(s) long, but only {0} byte(s) remain"],
         ["presence-invalid"] = ["The input ends before the presence byte", "The presence byte at byte offset {0} is 0x{0}"],
         ["list-count-exceeds-bytes"] = ["The list at byte offset {0} has {0} item(s), but only {0} byte(s) remain"],
         ["index-range"] = ["The index {0} at byte offset {0} is not below {0}, the number of values or cases"],
@@ -43,8 +45,8 @@ public sealed partial class WireVectorTests
 
     private static readonly HashSet<string> ViaCodes =
         new(
-            ["int-varuint", "time-long", "day-int", "string-length", "list-count", "part", "index-varuint", "batch-count",
-                "tag-varuint", "op-index", "op-row"],
+            ["int-varuint", "time-long", "day-int", "string-length", "bytes-length", "list-count", "part",
+                "index-varuint", "batch-count", "tag-varuint", "op-index", "op-row"],
             StringComparer.Ordinal);
 
     // For each refusal code, the exception OahuWriter throws and the start of its message, if the harness checks it.
@@ -72,6 +74,7 @@ public sealed partial class WireVectorTests
         ["Instants and durations"] = ["instant", "duration"],
         ["Days and times of day"] = ["day", "time"],
         ["Colors"] = ["color"],
+        ["Bytes"] = ["bytes"],
         ["Nullable values"] = ["nullable"],
         ["Lists"] = ["list"],
         ["Records"] = ["record"],
@@ -98,6 +101,7 @@ public sealed partial class WireVectorTests
         [
             "Strings: 128 `a` characters",
             "Strings: 64 `é` characters",
+            "Bytes: 128 bytes of `ab`",
             "Lists: 128 booleans",
             "Enums: `High`, read from a longer form of index 0",
         ],
@@ -345,6 +349,18 @@ public sealed partial class WireVectorTests
                     $"The page's row {row.Key} is the day {text}; {vector.Name} has {days} days.");
             }
 
+            // A bytes value's Value cell that starts with literal bytes, such as `de ad be ef`, starts with the vector's
+            // value. One that starts with a word describes the value in words.
+            var valueIndex = row.Header.ToList().IndexOf("Value");
+            if (valueIndex >= 0 && vector.Type is PrimitiveType { Kind: Primitive.Bytes } &&
+                LiteralBytes().IsMatch(row.Cells[valueIndex].Split(',')[0]))
+            {
+                var text = row.Cells[valueIndex].Split(',')[0];
+                var hex = text.Replace("`", "", StringComparison.Ordinal).Replace(" ", "", StringComparison.Ordinal);
+                var value = vector.Value!.GetValue<string>();
+                Assert.True(hex == value, $"The page's row {row.Key} is the bytes value {text}; {vector.Name} has {value}.");
+            }
+
             // A Time of day cell that starts with a digit starts with the clock reading, which is the vector's ticks
             // since midnight. One that starts with a letter describes the time in words.
             var timeIndex = row.Header.ToList().IndexOf("Time of day");
@@ -480,7 +496,8 @@ public sealed partial class WireVectorTests
     {
         Primitive.Int or Primitive.Long or Primitive.Count or Primitive.VarUInt or Primitive.Instant or
             Primitive.Duration or Primitive.Day or Primitive.Time => true,
-        Primitive.Bool or Primitive.Double or Primitive.Color or Primitive.String or Primitive.Unit => false,
+        Primitive.Bool or Primitive.Double or Primitive.Color or Primitive.Bytes or Primitive.String or Primitive.Unit =>
+            false,
     };
 #pragma warning restore CS8524
 

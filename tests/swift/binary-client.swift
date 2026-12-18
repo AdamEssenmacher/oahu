@@ -1,6 +1,7 @@
 // A codec module as an app builds it against the prebuilt runtime: compiled from the runtime's module interface
 // alone, then run against the runtime's library. check-library-evolution.sh builds and runs it.
 import Darwin
+import Foundation
 import OahuRuntime
 
 func check(_ condition: Bool, _ what: String) {
@@ -25,6 +26,7 @@ func name(_ reason: OahuFormatError.Reason) -> String {
     case .truncatedDouble: "truncatedDouble"
     case .stringLengthExceedsBytes: "stringLengthExceedsBytes"
     case .invalidUTF8: "invalidUTF8"
+    case .bytesLengthExceedsBytes: "bytesLengthExceedsBytes"
     case .instantOutOfRange: "instantOutOfRange"
     case .dayOutOfRange: "dayOutOfRange"
     case .timeOutOfRange: "timeOutOfRange"
@@ -188,6 +190,27 @@ func run() throws {
         check(false, "a day after 9999-12-31 read")
     } catch {
         check(name(error.reason) == "dayOutOfRange" && error.offset == 1, "a late day rejected as \(name(error.reason))")
+    }
+
+    // Bytes, through the inlined reads and writes: a slice that does not start at zero, an empty value, and a length
+    // past the end, which leaves the reader at the length.
+    let content = Data([0xff, 0xde, 0xad, 0x00, 0xc3, 0x28]).dropFirst()
+    let binaryBytes = try OahuWriter.encode { writer throws(OahuWriteError) in
+        try writer.writeBytes(content)
+        try writer.writeBytes(Data())
+    }
+    check(binaryBytes == [0x05, 0xde, 0xad, 0x00, 0xc3, 0x28, 0x00], "bytes written")
+    let binary = try decode(binaryBytes) { reader throws(OahuFormatError) in (try reader.readBytes(), try reader.readBytes()) }
+    check(binary.0 == content && binary.1.isEmpty, "bytes round trip")
+    var truncated = OahuReader([0x00, 0x03, 0xab, 0xcd])
+    do throws(OahuFormatError) {
+        _ = try truncated.readBytes()
+        _ = try truncated.readBytes()
+        check(false, "a length past the end read")
+    } catch {
+        check(
+            name(error.reason) == "bytesLengthExceedsBytes" && error.offset == 1 && truncated.remaining == 3,
+            "a length past the end rejected as \(name(error.reason)) at \(error.offset)")
     }
 
     // A cursor gone on with inside a nullable value: the inlined nextItem sets the mark, and the runtime's ensureEnd

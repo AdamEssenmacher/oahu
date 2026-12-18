@@ -4,7 +4,7 @@ import Testing
 
 private enum Primitive: String, CaseIterable, Sendable {
     case varUInt = "varuint"
-    case count, bool, int, long, double, string, instant, duration, day, time, color, unit
+    case count, bool, int, long, double, string, instant, duration, day, time, color, bytes, unit
 }
 
 /// A type expression of the vector file, such as `list<Item?>` or `batch<Row>`.
@@ -74,6 +74,8 @@ private indirect enum Value: Equatable, Sendable {
     case day(OahuDay)
     case time(OahuTime)
     case color(OahuColor)
+    // Data compares by its bytes, whatever its indices.
+    case bytes(Data)
     case unit
     case list([Value])
     case record([Value])
@@ -231,6 +233,7 @@ private struct VectorCodec: Sendable {
             case .day: return .day(try reader.readDay())
             case .time: return .time(try reader.readTime())
             case .color: return .color(try reader.readColor())
+            case .bytes: return .bytes(try reader.readBytes())
             case .unit: return .unit
             }
         case .declared(let name):
@@ -288,6 +291,7 @@ private struct VectorCodec: Sendable {
             case .day(let day): writer.writeDay(day)
             case .time(let time): writer.writeTime(time)
             case .color(let color): writer.writeColor(color)
+            case .bytes(let data): try writer.writeBytes(data)
             case .unit: break
             default: preconditionFailure("\(value) is not a \(type)")
             }
@@ -366,6 +370,7 @@ private struct VectorCodec: Sendable {
                     OahuColor(
                         red: try component("red"), green: try component("green"), blue: try component("blue"),
                         alpha: try component("alpha")))
+            case .bytes: return .bytes(Data(try bytes(required(json.string))))
             case .unit:
                 try required(json.isNull)
                 return .unit
@@ -495,7 +500,7 @@ private struct Vector: Sendable, CustomTestStringConvertible {
         case .bool: return start + 1
         case .color: return start + 4
         case .double: return start + 8
-        case .string:
+        case .string, .bytes:
             let last = try required(input[start...].firstIndex { $0 < 0x80 })
             let length = input[start...last].reversed().reduce(0) { ($0 << 7) | Int($1 & 0x7f) }
             return last + 1 + length
@@ -559,6 +564,7 @@ extension OahuFormatError.Reason {
         case .dayOutOfRange: "day-range"
         case .timeOutOfRange: "time-range"
         case .invalidUTF8: "string-utf8"
+        case .bytesLengthExceedsBytes: "bytes-length-exceeds-bytes"
         case .listCountExceedsBytes: "list-count-exceeds-bytes"
         case .indexOutOfRange: "index-range"
         case .emptyBatch: "batch-empty"

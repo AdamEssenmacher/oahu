@@ -78,6 +78,10 @@ public sealed class OahuWriter
     /// <summary>The number of bytes written since the writer was created or last reset.</summary>
     public int WrittenCount => _count;
 
+    // The size of the buffer, which only grows: for an owner that decides whether to keep the writer for another
+    // message once one has been sent with it.
+    internal int Capacity => _buffer.Length;
+
     /// <summary>
     /// Returns the written bytes after checking that every value entered has been exited and no message codec,
     /// list or batch is still running.
@@ -547,6 +551,27 @@ public sealed class OahuWriter
         Debug.Assert(VarUIntSize((ulong)bytesWritten) == prefixSize);
         WriteVarUInt(_buffer.AsSpan(_count, prefixSize), (ulong)bytesWritten);
         _count += prefixSize + bytesWritten;
+    }
+
+    /// <summary>
+    /// Writes <paramref name="value"/> as its length, written as a count, followed by its bytes, unchanged.
+    /// </summary>
+    /// <remarks>
+    /// The bytes are copied into the message as they are, with no terminator, and nothing checks them. The empty value is
+    /// its length alone, one byte. The value's bytes, with its length and the bytes written before it, must fit in
+    /// <see cref="Array.MaxLength"/> bytes, which also keeps the length within the largest count; a write that does not
+    /// fit throws and leaves the written bytes as they were.
+    /// </remarks>
+    /// <param name="value">The value to write.</param>
+    /// <exception cref="InvalidOperationException">The message would be longer than <see cref="Array.MaxLength"/> bytes.</exception>
+    public void WriteBytes(OahuBytes value)
+    {
+        var bytes = value.AsSpan();
+        var prefixSize = VarUIntSize((ulong)bytes.Length);
+        EnsureCapacity((long)_count + prefixSize + bytes.Length);
+        WriteVarUInt(_buffer.AsSpan(_count, prefixSize), (ulong)bytes.Length);
+        bytes.CopyTo(_buffer.AsSpan(_count + prefixSize));
+        _count += prefixSize + bytes.Length;
     }
 
     /// <summary>
