@@ -28,9 +28,13 @@
                           OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     </ItemGroup>
 
-    <!-- The adapter guide's test reads docs/adapters.md to check that each of its code blocks is compiled here. -->
+    <!-- The adapter guide's test reads docs/adapters.md to check that each of its code blocks is compiled here. It
+         finds the page's blocks with the reader the other pages' tests use, so one rule on a block's tag serves all.
+         The reader reads the page as Markdown with Markdig. -->
     <ItemGroup>
         <AssemblyMetadata Include="RepositoryRoot" Value="$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../..'))" />
+        <Compile Include="..\..\analyzers\AdamE.Oahu.Generated.Tests\PageBlocks.cs" Link="Guide\PageBlocks.cs" />
+        <PackageReference Include="Markdig" />
     </ItemGroup>
 
 </Project>

@@ -37,7 +37,7 @@ public sealed partial class LoopPageTests
             ["IBookViewModel", "Book", "IShelfViewModel", "Shelf", "Opening_a_book_closes_the_one_before"],
             ["TaskRow", "Tasks", "Adding_a_task_delivers_a_valid_batch"],
         ];
-        var examples = CodeBlock().Matches(page).Select(match => match.Groups[1].Value)
+        var examples = PageBlocks.Of(page, "csharp")
             .Where(block => block.Contains("[Fact]", StringComparison.Ordinal))
             .Select(block => Declaration().Split(block.TrimEnd('\n'))).ToList();
         Assert.Equal(expected, examples.Select(example => example.Select(Name).ToArray()));
@@ -113,9 +113,6 @@ public sealed partial class LoopPageTests
     private static string Name(string declaration) => Declared().Match(declaration).Groups[1].Value;
 
     private static string Normalized(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal);
-
-    [GeneratedRegex("```csharp\\n(.*?)```", RegexOptions.Singleline)]
-    private static partial Regex CodeBlock();
 
     // A blank line and then a line that starts at the margin: where one declaration of a block ends and the next starts.
     [GeneratedRegex("\\n\\n(?=\\S)")]
