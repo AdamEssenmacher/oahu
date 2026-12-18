@@ -1,0 +1,6 @@
+build: default
+build arguments: none
+commit: 03940ff6c4c99c580e848f2dac462f8368cb41a4 with changes
+dotnet: 11.0.100
+java: openjdk version "21.0.12.1" 2026-08-18 LTS
+dexopt: status=speed

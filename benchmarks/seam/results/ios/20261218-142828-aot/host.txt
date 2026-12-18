@@ -1,0 +1,5 @@
+build: aot
+build arguments: none
+commit: e9b556a3a8187ae0cabfef9f151f64d7f08b4686 with changes
+xcode: Xcode 27.2 Build version 27B52 
+dotnet: 11.0.100
