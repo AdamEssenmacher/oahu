@@ -209,3 +209,17 @@ On the iPhone 18 Pro (27.2), both labels changed to zero during Back at `1af63d0
 `testSearchDeliveryClassification` exercises the decisions. `testSearchDeliveryRecovery` deliberately supplies just `m`. Only this control types `ap` once after confirming the expected prefix, then checks both outputs and filtering. A short burst does not establish whether the cause was automation or an app stall. The [contract checks](../../ReferenceApp/ContractChecks.cs) also supply the proposals for `MAP` and `MMAP` without a keyboard, including a legitimate repeated letter.
 
 On the same packed feed, the six focused cases passed on the iPhone SE (17.5) and iPhone 18 Pro (27.2). They cover classification, recovery, the original search burst, immediate Save, selective refusal and large text. The unsigned Native AOT publish passed. In a temporary 17.5 build with an 80 ms pause after the first UIKit edit, the earlier harness recovered three of three short bursts and passed. Against that same fixture, the strict test failed with `UIKit m / Binding m, field=M, Query: M` and reported missing `ap` without retrying. The separate recovery control passed. In a separate temporary build, deliberately settling `map` as `MA` failed without recovery. Neither fault is in the sample.
+
+## Max-size phone checks · December 18, 2026
+
+Run `testRenameAcrossSizeClasses` on a phone that switches to a sidebar in landscape. On the 18 Pro Max (27.2), returning to portrait with a dirty title and tapping Favorites switched tabs without an alert. A diagnostic check returned to Projects and found the draft intact. Presenting the alert at the tab container lets the user keep editing or explicitly discard before continuing. Verify both choices.
+
+The adaptive cases now verify that the app has resumed in the foreground with landscape bounds before rotating back. Record any XCTest animation-completion timeouts separately from failed assertions. The extra checks do not eliminate every wait on 27.2.
+
+At the largest Dynamic Type size, audit Explore before opening Counter. On 17.5 the original Max layout reported clipped text, sometimes without an element. Shortening individual labels did not resolve it. The gallery now gives the icon and wrapping title separate views at accessibility sizes. Text editing uses separate action rows with stable labels at all sizes. Keep the clipping, description, hit region and trait audits enabled.
+
+A supplemental 18 Pro (27.2) check at the largest text size scrolled to Schedule, advanced the stepper from 60 to 75 minutes across the New York clock change, checked the end time of 03:45 and returned to the editor. Save and Cancel were present and Cancel dismissed the editor. This does not establish spoken announcements or focus order.
+
+On the dedicated regular 18 Pro (27.2), one full run reported a small hit area in Text editing. The issue attachment did not identify the control. The unchanged audit passed on that simulator on repeat and four times on a second 18 Pro. A separate check measured the policy menu, Save and Replace from C# at 77, 93 and 155 points high respectively. All three exceeded 44 points in width and were hittable after scrolling as needed. These observations leave the original warning unexplained.
+
+The first full Max runs on 17.5 and 27.2 both passed the clipping checks and the rename guard. The 27.2 Max took 555 seconds for the rename case, including repeated animation waits. The dedicated regular Pro skips that case by design because the workspace menu remains visible in landscape.

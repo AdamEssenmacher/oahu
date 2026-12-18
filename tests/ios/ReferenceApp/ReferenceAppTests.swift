@@ -68,10 +68,10 @@ final class ReferenceAppTests: XCTestCase {
         let title = app.textFields["Title"]
         title.tap()
         title.typeText("abc\n")
-        if !app.buttons["Save title"].exists { app.swipeUp(velocity: .slow) }
-        app.buttons["Save title"].tap()
+        if !app.buttons["Save"].exists { app.swipeUp(velocity: .slow) }
+        app.buttons["Save"].tap()
         XCTAssertEqual(app.staticTexts["editing.saved"].label, "Saved: ABC")
-        app.buttons["Replace"].tap()
+        app.buttons["Replace from C#"].tap()
         // Return to the field to compare the settled value with both snapshots.
         app.swipeDown()
         XCTAssertEqual(title.value as? String, "From C#")
@@ -222,6 +222,8 @@ final class ReferenceAppTests: XCTestCase {
         device.press(.home)
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 2) || app.state == .runningBackgroundSuspended)
         app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
+        XCTAssertTrue(app.wait(for: \.frame, toEqual: landscape, timeout: 8))
         XCTAssertEqual(title.value as? String, draft)
         device.orientation = .portrait
         XCTAssertTrue(app.wait(for: \.frame, toEqual: portrait, timeout: 8))
@@ -281,6 +283,8 @@ final class ReferenceAppTests: XCTestCase {
         device.press(.home)
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 2) || app.state == .runningBackgroundSuspended)
         app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
+        XCTAssertTrue(app.wait(for: \.frame, toEqual: landscape, timeout: 8))
         device.orientation = .portrait
         XCTAssertTrue(app.wait(for: \.frame, toEqual: portrait, timeout: 8))
         app.buttons["Release reply"].tap()
