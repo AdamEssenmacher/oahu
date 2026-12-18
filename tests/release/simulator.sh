@@ -3,7 +3,20 @@
 set -euo pipefail
 device=$1 runtime=$2 app=$3
 mkdir -p artifacts
+created=
 work=$(mktemp -d)
+cleanup() {
+    local status=$? cleanup_status=0
+    if [[ -n $created ]]; then
+        xcrun simctl shutdown "$created" || true
+        xcrun simctl delete "$created" || cleanup_status=$?
+    fi
+    rm -rf -- "$work" || cleanup_status=$?
+    # A cleanup error must not replace the original runner failure.
+    if (( status == 0 )); then exit "$cleanup_status"; fi
+}
+trap cleanup EXIT
+
 if [[ $runtime == 17.5 && -n ${GITHUB_ACTIONS:-} ]]; then
     sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
     xcrun simctl list runtimes
@@ -36,12 +49,17 @@ else
     count=$(grep -c 'func test' tests/ios/ReferenceApp/ReferenceAppTests.swift)
 fi
 id=$(xcrun simctl create "Preview $device" "$model" "$runtime_id")
-trap 'xcrun simctl shutdown "$id" || true; xcrun simctl delete "$id"' EXIT
+created=$id
 xcrun simctl boot "$id"
 echo "$model $runtime_id" > artifacts/results.txt
 status=0
 PROBE_SIMULATOR="$id" bash tests/ios/ReferenceApp/run.sh "$app" ${cases[@]+"${cases[@]}"} > "$work/run.log" 2>&1 || status=$?
 grep -E "^Test Case .* (passed|failed|skipped) \\(|Executed [0-9]+ tests?" "$work/run.log" >> artifacts/results.txt || true
 cat artifacts/results.txt
-[[ $status == 0 && $count -gt 0 ]]
-[[ $(grep -c '^Test Case .* passed (' artifacts/results.txt) == "$count" ]]
+# XCTest can print every pass before returning an error. Check its status explicitly.
+if (( status != 0 )); then exit "$status"; fi
+passed=$(grep -c '^Test Case .* passed (' artifacts/results.txt || true)
+if [[ $count -le 0 || $passed != "$count" ]]; then
+    echo "Expected $count passing simulator tests, found $passed" >&2
+    exit 1
+fi
