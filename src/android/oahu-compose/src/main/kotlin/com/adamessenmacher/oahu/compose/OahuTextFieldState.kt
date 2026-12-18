@@ -76,16 +76,19 @@ public class OahuTextFieldState internal constructor(value: () -> String, propos
      * change in text the model did not change is first made to that value, by [TextDifference.place], with the
      * selections from before the edit and after it carried into it. An edit that touches what the model changed, one
      * whose selection has an end that cannot be given one place there, several changes at once, or an edit while a
-     * write is pending, leaves the model's value. A call in which only the selection or the
-     * composition changed proposes nothing.
+     * write is pending, leaves the model's value. A call in which only the selection or the composition changed
+     * proposes nothing. An edit that splits a surrogate pair of the text from before it, as a keyboard's
+     * `deleteSurroundingText` can, as it counts UTF-16 units, first takes the whole pair, so no half of a pair the edit
+     * split is proposed: a backspace after "a👍" proposes "a".
      */
     public val inputTransformation: InputTransformation = InputTransformation { settle() }
 
     // TextFieldBuffer.changes is experimental in Compose foundation 1.11. It gives the edit itself, which no comparison
-    // of the texts before and after it can: which of two equal letters a backspace deleted, and whether a batch made
-    // one change or several.
+    // of the texts before and after it can: which of two equal letters a backspace deleted, whether a batch made one
+    // change or several, and where an edit split a surrogate pair.
     @OptIn(ExperimentalFoundationApi::class)
     private fun TextFieldBuffer.settle() {
+        takeWholeCodePoints()
         val typed = asCharSequence().toString()
         val shown = originalText.toString()
         if (shown == typed) return
@@ -112,6 +115,28 @@ public class OahuTextFieldState internal constructor(value: () -> String, propos
         replace(0, length, current)
         selection = TextDifference.map(originalSelection, graphemes(shown), graphemes(current))
         agreed = current
+    }
+
+    /**
+     * Widens each change that splits a surrogate pair of the text from before the edit to the whole pair: the high
+     * half just before a change's start, and the low half just after its end, go with it. Removing them in the buffer
+     * merges them into the change, so the typed text, the selection and the change list all describe the whole edit.
+     * Only pairs of the text from before the edit count: a lone half the model's value holds, or one the keyboard
+     * commits, stays. The widening is to the code point, not the grapheme, as `deleteSurroundingTextInCodePoints`
+     * does: how much of "👍🏽" a backspace takes stays the keyboard's choice.
+     */
+    @OptIn(ExperimentalFoundationApi::class)
+    private fun TextFieldBuffer.takeWholeCodePoints() {
+        val original = originalText
+        fun splitsPair(offset: Int) = offset in 1 until original.length &&
+            original[offset - 1].isHighSurrogate() && original[offset].isLowSurrogate()
+        // From the last change to the first, so a removal moves no change still to be read.
+        for (index in changes.changeCount - 1 downTo 0) {
+            val replaced = changes.getOriginalRange(index)
+            val made = changes.getRange(index)
+            if (splitsPair(replaced.max)) replace(made.max, made.max + 1, "")
+            if (splitsPair(replaced.min)) replace(made.min - 1, made.min, "")
+        }
     }
 
     /**
