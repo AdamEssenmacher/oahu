@@ -52,6 +52,10 @@ Open **Edit task**, increase the duration and turn on **Fail next save**. Send t
 
 [GalleryViewModelScreen.kt](../Android/Screens/src/main/kotlin/GalleryViewModelScreen.kt) observes `pendingLink` in a `LaunchedEffect` keyed by request number. It passes the action to the editor guard, then acknowledges that number with `consumeLink`. The guard can keep the action after the managed request is cleared. The workspace changes only when the action runs. Projects then contains the list and one detail. [TaskActions.kt](../Android/Screens/src/main/kotlin/TaskActions.kt) finds the current mount by key, even when the list is filtered.
 
+## Return after Android reclaims memory
+
+Open **Home → Garden → Choose seedlings**, star it, then put the app in the background. When Android recreates the process from the saved task, Compose restores the workspace, selected tab and open task in each of Projects and Favorites, including a Schedule page. Back from Schedule returns to the detail. Back from the detail returns to Garden in Projects or the grid in Favorites. Switch to Explore before backgrounding to try returning to a hidden task. The star is gone because the gallery recreates its seeded data. The [recreation check](../../../tests/android/ReferenceApp/check_restore.py) exercises this on an emulator. Editor drafts and navigation history are local to the old visit.
+
 ## Try a missing task
 
 Delete Check the proof and create another task with that title. Open the old link again. You should see **Task unavailable**. Back returns to the list, where the new task still opens. [TaskBoard.cs](../Contracts/TaskBoard.cs) retires the deleted task’s mount and gives new tasks distinct keys.

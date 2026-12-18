@@ -4,7 +4,7 @@
 
 | Example | Check | Expected behavior |
 | --- | --- | --- |
-| Accessibility and large text | [check_accessibility.py](check_accessibility.py) | Check the selected tab, navigation label, touch targets, policy choices, settled title and secure fields at 200% text. |
+| [Accessibility and large text](../../../samples/ReferenceApp/Guides/editing.md) | [check_accessibility.py](check_accessibility.py) | Check the selected tab, navigation label, touch targets, policy choices, settled title and secure fields at 200% text. |
 | [Counter](../../../samples/ReferenceApp/Guides/counter.md) | [check_counter.py](check_counter.py) | Increment from 41 to 42, leave and return at 42, then reset to 41. |
 | [View cancellation](../../../samples/ReferenceApp/Guides/cancellation.md) | [check_cancellation.py](check_cancellation.py) | Hide a loading preview, release cleanup, retry and leave during cleanup on a later visit. |
 | [Text editing](../../../samples/ReferenceApp/Guides/editing.md) | [check_editing.py](check_editing.py) | Save immediately after typing, keep the next key after rejecting a digit, check the caret after refused backspaces, replace from C#, insert within a title, save from the keyboard, edit multiline notes and filter with a settled query. |
@@ -14,7 +14,7 @@
 | [Planner journey](../../../samples/ReferenceApp/Guides/journey.md) | [check_planner_journey.py](check_planner_journey.py) | Create, schedule, fail, retry, star, rename from Favorites and delete from Projects in one process. |
 | [Task favorites](../../../samples/ReferenceApp/Guides/collections.md) | [check_favorites.py](check_favorites.py) | Star a task from its detail, reopen the starred gallery row and remove the star. |
 | [Task creation](../../../samples/ReferenceApp/Guides/collections.md) | [check_task_creation.py](check_task_creation.py) | Keep and discard drafts, filter, search, swipe a result and undo. |
-| Filtered selection | [check_filtered_deletion.py](check_filtered_deletion.py) | Unstar one of two marked tasks in another tab. Only the task still matching the filter can be deleted. |
+| [Filtered selection](../../../samples/ReferenceApp/Guides/collections.md) | [check_filtered_deletion.py](check_filtered_deletion.py) | Unstar one of two marked tasks in another tab. Only the task still matching the filter can be deleted. |
 | [Task list](../../../samples/ReferenceApp/Guides/collections.md) | [check_task_list.py](check_task_list.py) | Move a task with another visit open, delete two tasks together, undo and reuse the restored detail. |
 | [Task identity](../../../samples/ReferenceApp/Guides/collections.md) | [check_task_identity.py](check_task_identity.py) | Switch workspaces with a draft, add a duplicate title, delete one from Favorites and undo while its detail stays open. |
 | [Task editing](../../../samples/ReferenceApp/Guides/sheets.md) | [check_task_editor.py](check_task_editor.py) | Expand and dismiss, guard dirty drafts, discard, fail and retry, reject an empty title. |
@@ -22,10 +22,16 @@
 | [Inline rename](../../../samples/ReferenceApp/Guides/sheets.md) | [check_task_rename.py](check_task_rename.py) | Protect Back, Up and tab changes, then save across visits. |
 | [Task links](../../../samples/ReferenceApp/Guides/links.md) | [check_task_links.py](check_task_links.py) | Open cold and warm, ignore malformed links, guard rename, replace the stack and resolve by key after deletion. |
 | [Deferred links](../../../samples/ReferenceApp/Guides/links.md) | [check_task_deferred.py](check_task_deferred.py) | Keep the newest destination, guard a sheet, retry a failure and resume navigation after successful sheet and inline saves. |
+| [Tab history](../../../samples/ReferenceApp/Guides/tabs.md) | [check_inbox.py](check_inbox.py) | Revisit the inbox across tab changes. |
 | [Task inbox](../../../samples/ReferenceApp/Guides/refresh.md) | [check_inbox.py](check_inbox.py) | Check a late reply, offline retry, import, pull gesture, cancellation, tab retention and Back. |
 | [Workspace menu and drawer](../../../samples/ReferenceApp/Guides/workspaces.md) | [check_workspaces.py](check_workspaces.py) | Switch projects, verify favorites and visits, dismiss by gesture, Close, scrim and Back. |
 | [Orientation and lifecycle](../../../samples/ReferenceApp/Guides/workspaces.md#rotate-and-resume-a-live-workspace) | [check_adaptive.py](check_adaptive.py) | Rotate a dirty sheet, resize, resume a held request and replace the activity in the same process. |
 | [Workspace sidebar](../../../samples/ReferenceApp/Guides/workspaces.md) | [check_workspace_resize.py](check_workspace_resize.py) | Widen a portrait phone emulator during an inbox request, change workspaces and restore the original display size. |
+| [Recreation](../../../samples/ReferenceApp/Guides/links.md) | [check_restore.py](check_restore.py) | Restore Favorites and Projects task routes, Schedule, Back and a hidden visit after process death. |
+
+## Minimum Android version
+
+On API 28, use a JDK 21 installation with `JAVA_HOME` set and an Android SDK with platform 37.0 and Build Tools 36.0.0 under `ANDROID_HOME`. The shell hierarchy dump waits for a second of inactivity and times out while the insertion cursor blinks. The [test reader](reader/Snapshot.java) runs in a separate instrumentation APK on that emulator. It samples only the gallery window, waiting briefly for idle, and never enters the release APK. The suite removes it when finished. API 36 uses the regular shell dump.
 
 ## December 16, 2026 · API 36 · arm64
 
@@ -231,18 +237,10 @@ All 19 scripts passed on the first run. Four Pixel 8 emulator instances ran disj
 
 The [iOS acceptance record](../../ios/ReferenceApp/acceptance.md) lists the SHA-256 hashes of the single four-package feed shared by both platforms. The Android consumer restored AdamE.Oahu, AdamE.Oahu.Build and AdamE.Oahu.Android byte for byte from that feed.
 
-To repeat all Android checks on one unlocked portrait emulator, install the candidate once with `run.sh` and run this from the repository root with the appropriate serial. The loop continues after a failed script and exits with a failure if any check failed.
+Run the [suite](check.sh) from the repository root with an unlocked portrait emulator. API 28 runs the minimum-version checks. API 36 runs every script, including process restoration added after this record.
 
 ```sh
-(
-    serial=emulator-5554
-    status=0
-    for check in tests/android/ReferenceApp/check_*.py; do
-        echo "$check"
-        python3 "$check" "$serial" || status=1
-    done
-    exit "$status"
-)
+bash tests/android/ReferenceApp/check.sh emulator-5554 /absolute/path/to/feed 0.1.0-preview.1
 ```
 
 ## Adaptive layout and lifecycle · December 17, 2026 · API 36 · arm64
