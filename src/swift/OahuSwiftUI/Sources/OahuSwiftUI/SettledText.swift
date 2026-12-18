@@ -495,7 +495,9 @@ private final class UIKitInput: SettledInput {
     {
         let observations: [NSKeyValueObservation]
         let options: NSKeyValueObservingOptions = [.prior]
-        let report = { (prior: Bool) in MainActor.assumeIsolated { prior ? before() : after() } }
+        let report: @Sendable (Bool) -> Void = { prior in
+            MainActor.assumeIsolated { prior ? before() : after() }
+        }
         if let field = input as? UITextField {
             observations = [
                 field.observe(\.text, options: options) { _, change in report(change.isPrior) },

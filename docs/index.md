@@ -1,6 +1,6 @@
 # Oahu documentation
 
-Oahu is under construction, and nothing is published yet. Guides and API documentation arrive with the code they describe.
+Start with the same C# counter on [iOS](getting-started-ios.md) and [Android](getting-started-android.md), then [test it without a device](getting-started-testing.md).
 
 - [Architecture](architecture.md): the design, the path of one change, the wire format and the fixed interface, the layers in build order, package boundaries and invariants.
 - [Roadmap](roadmap.md): the order in which Oahu is being built, and what is done.
