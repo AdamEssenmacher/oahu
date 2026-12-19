@@ -2,7 +2,7 @@
 
 import time
 
-from emulator import adb, launch, screen, tap, tap_node, wait_for
+from emulator import adb, launch, reveal, screen, settled, tap, tap_node, wait_for
 
 
 def control(description):
@@ -56,7 +56,9 @@ wait_for("06:30 → 07:30 · 60 min")
 dates(day, day, day)
 choose("Increase minutes")
 wait_for("06:30 → 07:45 · 75 min")
-tap("Set end to start")
+# The button is the column's last child. A taller bottom system bar can leave its label below the fold.
+reveal("Set end to start")
+tap_node(settled("Set end to start"))
 wait_for("06:30 → 06:45 · 15 min")
 back()
 wait_for("Duration: 15 min")
