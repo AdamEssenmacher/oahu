@@ -1,6 +1,7 @@
 """Defer incoming task links until the active editor releases its draft."""
 
 from emulator import adb, launch, open_task_link, screen, tap, tap_node, wait_for
+from text_entry import type_text
 
 proof = "studio-proof"
 garden = "home-seedlings"
@@ -52,9 +53,7 @@ print("PASS a successful sheet save committed before navigation")
 
 tap("Rename in place")
 tap("Check the proof")
-adb("shell", "input", "keyevent", "KEYCODE_MOVE_END")
-adb("shell", "input", "text", "%spublished")
-wait_for("Check the proof published")
+type_text(screen, adb, " published", prefix="Check the proof")
 open_task_link(garden, after_tap=wait_for("Save title"))
 wait_for("Choose seedlings")
 open_task_link(proof)

@@ -3,6 +3,7 @@
 import time
 
 from emulator import adb, button, launch, screen, tap, tap_node, wait_for
+from text_entry import type_text
 
 
 def event(*args):
@@ -11,10 +12,7 @@ def event(*args):
 
 def type_suffix(suffix):
     tap("Check the proof")
-    event("keyevent", "KEYCODE_MOVE_END")
-    event("text", "%s" + suffix)
-    event("keyevent", "ENTER")
-    wait_for("Check the proof " + suffix)
+    type_text(screen, adb, " " + suffix, prefix="Check the proof", commit="ENTER")
 
 
 def back_from_rename():

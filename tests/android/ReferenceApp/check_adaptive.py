@@ -4,6 +4,7 @@ import re
 import time
 
 from emulator import adb, button, launch, package, screen, settled, tap, tap_node, wait_for
+from text_entry import type_text
 
 
 def window(*labels, landscape=False):
@@ -53,10 +54,8 @@ try:
     tap_node(next(n for n in nodes if n.get("content-desc") == "Increase minutes"))
     wait_for("Minutes: 75")
     tap("Check the proof")
-    adb("shell", "input", "keyevent", "KEYCODE_MOVE_END")
-    adb("shell", "input", "text", "%sdraft")
-    wait_for("Check the proof draft")
-    adb("shell", "input", "keyevent", "ENTER")
+    # The keyboard once replaced the word as Enter committed it, so the field is checked after Enter, before rotating.
+    type_text(screen, adb, " draft", prefix="Check the proof", commit="ENTER")
     rotate(1)
     button(window("Check the proof draft", "Save", landscape=True), "Save")
     resume()

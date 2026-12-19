@@ -3,6 +3,7 @@
 import re
 
 from emulator import adb, button, check_selected, launch, screen, tap, tap_node, wait_for
+from text_entry import type_text
 
 
 def bounds(node):
@@ -51,8 +52,7 @@ def check():
     if [label for label in labels if button(nodes, label).get("checked") == "true"] != ["Uppercase"]:
         raise AssertionError("Expected exactly one checked policy")
     tap("Title")
-    adb("shell", "input", "text", "abc")
-    adb("shell", "input", "keyevent", "ENTER")
+    type_text(screen, adb, "abc", shows="ABC", commit="ENTER")
     wait_for("Saved: ABC")
     back()
 
