@@ -98,11 +98,14 @@ def settled(label):
 
 def reveal(label):
     # A label below the fold has no node. When it is missing, send one swipe up the first scrolling panel, as the iOS
-    # tests swipe when a control is not hittable.
+    # tests swipe when a control is not hittable. With no panel nothing is sent, and the caller's wait gives the usual
+    # message.
     nodes = screen()
     if any(node.get("text") == label for node in nodes):
         return
-    panel = next(node for node in nodes if node.get("scrollable") == "true")
+    panel = next((node for node in nodes if node.get("scrollable") == "true"), None)
+    if panel is None:
+        return
     left, top, right, bottom = map(int, re.findall(r"-?\d+", panel.get("bounds")))
     x = str((left + right) // 2)
     adb("shell", "input", "swipe", x, str(bottom - 20), x, str(top + 20), "500")
