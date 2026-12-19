@@ -62,7 +62,10 @@ public sealed class OahuFixedValues<TContract>
     /// <summary>Gives a keyed list its rows.</summary>
     /// <typeparam name="T">The list's row.</typeparam>
     /// <param name="list">Selects the keyed list from the model, as in <c>model =&gt; model.Tasks</c>.</param>
-    /// <param name="rows">The rows the list has, in order.</param>
+    /// <param name="rows">
+    /// The rows the list has, in order. They are read once, here. While they are read the list counts as given, so
+    /// code they run that gives it again is refused, and if reading them throws, the list can still be given.
+    /// </param>
     /// <returns>These values, to give the next.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="list"/> or <paramref name="rows"/> is null.</exception>
     /// <exception cref="ArgumentException">
@@ -78,8 +81,20 @@ public sealed class OahuFixedValues<TContract>
         ArgumentNullException.ThrowIfNull(list);
         ArgumentNullException.ThrowIfNull(rows);
         var found = Find(list(_model), nameof(list), "a keyed list", "Tasks");
-        ((FixedRows<T>)found).Give(rows);
+
+        // Given from here, before the rows are read: reading them runs the caller's code, and a call from it that gave
+        // this list would otherwise be replaced by this one without a word.
         found.Given = true;
+        try
+        {
+            ((FixedRows<T>)found).Give(rows);
+        }
+        catch
+        {
+            found.Given = false;
+            throw;
+        }
+
         return this;
     }
 

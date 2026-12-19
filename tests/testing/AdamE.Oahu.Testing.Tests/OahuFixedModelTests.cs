@@ -372,6 +372,78 @@ public sealed class OahuFixedModelTests
         Assert.Equal(TwoCards, model.Cards.Items);
     }
 
+    // Rows that are read lazily run the fixture's code inside Rows. The list counts as given by then, so that code
+    // cannot give it rows which this call would then replace.
+    [Fact]
+    public void Rows_that_give_the_list_again_as_they_are_read_are_refused_there()
+    {
+        ArgumentException? inner = null;
+        var model = OahuPreviews.Fixed<IDefaultsViewModel>(values =>
+        {
+            IEnumerable<CardRow> GivesAgain()
+            {
+                inner = Assert.Throws<ArgumentException>(() => values.Rows(m => m.Cards, [new("a", "Inner")]));
+                yield return new("b", "Outer");
+            }
+
+            Required(values).Rows(m => m.Cards, GivesAgain());
+        });
+
+        Assert.StartsWith("Stream Cards was already given.", inner!.Message, StringComparison.Ordinal);
+        Assert.Equal([new CardRow("b", "Outer")], model.Cards.Items);
+    }
+
+    // Rows whose reading throws gave the list nothing, so it can still be given.
+    [Fact]
+    public void Rows_whose_reading_throws_leave_the_list_to_be_given()
+    {
+        var broke = new FormatException("The rows broke.");
+        var model = OahuPreviews.Fixed<IDefaultsViewModel>(values =>
+        {
+            IEnumerable<CardRow> Throws()
+            {
+                yield return new("a", "One");
+                throw broke;
+            }
+
+            Assert.Same(broke, Assert.Throws<FormatException>(() => values.Rows(m => m.Cards, Throws())));
+
+            Required(values).Rows(m => m.Cards, TwoCards);
+        });
+
+        Assert.Equal(TwoCards, model.Cards.Items);
+    }
+
+    // A selector that gives its own stream, and then selects it, selects a stream already given.
+    [Fact]
+    public void A_selector_that_gives_its_own_stream_is_refused_as_given_twice()
+    {
+        var model = OahuPreviews.Fixed<IDefaultsViewModel>(values =>
+        {
+            var count = Assert.Throws<ArgumentException>(() => values.Set(
+                m =>
+                {
+                    values.Set(inner => inner.Count, 5);
+                    return m.Count;
+                },
+                6));
+            var cards = Assert.Throws<ArgumentException>(() => values.Rows(
+                m =>
+                {
+                    values.Rows(inner => inner.Cards, TwoCards);
+                    return m.Cards;
+                },
+                []));
+
+            Assert.StartsWith("Stream Count was already given.", count.Message, StringComparison.Ordinal);
+            Assert.StartsWith("Stream Cards was already given.", cards.Message, StringComparison.Ordinal);
+            values.Set(m => m.Title, "t").Set(m => m.Size, Level.High).Set(m => m.Outline, new Shape.Dot());
+        });
+
+        Assert.Equal(5, model.Count.Current);
+        Assert.Equal(TwoCards, model.Cards.Items);
+    }
+
     // The values a closure kept give nothing once the model is returned, so a captured model does not change.
     [Fact]
     public void The_values_give_nothing_after_the_model_is_returned()
