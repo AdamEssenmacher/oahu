@@ -28,8 +28,8 @@ public sealed class OahuHostOptions
     /// whose <see cref="Task"/> failed or was cancelled, or a callback on a method's token that threw as the token was
     /// cancelled, by the screen's close or, for a call awaited in Kotlin, by the cancel of the coroutine that awaits
     /// it. It is given the failure as <see cref="Hosting.IOahuFailureSink.ReportFailure"/> describes it, with the
-    /// contract and the member it came from. At a cancel, what each callback threw arrives as a failure of its own,
-    /// naming the member. At the close, it is one of the screen's cleanup failures, which arrive together in one
+    /// contract and the member it came from. A cancel's callback failures arrive one by one, each naming the call's
+    /// member. The close's are among the screen's cleanup failures, which arrive together in one
     /// <see cref="AggregateException"/> that names the contract and no member.
     /// </para>
     /// <para>
