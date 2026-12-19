@@ -71,10 +71,7 @@ internal static class ExporterLookup
                     continue;
                 // The receiver's types are read only for a class it infers that the method's own declarations leave
                 // unmarked, and only those that are another class or struct than the one that declares the method.
-                if (!marked.Contains(ordinal) &&
-                    !ReceiverTypes(receiver).Any(type =>
-                        !SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, definition.ContainingType) &&
-                        MarkedThrough(type.OriginalDefinition, definition).Contains(ordinal)))
+                if (!marked.Contains(ordinal) && !MarkedThroughReceiver(receiver, definition, ordinal))
                     continue;
 
                 if (!IsOpen(inferred) && !HasRegistration(inferred, registration, context.Compilation, context.CancellationToken))
@@ -105,24 +102,26 @@ internal static class ExporterLookup
             _markedThrough.GetOrAdd((receiver, definition), key => ReadMarked(key.Method, Implemented(key.Receiver, key.Method)));
 
         // A receiver is an instance of its type when that is a class or struct. One typed as a type parameter is an
-        // instance of every class reached through its constraints, also through a type parameter it is constrained to.
-        // Each type parameter is read once.
-        private static IEnumerable<INamedTypeSymbol> ReceiverTypes(ITypeSymbol? receiver)
+        // instance of every class reached through its constraints, also through a type parameter it is constrained to,
+        // and the method's ordinal is marked for it when any of those classes marks it. Each type parameter is read once.
+        // The set of those read is made only for a receiver typed as a type parameter.
+        private bool MarkedThroughReceiver(ITypeSymbol? receiver, IMethodSymbol definition, int ordinal,
+            HashSet<ITypeParameterSymbol>? visited = null)
         {
-            var visited = new HashSet<ITypeParameterSymbol>(SymbolEqualityComparer.Default);
-            var pending = new Queue<ITypeSymbol?>();
-            pending.Enqueue(receiver);
-            while (pending.Count > 0)
+            if (receiver is INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct } type)
+                return !SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, definition.ContainingType) &&
+                    MarkedThrough(type.OriginalDefinition, definition).Contains(ordinal);
+
+            if (receiver is ITypeParameterSymbol parameter &&
+                (visited ??= new HashSet<ITypeParameterSymbol>(SymbolEqualityComparer.Default)).Add(parameter))
             {
-                var type = pending.Dequeue();
-                if (type is INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct } named)
-                    yield return named;
-                else if (type is ITypeParameterSymbol parameter && visited.Add(parameter))
+                foreach (var constraint in parameter.ConstraintTypes)
                 {
-                    foreach (var constraint in parameter.ConstraintTypes)
-                        pending.Enqueue(constraint);
+                    if (MarkedThroughReceiver(constraint, definition, ordinal, visited))
+                        return true;
                 }
             }
+            return false;
         }
 
         private ImmutableArray<int> ReadMarked(IMethodSymbol method) => ReadMarked(method, Declarations(method));
