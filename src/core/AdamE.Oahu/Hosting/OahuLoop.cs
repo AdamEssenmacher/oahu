@@ -181,8 +181,8 @@ public sealed partial class OahuLoop : IDisposable
     private bool _insideTryPost;
 
     // What runs once what is being delivered now has reached the screen, each with what the loop calls in its place
-    // when it drops it, as WhenDelivered says. The loop's thread only.
-    private List<(Action Run, Action Dropped)>? _whenDelivered;
+    // when it drops it and whether it is a check, as WhenDelivered says. The loop's thread only.
+    private List<(Action Run, Action Dropped, bool Check)>? _whenDelivered;
 
     private bool HasDeliveryActions => _whenDelivered is not null;
 
@@ -641,8 +641,10 @@ public sealed partial class OahuLoop : IDisposable
     /// is delivered before they have seen what the delivery left.
     /// </para>
     /// <para>
-    /// The actions run in the order given, each once. An action must not throw: it raises what goes wrong as a fault
-    /// itself. One given while they run waits for the next such point, which the turn the loop then posts reaches.
+    /// The checks run first, then the other actions, each in the order given, and each once. A check only reads. The
+    /// other actions can run the app's code, and no check runs after it at the same point, so none sees a change that
+    /// has not been delivered yet. An action must not throw: it raises what goes wrong as a fault itself. One given
+    /// while they run waits for the next such point, which the turn the loop then posts reaches.
     /// </para>
     /// <para>
     /// A loop that ends drops the actions that have not run, where it drops its queue: no delivery is left for them
@@ -661,7 +663,8 @@ public sealed partial class OahuLoop : IDisposable
     /// </remarks>
     /// <param name="action">What runs once the delivery has reached the screen.</param>
     /// <param name="dropped">What the loop calls in its place when it ends first.</param>
-    internal void WhenDelivered(Action action, Action dropped)
+    /// <param name="check">Whether the action is a check, which only reads and runs before the other actions.</param>
+    internal void WhenDelivered(Action action, Action dropped, bool check = false)
     {
         Debug.Assert(_dispatcher.IsOnThread, "Callers are on the loop's thread.");
         Debug.Assert(_turnRunning || _nativeCalls > 0, "Something is being delivered, or a native call will drain.");
@@ -672,7 +675,7 @@ public sealed partial class OahuLoop : IDisposable
             return;
         }
 
-        (_whenDelivered ??= []).Add((action, dropped));
+        (_whenDelivered ??= []).Add((action, dropped, check));
     }
 
     private void FinishDelivery(bool dropped)
@@ -684,12 +687,20 @@ public sealed partial class OahuLoop : IDisposable
         Debug.Assert(dropped || _turnRunning, "Settlement callbacks run inside delivery.");
 
         _whenDelivered = null;
-        foreach (var (run, drop) in settlements)
+
+        // The checks in a first pass, the other actions in a second.
+        for (var pass = 0; pass < 2; pass++)
         {
-            if (dropped || IsFaulted)
-                drop();
-            else
-                run();
+            foreach (var (run, drop, check) in settlements)
+            {
+                if (check != (pass == 0))
+                    continue;
+
+                if (dropped || IsFaulted)
+                    drop();
+                else
+                    run();
+            }
         }
     }
 

@@ -17,6 +17,7 @@ public sealed partial class ExporterAwaitedRunTests
     private const int Count = 0;
     private const int Value = 1;
     private const int Notices = 2;
+    private const int Draft = 3;
 
     private const int Increment = 0;
     private const int Load = 1;
@@ -27,6 +28,7 @@ public sealed partial class ExporterAwaitedRunTests
     private const int NullTask = 6;
     private const int Release = 7;
     private const int Fetch = 8;
+    private const int EditDraft = 9;
 
     private const ulong Hash = 0x4157414954454431UL;
 
@@ -819,6 +821,61 @@ public sealed partial class ExporterAwaitedRunTests
         Assert.Empty(host.Sink.Faults);
     }
 
+    // The check of the edit made in the pass's drain runs before the completion. The edit made in the completion is then
+    // checked once 8 is delivered, not against the 7 delivered before it.
+    [Fact]
+    [Trait("EditSettlement", "RequiresVerification")]
+    public void An_edit_made_in_the_completion_after_an_edit_in_the_same_pass_is_checked_after_its_own_delivery()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen(host);
+        screen.Exporter.Subscribe(Value);
+        screen.Exporter.Subscribe(Count);
+        var pending = screen.ViewModel.Pending();
+        screen.Exporter.RunAwaited(Load, 5, NoValue);
+        CompleteAndWaitForPost(host, pending.SetResult);
+
+        // Queued behind the report, so the report's pass delivers it, and the screen edits as it is told.
+        screen.ViewModel.Count.Set(2);
+        screen.Sink.OnReceive = () =>
+        {
+            screen.Sink.OnReceive = null;
+            screen.Exporter.Run(EditValue, IntBytes(7));
+        };
+        screen.Sink.OnComplete = () => screen.Exporter.Run(EditValue, IntBytes(8));
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(
+            ["receive 1:0", "receive 0:1", "receive 0:2", "receive 1:7", "complete 5", "receive 1:8"], screen.Log);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    [Trait("EditSettlement", "RequiresVerification")]
+    public void An_edit_that_has_not_settled_when_its_pass_completes_a_call_is_a_fault_and_the_completion_is_not_sent()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen(host);
+        screen.Exporter.Subscribe(Draft);
+        screen.Exporter.Subscribe(Count);
+        var pending = screen.ViewModel.Pending();
+        screen.Exporter.RunAwaited(Load, 5, NoValue);
+        CompleteAndWaitForPost(host, pending.SetResult);
+
+        // As above, with an edit that delivers nothing.
+        screen.ViewModel.Count.Set(2);
+        screen.Sink.OnReceive = () =>
+        {
+            screen.Sink.OnReceive = null;
+            screen.Exporter.Run(EditDraft, IntBytes(7));
+        };
+        host.Dispatcher.RunPosted();
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.StartsWith("The edit of stream 3 of AwaitedViewModel returned before its value settled", fault.Message);
+        Assert.Equal(["receive 3:0", "receive 0:1", "receive 0:2"], screen.Log);
+    }
+
     // Completing the task can queue its continuation to the thread pool. The wait is for one post more than were
     // queued before the task completed, so work queued earlier, such as a delivery turn, does not end it early.
     private static void CompleteAndWaitForPost(LoopHarness host, Action complete)
@@ -917,6 +974,8 @@ public sealed partial class ExporterAwaitedRunTests
         // Holds what is published before its first observer, and releases it in a later pass.
         public EventSource<int> Notices { get; } = new(hold: 4);
 
+        public UnsettledEditable Draft { get; } = new();
+
         public Exception Broken { get; } = new InvalidOperationException("The method broke.");
 
         // The task of each call of Load, in order.
@@ -983,6 +1042,7 @@ public sealed partial class ExporterAwaitedRunTests
             Count => Forward(stream, viewModel.Count, static (writer, value) => writer.WriteInt(value)),
             Value => Forward(stream, viewModel.Value, static (writer, value) => writer.WriteInt(value)),
             Notices => Forward(stream, viewModel.Notices, static (writer, value) => writer.WriteInt(value)),
+            Draft => Forward(stream, viewModel.Draft, static (writer, value) => writer.WriteInt(value)),
             _ => null,
         };
 
@@ -1017,8 +1077,32 @@ public sealed partial class ExporterAwaitedRunTests
                 case Fetch:
                     CallTask(argument, viewModel.Read, viewModel.Fetch);
                     break;
+                case EditDraft:
+                    CallEdit(argument, static (ref OahuReader reader) => reader.ReadInt(), Draft, viewModel.Draft);
+                    break;
                 default:
                     break;
+            }
+        }
+    }
+
+    // An editable that is not Oahu's own. An edit changes its value and delivers nothing, so it never settles.
+    private sealed class UnsettledEditable : IOahuEditable<int>
+    {
+        public int Current { get; private set; }
+
+        public void Edit(int value) => Current = value;
+
+        public IDisposable Subscribe(IObserver<int> observer)
+        {
+            observer.OnNext(Current);
+            return new Nothing();
+        }
+
+        private sealed class Nothing : IDisposable
+        {
+            public void Dispose()
+            {
             }
         }
     }
