@@ -76,16 +76,19 @@ public class OahuTextFieldState internal constructor(value: () -> String, propos
      * change in text the model did not change is first made to that value, by [TextDifference.place], with the
      * selections from before the edit and after it carried into it. An edit that touches what the model changed, one
      * whose selection has an end that cannot be given one place there, several changes at once, or an edit while a
-     * write is pending, leaves the model's value. A call in which only the selection or the
-     * composition changed proposes nothing.
+     * write is pending, leaves the model's value. A call in which only the selection or the composition changed
+     * proposes nothing. A half of a surrogate pair of the text from before the edit that the edit left unpaired, as a
+     * keyboard's `deleteSurroundingText` can, as it counts UTF-16 units, is first removed too, so no half of a pair the
+     * edit split is proposed: a backspace after "a👍" proposes "a". A text the edit leaves valid is not touched.
      */
     public val inputTransformation: InputTransformation = InputTransformation { settle() }
 
     // TextFieldBuffer.changes is experimental in Compose foundation 1.11. It gives the edit itself, which no comparison
-    // of the texts before and after it can: which of two equal letters a backspace deleted, and whether a batch made
-    // one change or several.
+    // of the texts before and after it can: which of two equal letters a backspace deleted, whether a batch made one
+    // change or several, and where an edit split a surrogate pair.
     @OptIn(ExperimentalFoundationApi::class)
     private fun TextFieldBuffer.settle() {
+        removeUnpairedHalves()
         val typed = asCharSequence().toString()
         val shown = originalText.toString()
         if (shown == typed) return
@@ -112,6 +115,37 @@ public class OahuTextFieldState internal constructor(value: () -> String, propos
         replace(0, length, current)
         selection = TextDifference.map(originalSelection, graphemes(shown), graphemes(current))
         agreed = current
+    }
+
+    /**
+     * Removes each half of a surrogate pair of the text from before the edit that the edit left unpaired: the low half
+     * just after a change's end, and the high half just before its start, where the change's end or start lies between
+     * the halves of such a pair and the half has no partner beside it in the buffer. Removing it in the buffer merges
+     * it into the change, so the typed text, the selection and the change list all describe the whole edit. A text the
+     * edit leaves valid is not touched: Compose reports a change by the units that changed, so "😀" typed over "👍",
+     * which share the high half, is a change of the low half alone, and the high half stays. Only pairs of the text
+     * from before the edit count: a lone half the model's value holds, or one the keyboard commits, stays. The removal
+     * is of a code point's half, not of the rest of a grapheme, as `deleteSurroundingTextInCodePoints` does: how much
+     * of "👍🏽" a backspace takes stays the keyboard's choice.
+     */
+    @OptIn(ExperimentalFoundationApi::class)
+    private fun TextFieldBuffer.removeUnpairedHalves() {
+        val original = originalText
+        fun splitsPair(offset: Int) = offset in 1 until original.length &&
+            original[offset - 1].isHighSurrogate() && original[offset].isLowSurrogate()
+        fun CharSequence.isLoneLow(at: Int) =
+            getOrNull(at)?.isLowSurrogate() == true && getOrNull(at - 1)?.isHighSurrogate() != true
+        fun CharSequence.isLoneHigh(at: Int) =
+            getOrNull(at)?.isHighSurrogate() == true && getOrNull(at + 1)?.isLowSurrogate() != true
+        // From the last change to the first: a removal can join a change to the one after it, which
+        // shortens the list, and going back no change still to be read has moved.
+        for (index in changes.changeCount - 1 downTo 0) {
+            val replaced = changes.getOriginalRange(index)
+            val end = changes.getRange(index).max
+            if (splitsPair(replaced.max) && asCharSequence().isLoneLow(end)) replace(end, end + 1, "")
+            val before = changes.getRange(index).min - 1
+            if (splitsPair(replaced.min) && asCharSequence().isLoneHigh(before)) replace(before, before + 1, "")
+        }
     }
 
     /**

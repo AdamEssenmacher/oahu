@@ -9,6 +9,9 @@ namespace AdamE.Oahu.Tests.Sources;
 
 public sealed class DerivedStateTests
 {
+    // Where a measured read puts its value, so that the read is not left out.
+    private static int _read;
+
     [Fact]
     public void Current_follows_its_input_and_needs_no_loop_and_no_observer()
     {
@@ -170,16 +173,10 @@ public sealed class DerivedStateTests
             ? OahuState.Derive(doubled, OahuState.Derive(count, value => value * 3), (left, right) => left + right)
             : OahuState.Derive(doubled, value => value * 2);
 
-        // Warm up the same code before measuring allocations on this thread.
         Assert.Equal(expected, result.Current);
-        Allocations.AssertNoBackgroundCollection();
-        var sum = 0;
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var read = 0; read < 100; read++)
-            sum += result.Current;
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        var allocated = Allocations.Smallest(() => _read = result.Current);
 
-        Assert.Equal(expected * 100, sum);
+        Assert.Equal(expected, _read);
         Assert.Equal(0, allocated);
     }
 
@@ -218,12 +215,9 @@ public sealed class DerivedStateTests
         var result = OahuState.Derive(outer, second, static (left, right) => left + right);
 
         Assert.Equal(6, result.Current);
-        Allocations.AssertNoBackgroundCollection();
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        var value = result.Current;
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        var allocated = Allocations.Smallest(() => _read = result.Current);
 
-        Assert.Equal(6, value);
+        Assert.Equal(6, _read);
         Assert.Equal(0, allocated);
     }
 

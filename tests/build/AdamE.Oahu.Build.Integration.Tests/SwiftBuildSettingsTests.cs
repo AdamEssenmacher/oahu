@@ -9,7 +9,10 @@ namespace AdamE.Oahu.Build.Integration.Tests;
 /// </summary>
 public sealed class SwiftBuildSettingsTests : IDisposable
 {
-    private readonly AppBuild _app = new(appItems: """<OahuSwiftPackage Include="Screens" />""");
+    private readonly AppBuild _app = new(appItems: """
+        <OahuSwiftPackage Include="Screens" />
+        <OahuSwiftInput Include="Extra" Condition="Exists('Extra')" />
+        """);
 
     public SwiftBuildSettingsTests()
     {
@@ -199,6 +202,110 @@ public sealed class SwiftBuildSettingsTests : IDisposable
         Assert.Contains(inputs, input => input.EndsWith("AdamE.Oahu.Build.Swift.targets", StringComparison.Ordinal));
         Assert.Contains(inputs, input => input.EndsWith("oahu-swift-build.sh", StringComparison.Ordinal));
         Assert.Contains(inputs, input => input.EndsWith(Path.Combine("OahuSwiftUI.xcframework", "Info.plist"), StringComparison.Ordinal));
+    }
+
+    private BuildRun Links() => _app.MSBuild(
+    [
+        "-t:_OahuSwiftSettings;_OahuSwiftInputs", "-p:TargetPlatformIdentifier=ios", "-p:RuntimeIdentifier=iossimulator-arm64",
+        "-p:SupportedOSPlatformVersion=17.0", $"-p:OahuSwiftRuntimeFolder={Runtime}", "-getItem:_OahuSwiftLink,_OahuSwiftInput",
+    ]);
+
+    [Fact]
+    public void Linked_inputs_track_the_final_destination_and_content_even_when_dates_go_backwards()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Only macOS builds the Swift package.");
+        var app = Path.Combine(_app.Root, "App");
+        var source = Path.Combine(app, "Shared.swift");
+        var other = Path.Combine(app, "Older.swift");
+        var middle = Path.Combine(app, "Current.swift");
+        var link = Path.Combine(app, "Screens", "Label.swift");
+        File.WriteAllText(other, "Bravo");
+        File.WriteAllText(source, "Alpha");
+        File.CreateSymbolicLink(middle, "Shared.swift");
+        File.CreateSymbolicLink(link, "../Current.swift");
+
+        string Entry()
+        {
+            using var json = Json(Links().Succeeded().Output);
+            return Assert.Single(json.RootElement.GetProperty("Items").GetProperty("_OahuSwiftLink").EnumerateArray())
+                .GetProperty("Identity").GetString()!;
+        }
+
+        var original = Entry();
+        Assert.Equal(original, Entry());
+        File.WriteAllText(link, "Bravo");
+        var edited = Entry();
+        Assert.NotEqual(original, edited);
+        File.WriteAllText(source + ".tmp", "Alpha");
+        File.Move(source + ".tmp", source, overwrite: true);
+        Assert.Equal(original, Entry());
+        File.Delete(middle);
+        File.CreateSymbolicLink(middle, "Older.swift");
+        var retargeted = Entry();
+        Assert.NotEqual(edited, retargeted);
+        Assert.Contains("Older.swift", retargeted, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_explicit_directory_link_remains_an_archive_input_without_a_file_hash()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Only macOS builds the Swift package.");
+        var app = Path.Combine(_app.Root, "App");
+        Directory.CreateDirectory(Path.Combine(app, "LocalPackage"));
+        Directory.CreateSymbolicLink(Path.Combine(app, "Extra"), "LocalPackage");
+
+        using var json = Json(Links().Succeeded().Output);
+        var items = json.RootElement.GetProperty("Items");
+        Assert.Contains(items.GetProperty("_OahuSwiftInput").EnumerateArray(),
+            input => input.GetProperty("Identity").GetString() == "Extra");
+        Assert.Empty(items.GetProperty("_OahuSwiftLink").EnumerateArray());
+    }
+
+    [Fact]
+    public void A_dangling_editor_lock_does_not_hide_a_link_that_later_resolves()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Only macOS builds the Swift package.");
+        var package = Path.Combine(_app.Root, "App", "Screens");
+        File.CreateSymbolicLink(Path.Combine(package, ".#Label.swift"), "user@host.42");
+        File.CreateSymbolicLink(Path.Combine(package, "Other"), "../external");
+
+        string[] Entries()
+        {
+            using var json = Json(Links().Succeeded().Output);
+            return json.RootElement.GetProperty("Items").GetProperty("_OahuSwiftLink").EnumerateArray()
+                .Select(item => item.GetProperty("Identity").GetString()!).ToArray();
+        }
+
+        var missing = Entries();
+        Assert.Equal(2, missing.Length);
+        Assert.Equal(missing, Entries());
+        File.WriteAllText(Path.Combine(_app.Root, "App", "external"), "available");
+        var resolved = Entries();
+        Assert.Single(missing.Intersect(resolved), line => line.Contains(".#Label.swift", StringComparison.Ordinal));
+        Assert.Contains(resolved, line => line.Contains("external", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_previously_valid_file_link_that_breaks_or_cycles_fails_input_discovery(bool cycle)
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Only macOS builds the Swift package.");
+        var package = Path.Combine(_app.Root, "App", "Screens");
+        var target = Path.Combine(package, "Shared.swift");
+        File.WriteAllText(target, "Alpha");
+        File.CreateSymbolicLink(Path.Combine(package, "Label.swift"), "Shared.swift");
+        Links().Succeeded();
+        File.Delete(target);
+        if (cycle)
+        {
+            File.CreateSymbolicLink(target, "Label.swift");
+        }
+
+        var run = Links();
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Contains("Label.swift", run.Output, StringComparison.Ordinal);
+        Assert.Contains("broken or circular symbolic link", run.Output, StringComparison.Ordinal);
     }
 
     // The outer build of an app built for several runtime identifiers has none of its own, and builds no Swift, on any

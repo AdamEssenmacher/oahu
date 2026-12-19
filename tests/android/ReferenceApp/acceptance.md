@@ -30,6 +30,12 @@
 | [Workspace sidebar](../../../samples/ReferenceApp/Guides/workspaces.md) | [check_workspace_resize.py](check_workspace_resize.py) | Widen a portrait phone emulator during an inbox request, change workspaces and restore the original display size. |
 | [Recreation](../../../samples/ReferenceApp/Guides/links.md) | [check_restore.py](check_restore.py) | Restore Favorites and Projects task routes, Schedule, Back, a saved star and a hidden visit after process death. |
 
+## Keyboard setup for the editing checks
+
+Enable the emulator's hardware keyboard and turn off **Show virtual keyboard** in the physical keyboard settings. Run `adb -s emulator-5554 shell am get-config` with your emulator's serial. The configuration should contain `-qwerty-`. The [reference app workflow](../../../.github/workflows/android-reference.yml) enables this keyboard on both API levels and checks the configuration before running the suite. Setting `show_ime_with_hard_keyboard` to `0` alone leaves an emulator without a hardware keyboard unchanged.
+
+On an API 28 Google APIs Pixel 8 emulator, a temporary trace of the Title transformation recorded the edits delivered by a single `input text abc` before an immediate Save. Without a hardware keyboard, four of six fresh launches received the wrong sequence (`aa` once, `ab` twice and `ac` once). The field and model uppercased the edits they received and Save kept that result. With a hardware keyboard, all six received `abc` and saved `ABC`. The check still sends the burst once and taps Save without reading the screen in between.
+
 ## Minimum Android version
 
 On API 28, use a JDK 21 installation with `JAVA_HOME` set and an Android SDK with platform 37.0 and Build Tools 36.0.0 under `ANDROID_HOME`. The shell hierarchy dump waits for a second of inactivity and times out while the insertion cursor blinks. The [test reader](reader/Snapshot.java) runs in a separate instrumentation APK on that emulator. It samples only the gallery window, waiting briefly for idle, and never enters the release APK. The suite removes it when finished. API 36 uses the regular shell dump.
@@ -243,6 +249,8 @@ Run the [suite](check.sh) from the repository root with an unlocked portrait emu
 ```sh
 bash tests/android/ReferenceApp/check.sh emulator-5554 /absolute/path/to/feed 0.1.0-preview.1
 ```
+
+Set `REFERENCE_EVIDENCE` to a folder to keep what each failed check leaves, in a folder of the check's name: what it printed, the last accessibility tree it read, the device's log from the start of the check, and a screenshot once it ended. A passed check leaves nothing, and collecting never changes a result: a folder that cannot be made keeps nothing, and each device call made only for evidence stops after 30 seconds, or `REFERENCE_EVIDENCE_TIMEOUT`, so a device that stops answering still lets the result be recorded. The Android reference workflow sets it and uploads the folder with `results.txt`. The last tree is what the check saw when it gave up; the screenshot comes after the check restored any display setting it changed. Run the tests of this collection, and of the [delivery classifier](search_delivery.py), without an emulator using `python3 -B -m unittest discover -s tests/android/ReferenceApp -p 'test_*.py'`. CI's `Format and pack` job runs them.
 
 ## Adaptive layout and lifecycle · December 17, 2026 · API 36 · arm64
 

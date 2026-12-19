@@ -63,22 +63,28 @@ jobs:
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         env:
           REFERENCE_RESULTS: ${{ runner.temp }}/results.txt
+          # What each failed check printed and last read, with the device's log and screen.
+          REFERENCE_EVIDENCE: ${{ runner.temp }}/evidence
           VERSION: ${{ inputs.version }}
         with:
           api-level: ${{ matrix.api }}
           arch: x86_64
           profile: pixel_8
           target: google_apis
+          # Send the rapid input checks through the emulator's hardware keyboard.
+          enable-hw-keyboard: true
           disable-animations: false
           script: |
             adb shell wm size 1080x2400
             adb shell wm density 420
-            adb shell settings put secure show_ime_with_hard_keyboard 0
+            adb shell am get-config | grep -F -- '-qwerty-' || { echo "Expected a hardware keyboard for the reference app"; exit 1; }
             if [ -n "$VERSION" ]; then bash tests/android/ReferenceApp/check.sh emulator-5554 "$PWD/artifacts/feed" "$VERSION"; else bash tests/android/ReferenceApp/check.sh emulator-5554; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: results-android-${{ matrix.api }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/results.txt
+          path: |
+            ${{ runner.temp }}/results.txt
+            ${{ runner.temp }}/evidence
           retention-days: 90
           if-no-files-found: warn
