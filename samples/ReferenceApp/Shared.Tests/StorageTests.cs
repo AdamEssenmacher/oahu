@@ -43,6 +43,136 @@ public sealed class StorageTests : IDisposable
     }
 
     [Fact]
+    public async Task Recovery_fixture_never_seeds_or_replaces_the_regular_planner()
+    {
+        var directory = _directory.FullName;
+        var id = Guid.NewGuid().ToString("N");
+        var regular = new PlannerStore(FileName);
+        await regular.SaveAsync(PlannerDocument.Example() with { Studio = [] });
+        var original = File.ReadAllBytes(FileName);
+        var fixture = PlannerStore.PathForLaunch(directory, "invalid-" + id);
+        Assert.Equal(Path.Combine(directory, $"test-invalid-{id}.json"), fixture);
+        Assert.NotEqual(PlannerStore.PathForLaunch(directory, id), fixture);
+        Assert.Equal(FileName, PlannerStore.PathForLaunch(directory, "invalid-../planner"));
+        Assert.Null(PlannerStore.PathForLaunch(directory, "memory"));
+
+        await Assert.ThrowsAsync<JsonException>(() => new PlannerStore(fixture!).LoadAsync());
+        Assert.Equal("{", File.ReadAllText(fixture!));
+        Assert.Equal(original, File.ReadAllBytes(FileName));
+    }
+
+    [Theory]
+    [InlineData("{broken")]
+    [InlineData("")]
+    [InlineData("null")]
+    [InlineData("{\"Version\":2,\"Studio\":[],\"Home\":[]}")]
+    [InlineData("{\"Version\":1,\"Studio\":[null],\"Home\":[]}")]
+    public void Confirmed_recovery_keeps_the_original_and_starts_a_writable_planner(string invalid)
+    {
+        using var loop = new OahuTestLoop();
+        loop.Run(async () =>
+        {
+            File.WriteAllText(FileName, invalid);
+            var original = File.ReadAllBytes(FileName);
+            var gallery = new Gallery(new PlannerTests.Children(loop), FileName);
+            await gallery.RecoverPlanner(default); // No failed load yet.
+            await gallery.LoadPlanner(default);
+            await gallery.LoadPlanner(default);
+            Assert.Equal(StoragePhase.InvalidPlanner, gallery.Storage.Current);
+            Assert.Empty(gallery.StudioTasks.Items);
+            Assert.Equal(original, File.ReadAllBytes(FileName));
+            Assert.Empty(_directory.GetFiles("*.bak"));
+
+            await Task.WhenAll(gallery.RecoverPlanner(default), gallery.RecoverPlanner(default),
+                gallery.LoadPlanner(default));
+            Assert.Equal(StoragePhase.Ready, gallery.Storage.Current);
+            Assert.Equal(180, gallery.OpenMinutes.Current);
+            Assert.Equal(2, gallery.HomeTasks.Items.Count);
+            Assert.Equal(3, (await new PlannerStore(FileName).LoadAsync()).Studio.Length);
+            gallery.ToggleCompleted("studio-proof");
+            var next = new Gallery(new PlannerTests.Children(loop), FileName);
+            await next.LoadPlanner(default);
+            Assert.Equal(120, next.OpenMinutes.Current);
+            await next.RecoverPlanner(default); // A late confirmation cannot reset an open board.
+            Assert.Equal(120, next.OpenMinutes.Current);
+            Assert.Equal(original, File.ReadAllBytes(Assert.Single(_directory.GetFiles("*.bak")).FullName));
+        });
+    }
+
+    [Fact]
+    public void Stale_confirmation_loads_the_other_windows_repaired_planner()
+    {
+        using var loop = new OahuTestLoop();
+        loop.Run(async () =>
+        {
+            File.WriteAllText(FileName, "broken");
+            var first = new Gallery(new PlannerTests.Children(loop), FileName);
+            var second = new Gallery(new PlannerTests.Children(loop), FileName);
+            await first.LoadPlanner(default);
+            await second.LoadPlanner(default);
+            await first.RecoverPlanner(default);
+            first.ToggleCompleted("studio-proof");
+            await second.RecoverPlanner(default);
+            Assert.Equal(StoragePhase.Ready, second.Storage.Current);
+            Assert.Equal(120, second.OpenMinutes.Current);
+            Assert.Single(_directory.GetFiles("*.bak"));
+        });
+    }
+
+    [Fact]
+    public void Different_invalid_bytes_need_new_consent_and_never_replace_a_backup()
+    {
+        using var loop = new OahuTestLoop();
+        loop.Run(async () =>
+        {
+            var gallery = new Gallery(new PlannerTests.Children(loop), FileName);
+            File.WriteAllText(FileName, "first");
+            await gallery.LoadPlanner(default);
+            File.WriteAllText(FileName, "second");
+            await gallery.RecoverPlanner(default);
+            Assert.Equal(StoragePhase.InvalidPlanner, gallery.Storage.Current);
+            Assert.Equal("second", File.ReadAllText(FileName));
+            Assert.Empty(_directory.GetFiles("*.bak"));
+            await gallery.RecoverPlanner(default);
+
+            File.WriteAllText(FileName, "third");
+            var next = new Gallery(new PlannerTests.Children(loop), FileName);
+            await next.LoadPlanner(default);
+            await next.RecoverPlanner(default);
+            Assert.Equal(["second", "third"], _directory.GetFiles("*.bak")
+                .Select(file => File.ReadAllText(file.FullName)).Order());
+        });
+    }
+
+    [Fact]
+    public void Access_and_replacement_failures_leave_the_original_in_place()
+    {
+        using var loop = new OahuTestLoop();
+        loop.Run(async () =>
+        {
+            var gallery = new Gallery(new PlannerTests.Children(loop), FileName);
+            Directory.CreateDirectory(FileName);
+            await gallery.LoadPlanner(default);
+            await gallery.RecoverPlanner(default);
+            Assert.Equal(StoragePhase.ReadFailed, gallery.Storage.Current);
+            Directory.Delete(FileName);
+
+            File.WriteAllText(FileName, "broken");
+            await gallery.LoadPlanner(default);
+            Directory.CreateDirectory(FileName + ".tmp");
+            await gallery.RecoverPlanner(default);
+            Assert.Equal(StoragePhase.ReadFailed, gallery.Storage.Current);
+            Assert.Empty(gallery.StudioTasks.Items);
+            Assert.Equal("broken", File.ReadAllText(FileName));
+            Assert.Empty(_directory.GetFiles("*.bak"));
+            Directory.Delete(FileName + ".tmp");
+            await gallery.LoadPlanner(default);
+            await gallery.RecoverPlanner(default);
+            Assert.Equal(StoragePhase.Ready, gallery.Storage.Current);
+        });
+    }
+
+    [Fact]
     public void New_task_link_and_committed_values_survive_reconstruction_with_fresh_mounts()
     {
         using var loop = new OahuTestLoop();
@@ -92,7 +222,7 @@ public sealed class StorageTests : IDisposable
             var store = new PlannerStore(FileName);
             var gallery = new Gallery(new PlannerTests.Children(loop), FileName);
             await gallery.LoadPlanner(default);
-            Assert.Equal(StoragePhase.ReadFailed, gallery.Storage.Current);
+            Assert.Equal(StoragePhase.InvalidPlanner, gallery.Storage.Current);
             Assert.Empty(gallery.StudioTasks.Items);
             File.Delete(FileName);
             await store.SaveAsync(PlannerDocument.Example() with { Studio = [] });

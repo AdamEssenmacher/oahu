@@ -52,13 +52,49 @@ Start an existing application at its domain boundary. The records and scheduling
 
 ## Loading, saving and recovery
 
-The host opens a private local file. [PlannerStore](../Shared/Planner/PlannerStore.cs) uses source-generated JSON for Native AOT. A missing file seeds Studio and Home. An empty saved workspace stays empty. A malformed or unsupported document stops loading and offers a retry, preserving the file. Fix or restore the file before retrying.
+The host opens a private local file. [PlannerStore](../Shared/Planner/PlannerStore.cs) uses source-generated JSON for Native AOT. A missing file seeds Studio and Home. An empty saved workspace stays empty. A read failure keeps the gallery on the error screen.
 
 The gallery loads the document before applying a pending link or restoring a route. Each committed change submits a detached snapshot of both boards in order. The store closes a temporary file before replacing the previous version. An unsuccessful write leaves the current changes in memory and exposes **Changes unsaved. Retry**. The editor’s simulated save failure is separate and keeps edits in the draft.
 
 Overlapping load requests in one gallery share a single read. Each gallery remembers the bytes it loaded or last saved. The store checks that snapshot before replacing the file on the same serial queue. If a second activity saved changes first, the stale window reports a conflict and keeps its edits in memory. Copy any edits you need before closing that window and reopening the planner. Retrying a failed write cannot overwrite a conflicting version. This protects galleries in one app process.
 
 After completing the first task on a fresh launch, wait for **Changes saved** in Agenda before force-quitting. The workload updates immediately. Only the latest successful file replacement produces that confirmation. Each installation has its own file. There is no account or cross-device sync. Task keys, ordering, favorites, schedules and completion survive a relaunch. Mount IDs, undo history, unsaved drafts, passwords and the other Explore examples stay out of the file. Android can [restore navigation separately](links.md#return-after-android-reclaims-memory).
+
+## Recover an unreadable planner
+
+At **Couldn’t open planner**, choose **Try again** to read the file again without changing it. This is the only option when the app can’t access the file. If the app can read the bytes but the JSON is truncated, uses an unsupported version or fails validation, it also offers **Use example tasks**.
+
+1. Choose **Use example tasks** to review what will happen to Studio and Home. **Cancel** leaves the file untouched.
+2. Confirm **Start over** to keep the original file as a backup and start both workspaces with the original examples. This does not repair or import the old tasks.
+3. Open **Projects → Agenda**, complete **Check the proof** and wait for **Changes saved**. Relaunch and check that 120 minutes remain.
+
+[SwiftUI](../iOS/Screens/Sources/Screens/GalleryViewModelScreen.swift) and [Compose](../Android/Screens/src/main/kotlin/GalleryViewModelScreen.kt) own the confirmation dialogs. [Gallery](../Shared/Gallery.Planner.cs) accepts `RecoverPlanner` only after an invalid document. [PlannerStore](../Shared/Planner/PlannerStore.cs) checks the bytes again on the same queue as ordinary saves. If another window repaired the file, the app opens that version. A different invalid document needs a new confirmation.
+
+The store writes the examples to a temporary file and uses `File.Replace` to keep the original alongside `planner.json` as `planner.json.<unique-id>.bak`. If the replacement fails, the app stays on the error screen and offers **Try again**. Backups stay in the app’s private storage. There’s no in-app restore command, and uninstalling the app can remove the backups.
+
+### Try recovery with a separate file
+
+Install the [sample](../README.md) first. Finish any unsaved work before restarting it. In a Mac terminal, make a fresh identifier once.
+
+```sh
+fixture=invalid-$(uuidgen | tr -d '-')
+```
+
+On iOS, with one simulator booted, run the following command.
+
+```sh
+SIMCTL_CHILD_OAHU_PLANNER="$fixture" xcrun simctl launch --terminate-running-process booted com.adamessenmacher.oahu.referenceapp
+```
+
+On Android, replace the serial with your emulator’s entry from `adb devices`.
+
+```sh
+serial=emulator-5554
+activity=$(adb -s "$serial" shell cmd package resolve-activity --brief com.adamessenmacher.referenceapp | tail -1 | tr -d '\r')
+adb -s "$serial" shell am start -S -W -n "$activity" --es oahu.planner "$fixture"
+```
+
+The [iOS test](../../../tests/ios/ReferenceApp/ReferenceAppTests.swift) and [Android check](../../../tests/android/ReferenceApp/check_recovery.py) use the same launch options. Each identifier selects a separate test file that starts truncated. Repeat the launch command with the **same** identifier to reopen that file after recovery. A normal launch uses your regular planner.
 
 ## Test without a mobile SDK
 

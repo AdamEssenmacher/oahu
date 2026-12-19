@@ -4,10 +4,11 @@ Run the [packaged consumer check](../README.md#reference-app) from the repositor
 
 ## Find an example
 
-The guide filename identifies the example. Each guide links to compiled sources. [ReferenceAppTests.swift](ReferenceAppTests.swift) drives the corresponding native controls. Each test starts with a fresh app. The journey keeps one process running from task creation through deletion. The Agenda and adaptive editor tests give each run a separate file and reopen it after termination. The other scripted launches use in-memory examples.
+The guide filename identifies the example. Each guide links to compiled sources. [ReferenceAppTests.swift](ReferenceAppTests.swift) drives the corresponding native controls. Each test starts with a fresh app. The journey keeps one process running from task creation through deletion. The Agenda, recovery and adaptive editor tests give each run a separate file and reopen it after termination. The other scripted launches use in-memory examples.
 
 | Guide | Start in the app | Acceptance cases |
 | --- | --- | --- |
+| [Planner recovery](../../../samples/ReferenceApp/Guides/architecture.md) | Isolated truncated planner at launch | `testPlannerRecovery` |
 | [Shared application](../../../samples/ReferenceApp/Guides/architecture.md) | Projects → Agenda | `testAgendaAcrossLaunches`, `testAdaptiveEditorAndSession` |
 | [counter](../../../samples/ReferenceApp/Guides/counter.md) | Explore → Counter | `testCounterRoundTrip`, `testLargeTextCounter` |
 | [tabs](../../../samples/ReferenceApp/Guides/tabs.md) | Projects → Field guide | `testTwoVisitsShareAFavoriteButKeepTheirOwnHistory` |
@@ -242,3 +243,19 @@ On compact phones, `testWorkspaceSelection` checks that the menu is the only but
 The 15 Pro Max (17.5) and 18 Pro Max (27.2) each passed 33 cases. The 18 Pro (27.2) passed 32 and skipped the Max-only rename case. The SE (17.5) passed workspace selection and three large-text audits. The iPad Pro (27.2) passed both adaptive cases, workspace selection and three link cases. No run reported a missing animation-completion notification.
 
 After moving the inbox counters into SwiftUI state, a separate recording on the 18 Pro showed 2 completed refreshes and 1 held call returned until the labels slid out of view. Back and reopen started a new visit at zero.
+
+## Planner recovery · December 18, 2026
+
+One trimmed simulator build passed recovery and Agenda across launches on an iPhone 15 Pro Max (17.5) and an iPhone 18 Pro Max (27.2). The 18 Pro Max also passed the planner journey and task links with Back. The unsigned device publish produced the Native AOT object. No physical device was used.
+
+After Cancel, Try again and termination, the same test file still opened the recovery screen. After Start over, the saved completion survived relaunch. On both simulators, the single backup contained the original byte and the active JSON held both workspaces and the completed task.
+
+The shared suite passed 25 tests. All runs used one local feed packed from `fc2432ba` with the sample changes for #918. Package SHA-256 values for both platforms follow.
+
+```text
+64f39ff8c750840d0fe6424674747c24c6bae0bcef8ad16b6b3ceea9d78dadc9  AdamE.Oahu.0.0.0-local.nupkg
+cd44e212b2bf2a531903aa5075ab143b36155a0240d789c925c2c164ecf1084a  AdamE.Oahu.Android.0.0.0-local.nupkg
+6ef23bf47ea24bf9391ffe1192d84a355fc1882a8619a13e1bbc6e378a702a9d  AdamE.Oahu.Build.0.0.0-local.nupkg
+9b665a0cd1e1b4deb439f55fe4f4d09b0d5208e1dfd814e1ce36dbc0b0711115  AdamE.Oahu.Testing.0.0.0-local.nupkg
+270af66c4d3b7e2adc522eba5026f1fb352dfe3564964ba207cf0eab39a21f98  AdamE.Oahu.iOS.0.0.0-local.nupkg
+```

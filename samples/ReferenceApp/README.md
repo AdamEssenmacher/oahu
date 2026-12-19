@@ -83,6 +83,7 @@ The screens read `row.conflict` and `model.openMinutes`. SwiftUI shows a warning
 ## Planner guides
 
 - [Follow the change from the contract to local storage](Guides/architecture.md) and see where each project fits.
+- [Recover an unreadable planner](Guides/architecture.md#recover-an-unreadable-planner) with a native confirmation and a backup of the original file.
 - [Walk through the full planner journey](Guides/journey.md) from scheduling to a failed save, retry, rename, and deletion.
 - [Use tabs](Guides/tabs.md) and [switch workspaces](Guides/workspaces.md) with a menu, sidebar, or drawer.
 - [Search, reorder, and undo deletion](Guides/collections.md) or [refresh the task inbox](Guides/refresh.md).
@@ -179,6 +180,7 @@ Switch to **Projects → Agenda** to [try the planner](#start-with-the-planner).
 | Interaction | Command |
 | --- | --- |
 | Agenda completion and relaunch | `python3 tests/android/ReferenceApp/check_agenda.py emulator-5554` |
+| [Planner recovery](Guides/architecture.md#recover-an-unreadable-planner) | `python3 tests/android/ReferenceApp/check_recovery.py emulator-5554` |
 | Counter and navigation | `python3 tests/android/ReferenceApp/check_counter.py emulator-5554` |
 | View cancellation and cleanup | `python3 tests/android/ReferenceApp/check_cancellation.py emulator-5554` |
 | Text settlement, saving, and search | `python3 tests/android/ReferenceApp/check_editing.py emulator-5554` |

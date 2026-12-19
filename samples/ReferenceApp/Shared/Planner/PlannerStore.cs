@@ -13,6 +13,7 @@ public sealed class PlannerStore(string path)
 {
     // One store per gallery. Only successful reads and replacements advance its baseline.
     private byte[]? _baseline;
+    private byte[]? _invalid;
 
     internal sealed class ConflictException() : IOException("The planner changed in another window.");
 
@@ -21,6 +22,9 @@ public sealed class PlannerStore(string path)
     public static string? PathForLaunch(string directory, string? mode)
     {
         if (mode == "memory") return null;
+        if (mode is not null && mode.StartsWith("invalid-", StringComparison.Ordinal)
+            && Guid.TryParseExact(mode.AsSpan(8), "N", out var fixture))
+            return Path.Combine(directory, $"test-invalid-{fixture:N}.json");
         string name = Guid.TryParseExact(mode, "N", out var id) ? $"test-{id:N}.json" : "planner.json";
         return Path.Combine(directory, name);
     }
@@ -32,18 +36,46 @@ public sealed class PlannerStore(string path)
     private byte[]? ReadFile()
     {
         try { return File.ReadAllBytes(path); }
-        catch (FileNotFoundException) { return null; }
+        catch (FileNotFoundException)
+        {
+            // Only an isolated recovery fixture starts with a truncated file.
+            if (!Path.GetFileName(path).StartsWith("test-invalid-", StringComparison.Ordinal)) return null;
+            using (var fixture = new FileStream(path, FileMode.CreateNew, FileAccess.Write))
+                fixture.WriteByte((byte)'{');
+            return File.ReadAllBytes(path);
+        }
     }
 
-    public Task<PlannerDocument> LoadAsync() => Files.StartNew(() =>
+    public Task<PlannerDocument> LoadAsync() => OpenAsync(recover: false);
+
+    internal Task<PlannerDocument> OpenAsync(bool recover) => Files.StartNew(() =>
     {
+        // Confirmation applies only to the exact document that failed validation.
+        // A repaired file opens normally. Different bad bytes need new consent.
+        var rejected = _invalid;
+        _invalid = null;
         var bytes = ReadFile();
-        var document = bytes is null ? PlannerDocument.Example()
-            : JsonSerializer.Deserialize(bytes, PlannerJson.Default.PlannerDocument)
-                ?? throw new InvalidDataException("Empty planner.");
-        document.Validate();
-        _baseline = bytes;
-        return document;
+        if (recover && rejected is not null && bytes is not null && rejected.AsSpan().SequenceEqual(bytes))
+        {
+            var examples = PlannerDocument.Example();
+            Write(examples, backup: $"{path}.{Guid.NewGuid():N}.bak");
+            return examples;
+        }
+
+        try
+        {
+            var document = bytes is null ? PlannerDocument.Example()
+                : JsonSerializer.Deserialize(bytes, PlannerJson.Default.PlannerDocument)
+                    ?? throw new InvalidDataException("Empty planner.");
+            document.Validate();
+            _baseline = bytes;
+            return document;
+        }
+        catch (Exception error) when (error is JsonException or InvalidDataException)
+        {
+            _invalid = bytes;
+            throw;
+        }
     });
 
     public Task SaveAsync(PlannerDocument document) => Files.StartNew(() =>
@@ -55,10 +87,16 @@ public sealed class PlannerStore(string path)
         if (_baseline is null ? current is not null : current is null || !_baseline.AsSpan().SequenceEqual(current))
             throw new ConflictException();
 
+        Write(document);
+    });
+
+    private void Write(PlannerDocument document, string? backup = null)
+    {
         var bytes = JsonSerializer.SerializeToUtf8Bytes(document, PlannerJson.Default.PlannerDocument);
         var temp = path + ".tmp";
         File.WriteAllBytes(temp, bytes);
-        File.Move(temp, path, overwrite: true);
+        if (backup is null) File.Move(temp, path, overwrite: true);
+        else File.Replace(temp, path, backup);
         _baseline = bytes;
-    });
+    }
 }

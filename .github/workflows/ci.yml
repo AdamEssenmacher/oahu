@@ -18,9 +18,9 @@ permissions:
   contents: read
 
 concurrency:
-  # Retrying an older commit must not cancel the current build on the same ref. A push to main is never cancelled
-  # either: the simulator jobs run there alone, and a run cancelled by the next merge would only be run again by
-  # the one after.
+  # Only supersede whole runs on pull requests. Simulator jobs on main each keep their
+  # own running job and newest pending replacement. Manual runs, retries and release
+  # qualification have independent groups.
   group: ci-${{ github.workflow }}-${{ (github.event_name != 'pull_request' || github.run_attempt > 1) && github.run_id || github.ref }}
   cancel-in-progress: true
 
@@ -418,15 +418,10 @@ jobs:
         shell: bash
         run: if [ -n "${GRADLE_USER_HOME-}" ]; then rm -rf "$GRADLE_USER_HOME/caches" "$GRADLE_USER_HOME/wrapper"; fi
 
-  # The simulator jobs, which are this one, the SwiftUI library's and the text-editing UI tests, do not run on pull
-  # requests. About five macOS jobs run at once for the whole repository, and with these on every pull request the
-  # pushes of a busy hour asked for several times that, so every check waited. They run on main, and when the
-  # workflow is started by hand; a change that breaks one is seen on main after it merges. On main each runs when
-  # something it builds or runs changed since the latest run there that ran it, and, whatever changed, when it
-  # failed or was cancelled in that run; while a run of it is waiting or running, a further push starts it only
-  # for a change of its own. The choice is a job of its own, which tests/ci/changed-on-main.sh makes: a job
-  # skipped by its condition reports a skipped check, and a pull request, where the choice itself is skipped,
-  # skips the job.
+  # Simulator jobs run on main and on explicit requests. Compare with the latest run
+  # that requested the job, including pending work. The host job also compares with
+  # failed attempts so an unrelated merge cannot repeatedly start an hour of UI tests.
+  # Cancelled jobs still need a replacement.
   ios-changes:
     name: Decide whether the iOS simulator job runs
     if: github.event_name != 'pull_request'
@@ -453,6 +448,8 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           REPOSITORY: ${{ github.repository }}
+          # Match only this step. Build, smoke, simulator and cleanup failures still retry.
+          COMPARE_FAILED_STEP: &reference-test "Test the packaged consumer's SwiftUI screens on the simulator"
           JOB: 'Run the iOS host smoke and the registration probe on a simulator'
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -484,6 +481,9 @@ jobs:
     if: needs.ios-changes.outputs.run == 'true'
     # Apple silicon, for the iossimulator-arm64 build. The image must have the Xcode that the iOS workload asks for.
     # The image that has Xcode 27, which the .NET 11 iOS workload requires; macos-26 stops at Xcode 26.
+    concurrency:
+      group: ci-ios-${{ github.workflow == 'CI' && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && 'main' || github.run_id }}
+      cancel-in-progress: false
     runs-on: xcode-27
     timeout-minutes: 75
     env:
@@ -586,14 +586,22 @@ jobs:
         if: ${{ !cancelled() && steps.ios-pack.outcome == 'success' }}
         run: bash tests/ios/SwiftPackageApp/check-build.sh "$RUNNER_TEMP/xcframeworks" "$RUNNER_TEMP/swift-package-app" "$RUNNER_TEMP/ios-package"
 
+      # Keep the trimmed simulator build and device publish ahead of simulator boot too.
+      - name: Publish the packaged consumer
+        id: reference-app
+        if: ${{ !cancelled() && steps.ios-pack.outcome == 'success' }}
+        run: |
+          version=$(dotnet msbuild src/core/AdamE.Oahu/AdamE.Oahu.csproj -getProperty:PackageVersion)
+          REFERENCE_ARCHIVE="$RUNNER_TEMP/ReferenceApp.zip" bash tests/ios/ReferenceApp/check.sh "$RUNNER_TEMP/ios-package" "$version"
+
       # One simulator for every launch of the job: each launch on a simulator of its own took five to eight minutes
       # on a hosted runner. The image's own iPhone simulator is used when it has one for the selected Xcode's
       # runtime, and one is created only when it has none: a created simulator's first boot took from three to more
-      # than five minutes here. It starts when either app was built, and the first launch waits for its boot, within
+      # than five minutes here. It starts when any app was built, and the first launch waits for its boot, within
       # the script's time limit.
       - name: Start an iOS simulator
         id: simulator
-        if: ${{ !cancelled() && (steps.simulator-app.outcome == 'success' || steps.smoke-app.outcome == 'success' || steps.swift-package-app.outcome == 'success') }}
+        if: ${{ !cancelled() && (steps.simulator-app.outcome == 'success' || steps.smoke-app.outcome == 'success' || steps.swift-package-app.outcome == 'success' || steps.reference-app.outcome == 'success') }}
         run: |
           if ! simulator=$(bash tests/ios/run-probe.sh --find-simulator); then
             simulator=$(bash tests/ios/run-probe.sh --start-simulator)
@@ -628,12 +636,17 @@ jobs:
         run: |
           bash tests/ios/run-probe.sh --ends-the-process "$SMOKE/bin/Release/net11.0-ios/iossimulator-arm64/AdamE.Oahu.iOS.Smoke.app" com.adamessenmacher.oahu.iossmoke 'An Oahu fault ended the app: AdamE.Oahu.OahuFaultException: Stream 4 refused a message: Batch operation at position 1 failed with list size 2. Remove index 2 is out of range.' rejected-batch
 
-      - name: Publish the packaged consumer and test its SwiftUI screens on the simulator
-        if: ${{ !cancelled() && steps.ios-pack.outcome == 'success' && steps.simulator.outcome == 'success' }}
+      - name: Install the packaged consumer on the simulator
+        id: reference-install
+        if: ${{ !cancelled() && steps.reference-app.outcome == 'success' && steps.simulator.outcome == 'success' }}
         run: |
-          feed="$RUNNER_TEMP/ios-package"
-          version=$(dotnet msbuild src/core/AdamE.Oahu/AdamE.Oahu.csproj -getProperty:PackageVersion)
-          bash tests/ios/ReferenceApp/check.sh "$feed" "$version"
+          ditto -x -k "$RUNNER_TEMP/ReferenceApp.zip" "$RUNNER_TEMP/reference-app"
+          xcrun simctl bootstatus "$PROBE_SIMULATOR" -b
+          xcrun simctl install "$PROBE_SIMULATOR" "$RUNNER_TEMP/reference-app/ReferenceApp.app"
+
+      - name: *reference-test
+        if: ${{ !cancelled() && steps.reference-install.outcome == 'success' }}
+        run: bash tests/ios/ReferenceApp/run.sh --installed
 
       # Only a simulator this job created; the image's own is left.
       - name: Delete the iOS simulator
@@ -714,10 +727,15 @@ jobs:
         id: probe
         run: dotnet publish tests/core/AdamE.Oahu.EndProcessProbe -c Release -o artifacts/end-process-probe
 
+      - name: Select macOS pull request tests
+        id: mac-tests
+        if: runner.os == 'macOS' && github.event_name == 'pull_request'
+        run: bash tests/ci/mac-test-solution.sh HEAD^1 >> "$GITHUB_OUTPUT"
+
       - name: Test
         env:
           OAHU_END_PROCESS_PROBE_NATIVE: ${{ github.workspace }}/artifacts/end-process-probe/AdamE.Oahu.EndProcessProbe${{ runner.os == 'Windows' && '.exe' || '' }}
-        run: dotnet test Oahu.slnx -c Release --no-build
+        run: dotnet test ${{ steps.mac-tests.outputs.solution || 'Oahu.slnx' }} -c Release --no-build
 
       # It runs after the tests and whenever the build succeeded, so a failure here does not skip them, and a failed
       # Test step does not hide one here.
@@ -860,6 +878,9 @@ jobs:
     name: Test the SwiftUI library on a simulator
     needs: swiftui-changes
     if: needs.swiftui-changes.outputs.run == 'true'
+    concurrency:
+      group: ci-swiftui-${{ github.workflow == 'CI' && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && 'main' || github.run_id }}
+      cancel-in-progress: false
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
@@ -948,6 +969,9 @@ jobs:
     name: Test text editing on iOS ${{ matrix.name }}
     needs: text-editing-changes
     if: needs.text-editing-changes.outputs.run == 'true'
+    concurrency:
+      group: ci-text-editing-${{ matrix.name }}-${{ github.workflow == 'CI' && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && 'main' || github.run_id }}
+      cancel-in-progress: false
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -1009,6 +1033,9 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+
+      - name: Check Mac test selection and simulator retries
+        run: bash tests/ci/test-mac-jobs.sh
 
       - name: Check iOS reference runner cleanup without a simulator
         run: bash tests/ios/ReferenceApp/test-run.sh

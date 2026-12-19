@@ -1,12 +1,72 @@
 import XCTest
 
 final class ReferenceAppTests: XCTestCase {
+    // A failed assertion with continueAfterFailure disabled can bypass the rotation test's
+    // defer. Start each case in portrait even if the previous case stopped in landscape.
+    @MainActor
+    override func setUp() async throws {
+        try await super.setUp()
+        if XCUIDevice.shared.orientation != .portrait {
+            XCUIDevice.shared.orientation = .portrait
+        }
+    }
+
+    @MainActor
+    private func background(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        XCUIDevice.shared.press(.home)
+        // The simulator can suspend the app between polls. Accept either background
+        // state throughout the wait, but never a terminated app.
+        let deadline = ContinuousClock.now + .seconds(10)
+        repeat {
+            if app.wait(for: .runningBackground, timeout: 0.5) || app.state == .runningBackgroundSuspended {
+                return
+            }
+        } while ContinuousClock.now < deadline
+        XCTFail("Expected the app to enter the background, got \(app.state)", file: file, line: line)
+    }
+
     @MainActor
     private func sampleApp(persistent: Bool = false) -> XCUIApplication {
         let app = XCUIApplication(bundleIdentifier: "com.adamessenmacher.oahu.referenceapp")
         app.launchEnvironment["OAHU_PLANNER"] = persistent
             ? UUID().uuidString.replacingOccurrences(of: "-", with: "") : "memory"
         return app
+    }
+
+    @MainActor
+    func testPlannerRecovery() {
+        continueAfterFailure = false
+        let app = sampleApp()
+        app.launchEnvironment["OAHU_PLANNER"] = "invalid-" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        defer { app.terminate() }
+        app.launch()
+        let recovery = app.buttons["Use example tasks"]
+        XCTAssertTrue(recovery.waitForExistence(timeout: 5))
+        recovery.tap()
+        app.alerts.buttons["Cancel"].tap()
+        app.buttons["Try again"].tap()
+        XCTAssertTrue(recovery.waitForExistence(timeout: 5))
+        app.terminate()
+
+        app.launch()
+        XCTAssertTrue(recovery.waitForExistence(timeout: 5))
+        recovery.tap()
+        app.alerts.buttons["Start over"].tap()
+        func openAgenda() {
+            let projects = app.buttons["Projects"].firstMatch
+            XCTAssertTrue(projects.waitForExistence(timeout: 5))
+            projects.tap()
+            app.buttons["Agenda"].tap()
+        }
+        openAgenda()
+        XCTAssertTrue(app.staticTexts["180 min remaining"].waitForExistence(timeout: 5))
+        app.buttons["Complete Check the proof"].tap()
+        XCTAssertTrue(app.staticTexts["Changes saved"].waitForExistence(timeout: 5))
+        app.terminate()
+        app.launch()
+        openAgenda()
+        XCTAssertTrue(app.staticTexts["120 min remaining"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Reopen Check the proof"].exists)
     }
 
     @MainActor
@@ -252,8 +312,7 @@ final class ReferenceAppTests: XCTestCase {
         XCTAssertTrue(app.wait(for: \.frame, toEqual: landscape, timeout: 8))
         XCTAssertTrue(app.buttons["Save"].wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertEqual(title.value as? String, draft)
-        device.press(.home)
-        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 2) || app.state == .runningBackgroundSuspended)
+        background(app)
         app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
         XCTAssertTrue(app.wait(for: \.frame, toEqual: landscape, timeout: 8))
@@ -313,8 +372,7 @@ final class ReferenceAppTests: XCTestCase {
         device.orientation = .landscapeRight
         XCTAssertTrue(app.wait(for: \.frame, toEqual: landscape, timeout: 8))
         XCTAssertTrue(app.staticTexts["Refreshing inbox"].exists)
-        device.press(.home)
-        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 2) || app.state == .runningBackgroundSuspended)
+        background(app)
         app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
         XCTAssertTrue(app.wait(for: \.frame, toEqual: landscape, timeout: 8))

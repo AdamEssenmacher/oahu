@@ -10,7 +10,7 @@ public enum Workspace
 
 public sealed record TaskLink(Workspace Workspace, string Key, long Request);
 
-public enum StoragePhase { Loading, Ready, Saving, Saved, ReadFailed, WriteFailed, Conflict }
+public enum StoragePhase { Loading, Ready, Saving, Saved, ReadFailed, WriteFailed, Conflict, InvalidPlanner }
 
 public sealed record AgendaRow(string Key, string Title, DateTimeOffset Start, int Minutes,
     bool Completed, bool Conflict) : IOahuKeyed;
@@ -20,6 +20,7 @@ public interface IGalleryViewModel
 {
     IOahuState<StoragePhase> Storage { get; }
     Task LoadPlanner(CancellationToken cancellation);
+    Task RecoverPlanner(CancellationToken cancellation);
     Task RetryWrite();
     IOahuKeyedList<AgendaRow> StudioAgenda { get; }
     IOahuKeyedList<AgendaRow> HomeAgenda { get; }
