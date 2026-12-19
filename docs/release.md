@@ -16,7 +16,32 @@ python3 tests/release/consumer.py Android "$version" --feed "$FEED" --digest "$D
 python3 tests/release/consumer.py iOS "$version" --feed "$FEED" --digest "$DIGEST"
 ```
 
-The script copies the files linked by each setup guide into an empty folder, writes the C# example from the guide, and restores into a fresh cache. To follow a guide by hand before publication, put this `NuGet.config` next to the new project or solution. Replace the candidate path with your own. Set `NUGET_PACKAGES` to a new empty directory.
+The script copies the files linked by each setup guide into an empty folder, writes the C# example from the guide, and restores into a fresh cache.
+
+## Follow a setup guide before publication
+
+Until the packages are on NuGet.org, pack them from a checkout. Set `FEED` to the absolute path of an empty folder and run these commands from the repository root. The first three packages need only the .NET 11 SDK, and the [testing guide](getting-started-testing.md) needs no others.
+
+```sh
+for package in core/AdamE.Oahu testing/AdamE.Oahu.Testing build/AdamE.Oahu.Build; do
+    dotnet pack "src/$package" -c Release -o "$FEED" -p:Version=0.1.0-preview.1
+done
+```
+
+For the [iOS guide](getting-started-ios.md), add the host package on a Mac with that guide's prerequisites. Set `XC` to the absolute path of a second folder, which receives the two runtime frameworks.
+
+```sh
+bash src/swift/build-xcframeworks.sh "$XC" 0.1.0-preview.1
+dotnet pack src/ios/AdamE.Oahu.iOS -c Release -o "$FEED" -p:Version=0.1.0-preview.1 "-p:OahuXCFrameworksFolder=$XC"
+```
+
+For the [Android guide](getting-started-android.md), add its host package with that guide's prerequisites, `JAVA_HOME` and `ANDROID_HOME` included.
+
+```sh
+dotnet pack src/android/AdamE.Oahu.Android -c Release -o "$FEED" -p:Version=0.1.0-preview.1
+```
+
+Put this `NuGet.config` next to the new project or solution, with your folder's path in place of the candidate's. Set `NUGET_PACKAGES` to a new empty directory, so that an earlier pack of the same version in the package cache cannot be restored in place of this one.
 
 ```xml
 <configuration>
