@@ -20,7 +20,7 @@ namespace AdamE.Oahu.Build.Emitters.Swift;
 /// <b>Files.</b> A file is named after its type or its contract's native name, as <c>Owner.swift</c> and
 /// <c>DownloadViewModel.swift</c>, or for a provider <c>DownloadViewModelScreenProvider.swift</c>, in the folder itself. A type that two contracts
 /// use with one signature line is one type and one file, generated for the first contract in the set's order that uses
-/// it. Every declaration is <c>internal</c>, Swift's default, so no access keyword is written.
+/// it. Every type is <c>internal</c>, Swift's default, so no type has an access keyword.
 /// </para>
 /// <para>
 /// <b>Names.</b> It declares in <see cref="NameTable"/>, compared with letter case, as Swift does: each type, and each
