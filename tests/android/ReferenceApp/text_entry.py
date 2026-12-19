@@ -36,8 +36,8 @@ def failure(message, history):
 def focused_field(screen, holds, deadline):
     # The tapped field, once it has focus and holds what it should. Its place among the text fields finds it again
     # after a commit has moved focus away.
-    found = "no focused text field"
     while True:
+        found = "no focused text field"
         for index, node in enumerate(fields(screen())):
             if node.get("focused") == "true":
                 if node.get("text", "") == holds:
@@ -87,8 +87,9 @@ def refocus(screen, adb, index, deadline, history):
 def type_text(screen, adb, text, *, prefix="", replacing=None, commit=None):
     """Type text into the focused text field, which the caller has tapped, and return once the field holds it.
 
-    Not for a field whose app changes or refuses keys, such as to uppercase: what it holds is then what a check tests,
-    and typing again would hide a wrong result.
+    Not for text that the app changes or refuses, such as to uppercase: what the field holds is then what a check
+    tests, and typing again would hide a wrong result. A field that limits its input, such as a time field's hour,
+    suits it when the app keeps the text as typed.
 
     prefix     what the field holds before typing and keeps. The text goes at its end, and only what follows it is
                ever deleted.

@@ -227,6 +227,14 @@ class TypingTests(unittest.TestCase):
                 wait_for_focus(device.screen, "Check")
         self.assertEqual(device.clock, 45)
 
+    def test_the_deadline_names_what_the_last_read_found(self, _):
+        # A field that had focus with other text earlier and has none at the end is reported as it is at the end.
+        device = Device(itertools.chain([on("Chec")], itertools.repeat(off("Chec"))))
+        with patch("text_entry.time.monotonic", device.now):
+            message = "^Expected a focused text field holding 'Check', found no focused text field$"
+            with self.assertRaisesRegex(AssertionError, message):
+                wait_for_focus(device.screen, "Check")
+
     def test_only_letters_digits_and_spaces_are_typed(self, _):
         for text in ("it's", "50%s", "a;b", "", "ab\n"):
             with self.subTest(text=text):
