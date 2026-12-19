@@ -1118,6 +1118,24 @@ class OahuTextFieldStateTest {
         assertEquals(listOf("za${kiss}b"), model.proposals)
     }
 
+    /** The change is widened to the emoji's start, where the model's "Z" ends, and no further. */
+    @Test
+    fun aModelChangeJustBeforeAnEmojiThenAnEmojiOverItInOneTurnReplacesItInTheModelsValue() {
+        val model = Model("a👍b")
+        changeThenEdit(model, 1, 3, "aZ👍b") { commitText("😀", 1) }
+        assertShows("aZ😀b", TextRange(4))
+        assertEquals(listOf("aZ😀b"), model.proposals)
+    }
+
+    /** The change is widened to the emoji's end, where the model's "Z" starts, and no further. */
+    @Test
+    fun aModelChangeJustAfterAnEmojiThenAnEmojiOverItInOneTurnReplacesItInTheModelsValue() {
+        val model = Model("a😁b")
+        changeThenEdit(model, 1, 3, "a😁Zb") { commitText("🈁", 1) }
+        assertShows("a🈁Zb", TextRange(3))
+        assertEquals(listOf("a🈁Zb"), model.proposals)
+    }
+
     /** The end of the backspace is strictly inside the part where "Hello" and the model's value differ. */
     @Test
     fun aModelChangeThenAnEditInsideThePartItChangedInOneTurnShowsTheModelsValue() {
