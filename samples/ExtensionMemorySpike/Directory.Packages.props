@@ -1,0 +1,6 @@
+<Project>
+    <!-- The sample pins its own packages so it also builds outside this repository. -->
+    <PropertyGroup>
+        <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+    </PropertyGroup>
+</Project>
