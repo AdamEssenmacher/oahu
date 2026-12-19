@@ -431,12 +431,13 @@ public sealed class StampReaderTests : IDisposable
     }
 
     // What is not an assembly as a compiler writes one: each is unreadable, with no exception and with no more memory
-    // than the file's size asks for. A pipe, a file of 2 GiB and portable PDB metadata each say which they are.
+    // than the file's size asks for. A pipe, a file of 2 GiB and portable PDB metadata each say which they are, and a
+    // file a byte shorter is read as any other.
     public static TheoryData<string> Hostile =>
     [
         "empty", "truncated in the headers", "truncated in the metadata", "not a PE file", "a native image",
         "a PE with no metadata", "a huge signature length", "a huge blob length", "a module", "missing",
-        "a pipe", "2 GiB long", "portable PDB metadata",
+        "a pipe", "2 GiB long", "a byte short of 2 GiB", "portable PDB metadata",
     ];
 
     [Theory]
@@ -487,6 +488,12 @@ public sealed class StampReaderTests : IDisposable
                 using (var file = File.Create(path))
                     file.SetLength(int.MaxValue + 1L);
                 reason = "it is 2 GiB or larger, too large to be read as a PE image.";
+                break;
+            case "a byte short of 2 GiB":
+                Assert.SkipWhen(OperatingSystem.IsWindows(), "SetLength does not make a sparse file on NTFS.");
+                using (var file = File.Create(path))
+                    file.SetLength(int.MaxValue);
+                reason = "it is not a .NET assembly, as it has no metadata.";
                 break;
             case "portable PDB metadata":
                 File.WriteAllBytes(path, PortablePdbImage());
