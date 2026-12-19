@@ -29,9 +29,11 @@ public sealed class OahuHostOptions
     /// <para>
     /// It runs on the main thread, once for each failure: a method or an edit the screen called that threw, a method
     /// whose <see cref="Task"/> failed or was cancelled, or a callback on a method's token that threw as the token was
-    /// cancelled. It is given the failure as <see cref="Hosting.IOahuFailureSink.ReportFailure"/> describes it, with the
-    /// contract and the member it came from; a screen's cleanup failures arrive together in one
-    /// <see cref="AggregateException"/>, which names the contract and no member.
+    /// cancelled, by the screen's close or, for a call awaited in Swift, by the cancel of the task that awaits it. It
+    /// is given the failure as <see cref="Hosting.IOahuFailureSink.ReportFailure"/> describes it, with the contract and
+    /// the member it came from. At a cancel, what each callback threw arrives as a failure of its own, naming the
+    /// member. At the close, it is one of the screen's cleanup failures, which arrive together in one
+    /// <see cref="AggregateException"/> that names the contract and no member.
     /// </para>
     /// <para>
     /// It must not throw. What it throws is a fault, and ends the app through <see cref="OnFault"/>.
