@@ -46,4 +46,4 @@ Run the console check.
 dotnet run -c Release
 ```
 
-The process must print `PASS counter and keyed list`. If registration fails, check that the analyzer is available to the project declaring the contract. Use the [adapter guide](adapters.md) to apply the same list check to another collection.
+The process must print `PASS counter and keyed list`. If registration fails, check that the analyzer is available to the project declaring the contract. Use the [adapter guide](adapters.md) to apply the same list check to another collection. For the model behind the test loop, read [How Oahu fits together](concepts.md).
