@@ -308,6 +308,37 @@ public sealed class OahuTestLoopMountTests
         Assert.IsType<FormatException>(fault.InnerException);
     }
 
+    // The test loop issues mount IDs from long.MaxValue, so registration throws. Inside a native call the stand-in
+    // screen's close waits for a later pass, and the fault the call's drain raises ends the test loop before it comes.
+    [Fact]
+    public void Mount_whose_registration_fails_inside_a_native_call_disposes_owned_when_a_fault_ends_the_test_loop()
+    {
+        using var test = new OahuTestLoop(long.MaxValue);
+        var source = new StateSource<int>(0);
+        source.Subscribe(new Observer<int>(value =>
+        {
+            if (value == 1)
+                throw new FormatException("The observer broke.");
+        }));
+        var owned = new Owned();
+        Exception? thrown = null;
+        var disposalsInside = -1;
+
+        var fault = Assert.Throws<OahuFaultException>(() => test.RunAsNativeCall(() =>
+        {
+            thrown = Record.Exception(() => test.Mount<IChild>(new Child(), owned));
+            disposalsInside = owned.Disposals;
+            source.Set(1);
+        }));
+
+        Assert.IsType<OverflowException>(thrown);
+        Assert.Equal(0, disposalsInside);
+        Assert.IsType<FormatException>(fault.InnerException);
+        Assert.Equal(1, owned.Disposals);
+        test.Finish();
+        Assert.Equal(1, owned.Disposals);
+    }
+
     [Fact]
     public void Mount_of_a_null_view_model_throws_ArgumentNullException()
     {

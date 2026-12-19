@@ -108,9 +108,10 @@ public sealed partial class OahuTestLoop : IDisposable
     private readonly Dictionary<long, string> _openScreens = [];
     private long _lastScreen;
 
-    // The screens whose close was requested and waited, or was refused: the end of the test loop drops a waiting
-    // close, and closes them itself. The test loop's thread only.
-    private readonly List<OahuScreen<TestConnection>> _closing = [];
+    // The screens whose close was requested and waited, or was refused: those of Open, and the stand-in screen of each
+    // Mount whose registration failed. The end of the test loop drops a waiting close, and closes them itself. The test
+    // loop's thread only.
+    private readonly List<IDisposable> _closing = [];
 
     // Makes the calls of RunAsNativeCall. Bound to Loop.
     private readonly NativeCaller _nativeCaller;
@@ -416,9 +417,10 @@ public sealed partial class OahuTestLoop : IDisposable
     /// it with the screen, last in teardown order. What <paramref name="owned"/> throws then is recorded as a failure
     /// for <see cref="TakeFailures"/>, and the creation's exception is the one thrown. No mount is recorded as open.
     /// Outside a native call, a stand-in screen it created is closed at once, which disposes its exporter, as when the
-    /// drain that ends screen creation faults the loop. If the core refuses the call, as from code that reads or writes
-    /// a value, or the loop faults while it is inside a native call, the stand-in's exporter may be left undisposed; it
-    /// holds the view model and nothing of a screen.
+    /// drain that ends screen creation faults the loop. Inside a native call its close waits for a later pass, and if
+    /// the test loop ends first, as a fault ends it, its end closes the screen. If the core refuses the call, as from
+    /// code that reads or writes a value, the stand-in's exporter may be left undisposed; it holds the view model and
+    /// nothing of a screen.
     /// </para>
     /// </remarks>
     /// <typeparam name="TContract">
@@ -562,7 +564,8 @@ public sealed partial class OahuTestLoop : IDisposable
 
         try
         {
-            return exporter.CreateOwnedScreen(new StandInProvider(exporter.ContractHash), static _ => { }, owned);
+            return exporter.CreateOwnedScreen(
+                new StandInProvider(exporter.ContractHash), static standIn => standIn.Close(), owned);
         }
         catch
         {
@@ -571,9 +574,11 @@ public sealed partial class OahuTestLoop : IDisposable
         }
     }
 
-    // Registers the stand-in screen with the test loop's registry. If registration throws, the screen is closed.
+    // Registers the stand-in screen with the test loop's registry. If registration throws, the screen is closed. Inside
+    // a native call its close waits for a later pass, and the test loop's end closes it if that pass never comes.
     private OahuMount RegisterStandIn(OahuScreen<StandIn> screen)
     {
+        var standIn = screen.Handle;
         try
         {
             return screen.RegisterMount(
@@ -592,6 +597,8 @@ public sealed partial class OahuTestLoop : IDisposable
             // Such as a loop that ended in the drain that ended screen creation: nothing is left open. A close the
             // core already ran or queued is not run again.
             screen.Dispose();
+            if (!standIn.IsClosed)
+                _closing.Add(screen);
             throw;
         }
     }
@@ -1151,11 +1158,15 @@ public sealed partial class OahuTestLoop : IDisposable
         DisposeLoop();
     }
 
-    // The screen of a mount the test loop gives: only its contract's name, for Finish. It is never connected,
-    // subscribed or called.
+    // The screen of a mount the test loop gives: only its contract's name, for Finish, and whether its native close has
+    // run. It is never connected, subscribed or called.
     private sealed class StandIn(string contractName)
     {
         public string ContractName => contractName;
+
+        public bool IsClosed { get; private set; }
+
+        public void Close() => IsClosed = true;
     }
 
     // Creates the stand-in screen. It reports the exporter's own hash, so the core's contract check runs and passes, and
