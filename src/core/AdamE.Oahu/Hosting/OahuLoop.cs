@@ -641,10 +641,11 @@ public sealed partial class OahuLoop : IDisposable
     /// is delivered before they have seen what the delivery left.
     /// </para>
     /// <para>
-    /// The checks run first, then the other actions, each in the order given, and each once. A check only reads. The
-    /// other actions can run the app's code, and no check runs after it at the same point, so none sees a change that
-    /// has not been delivered yet. An action must not throw: it raises what goes wrong as a fault itself. One given
-    /// while they run waits for the next such point, which the turn the loop then posts reaches.
+    /// The checks run first, then the other actions, each in the order given, and each once. A check runs the app's
+    /// code only as value code, which cannot call into an exporter. The other actions can, and no check runs after
+    /// them at the same point, so none sees a change that has not been delivered yet. An action must not throw: it
+    /// raises what goes wrong as a fault itself. One given while they run waits for the next such point, which the
+    /// turn the loop then posts reaches.
     /// </para>
     /// <para>
     /// A loop that ends drops the actions that have not run, where it drops its queue: no delivery is left for them
