@@ -890,6 +890,27 @@ class OahuTextFieldStateTest {
         assertEquals(listOf("a", "Ab", "ABc", ""), model.proposals)
     }
 
+    /**
+     * The "1" is typed onto the model's "abX" and refused. The model's value replaces the whole "ab" the field showed,
+     * a step that Compose does not merge with the keys typed before it, so Undo takes back the model's change alone.
+     */
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test
+    fun undoAfterAModelChangeThenARefusedKeyInOneTurnUndoesTheModelsChangeAlone() {
+        val model = Model("", noDigits)
+        show(model)
+        type("a", "b")
+        select(0)
+        ui.runOnIdle {
+            model.change("abX")
+            input.commitText("1", 1)
+        }
+        assertShows("abX", TextRange(0))
+        ui.runOnIdle { field.state.undoState.undo() }
+        assertShows("ab", TextRange(0))
+        assertEquals(listOf("a", "ab", "1abX", "ab"), model.proposals)
+    }
+
     /** Undo would only write the refused clear again, so the history is cleared and nothing is proposed again. */
     @OptIn(ExperimentalFoundationApi::class)
     @Test

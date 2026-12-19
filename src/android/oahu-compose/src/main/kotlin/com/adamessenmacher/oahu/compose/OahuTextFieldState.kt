@@ -235,7 +235,8 @@ public class OahuTextFieldState internal constructor(value: () -> String, propos
                 val now = value()
                 show(shown, now)
                 // Undo would pop the step that shows the model's value and write the refused text again, and the
-                // step under it is the written text's own. Neither can be dropped alone, so the history goes.
+                // step under it ends at the written text, not at the model's value. Neither can be dropped alone, so
+                // the history goes.
                 if (now != shown) state.undoState.clearHistory()
             }
         }
