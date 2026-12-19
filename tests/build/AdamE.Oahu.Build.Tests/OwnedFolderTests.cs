@@ -598,6 +598,90 @@ public sealed class OwnedFolderTests : IDisposable
         Assert.Equal(before, Snapshot(Out));
     }
 
+    public static TheoryData<string, string?, string> OtherSpellings => new()
+    {
+        { "\u212Aey.swift", "Key.swift", "Key.swift" },
+        { "Stra\u00DFe.swift", "Strasse.swift", "Strasse.swift" },
+        { "\u212Aeys/Notes.txt", "Keys/Row.swift", "Keys" },
+        { "\u212Aey.swift.oahu-tmp", "Key.swift", "Key.swift.oahu-tmp" },
+        { ".gitattribute\u017F", null, ".gitattributes" },
+        { ".gitattribute\u017F.oahu-tmp", null, ".gitattributes.oahu-tmp" },
+    };
+
+    // A user's name that the file system holds as one with a planned file, a folder of it, its staged name, the Git
+    // attributes or their staged name, though no letter case makes the two one, is taken, writing, checking and
+    // rehearsing, and nothing is touched: macOS holds U+212A KELVIN SIGN, in Unicode's decomposed form, as K, and ß and ſ,
+    // in its letter case, as ss and s. Where the file system holds the two as two names, the test is skipped (#937).
+    [Theory]
+    [MemberData(nameof(OtherSpellings))]
+    public void A_name_the_file_system_holds_as_a_planned_one_is_taken_before_anything_is_touched(string held, string? planned, string name)
+    {
+        OutputFile[] plan = planned is null ? [Source("Board.swift", "b\n")] : [Source("Board.swift", "b\n"), Source(planned, "x\n")];
+        Write(Out, "swift", [Source("Board.swift", "b\n")], []);
+        // Where the user's name is the Git attributes', the tool's are taken away, as the file system holds one of the two.
+        if (name == ".gitattributes")
+            File.Delete(Path.Combine(Out, ".gitattributes"));
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(Out, held))!);
+        File.WriteAllText(Path.Combine(Out, held), "mine");
+        if (!Path.Exists(Path.Combine(Out, name)))
+        {
+            Assert.Skip($"This file system holds {held} and {name} as two names.");
+            return;
+        }
+
+        var before = Snapshot(Out);
+
+        var rehearsal = OwnedFolder.Rehearse(Out, "swift", plan, [], TestContext.Current.CancellationToken);
+
+        Assert.True(rehearsal.Refused);
+        foreach (var result in new[] { rehearsal, Write(Out, "swift", plan, []), Check(Out, "swift", plan, []) })
+        {
+            Assert.Equal(
+                [new NativeDiagnostic(NativeRules.PathTaken, NativeSeverity.Error, $"The swift output {planned ?? ".gitattributes"} in {Out} cannot be written: " +
+                    $"the file system has something at {name}, under another spelling, that the tool did not write. Move it out of the folder.", null)],
+                result.Diagnostics);
+            Assert.Empty(result.Changes);
+        }
+
+        Assert.Equal(before, Snapshot(Out));
+    }
+
+    // What comes at a missing path while a write runs, after the folder was read and before the move starts, is not
+    // written over: the move that would put the tool's file there fails, as a failed write does, and what came there
+    // keeps its bytes (#937).
+    [Theory]
+    [InlineData(".oahu-generated", ".oahu-generated.oahu-tmp")]
+    [InlineData(".gitattributes", ".oahu-generated")]
+    [InlineData("New.swift", ".oahu-generated")]
+    public void What_comes_at_a_missing_path_during_a_write_is_not_written_over(string path, string after)
+    {
+        if (path == ".oahu-generated")
+        {
+            Directory.CreateDirectory(Out);
+            File.WriteAllText(Path.Combine(Out, ".oahu-generated.oahu-tmp"), "half a marker");
+        }
+        else
+        {
+            Write(Out, "swift", [Source("Board.swift", "b\n")], []);
+            if (path == ".gitattributes")
+                File.Delete(Path.Combine(Out, ".gitattributes"));
+        }
+
+        var native = Path.Combine(Out, path);
+        var result = OwnedFolder.Write(Out, "swift", [Source("Board.swift", "b, changed\n"), Source("New.swift", "n\n")], [], TestContext.Current.CancellationToken,
+            changed =>
+            {
+                if (changed == after && !Path.Exists(native))
+                    File.WriteAllText(native, "mine\n");
+            });
+
+        var diagnostic = Assert.Single(result.Diagnostics, each => each.Severity == NativeSeverity.Error);
+        Assert.Equal(NativeRules.FileSystemFailure, diagnostic.Id);
+        Assert.Contains($" {path} in {Out} cannot be written: ", diagnostic.Message, StringComparison.Ordinal);
+        Assert.Equal("mine\n", File.ReadAllText(native));
+        Assert.False(Path.Exists(native + ".oahu-tmp"));
+    }
+
     // An input assembly in the folder that the rails do not see, as no input is given here, or as it is given by
     // another Unicode form of its folder's name, which the rails do not compare, is not the tool's: it is left, and named.
     [Fact]
