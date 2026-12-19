@@ -64,7 +64,8 @@ internal static class StampReader
     /// The whole assembly is <see cref="NativeRules.UnreadableAssembly"/>, with no contracts, when the path is not
     /// one, the file cannot be opened, or what every attribute is read through cannot be read: the PE headers, the
     /// metadata and its tables, the assembly's own row, its module's row with the module version ID, and the list
-    /// of its attributes. Its diagnostic names the absolute path, or the path as given when it has none.
+    /// of its attributes. So is a pipe, a file of 2 GiB or more, or portable PDB debug metadata. Its diagnostic names
+    /// the absolute path, or the path as given when it has none.
     /// </para>
     /// <para>
     /// Anything else that cannot be read is one assembly attribute's, and the others are read: the attribute's
@@ -91,11 +92,21 @@ internal static class StampReader
 
         try
         {
+            // The PE reader takes a stream that can seek and is less than 2 GiB long. A pipe's length cannot be read,
+            // so whether it can seek is asked first.
+            if (!file.CanSeek)
+                return Unreadable(full, "it is a pipe, or another stream that cannot seek.");
+            if (file.Length > int.MaxValue)
+                return Unreadable(full, "it is 2 GiB or larger, too large to be read as a PE image.");
+
             using var pe = new PEReader(file);
             if (!pe.HasMetadata)
                 return Unreadable(full, "it is not a .NET assembly, as it has no metadata.");
 
             var metadata = pe.GetMetadataReader();
+            // Debug metadata has no module row to read, whatever tables it holds.
+            if (metadata.DebugMetadataHeader is not null)
+                return Unreadable(full, "it is portable PDB debug metadata, not an assembly.");
             if (!metadata.IsAssembly)
                 return Unreadable(full, "it is a module, which has no assembly manifest.");
 
