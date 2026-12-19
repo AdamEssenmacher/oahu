@@ -467,7 +467,7 @@ tasks.check { dependsOn(generatedApiOptInCheck) }
  * it. The runtime JAR's Kotlin metadata must be of the language version of the catalog's kotlin-floor, and its POM and
  * Gradle module file must ask for kotlin-floor's standard library. Then kotlin-floor's compiler compiles the samples
  * written as generated code and the Kotlin emitter's checked-in output at JVM target 1.8, against the runtime as a
- * module that depends on it sees it.
+ * module that depends on it sees it. Finding none of that output fails the check.
  */
 abstract class KotlinFloorCheck @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
     @get:Input abstract val floor: Property<String>
@@ -477,12 +477,17 @@ abstract class KotlinFloorCheck @Inject constructor(private val exec: ExecOperat
     @get:Classpath abstract val compiler: ConfigurableFileCollection
     @get:Classpath abstract val classpath: ConfigurableFileCollection
     @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val sources: ConfigurableFileCollection
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val emitterOutput: ConfigurableFileCollection
     @get:OutputDirectory abstract val workDirectory: DirectoryProperty
 
     @TaskAction
     fun check() {
         val floor = floor.get()
         val language = floor.substringBeforeLast('.')
+        // A moved or renamed folder of the emitter's output would otherwise leave only the samples to compile.
+        if (emitterOutput.isEmpty) {
+            throw GradleException("The check found none of the Kotlin emitter's checked-in output to compile.")
+        }
         val metadata = ZipFile(runtimeJar.get().asFile).use { jar ->
             jar.entries().asSequence().filter { it.name.endsWith(".kotlin_module") }.map { entry ->
                 // A .kotlin_module file starts with its metadata version: the number of parts, then each part.
@@ -506,6 +511,7 @@ abstract class KotlinFloorCheck @Inject constructor(private val exec: ExecOperat
 
         val work = workDirectory.get().asFile
         work.deleteRecursively()
+        val files = sources.files + emitterOutput.files
         val output = ByteArrayOutputStream()
         val result = exec.javaexec {
             isIgnoreExitValue = true
@@ -513,14 +519,14 @@ abstract class KotlinFloorCheck @Inject constructor(private val exec: ExecOperat
             mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
             args("-no-stdlib", "-no-reflect", "-jvm-target", "1.8", "-module-name", "outside-the-runtime")
             args("-classpath", this@KotlinFloorCheck.classpath.asPath, "-d", work.resolve("classes").absolutePath)
-            args(sources.files.map { it.absolutePath })
+            args(files.map { it.absolutePath })
             standardOutput = output
             errorOutput = output
         }
         if (result.exitValue != 0) {
             throw GradleException("Generated code did not compile with Kotlin $floor at JVM target 1.8:\n$output")
         }
-        logger.lifecycle("Kotlin $floor compiled ${sources.files.size} files of generated code at JVM target 1.8.")
+        logger.lifecycle("Kotlin $floor compiled ${files.size} files of generated code at JVM target 1.8.")
     }
 
     private fun stdlibInPom(file: File): List<String> {
@@ -551,7 +557,7 @@ val kotlinFloorCheck = tasks.register<KotlinFloorCheck>("kotlinFloorCheck") {
     val samples = layout.projectDirectory.dir("src/test/kotlin/com/example/generated")
     sources.from(samples.file("SampleModel.kt"), samples.file("SampleModelTest.kt"))
     // The emitter's checked-in output that oahu-emitter-vectors compiles.
-    sources.from(fileTree("../oahu-emitter-vectors/src") { include("oahu*/kotlin/**/*.kt") })
+    emitterOutput.from(fileTree("../oahu-emitter-vectors/src") { include("oahu*/kotlin/**/*.kt") })
     workDirectory.set(layout.buildDirectory.dir("verification/kotlinFloorCheck"))
 }
 
