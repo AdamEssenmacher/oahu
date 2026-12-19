@@ -525,8 +525,8 @@ public sealed class StampReaderTests : IDisposable
     }
 
     // Makes a FIFO at the path and writes the image into it from another thread, as `cat App.dll > fifo` does. Each
-    // end's open returns once the other end is open. Once the FIFO is made the test opens it, so the writer runs even
-    // if the test is cancelled.
+    // end's open returns once the other end is open. Once this returns the test opens the FIFO, so the writer runs
+    // even if the test is cancelled.
     private static async Task<Task> Fifo(string path, byte[] image)
     {
         using (var mkfifo = System.Diagnostics.Process.Start("mkfifo", [path]))
