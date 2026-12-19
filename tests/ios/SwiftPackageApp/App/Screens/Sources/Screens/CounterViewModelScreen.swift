@@ -5,9 +5,10 @@ import UIKit
 /// in its view's task, and awaits a refresh when it is pulled. The load takes a token, which is cancelled if the view
 /// goes away while the load runs; the app's run exits before that can happen.
 ///
-/// It also shows the package's resources, each loaded through `Bundle.module`: an image of an asset catalog, a
-/// localized string and a plain file. It prints them before it tells the view model it appeared, and stops the app
-/// instead when one is missing, so that the run passes only when the app holds the package's resource bundle.
+/// It also shows three of the package's resources, each loaded through `Bundle.module`: an image of an asset catalog,
+/// a localized string and a plain file. It prints them before it tells the view model it appeared, and stops the app
+/// instead when one is missing, so that the run passes only when the app holds the package's resource bundle. The
+/// package's string catalog is not loaded: it is for `check-build.sh`'s merge of both simulator architectures.
 struct CounterViewModelScreen: View {
     let model: CounterViewModel
 
