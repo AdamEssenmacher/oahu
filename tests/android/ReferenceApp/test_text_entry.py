@@ -162,11 +162,6 @@ class TypingTests(unittest.TestCase):
         self.assertEqual(device.inputs(), [("keyevent", "KEYCODE_MOVE_END"), ("text", "%sdraft")])
         self.assertEqual(output.getvalue(), "")
 
-    def test_a_transformed_field_is_checked_for_what_it_shows(self, _):
-        device = Device([on(""), on("ABC"), on("ABC"), on("ABC")])
-        self.assertEqual(enter(device, "abc", shows="ABC", commit="ENTER"), [])
-        self.assertEqual(device.inputs(), [("text", "abc"), ("keyevent", "ENTER")])
-
     def test_select_all_types_over_the_value_and_reads_that_field_after_focus_moves(self, _):
         # The hour and minute fields of a time input. A retry clears the hour and types it again.
         device = Device([(("09", True), ("15", False)), (("1", True), ("15", False)), (("1", True), ("15", False)),

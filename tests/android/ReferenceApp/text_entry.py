@@ -79,24 +79,23 @@ def refocus(screen, adb, index, deadline, history):
         time.sleep(0.3)
 
 
-def type_text(screen, adb, text, *, prefix="", replacing=None, shows=None, commit=None):
+def type_text(screen, adb, text, *, prefix="", replacing=None, commit=None):
     """Type text into the focused text field, which the caller has tapped, and return once the field holds it.
+
+    Not for a field whose app changes or refuses keys, such as to uppercase: what it holds is then what a check tests,
+    and typing again would hide a wrong result.
 
     prefix     what the field holds before typing and keeps. The text goes at its end, and only what follows it is
                ever deleted.
     replacing  instead, what the field holds before typing, selected and typed over. The select-all key needs
                `input keycombination`, which API 28 lacks.
-    shows      what the field holds afterwards when the app changes the keys, such as to uppercase. By default the
-               prefix followed by the text.
     commit     a key that commits the text, such as ENTER. It is sent once the field holds the text, and the field is
                checked again after it.
     """
     keys = escape(text)
-    expected = prefix + text if shows is None else shows
+    expected = prefix + text
     if replacing is not None and prefix:
         raise ValueError("Expected a prefix or text to replace, not both")
-    if not expected.startswith(prefix):
-        raise ValueError(f"Expected {expected!r} to start with {prefix!r}")
     history = []
 
     def record(attempt, held, stage):
