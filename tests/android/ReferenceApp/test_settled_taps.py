@@ -139,10 +139,11 @@ class SettledTapTests(unittest.TestCase):
 
     def test_a_missing_label_without_a_scrolling_panel_gets_no_swipe_and_fails_as_wait_for_does(self):
         steps = 'reveal("Set end to start")\ntap_node(settled("Set end to start"))'
-        run, inputs, _ = self.run_steps(steps, tree(controls, button_top), clock=True)
+        run, inputs, reads = self.run_steps(steps, tree(controls, button_top), clock=True)
         self.assertEqual(run.returncode, 1, run.stdout)
         self.assertIn("Expected 'Set end to start' in com.adamessenmacher.referenceapp", run.stdout)
         self.assertEqual(inputs, [])
+        self.assertEqual(reads, 23)
 
     def test_the_button_is_tapped_where_it_rests_after_the_swipe(self):
         raised = label("Set end to start", "[116,1990][368,2043]")
