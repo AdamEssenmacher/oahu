@@ -3,7 +3,7 @@
 import re
 import time
 
-from emulator import adb, button, launch, package, screen, tap, tap_node, wait_for
+from emulator import adb, button, launch, package, screen, settled, tap, tap_node, wait_for
 
 
 def window(*labels, landscape=False):
@@ -65,7 +65,10 @@ try:
     rotate(0)
     window("Check the proof draft", "Minutes: 75")
     resize(960, 800)
-    tap("Cancel")
+    # The sheet can keep moving after the window widens, while the keyboard comes back. A tap from a tree read in that
+    # time once opened nothing, so wait for the wide window and for Cancel to stay in place.
+    window("Check the proof draft", "Minutes: 75", landscape=True)
+    tap_node(settled("Cancel"))
     tap("Keep editing")
     window("Minutes: 75", "Check the proof draft", landscape=True)
     tap("Save")

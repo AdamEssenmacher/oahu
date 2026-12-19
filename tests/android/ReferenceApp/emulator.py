@@ -79,6 +79,38 @@ def tap_node(node):
     adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
 
 
+def settled(label):
+    # After a resize or a scroll the app can still be moving a control when a read finds it, and a slow read can
+    # catch it part way. Only the reading repeats: the node is returned once two reads in a row place it the same,
+    # and the caller sends its one input from the second.
+    deadline = time.monotonic() + 45
+    seen = previous = None
+    while time.monotonic() < deadline:
+        node = next((node for node in screen() if node.get("text") == label), None)
+        bounds = None if node is None else node.get("bounds")
+        if bounds is not None and bounds == previous:
+            return node
+        seen = seen or bounds
+        previous = bounds
+        time.sleep(0.3)
+    sys.exit(f"Expected {label!r} to stay in place in {package}" if seen else f"Expected {label!r} in {package}")
+
+
+def reveal(label):
+    # A label below the fold has no node. When it is missing, send one swipe up the first scrolling panel, as the iOS
+    # tests swipe when a control is not hittable. With no panel nothing is sent, and the caller's wait gives the usual
+    # message.
+    nodes = screen()
+    if any(node.get("text") == label for node in nodes):
+        return
+    panel = next((node for node in nodes if node.get("scrollable") == "true"), None)
+    if panel is None:
+        return
+    left, top, right, bottom = map(int, re.findall(r"-?\d+", panel.get("bounds")))
+    x = str((left + right) // 2)
+    adb("shell", "input", "swipe", x, str(bottom - 20), x, str(top + 20), "500")
+
+
 def launch(*extras, planner="memory", expected="Explore"):
     activity = adb("shell", "cmd", "package", "resolve-activity", "--brief", package).splitlines()[-1]
     if not activity.startswith(package + "/"):
