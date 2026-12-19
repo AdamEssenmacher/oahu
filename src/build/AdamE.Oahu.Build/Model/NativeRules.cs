@@ -2,7 +2,8 @@ namespace AdamE.Oahu.Build;
 
 /// <summary>
 /// The IDs of the native code generator's own diagnostics. A contract rule keeps the analyzer's <c>OAHU0nn</c> wherever
-/// it is found; these are from the ranges the generator has to itself: 200 to 229 for its core.
+/// it is found; these are from the ranges the generator has to itself: 200 to 229 for its core, and the build
+/// targets' own errors among them, and from 260 for more of the build targets' own, as OAHU262.
 /// </summary>
 internal static class NativeRules
 {
@@ -158,4 +159,12 @@ internal static class NativeRules
     /// version of it, which says the capture is stale; or two previews of one ID.
     /// </summary>
     internal const string PreviewsInvalid = "OAHU229";
+
+    /// <summary>
+    /// The Gradle build's own: one of the .NET build's own folders, <c>BaseIntermediateOutputPath</c>,
+    /// <c>BaseOutputPath</c>, <c>IntermediateOutputPath</c> or <c>OutputPath</c>, is or holds a folder that the Gradle
+    /// run hashes whole, the module's or the root's <c>gradle</c> or <c>buildSrc</c>. Those folders are no inputs of the
+    /// run, so a change to the module there would not rebuild its AAR.
+    /// </summary>
+    internal const string DotnetFolderHoldsGradleInputs = "OAHU262";
 }
