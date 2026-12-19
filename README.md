@@ -197,7 +197,7 @@ The first run builds Oahu’s packages and Swift frameworks from source, then bu
 
 ### Android
 
-Install the .NET 11 SDK with the Android workload, JDK 21, Android SDK platform 37, and Build Tools 36.0.0. Set `JAVA_HOME` and `ANDROID_HOME`, and put `adb` on your path. Start an arm64 or x86-64 emulator running Android 9 or later, then use its serial from `adb devices` in the following command.
+Install the .NET 11 SDK with the Android workload, JDK 21, Android SDK platform 37, Build Tools 36.0.0, and Platform-Tools. Set `JAVA_HOME` and `ANDROID_HOME`, and put `adb` on your path. Start an arm64 or x86-64 emulator running Android 9 or later, then use its serial from `adb devices` in the following command.
 
 ```sh
 bash tests/android/ReferenceApp/run.sh emulator-5554
