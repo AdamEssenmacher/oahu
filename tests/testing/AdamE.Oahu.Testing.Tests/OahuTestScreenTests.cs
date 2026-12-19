@@ -555,21 +555,28 @@ public sealed class OahuTestScreenTests
         using var test = new OahuTestLoop();
         var owned = new Owned();
         Exception? onOtherThread = null;
+        Exception? classOnOtherThread = null;
         var thread = new Thread(() =>
-            onOtherThread = Record.Exception(() => test.Open<IBoardViewModel>(new BoardViewModel(), owned)));
+        {
+            onOtherThread = Record.Exception(() => test.Open<IBoardViewModel>(new BoardViewModel(), owned));
+            classOnOtherThread = Record.Exception(() => test.Open(new BoardViewModel(), owned));
+        });
 
         Assert.Throws<ArgumentNullException>(() => test.Open<IBoardViewModel>(null!, owned));
         var notInterface = Assert.Throws<InvalidOperationException>(() => test.Open(new BoardViewModel(), owned));
         thread.Start();
         thread.Join();
+        test.Finish();
+        var classAfterTheEnd = Assert.Throws<InvalidOperationException>(() => test.Open(new BoardViewModel(), owned));
 
         Assert.StartsWith(
             "Open takes the contract interface as its type argument", notInterface.Message, StringComparison.Ordinal);
+        Assert.Equal(notInterface.Message, Assert.IsType<InvalidOperationException>(classOnOtherThread).Message);
+        Assert.Equal(notInterface.Message, classAfterTheEnd.Message);
         Assert.Equal(
             "Open must be called on the thread that created the test loop.",
             Assert.IsType<InvalidOperationException>(onOtherThread).Message);
         Assert.Equal(0, owned.Disposals);
-        test.Finish();
     }
 
     [Fact]
