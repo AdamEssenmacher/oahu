@@ -60,7 +60,7 @@ When the view model calls `_limit.Set(30)`, three things happen:
 Two consequences are worth knowing early.
 
 - **Several changes arrive as one.** A state that changes three times before the loop delivers sends only its last value. A change and its reversal send nothing.
-- **A screen sees its own action at once.** When the screen calls a method, everything that method changes before it returns reaches the screen before the call ends. After a tap, the screen does not show the state from before it.
+- **A screen sees its own action at once.** When a tap handler calls a method, everything the method changes before it returns reaches the screen before the handler's call ends. For an `async` method, that is everything before its first `await` of work that is still running. After a tap, the screen does not show the state from before it. A call the screen makes while it is receiving a message is nested, and returns with its changes still queued, as [Threading and re-entrancy](contracts.md#threading-and-re-entrancy) says.
 
 Once a screen is observing a source, change it only on the UI thread. A change from another thread is a [fault](#when-something-goes-wrong).
 
@@ -74,7 +74,7 @@ A screen calls a method or sets an editable property.
 
 **An edit is a proposal.** The native model does not keep the value the user typed. It sends the edit, and the view model accepts it, changes it or refuses it. The screen then shows whatever the view model holds. This is called **settling** the edit. In the lines above, `_repeats` settles every proposed value into the range 1 to 5, so a screen that proposes 9 shows 5.
 
-**A `Task` method can be awaited.** In Swift you write `await model.refresh(.normal)`, and the call returns when the C# work has finished or the screen has closed. It returns no value and throws nothing. If the method takes a `CancellationToken`, cancelling the Swift task or the Kotlin coroutine requests cancellation in C#. A SwiftUI `.task` does this when its view disappears.
+**A `Task` method can be awaited.** In Swift you write `await model.refresh(.normal)`, and the call returns when the C# work has finished or the screen has closed. It returns no value and throws nothing. If the method takes a `CancellationToken`, cancelling the Swift task or the Kotlin coroutine that awaits it requests cancellation in C#. A SwiftUI `.task` does this when its view disappears.
 
 [Editable values](contracts.md#editable-values) and [Methods](contracts.md#methods) hold the rules. The reference app's guides show [text editing](../samples/ReferenceApp/Guides/editing.md) and [cancellation](../samples/ReferenceApp/Guides/cancellation.md) in running code.
 
@@ -139,7 +139,7 @@ The reference pages use these terms without stopping to define them.
 | Delivery turn | One drain of the loop's queue. A turn runs until the queue is empty, so a change made during a turn is delivered in that turn. |
 | Port | The C# object the native side holds for one screen. |
 | Connection, or sink | The native object between the port and the model. It decodes each message and applies it. |
-| Native name | A contract's name on the native side: the interface's name without its leading `I`. |
+| Native name | A contract's name on the native side: the interface's name without a leading `I` that an upper-case letter follows. `IDownloadViewModel` is `DownloadViewModel`, and `Index` stays `Index`. |
 
 ## Where next
 
