@@ -1,8 +1,8 @@
 # Oahu reference app
 
-The planner has two native UIs and one [shared C# application](Shared/Shared.csproj). In **Projects**, schedule work and track what remains. In **Favorites**, open the same tasks with a separate navigation history. **Explore** has smaller examples you can try individually.
+This task management app has native iOS and Android UIs backed by one [shared C# application](Shared/Shared.csproj). In **Projects**, create and schedule tasks and track what remains. In **Favorites**, open the same tasks with a separate navigation history. **Explore** has smaller examples you can try individually.
 
-[Run on iOS](#run-the-example) · [Run on Android](#run-on-android) · [Test the planner without a mobile SDK](Guides/architecture.md#test-without-a-mobile-sdk)
+[Try the native previews](#try-the-native-previews) · [Run on iOS](#run-the-example) · [Run on Android](#run-on-android) · [Test the planner without a mobile SDK](Guides/architecture.md#test-without-a-mobile-sdk)
 
 ## Start with the planner
 
@@ -54,7 +54,7 @@ Checkbox(
 </tbody>
 </table>
 
-The [C# contract](Contracts/Gallery.cs) exposes `ToggleCompleted(string key)`, the agenda rows and the remaining minutes. [Gallery](Shared/Gallery.Planner.cs) routes the key to the selected workspace.
+The [C# contract](Contracts/Gallery.cs) exposes `ToggleCompleted(string key)`, the agenda rows, and the remaining minutes. [Gallery](Shared/Gallery.Planner.cs) routes the key to the selected workspace.
 
 ```csharp
 public void ToggleCompleted(string key) => Current.ToggleCompleted(key);
@@ -83,16 +83,63 @@ The screens read `row.conflict` and `model.openMinutes`. SwiftUI shows a warning
 ## Planner guides
 
 - [Follow the change from the contract to local storage](Guides/architecture.md) and see where each project fits.
-- [Walk through the full planner journey](Guides/journey.md) from scheduling to a failed save, retry, rename and deletion.
-- [Use tabs](Guides/tabs.md) and [switch workspaces](Guides/workspaces.md) with a menu, sidebar or drawer.
-- [Search, reorder and undo deletion](Guides/collections.md) or [refresh the task inbox](Guides/refresh.md).
-- [Schedule a task](Guides/schedule.md), [protect a draft in a sheet](Guides/sheets.md) and [handle an incoming task link](Guides/links.md).
+- [Walk through the full planner journey](Guides/journey.md) from scheduling to a failed save, retry, rename, and deletion.
+- [Use tabs](Guides/tabs.md) and [switch workspaces](Guides/workspaces.md) with a menu, sidebar, or drawer.
+- [Search, reorder, and undo deletion](Guides/collections.md) or [refresh the task inbox](Guides/refresh.md).
+- [Schedule a task](Guides/schedule.md), [protect a draft in a sheet](Guides/sheets.md), and [handle an incoming task link](Guides/links.md).
 
 ## Explore one technique
 
-Open **Explore** for focused examples. Start with [Counter](Guides/counter.md) to show a first screen, then try [text editing and settlement](Guides/editing.md), [password confirmation](Guides/password.md), [dependent controls](Guides/controls.md), [view cancellation](Guides/cancellation.md) or [adapting an existing .NET view model](Guides/adapters.md).
+Open **Explore** for focused examples. Start with [Counter](Guides/counter.md) to show a first screen, then try [text editing and settlement](Guides/editing.md), [password confirmation](Guides/password.md), [dependent controls](Guides/controls.md), [view cancellation](Guides/cancellation.md), or [adapting an existing .NET view model](Guides/adapters.md).
+
+## Try the native previews
+
+The [weekly alerts fixture](Previews/AlertPreviews.cs) sets up the [Controls view model](Shared/Examples/Controls.cs) once for both IDEs. Pick a platform below. Run the command from the repository root with the .NET 11 SDK. The script packs Oahu from source and builds the native screens in Debug. It leaves the generated models in this checkout and the local packages they use under `artifacts/previews.*`. You don’t need to install or launch the app.
+
+### Xcode
+
+Use an Apple silicon Mac with the .NET iOS workload, the matching Xcode, and an iOS 17 or newer simulator runtime.
+
+```sh
+bash tests/ReferenceApp/preview.sh ios
+```
+
+Open [iOS/Screens/Package.swift](iOS/Screens/Package.swift) in Xcode. Choose an iPhone simulator and open [ControlsViewModelScreen.swift](iOS/Screens/Sources/Screens/ControlsViewModelScreen.swift). Show **Editor → Canvas** and resume **Weekly alerts** if the canvas is paused. Choose **Color Scheme Variants** to compare appearances.
+
+### Android Studio
+
+Use the .NET Android workload, JDK 21, Android SDK platform 37, and Android Studio. Set `JAVA_HOME` and `ANDROID_HOME` before running the command.
+
+```sh
+bash tests/ReferenceApp/preview.sh android
+```
+
+Open the [Android](Android) folder in Android Studio. After Gradle sync, select the debug variant and open [WeeklyAlerts.kt](Android/Screens/src/debug/kotlin/WeeklyAlerts.kt). Choose **Split**, then **Build & Refresh** if prompted. The two previews show light and dark themes.
+
+### Change the shared state
+
+Find **Weekly · 75% · 3x** in the summary. In [AlertPreviews.cs](Previews/AlertPreviews.cs), change `alerts.Volume.Edit(75)` to `alerts.Volume.Edit(73)`. Rebuild and the summary still says **75%**. Now try `72` and it says **70%**. The C# view model rounds to the nearest five before Oahu captures what the screen will see.
+
+After editing the fixture, run the corresponding command below for each IDE you’re using, then refresh the preview. These commands reuse the packages restored by the setup scripts. Rerun setup if you build Release, clean the package cache, or change Oahu itself.
+
+```sh
+dotnet build samples/ReferenceApp/iOS -c Debug -r iossimulator-arm64 --no-restore -t:OahuBuildSwiftPackage
+dotnet build samples/ReferenceApp/Android -c Debug -r android-arm64 --no-restore -t:OahuBuildGradleModule
+```
+
+While editing just Swift or Kotlin, refresh in the IDE. The previews use captured state, so tapping Reset in a preview won’t run C#. Open **Explore → Dependent controls** in the running app to try the [live interaction](Guides/controls.md).
 
 ## Run the example
+
+To build and launch the app on a booted iPhone simulator without running the release checks, use an Apple silicon Mac with the .NET 11 SDK, the iOS workload, the matching Xcode, and an iOS simulator runtime. From the repository root, run:
+
+```sh
+bash tests/ReferenceApp/preview.sh ios --run
+```
+
+This builds the local packages and opens the app on the booted simulator. Edit `samples/ReferenceApp` in this checkout to make changes.
+
+### Run the release checks
 
 Use an Apple silicon Mac with the .NET 11 SDK, its iOS workload and the matching Xcode and simulator runtime. From the repository root, run
 
@@ -100,7 +147,7 @@ Use an Apple silicon Mac with the .NET 11 SDK, its iOS workload and the matching
 bash tests/ios/ReferenceApp/check.sh
 ```
 
-This packs three local NuGet packages, builds an independent copy of the sample, publishes an unsigned Native AOT device build and runs the UI tests on a temporary simulator. The first line names the workspace containing the editable copy under `app/`. The script removes its simulator on exit and keeps the copy for you.
+This packs three local NuGet packages, builds an independent copy of the sample, publishes an unsigned Native AOT device build, and runs the UI tests on a temporary simulator. The first line names the workspace containing the editable copy under `app/`. The script removes its simulator on exit and keeps the copy for you.
 
 To interact with the app, start one iPhone in Simulator and run these commands from that workspace. They install the app on the booted simulator, replacing any previous installation of this sample.
 
@@ -119,13 +166,13 @@ The [test instructions](../../tests/ios/README.md#reference-app) explain how to 
 
 ## Run on Android
 
-Install the .NET 11 SDK with the Android workload, JDK 21 and the Android SDK with API 37 and platform tools. Set `JAVA_HOME` and `ANDROID_HOME` and put `adb` on your path. Start an arm64 or x86_64 emulator running API 28 or later. From the repository root, substitute its serial from `adb devices`.
+Install the .NET 11 SDK with the Android workload, JDK 21 and the Android SDK with API 37, and platform tools. Set `JAVA_HOME` and `ANDROID_HOME` and put `adb` on your path. Start an arm64 or x86_64 emulator running API 28 or later. From the repository root, substitute its serial from `adb devices`.
 
 ```sh
 bash tests/android/ReferenceApp/run.sh emulator-5554
 ```
 
-The script packs the three Oahu packages and builds an isolated copy with its own NuGet cache. It checks the restored archives against the feed, replaces the sample APK on that emulator and opens Explore. To reuse a candidate feed, append the feed directory and version to the command. The first output line gives the workspace. Open `app/Android` there to inspect the Gradle project and generated Kotlin.
+The script packs the three Oahu packages and builds an isolated copy with its own NuGet cache. It checks the restored archives against the feed, replaces the sample APK on that emulator, and opens Explore. To reuse a candidate feed, append the feed directory and version to the command. The first output line gives the workspace. Open `app/Android` there to inspect the Gradle project and generated Kotlin.
 
 Switch to **Projects → Agenda** to [try the planner](#start-with-the-planner). For automated checks, use the same emulator serial. Each check restarts the installed sample.
 
@@ -134,23 +181,23 @@ Switch to **Projects → Agenda** to [try the planner](#start-with-the-planner).
 | Agenda completion and relaunch | `python3 tests/android/ReferenceApp/check_agenda.py emulator-5554` |
 | Counter and navigation | `python3 tests/android/ReferenceApp/check_counter.py emulator-5554` |
 | View cancellation and cleanup | `python3 tests/android/ReferenceApp/check_cancellation.py emulator-5554` |
-| Text settlement, saving and search | `python3 tests/android/ReferenceApp/check_editing.py emulator-5554` |
+| Text settlement, saving, and search | `python3 tests/android/ReferenceApp/check_editing.py emulator-5554` |
 | Password confirmation with disposable input | `python3 tests/android/ReferenceApp/check_password.py emulator-5554` |
-| Alert permission, delivery and volume | `python3 tests/android/ReferenceApp/check_controls.py emulator-5554` |
+| Alert permission, delivery, and volume | `python3 tests/android/ReferenceApp/check_controls.py emulator-5554` |
 | Digest settings and device replacement | `python3 tests/android/ReferenceApp/check_digest.py emulator-5554` |
 | [Complete planner journey](Guides/journey.md) in one launch | `python3 tests/android/ReferenceApp/check_planner_journey.py emulator-5554` |
 | Task detail and gallery favorite state | `python3 tests/android/ReferenceApp/check_favorites.py emulator-5554` |
-| New task drafts, filters and swipe deletion | `python3 tests/android/ReferenceApp/check_task_creation.py emulator-5554` |
-| Keyed moves, multiple selection and undo | `python3 tests/android/ReferenceApp/check_task_list.py emulator-5554` |
+| New task drafts, filters, and swipe deletion | `python3 tests/android/ReferenceApp/check_task_creation.py emulator-5554` |
+| Keyed moves, multiple selection, and undo | `python3 tests/android/ReferenceApp/check_task_list.py emulator-5554` |
 | Workspace drafts and duplicate task titles | `python3 tests/android/ReferenceApp/check_task_identity.py emulator-5554` |
-| Task editing, dismissal and retry | `python3 tests/android/ReferenceApp/check_task_editor.py emulator-5554` |
+| Task editing, dismissal, and retry | `python3 tests/android/ReferenceApp/check_task_editor.py emulator-5554` |
 | Task scheduling and temporal controls | `python3 tests/android/ReferenceApp/check_task_schedule.py emulator-5554` |
 | Inline rename and guarded navigation | `python3 tests/android/ReferenceApp/check_task_rename.py emulator-5554` |
 | Cold and warm task links, Back and missing tasks | `python3 tests/android/ReferenceApp/check_task_links.py emulator-5554` |
 | Deferred task links during editing and saving | `python3 tests/android/ReferenceApp/check_task_deferred.py emulator-5554` |
-| Inbox refresh, import, cancellation and tab history | `python3 tests/android/ReferenceApp/check_inbox.py emulator-5554` |
-| Workspace menu, drawer and favorites | `python3 tests/android/ReferenceApp/check_workspaces.py emulator-5554` |
-| [Rotation, backgrounding and activity replacement](Guides/workspaces.md#rotate-and-resume-a-live-workspace) | `python3 tests/android/ReferenceApp/check_adaptive.py emulator-5554` |
+| Inbox refresh, import, cancellation, and tab history | `python3 tests/android/ReferenceApp/check_inbox.py emulator-5554` |
+| Workspace menu, drawer, and favorites | `python3 tests/android/ReferenceApp/check_workspaces.py emulator-5554` |
+| [Rotation, backgrounding, and activity replacement](Guides/workspaces.md#rotate-and-resume-a-live-workspace) | `python3 tests/android/ReferenceApp/check_adaptive.py emulator-5554` |
 | Sidebar and resizing | `python3 tests/android/ReferenceApp/check_workspace_resize.py emulator-5554` |
 
 Start the workspace checks on a portrait phone emulator. The resize and rotation checks temporarily change the emulated display and restore its original settings on exit.

@@ -4,3 +4,4 @@ build/
 local.properties
 oahu.local.properties
 Screens/src/main/kotlin/generated/
+Screens/src/debug/kotlin/generated/
