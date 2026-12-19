@@ -1,6 +1,6 @@
 # Previews
 
-A preview shows a native screen with a view model in a chosen state, without running the app. The state comes from a preview fixture, written in C#, and Oahu captures what the screen would first receive from it. This page describes fixtures, the capture, and how an app's build captures its fixtures and generates a [catalog](architecture.md#preview-catalogs) of them for SwiftUI and for Compose.
+A preview shows a native screen with a view model in a chosen state, without running the app. The state comes from a preview fixture, written in C#, and Oahu captures what the screen would first receive from it. This page describes fixtures, the capture, how an app's build captures its fixtures and generates a [catalog](architecture.md#preview-catalogs) of them for SwiftUI and for Compose, and how a native preview uses a catalog.
 
 ## Preview fixtures
 
@@ -70,3 +70,28 @@ A build captures again only when a file in the preview project's output folder i
 A fixture that fails is a build error, `OAHU260`, that names it by its type and method and its ID, and the build stops before the generator. A failed or ended capture leaves no capture, staged or whole, so the next build captures again.
 
 `OahuPreviews` set to `false` turns captures off, and the preview project is not built, though the app's restore still restores it. A build without captures, so turned off or once the app has no preview reference, deletes the catalogs the generator wrote, in the Swift folder and in the Kotlin previews folder. An app that never had previews gets no Kotlin previews folder. A design-time build captures nothing.
+
+## Using a catalog
+
+A build of the app in any configuration other than `Debug` compiles no catalog, as it builds the Swift package's Release configuration and the Gradle module's release variant. So code that names a catalog must sit behind the catalog's gate: in Swift inside `#if DEBUG`, and in Kotlin in the Gradle module's `src/debug/kotlin`. Outside the gate, it compiles in a Debug build and fails a Release build.
+
+In SwiftUI, the fixture `Seeded` above is the case `seeded` of the catalog `TasksViewModelPreviews`:
+
+```swift
+#if DEBUG
+#Preview("Two tasks") {
+    TasksViewModelScreen(model: TasksViewModelPreviews.seeded.model())
+}
+#endif
+```
+
+In Compose it is the entry `Seeded`, in a file under the module's `src/debug/kotlin`:
+
+```kotlin
+@Preview(name = "Two tasks")
+@Composable
+private fun TasksViewModelSeeded() {
+    val model = remember { TasksViewModelPreviews.Seeded.model() }
+    TasksViewModelScreen(model)
+}
+```
