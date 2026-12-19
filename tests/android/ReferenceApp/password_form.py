@@ -21,11 +21,17 @@ def wait_for_form(screen, lengths, *, submit=False, revealed=False, focus=None):
 
         # Check only the number of characters for these ASCII test edits. A lost
         # key must fail here rather than look like a broken Submit button later.
-        if tuple(len(f.get("text", "")) for f in fields) != lengths:
+        observed = tuple(len(f.get("text", "")) for f in fields)
+        enabled = button(nodes, "Submit").get("enabled") == "true"
+        # A previous match may still be visible during Submit. Empty or unequal
+        # fields can never justify an enabled button, even between edits.
+        if enabled and (0 in observed or observed[0] != observed[1]):
+            raise AssertionError("Submit enabled for empty or mismatched entries")
+        if observed != lengths:
             problem = "Secure fields did not reflect the requested edit"
-        elif (button(nodes, "Submit").get("enabled") == "true") != submit:
-            if not submit:
-                raise AssertionError("Submit enabled for empty or mismatched entries")
+        elif enabled and not submit:
+            raise AssertionError("Submit enabled for mismatched entries")
+        elif submit and not enabled:
             problem = "Both edits arrived but Submit stayed disabled"
         elif focus is not None and [i for i, f in enumerate(fields) if f.get("focused") == "true"] != focus:
             problem = "Secure field focus did not settle"

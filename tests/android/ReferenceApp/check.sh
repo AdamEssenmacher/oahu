@@ -15,7 +15,15 @@ case "$(adb -s "$1" shell getprop ro.build.version.sdk | tr -d '\r')" in
         export OAHU_API28_READER=1
         checks=( "$here"/check_{counter,editing,task_links,planner_journey}.py )
         ;;
-    *) checks=( "$here"/check_*.py ) ;;
+    *)
+        # A later check could fail before restarting the app and capture a
+        # revealed form. Keep password last even if the device refuses cleanup.
+        checks=()
+        for check in "$here"/check_*.py; do
+            [[ ${check##*/} == check_password.py ]] || checks+=("$check")
+        done
+        checks+=("$here/check_password.py")
+        ;;
 esac
 # With REFERENCE_EVIDENCE naming a folder, a failed check leaves a folder of its own name there:
 #   output.txt       what the check printed
@@ -25,8 +33,7 @@ esac
 # A passed check and the password check leave none. Collecting never changes a check's result.
 serial=$1
 evidence=${REFERENCE_EVIDENCE:-}
-# A device call made only to keep evidence, stopped after REFERENCE_EVIDENCE_TIMEOUT seconds, 30 by default, so a
-# device that stopped answering still lets the result be recorded and the next check run.
+# Bound diagnostic calls and cleanup so an unresponsive device cannot prevent recording a result.
 evidence_adb() {
     python3 -c '
 import subprocess, sys
@@ -53,8 +60,13 @@ run_check() {
         if [[ -n $evidence ]]; then
             rm -rf -- "$evidence/check_password" || echo "Could not clear earlier password evidence" >&2
         fi
-        REFERENCE_LAST_SCREEN= python3 "$1" "$serial"
-        return
+        REFERENCE_LAST_SCREEN='' python3 "$1" "$serial"
+        status=$?
+        if (( status != 0 )); then
+            evidence_adb shell am force-stop com.adamessenmacher.referenceapp ||
+                echo "Could not close the password form" >&2
+        fi
+        return "$status"
     fi
     if [[ -z $evidence ]]; then
         python3 "$1" "$serial"

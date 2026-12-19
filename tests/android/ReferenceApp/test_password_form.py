@@ -50,6 +50,24 @@ class PasswordTests(TestCase):
             wait_for_form(screen, (3, 3), focus=[1])
         self.assertEqual(screen.call_count, 1)
 
+    def test_enabled_submit_cannot_be_hidden_by_a_later_edit(self):
+        for observed, expected, submit in [
+            ((3, 2), (3, 3), False),  # The deliberately mismatched third character.
+            ((3, 2), (3, 3), True),   # The correction to a match.
+            ((0, 0), (1, 0), False),  # The first keystroke.
+        ]:
+            with self.subTest(observed=observed, submit=submit):
+                screen = Mock(side_effect=[form(observed, submit=True), form(expected, submit=submit)])
+                with self.assertRaisesRegex(AssertionError, "empty or mismatched"):
+                    wait_for_form(screen, expected, submit=submit)
+                self.assertEqual(screen.call_count, 1)
+
+    @patch("password_form.time.sleep")
+    def test_a_previous_valid_match_can_still_be_visible_while_submitting(self, _):
+        screen = Mock(side_effect=[form(submit=True), form((0, 0))])
+        wait_for_form(screen, (0, 0))
+        self.assertEqual(screen.call_count, 2)
+
     def test_unprotected_control_fails_immediately(self):
         snapshot = form()
         snapshot[1].set("password", "false")
