@@ -69,6 +69,48 @@ public sealed class StampReaderTests : IDisposable
         Assert.Equal(built.Path(reference), read.Path);
     }
 
+    // An assembly is read whatever its size. .NET's reader takes the metadata in one of two ways: by a seek and a read
+    // where it is 16 KiB or less, and by a memory map where it is more. The seek lands past the 4 KiB the stream first
+    // reads once the code before the metadata is that long, as a package's assembly usually is. A handle that loses
+    // seeks reads such an assembly wrongly, which CI's Android build found of one left open without waiting.
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(1500, 0)]
+    [InlineData(0, 600)]
+    [InlineData(1500, 600)]
+    public void An_assembly_is_read_whatever_the_size_of_its_code_and_of_its_metadata(int statements, int fields)
+    {
+        var filler = $$"""
+            namespace App;
+
+            public static class Filler
+            {
+            {{string.Concat(Enumerable.Range(0, fields).Select(index => $"    public static int AFieldWithANameLongEnoughToFillTheStringHeap{index};\n"))}}
+                public static int Sum(int number)
+                {
+                    var total = 0;
+            {{string.Concat(Enumerable.Range(0, statements).Select(index => $"        total += number * {index};\n"))}}
+                    return total;
+                }
+            }
+            """;
+        var built = Build("App.Contracts", [Screen, filler]);
+        using (var image = new PEReader(new MemoryStream(built.Image)))
+        {
+            var (start, size) = (image.PEHeaders.MetadataStartOffset, image.PEHeaders.MetadataSize);
+            if (statements > 0)
+                Assert.True(start > 4096, $"The metadata starts at {start}.");
+            Assert.True(fields > 0 ? size > 16 * 1024 : size <= 16 * 1024, $"The metadata is {size} bytes.");
+        }
+
+        var read = StampReader.Read(built.Path(reference: false));
+
+        Assert.Empty(read.Diagnostics);
+        var contract = Assert.Single(read.Contracts);
+        Assert.Equal(("App.IScreenViewModel", built.Signature("App.ScreenViewModelExporter")), (contract.FullName, contract.Signature));
+        Assert.NotNull(read.Mvid);
+    }
+
     // Each vector's contract, compiled together as the generated-code tests compile them: the signature read is the
     // vector's, which the analyzer's tests hold its model to, and the generator's constant, and reads as the vector does.
     [Theory]
