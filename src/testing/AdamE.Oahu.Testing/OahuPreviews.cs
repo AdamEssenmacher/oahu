@@ -89,6 +89,108 @@ public static class OahuPreviews
         Capture(types, output);
     }
 
+    /// <summary>
+    /// A model of <typeparamref name="TContract"/> with the values given and no view model behind it, for a preview
+    /// fixture whose state is written by hand.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The model implements the contract interface. Each state and editable holds the value
+    /// <paramref name="values"/> gives it with <see cref="OahuFixedValues{TContract}.Set{T}"/>, and each keyed list the
+    /// rows given with <see cref="OahuFixedValues{TContract}.Rows{T}"/>. A state or an editable whose value is
+    /// nullable is null unless given, one whose value is a list is empty, and a keyed list has no rows: the values a
+    /// generated Swift model's <c>preview</c> takes with a default. Every other state and editable must be given.
+    /// </para>
+    /// <para>
+    /// Nothing of a view model runs: an editable accepts each edit as proposed, events never occur, a method does
+    /// nothing, and a method that returns a <see cref="Task"/> returns one already complete. The streams are Oahu's
+    /// own sources, so the model is exported, captured and opened as a test screen as any view model is.
+    /// </para>
+    /// <para>
+    /// The streams are those of the signature the contract's registration records. It needs no loop, and can be called
+    /// on any thread, with or without one: each source is made with its value and not changed, so the model is bound
+    /// to no loop until a screen subscribes to it, as a view model just made is, and a value is held as it was given,
+    /// a negative zero with its sign.
+    /// </para>
+    /// </remarks>
+    /// <typeparam name="TContract">The contract interface, given as the type argument.</typeparam>
+    /// <param name="values">Gives the values. Without it, every stream has its default.</param>
+    /// <returns>The model.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// <typeparamref name="TContract"/> is not an interface; or the contract has no registered exporter or several,
+    /// its signature cannot be read, or its interface's properties are not the streams its signature has; or a state
+    /// or an editable that must be given was not: the message names each.
+    /// </exception>
+    [RequiresDynamicCode("Creates a proxy of a contract interface, and sources of generic types, at run time.")]
+    [RequiresUnreferencedCode("Reads a contract's registration and its interface's properties by reflection.")]
+    public static TContract Fixed<TContract>(Action<OahuFixedValues<TContract>>? values = null)
+        where TContract : class
+    {
+        var contract = typeof(TContract);
+        if (!contract.IsInterface)
+        {
+            throw new InvalidOperationException(
+                $"Fixed takes the contract interface as its type argument, and '{contract}' is not an interface. " +
+                "Call it as in Fixed<IContract>(values => ...).");
+        }
+
+        var registered = RegisteredContract.Read(contract);
+        var streams = new FixedStream[registered.Model.Streams.Length];
+        var getters = new Dictionary<MethodInfo, FixedStream>();
+        const BindingFlags Declared =
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly;
+        try
+        {
+            foreach (var stream in registered.Model.Streams)
+            {
+                var property = ScreenContract.StreamProperty(contract, stream);
+                var fixedStream = FixedStream.Create(stream, property.PropertyType.GetGenericArguments()[0]);
+                streams[stream.Number] = fixedStream;
+                getters.Add(property.GetMethod!, fixedStream);
+            }
+
+            // A property the signature lacks would have no source to return.
+            var unknown = contract.GetProperties(Declared)
+                .Where(property => property.GetMethod is not { } getter || !getters.ContainsKey(getter))
+                .Select(property => property.Name)
+                .ToList();
+            if (unknown.Count > 0)
+            {
+                throw new InvalidOperationException(
+                    "its interface declares " + string.Join(", ", unknown) + ", which its signature does not have.");
+            }
+        }
+        catch (InvalidOperationException problem)
+        {
+            throw new InvalidOperationException(
+                $"Contract '{contract}' cannot have a fixed model: {problem.Message}", problem);
+        }
+
+        var model = DispatchProxy.Create<TContract, FixedModelProxy>();
+        ((FixedModelProxy)(object)model).Streams = getters;
+
+        var given = new OahuFixedValues<TContract>(model, streams);
+        List<string> missing;
+        try
+        {
+            values?.Invoke(given);
+        }
+        finally
+        {
+            // Whatever the closure kept of the values gives nothing more, even if it threw.
+            missing = [.. given.Return().Select(stream => stream.Model.Name)];
+        }
+
+        if (missing.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"The fixed model of contract '{contract}' was given no value for " + string.Join(", ", missing) +
+                ". Give each with Set: only a nullable value, a list and a keyed list have a value without one.");
+        }
+
+        return model;
+    }
+
     /// <summary>Captures the fixtures the types declare, as <see cref="Capture(Assembly, Stream)"/> does.</summary>
     [RequiresDynamicCode("Calls fixtures and creates exporters for contracts found by reflection.")]
     [RequiresUnreferencedCode("Finds fixtures and contracts' registrations by reflection.")]

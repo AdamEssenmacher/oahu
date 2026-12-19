@@ -4,7 +4,7 @@ A preview shows a native screen with a view model in a chosen state, without run
 
 ## Preview fixtures
 
-A preview fixture is a public static method marked `[OahuPreview]`, in a `net11.0` library that references `AdamE.Oahu.Testing`. It returns a view model typed as its contract interface:
+A preview fixture is a public static method marked `[OahuPreview]`, in a `net11.0` library that references `AdamE.Oahu.Testing`. It returns a view model typed as its contract interface, or a [fixed model](#fixed-values) of it:
 
 ```csharp
 [OahuPreview("tasks-seeded", Title = "Two tasks")]
@@ -32,6 +32,24 @@ public static ITasksViewModel Seeded()
     ```
 
 - **The same each time.** A fixture fixes its own clock, IDs and random values, so that every capture of it is the same. The culture and the time zone are the caller's to fix. The mount IDs that `OahuTestLoop.Mount` issues are fixed for it: in a capture, each fixture's test loop issues them from one fixed start, above where the Swift and Kotlin mount registries issue theirs, so they name no screen of the app and a child's place draws nothing in a preview.
+
+## Fixed values
+
+A fixture drives the real view model, so its preview shows a state the app can reach. Where the state is better written by hand, as for a text longer than the app's data has, or a state that is hard to reach, the fixture returns a **fixed model**: `OahuPreviews.Fixed<TContract>` makes an implementation of the contract that holds the values it is given, with no view model behind it.
+
+```csharp
+[OahuPreview(Title = "A long note")]
+public static ITasksViewModel Long_note() => OahuPreviews.Fixed<ITasksViewModel>(values => values
+    .Set(model => model.Note, "Due today, and again tomorrow, and every day after that until it is done")
+    .Set(model => model.Draft, "")
+    .Rows(model => model.Tasks, [new TaskRow("a", "Write"), new TaskRow("b", "Test")]));
+```
+
+- **Values.** `Set` gives a state or an editable its value, and `Rows` gives a keyed list its rows. Each selects its stream from the model, as `Received` of a [screen in a test](loop.md#a-screen-in-a-test) does, and each stream is given once. The values are given inside the closure: once `Fixed` has returned the model, `Set` and `Rows` throw.
+- **Defaults.** A state or an editable whose value is nullable is null unless it is given, one whose value is a list is empty, and a keyed list has no rows. Those are the values that a generated Swift model's `preview` takes with a default. Every other state and editable must be given: `Fixed` throws an `InvalidOperationException` that names each one that was not, which in an app's build is the fixture's `OAHU260`.
+- **Nothing runs.** An editable accepts each edit as proposed, events never occur, a method does nothing, and a method that returns a `Task` returns one already complete. So a value is what the fixture gave, whatever the view model would have made of it: where the view model rounds a volume of 73 to 75, a fixed model given 73 has 73. Nothing checks that the values agree with each other, or that the app can reach them.
+- **What it refuses.** Null for a value that is not nullable, a value that is not of the stream's type, a stream given twice, a selector that returns something other than a stream of the model, and rows that a [keyed list](contracts.md#rows-and-keys) refuses, each throw an `ArgumentException` as they are given. A null inside a value, where its type has none, is refused by the exporter as the capture writes it, as a view model's is.
+- **As any view model.** The model's streams are Oahu's own sources, so it is exported and captured as a view model is, and the capture and the catalogs are the same. A test can open one too, with `Open<TContract>`. `Fixed` needs no loop, and takes neither the fixture's loop nor its scope: each source is made with its value and not changed, so the model is bound to no loop until a screen subscribes to it, as a view model just made is, and a value is held as it was given, a negative zero with its sign. From then on it is that loop's, as a view model is, so a fixture makes its own model each time it is called. It makes the model by reflection, as `Capture` finds fixtures, so it runs on a JIT and not in an app.
 
 ## Capture
 
