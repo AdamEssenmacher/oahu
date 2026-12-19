@@ -369,18 +369,21 @@ public sealed class GradleModuleBuildTests : IDisposable
         Assert.Single(_gradle.Runs);
     }
 
-    // A module that is the project's folder holds the project's bin and obj, and obj holds the list of inputs and the
-    // stamp: neither is an input, so builds with nothing else changed run Gradle once.
-    [Fact]
-    public void A_module_that_is_the_projects_folder_runs_Gradle_once_while_only_its_bin_and_obj_change()
+    // A module that is the project's folder holds the project's bin and obj, and the work folder, which holds the list
+    // of inputs and the stamp, in obj or, with an IntermediateOutputPath outside obj, there: none is an input, so
+    // builds with nothing else changed run Gradle once.
+    [Theory]
+    [InlineData]
+    [InlineData("-p:IntermediateOutputPath=tmpobj/")]
+    public void A_module_that_is_the_projects_folder_runs_Gradle_once_while_only_its_bin_obj_and_work_folder_change(params string[] properties)
     {
         var gradle = new GradleStub(Path.Combine(_app.Root, "App"), Path.Combine(_app.Root, "gradle-stub-app"));
         File.WriteAllText(Path.Combine(_app.Root, "App", "build.gradle.kts"), "plugins { }\n");
-        Build("-p:Module=.").Succeeded();
+        Build(["-p:Module=.", .. properties]).Succeeded();
         Directory.CreateDirectory(Path.Combine(_app.Root, "App", "bin"));
         File.WriteAllText(Path.Combine(_app.Root, "App", "bin", "a"), "one");
-        Build("-p:Module=.").Succeeded();
-        Build("-p:Module=.").Succeeded();
+        Build(["-p:Module=.", .. properties]).Succeeded();
+        Build(["-p:Module=.", .. properties]).Succeeded();
 
         Assert.Equal(":", gradle.Last("OAHU_GRADLE_MODULE"));
         Assert.Single(gradle.Runs);
@@ -459,14 +462,16 @@ public sealed class GradleModuleBuildTests : IDisposable
     }
 
     // The Gradle root above the project's folder, with the module beside it, and a settings script in the project's
-    // folder, which makes that folder another build under the root: the project's obj, which holds the list of inputs
-    // and the stamp, and its bin are no inputs of that build, so builds with nothing changed run Gradle once, and a
-    // change of another file of the build reruns it.
+    // folder, which makes that folder another build under the root: the project's obj and bin, and the work folder,
+    // which holds the list of inputs and the stamp, in obj or, with an IntermediateOutputPath outside obj, there, are
+    // no inputs of that build, so builds with nothing changed run Gradle once, and a change of another file of the
+    // build reruns it.
     [Theory]
     [InlineData("App/src/main/kotlin/Plugin.kt", true)]
     [InlineData("App/obj/a", false)]
     [InlineData("App/bin/a", false)]
-    public void With_the_projects_folder_a_build_under_the_root_Gradle_reruns_only_for_a_change_outside_its_bin_and_obj(string file, bool reruns)
+    [InlineData("App/src/main/kotlin/Plugin.kt", true, "-p:IntermediateOutputPath=tmpobj/")]
+    public void With_the_projects_folder_a_build_under_the_root_Gradle_reruns_only_for_a_change_outside_its_bin_obj_and_work_folder(string file, bool reruns, params string[] properties)
     {
         File.Delete(Path.Combine(Android, "settings.gradle.kts"));
         var gradle = new GradleStub(_app.Root, Path.Combine(_app.Root, "gradle-stub-root"));
@@ -476,13 +481,13 @@ public sealed class GradleModuleBuildTests : IDisposable
         var path = Path.Combine(_app.Root, file);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, "one");
-        Build("-p:Module=../Screens").Succeeded();
-        Build("-p:Module=../Screens").Succeeded();
-        Build("-p:Module=../Screens").Succeeded();
+        Build(["-p:Module=../Screens", .. properties]).Succeeded();
+        Build(["-p:Module=../Screens", .. properties]).Succeeded();
+        Build(["-p:Module=../Screens", .. properties]).Succeeded();
         Assert.Single(gradle.Runs);
 
         File.WriteAllText(path, "two");
-        Build("-p:Module=../Screens").Succeeded();
+        Build(["-p:Module=../Screens", .. properties]).Succeeded();
 
         Assert.Equal(_app.Root + S, gradle.Last("OAHU_GRADLE_ROOT"));
         Assert.Equal(":Screens", gradle.Last("OAHU_GRADLE_MODULE"));
