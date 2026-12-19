@@ -821,11 +821,11 @@ public sealed partial class ExporterAwaitedRunTests
         Assert.Empty(host.Sink.Faults);
     }
 
-    // The check of the edit made in the pass's drain runs before the completion. The edit made in the completion is then
-    // checked once 8 is delivered, not against the 7 delivered before it.
+    // The check of the edit made in the pass's drain runs before the completion, so it does not compare the 7 delivered
+    // with the 8 that the edit made in the completion has not delivered yet.
     [Fact]
     [Trait("EditSettlement", "RequiresVerification")]
-    public void An_edit_made_in_the_completion_after_an_edit_in_the_same_pass_is_checked_after_its_own_delivery()
+    public void An_edit_made_in_the_completion_after_an_edit_in_the_same_pass_is_delivered_and_is_not_a_fault()
     {
         using var host = new LoopHarness();
         var screen = new Screen(host);
@@ -874,6 +874,42 @@ public sealed partial class ExporterAwaitedRunTests
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
         Assert.StartsWith("The edit of stream 3 of AwaitedViewModel returned before its value settled", fault.Message);
         Assert.Equal(["receive 3:0", "receive 0:1", "receive 0:2"], screen.Log);
+    }
+
+    // The edit made in the completion has a check of its own, which the turn the loop then posts runs, after that edit's
+    // delivery. Here the edit never settles, so its check is a fault.
+    [Fact]
+    [Trait("EditSettlement", "RequiresVerification")]
+    public void An_edit_made_in_the_completion_after_an_edit_in_the_same_pass_is_checked_after_its_own_delivery()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen(host);
+        screen.Exporter.Subscribe(Value);
+        screen.Exporter.Subscribe(Draft);
+        screen.Exporter.Subscribe(Count);
+        var pending = screen.ViewModel.Pending();
+        screen.Exporter.RunAwaited(Load, 5, NoValue);
+        CompleteAndWaitForPost(host, pending.SetResult);
+
+        // Queued behind the report, so the report's pass delivers it. The screen edits Value as it is told, and Draft,
+        // which delivers nothing, inside the completion.
+        screen.ViewModel.Count.Set(2);
+        screen.Sink.OnReceive = () =>
+        {
+            screen.Sink.OnReceive = null;
+            screen.Exporter.Run(EditValue, IntBytes(7));
+        };
+        screen.Sink.OnComplete = () => screen.Exporter.Run(EditDraft, IntBytes(7));
+        host.Dispatcher.RunNext();
+
+        Assert.Equal(
+            ["receive 1:0", "receive 3:0", "receive 0:1", "receive 0:2", "receive 1:7", "complete 5"], screen.Log);
+        Assert.Empty(host.Sink.Faults);
+
+        host.Dispatcher.RunPosted();
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.StartsWith("The edit of stream 3 of AwaitedViewModel returned before its value settled", fault.Message);
     }
 
     // Completing the task can queue its continuation to the thread pool. The wait is for one post more than were
