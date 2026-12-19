@@ -23,8 +23,8 @@ internal static class ExporterLookup
     // A same-named attribute declared elsewhere is not the marker, and one on a type's type parameter is not read.
     // Each call and each method-group conversion is read from its operation, which holds the method with its type
     // arguments, inferred or written. A method that is not generic is left at that. Which type parameters of a generic
-    // method are marked is read once for its definition in the compilation, and, where the receiver's type is another
-    // class or struct than the one that declares the method, once for that type and the definition.
+    // method are marked is read once for its definition in the compilation, and, for each of the receiver's types that
+    // is another class or struct than the one that declares the method, once for that type and the definition.
     internal sealed class Lookups(INamedTypeSymbol marker, INamedTypeSymbol registration)
     {
         private readonly ConcurrentDictionary<IMethodSymbol, ImmutableArray<int>> _marked = new(SymbolEqualityComparer.Default);
@@ -69,12 +69,12 @@ internal static class ExporterLookup
             {
                 if (method.TypeArguments[ordinal] is not INamedTypeSymbol { TypeKind: TypeKind.Class } inferred)
                     continue;
-                // The receiver's type is read only for a class it infers that the method's own declarations leave
-                // unmarked, and only when that type is another class or struct than the one that declares the method.
+                // The receiver's types are read only for a class it infers that the method's own declarations leave
+                // unmarked, and only those that are another class or struct than the one that declares the method.
                 if (!marked.Contains(ordinal) &&
-                    !(receiver is INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct } type &&
-                      !SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, definition.ContainingType) &&
-                      MarkedThrough(type.OriginalDefinition, definition).Contains(ordinal)))
+                    !ReceiverTypes(receiver).Any(type =>
+                        !SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, definition.ContainingType) &&
+                        MarkedThrough(type.OriginalDefinition, definition).Contains(ordinal)))
                     continue;
 
                 if (!IsOpen(inferred) && !HasRegistration(inferred, registration, context.Compilation, context.CancellationToken))
@@ -103,6 +103,27 @@ internal static class ExporterLookup
         // for each receiver type and method definition.
         private ImmutableArray<int> MarkedThrough(INamedTypeSymbol receiver, IMethodSymbol definition) =>
             _markedThrough.GetOrAdd((receiver, definition), key => ReadMarked(key.Method, Implemented(key.Receiver, key.Method)));
+
+        // A receiver is an instance of its type when that is a class or struct. One typed as a type parameter is an
+        // instance of every class reached through its constraints, also through a type parameter it is constrained to.
+        // Each type parameter is read once.
+        private static IEnumerable<INamedTypeSymbol> ReceiverTypes(ITypeSymbol? receiver)
+        {
+            var visited = new HashSet<ITypeParameterSymbol>(SymbolEqualityComparer.Default);
+            var pending = new Queue<ITypeSymbol?>();
+            pending.Enqueue(receiver);
+            while (pending.Count > 0)
+            {
+                var type = pending.Dequeue();
+                if (type is INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct } named)
+                    yield return named;
+                else if (type is ITypeParameterSymbol parameter && visited.Add(parameter))
+                {
+                    foreach (var constraint in parameter.ConstraintTypes)
+                        pending.Enqueue(constraint);
+                }
+            }
+        }
 
         private ImmutableArray<int> ReadMarked(IMethodSymbol method) => ReadMarked(method, Declarations(method));
 
