@@ -1136,6 +1136,15 @@ class OahuTextFieldStateTest {
         assertEquals(listOf("a🈁Zb"), model.proposals)
     }
 
+    /** The backspace takes only the skin tone, inside "👍🏽", so the change is "👍" put in place of the whole emoji. */
+    @Test
+    fun aModelChangeThenABackspaceAfterAnEmojiWithASkinToneInOneTurnTakesTheToneFromTheModelsValue() {
+        val model = Model("a👍🏽b")
+        changeThenEdit(model, 5, 5, "za👍🏽b") { deleteSurroundingText(1, 0) }
+        assertShows("za👍b", TextRange(4))
+        assertEquals(listOf("za👍b"), model.proposals)
+    }
+
     /** The end of the backspace is strictly inside the part where "Hello" and the model's value differ. */
     @Test
     fun aModelChangeThenAnEditInsideThePartItChangedInOneTurnShowsTheModelsValue() {
