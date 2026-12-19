@@ -22,8 +22,9 @@ namespace AdamE.Oahu.Build.Emitters.Swift;
 /// <param name="model">The contract.</param>
 internal sealed class SwiftScreenProvider(ContractModel model)
 {
-    // The function outside the class that makes the model and the screen. No contract name starts with an underscore,
-    // so no generated type has this name.
+    // The function outside the class that makes the model and the screen. No generated type has this name: a contract's
+    // names start with a letter, and the only generated types whose names start with an underscore are the aliases,
+    // which start with _OahuOuter_.
     private const string Make = "_oahuCreateScreen";
 
     /// <summary>The name of the provider class of a contract, in Swift.</summary>
