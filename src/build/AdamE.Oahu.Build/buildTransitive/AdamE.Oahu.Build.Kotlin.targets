@@ -137,9 +137,10 @@
                 outside it, left out of the module's files and of each other build's: no Gradle build reads them, and
                 the work folder, with the list of inputs, the stamp, the AAR and POM the build holds and each Gradle
                 project's build folder, changes on every build, so as an input it would rerun Gradle each time. An
-                IntermediateOutputPath or OutputPath that a project moves out of obj and bin is not left out, so that
-                no folder left out can hold the module's sources: in the module's folder or another build, a change
-                that the .NET build writes there reruns Gradle.
+                IntermediateOutputPath or OutputPath that a project moves out of obj and bin is not left out, but for
+                the work folder, so that a moved one cannot hide the module's sources: in the module's folder or
+                another build, a change that the .NET build writes there reruns Gradle. A bin or obj set to a folder
+                that holds the module still hides them.
             -->
             <_OahuGradleProjectExcludes>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)'))**;$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseOutputPath)'))**;$(_OahuGradleWork)**</_OahuGradleProjectExcludes>
             <_OahuGradleModuleExcludes>$(_OahuGradleModuleFolder)build/**;$(_OahuGradleModuleFolder).gradle/**;$(_OahuGradleModuleFolder).kotlin/**;$(_OahuGradleModuleFolder).idea/**;$(_OahuGradleModuleFolder).cxx/**;$(_OahuGradleModuleFolder)**/.DS_Store;$(_OahuGradleModuleFolder).git/**;$(_OahuGradleModuleFolder).vs/**</_OahuGradleModuleExcludes>
