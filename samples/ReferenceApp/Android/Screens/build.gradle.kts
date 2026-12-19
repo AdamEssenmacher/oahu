@@ -33,4 +33,10 @@ dependencies {
     implementation(libs.activity.compose)
     implementation(libs.lifecycle.runtime)
     implementation(libs.savedstate.compose)
+
+    // Only Android Studio needs the preview renderer. Keep it out of the .NET app's AAR dependencies.
+    debugCompileOnly(libs.compose.tooling.preview)
+    if (!providers.environmentVariable("OAHU_GRADLE_ROOT").isPresent) {
+        debugRuntimeOnly(libs.compose.tooling)
+    }
 }

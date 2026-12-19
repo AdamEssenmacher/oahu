@@ -14,6 +14,9 @@
         <PackageReference Include="AdamE.Oahu.Build" Version="$(OahuVersion)" PrivateAssets="all" />
         <ProjectReference Include="../Contracts/Contracts.csproj" />
         <ProjectReference Include="../Shared/Shared.csproj" />
+        <!-- The standalone counter guide copies only Contracts and Shared. -->
+        <ProjectReference Include="../Previews/Previews.csproj" OahuPreview="true" ReferenceOutputAssembly="false"
+                          Condition="'$(Configuration)' == 'Debug' and Exists('../Previews/Previews.csproj')" />
         <OahuSwiftPackage Include="Screens" />
     </ItemGroup>
 </Project>

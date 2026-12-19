@@ -10,6 +10,9 @@
     <ItemGroup>
         <ProjectReference Include="../Contracts/Contracts.csproj" />
         <ProjectReference Include="../Shared/Shared.csproj" />
+        <!-- The standalone counter guide copies only Contracts and Shared. -->
+        <ProjectReference Include="../Previews/Previews.csproj" OahuPreview="true" ReferenceOutputAssembly="false"
+                          Condition="'$(Configuration)' == 'Debug' and Exists('../Previews/Previews.csproj')" />
         <PackageReference Include="AdamE.Oahu.Android" Version="$(OahuVersion)" />
         <PackageReference Include="AdamE.Oahu.Build" Version="$(OahuVersion)" PrivateAssets="all" />
         <PackageReference Include="Xamarin.AndroidX.Activity.Compose" Version="1.13.0.1" />

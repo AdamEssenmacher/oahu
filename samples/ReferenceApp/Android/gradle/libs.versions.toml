@@ -7,6 +7,8 @@ material3 = { module = "androidx.compose.material3:material3", version = "1.4.0"
 material-icons = { module = "androidx.compose.material:material-icons-core", version = "1.7.8" }
 activity-compose = { module = "androidx.activity:activity-compose", version = "1.13.0" }
 compose-ui = { module = "androidx.compose.ui:ui", version.ref = "compose" }
+compose-tooling = { module = "androidx.compose.ui:ui-tooling", version.ref = "compose" }
+compose-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview", version.ref = "compose" }
 compose-foundation = { module = "androidx.compose.foundation:foundation", version.ref = "compose" }
 lifecycle-runtime = { module = "androidx.lifecycle:lifecycle-runtime", version = "2.11.0" }
 savedstate-compose = { module = "androidx.savedstate:savedstate-compose", version = "1.5.0" }

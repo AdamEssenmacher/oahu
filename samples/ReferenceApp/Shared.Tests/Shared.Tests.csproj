@@ -8,5 +8,6 @@
         <PackageReference Include="xunit.v3" Version="4.0.4" />
         <ProjectReference Include="../Contracts/Contracts.csproj" />
         <ProjectReference Include="../Shared/Shared.csproj" />
+        <ProjectReference Include="../Previews/Previews.csproj" />
     </ItemGroup>
 </Project>
