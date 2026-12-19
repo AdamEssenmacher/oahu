@@ -95,6 +95,20 @@ public sealed class PreviewBuildTests : IDisposable
         }
         """;
 
+    /// <summary>A fixture that leaves a foreground thread running that never ends.</summary>
+    private const string LeavesThread = """
+
+        public static class ThreadPreviews
+        {
+            [AdamE.Oahu.Testing.OahuPreview("counter-thread")]
+            public static App.Screens.ICounterViewModel LeavesThread()
+            {
+                new System.Threading.Thread(() => System.Threading.Thread.Sleep(System.Threading.Timeout.Infinite)).Start();
+                return new App.Previews.Counter(0);
+            }
+        }
+        """;
+
     public PreviewBuildTests() => _app = new AppBuild(appItems: """
         <OahuNativeLanguage Include="swift" Folder="Swift/Generated" Name="$(SwiftModule)" />
         <ProjectReference Include="../Previews/Previews.csproj" OahuPreview="true" ReferenceOutputAssembly="false" />
@@ -462,6 +476,33 @@ public sealed class PreviewBuildTests : IDisposable
         WritePreviews(_app.Root);
         _app.Build().Succeeded();
         Assert.True(File.Exists(Capture));
+    }
+
+    // A foreground thread a fixture leaves running does not keep the capture running until its timeout ends it.
+    [Fact]
+    public void A_thread_a_fixture_leaves_running_does_not_keep_the_capture_running()
+    {
+        WritePreviews(_app.Root, Fixture + LeavesThread);
+
+        _app.Build("-p:OahuPreviewTimeout=30000").Succeeded();
+
+        Assert.Contains("\"id\":\"counter-thread\"", File.ReadAllText(Capture), StringComparison.Ordinal);
+    }
+
+    // Nor when the fixture then throws: the build stops on the fixture's error, and no timeout ends the capture.
+    [Fact]
+    public void A_thread_a_fixture_leaves_running_before_it_throws_does_not_keep_the_capture_running()
+    {
+        WritePreviews(_app.Root, Fixture + LeavesThread.Replace(
+            "return new App.Previews.Counter(0);", "throw new System.InvalidOperationException(\"No seed.\");", StringComparison.Ordinal));
+
+        var run = _app.Build("-p:OahuPreviewTimeout=30000");
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.True(
+            run.Output.Contains($"{FixturesAssembly} : error OAHU260: the preview fixture App.Previews.ThreadPreviews.LeavesThread (counter-thread): it threw System.InvalidOperationException as it was called: No seed.", StringComparison.Ordinal),
+            run.Output);
+        Assert.DoesNotContain("MSB5002", run.Output, StringComparison.Ordinal);
     }
 }
 

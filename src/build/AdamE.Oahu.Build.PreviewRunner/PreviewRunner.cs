@@ -33,7 +33,10 @@ internal static class PreviewRunner
 
     private const string Testing = "AdamE.Oahu.Testing";
 
-    internal static int Main(string[] args)
+    // Ends the process with the exit code, so that a foreground thread a fixture left running cannot keep it alive.
+    internal static void Main(string[] args) => Environment.Exit(Run(args));
+
+    private static int Run(string[] args)
     {
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
         CultureInfo.DefaultThreadCurrentUICulture = CultureInfo.InvariantCulture;
