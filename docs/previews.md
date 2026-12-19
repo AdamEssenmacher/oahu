@@ -95,3 +95,5 @@ private fun TasksViewModelSeeded() {
     TasksViewModelScreen(model)
 }
 ```
+
+The gate follows the configuration, not captures. A build without captures, as with `OahuPreviews` set to `false` or once the app has no preview reference, deletes the catalogs, as above, but a Debug build still compiles the code behind the gate, so both examples fail to build there. The build gives the Swift package and the Gradle module no condition or source folder that follows captures, so an app that builds with captures off must leave the code that names a catalog out of that build some other way.
