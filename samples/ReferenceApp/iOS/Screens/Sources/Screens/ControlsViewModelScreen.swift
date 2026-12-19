@@ -1,6 +1,6 @@
 import SwiftUI
 
-#if DEBUG
+#if DEBUG && OAHU_PREVIEWS
 #Preview("Weekly alerts") {
     let model = ControlsViewModelPreviews.weeklyAlerts.model()
 

@@ -16,7 +16,7 @@ Keep your business rules, persistence, and view models in a shared .NET library.
 
 The contract defines a **seam** between your C# view model and the native screen. Oahu generates a C# exporter and a Swift or Kotlin model from that contract.
 
-[![The C# view model connects to the native screen through a generated exporter, a fixed interface, and a generated Swift or Kotlin model. State, events, and lists flow to the screen. Edits and method calls flow back to C#.](https://github.com/AdamEssenmacher/oahu/raw/refs/heads/main/docs/images/seam.png)](https://github.com/AdamEssenmacher/oahu/raw/refs/heads/main/docs/images/seam.png)
+[![The C# view model connects to the native screen through a generated exporter, a fixed interface, and a generated Swift or Kotlin model. State, events, and lists flow to the screen. Edits and method calls flow back to C#.](https://raw.githubusercontent.com/AdamEssenmacher/oahu/44f4e34b7b61c792b5878537b9a68aff84efc7b5/docs/images/seam.png)](https://raw.githubusercontent.com/AdamEssenmacher/oahu/44f4e34b7b61c792b5878537b9a68aff84efc7b5/docs/images/seam.png)
 
 State, events, and lists travel to the screen. Edits and method calls travel back to C#. Across the seam, Oahu encodes contract values as bytes using a shared [wire format](https://github.com/AdamEssenmacher/oahu/blob/main/docs/wire-format.md). A small, fixed interface carries those messages between .NET and native code in the same app process. Neither your view model nor your screen handles the bytes.
 
@@ -46,53 +46,12 @@ The generated models expose C# state as observable properties. Your SwiftUI view
 
 For example, the reference app’s alerts screen has a button that lowers the maximum volume to 30%. Each screen calls `lowerLimit()` and disables the button when the limit is already 30%. The C# view model applies the limit to the current volume.
 
-<table>
-<thead>
-<tr>
-<th><a href="https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/Shared/Examples/Controls.cs">C# · View model</a></th>
-<th><a href="https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/iOS/Screens/Sources/Screens/ControlsViewModelScreen.swift">Swift · SwiftUI</a></th>
-<th><a href="https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/Android/Screens/src/main/kotlin/ControlsViewModelScreen.kt">Kotlin · Compose</a></th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td valign="top">
+| [C# · View model](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/Shared/Examples/Controls.cs) | [Swift · SwiftUI](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/iOS/Screens/Sources/Screens/ControlsViewModelScreen.swift) | [Kotlin · Compose](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/Android/Screens/src/main/kotlin/ControlsViewModelScreen.kt) |
+| --- | --- | --- |
+| `void LowerLimit()` | `model.lowerLimit()` | `model.lowerLimit()` |
+| `_limit.Set(30)` | `.disabled(model.limit == 30)` | `enabled = model.limit > 30` |
+| `_volume.Edit(_volume.Current)` | | |
 
-```csharp
-public void LowerLimit()
-{
-  _limit.Set(30);
-  _volume.Edit(
-    _volume.Current);
-}
-```
-
-</td>
-<td valign="top">
-
-```swift
-Button("Lower maximum to 30%") {
-  model.lowerLimit()
-}
-.disabled(model.limit == 30)
-```
-
-</td>
-<td valign="top">
-
-```kotlin
-TextButton(
-  onClick = model::lowerLimit,
-  enabled = model.limit > 30
-) {
-  Text("Lower maximum to 30%")
-}
-```
-
-</td>
-</tr>
-</tbody>
-</table>
 
 Oahu delivers the updated values to the native model. SwiftUI and Compose then refresh the controls that read them. [Try the full controls example](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/Guides/controls.md).
 
@@ -102,7 +61,7 @@ Encoding values has a cost. In early on-device tests, a C# call that updates one
 
 For a batch replacing 1,000 rows, Oahu took **0.58 ms on Android** and **1.74 ms on iOS**. The peered comparison took **1.91 ms** and **3.32 ms**, respectively. The benchmark creates native row objects through their .NET peers and disposes those peers after the update. Oahu sends a batch across the seam and decodes the rows on the native side.
 
-These are early measurements from three runs of Release builds on a Pixel 9 Pro XL and an iPhone SE (2nd generation), using .NET 11. They time a native call into C# until the native model is updated, without layout or drawing. Results depend on the workload. For example, the same tests found that transferring a 1 MB byte array was faster through the peered path, and Oahu allocated more memory for several cases.
+These are early measurements from three runs of default Release builds on a Pixel 9 Pro XL and an iPhone SE (2nd generation), using .NET 11. Read the [benchmark and methodology](https://github.com/AdamEssenmacher/oahu/blob/3f3620bdc471ba1907fc8b753a34456067c7e013/benchmarks/seam/README.md) and the [Android](https://github.com/AdamEssenmacher/oahu/blob/3f3620bdc471ba1907fc8b753a34456067c7e013/benchmarks/seam/results/android/20261218-default-3-runs.md) and [iOS](https://github.com/AdamEssenmacher/oahu/blob/3f3620bdc471ba1907fc8b753a34456067c7e013/benchmarks/seam/results/ios/20261218-default-3-runs.md) results. They time a native call into C# until the native model is updated, without layout or drawing. Results depend on the workload. For example, the same tests found that transferring a 1 MB byte array was faster through the peered path, and Oahu allocated more memory for several cases.
 
 For the small updates tested, the extra time is unlikely to be noticeable on its own. For the 1,000-row replacement, Oahu was faster by about 1.3–1.6 ms per update. Actual UI performance also depends on how often updates happen, how much they allocate, and the work needed to lay out and draw the screen.
 
@@ -142,32 +101,29 @@ Oahu captures the values the view model sends when a screen first subscribes and
 
 **Xcode** runs the SwiftUI `#Preview` right beside the form. Change the SwiftUI layout and watch the iPhone preview update.
 
-[![Xcode showing the SwiftUI preview declaration and form beside a live iPhone preview of weekly alerts](https://github.com/AdamEssenmacher/oahu/raw/refs/heads/main/docs/images/alerts-xcode.png)](https://github.com/AdamEssenmacher/oahu/raw/refs/heads/main/docs/images/alerts-xcode.png)
+[![Xcode showing the SwiftUI preview declaration and form beside a live iPhone preview of weekly alerts](https://raw.githubusercontent.com/AdamEssenmacher/oahu/44f4e34b7b61c792b5878537b9a68aff84efc7b5/docs/images/alerts-xcode.png)](https://raw.githubusercontent.com/AdamEssenmacher/oahu/44f4e34b7b61c792b5878537b9a68aff84efc7b5/docs/images/alerts-xcode.png)
 
 **Android Studio** renders the same fixture in light and dark mode side by side. Two `@Preview` annotations, one composable.
 
-[![Android Studio showing the Kotlin preview code alongside light and dark Compose previews of weekly alerts](https://github.com/AdamEssenmacher/oahu/raw/refs/heads/main/docs/images/alerts-android-studio.png)](https://github.com/AdamEssenmacher/oahu/raw/refs/heads/main/docs/images/alerts-android-studio.png)
+[![Android Studio showing the Kotlin preview code alongside light and dark Compose previews of weekly alerts](https://raw.githubusercontent.com/AdamEssenmacher/oahu/44f4e34b7b61c792b5878537b9a68aff84efc7b5/docs/images/alerts-android-studio.png)](https://raw.githubusercontent.com/AdamEssenmacher/oahu/44f4e34b7b61c792b5878537b9a68aff84efc7b5/docs/images/alerts-android-studio.png)
 
-<details>
-<summary>Compare the four screens up close</summary>
+### Compare the four screens up close
 
 | SwiftUI · Light | SwiftUI · Dark | Compose · Light | Compose · Dark |
 | --- | --- | --- | --- |
-| ![Weekly alerts in SwiftUI, light appearance](https://github.com/AdamEssenmacher/oahu/raw/refs/heads/main/docs/images/alerts-swiftui-light.png) | ![Weekly alerts in SwiftUI, dark appearance](https://github.com/AdamEssenmacher/oahu/raw/refs/heads/main/docs/images/alerts-swiftui-dark.png) | ![Weekly alerts in Compose, light theme](https://github.com/AdamEssenmacher/oahu/raw/refs/heads/main/docs/images/alerts-compose-light.png) | ![Weekly alerts in Compose, dark theme](https://github.com/AdamEssenmacher/oahu/raw/refs/heads/main/docs/images/alerts-compose-dark.png) |
+| ![Weekly alerts in SwiftUI, light appearance](https://raw.githubusercontent.com/AdamEssenmacher/oahu/44f4e34b7b61c792b5878537b9a68aff84efc7b5/docs/images/alerts-swiftui-light.png) | ![Weekly alerts in SwiftUI, dark appearance](https://raw.githubusercontent.com/AdamEssenmacher/oahu/44f4e34b7b61c792b5878537b9a68aff84efc7b5/docs/images/alerts-swiftui-dark.png) | ![Weekly alerts in Compose, light theme](https://raw.githubusercontent.com/AdamEssenmacher/oahu/44f4e34b7b61c792b5878537b9a68aff84efc7b5/docs/images/alerts-compose-light.png) | ![Weekly alerts in Compose, dark theme](https://raw.githubusercontent.com/AdamEssenmacher/oahu/44f4e34b7b61c792b5878537b9a68aff84efc7b5/docs/images/alerts-compose-dark.png) |
 
 These screen-only captures use the same fixture in the iOS Simulator and Robolectric’s native Android graphics renderer.
 
-</details>
 
-<details>
-<summary>See the SwiftUI #Preview and Compose @Preview code</summary>
+### See the preview code
 
 Both Debug builds use the same [preview project](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/Previews/Previews.csproj). Oahu generates a `ControlsViewModelPreviews` catalog in each language. [How preview capture works](https://github.com/AdamEssenmacher/oahu/blob/main/docs/previews.md).
 
 **Xcode** · Open the [SwiftUI screen](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/iOS/Screens/Sources/Screens/ControlsViewModelScreen.swift) and switch appearances in the canvas.
 
 ```swift
-#if DEBUG
+#if DEBUG && OAHU_PREVIEWS
 #Preview("Weekly alerts") {
     let model = ControlsViewModelPreviews.weeklyAlerts.model()
 
@@ -178,7 +134,7 @@ Both Debug builds use the same [preview project](https://github.com/AdamEssenmac
 #endif
 ```
 
-**Android Studio** · Open [WeeklyAlerts.kt](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/Android/Screens/src/debug/kotlin/WeeklyAlerts.kt) and select **Split**.
+**Android Studio** · Open [WeeklyAlerts.kt](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/Android/Screens/src/preview/kotlin/WeeklyAlerts.kt) and select **Split**.
 
 ```kotlin
 package com.adamessenmacher.referenceapp
@@ -209,7 +165,6 @@ private fun WeeklyAlerts() {
 }
 ```
 
-</details>
 
 ## Take it for a spin
 

@@ -115,7 +115,7 @@ Use the .NET Android workload, JDK 21, Android SDK platform 37, and Android Stud
 bash tests/ReferenceApp/preview.sh android
 ```
 
-Open the [Android](Android) folder in Android Studio. After Gradle sync, select the debug variant and open [WeeklyAlerts.kt](Android/Screens/src/debug/kotlin/WeeklyAlerts.kt). Choose **Split**, then **Build & Refresh** if prompted. The two previews show light and dark themes.
+Open the [Android](Android) folder in Android Studio. After Gradle sync, select the debug variant and open [WeeklyAlerts.kt](Android/Screens/src/preview/kotlin/WeeklyAlerts.kt). Choose **Split**, then **Build & Refresh** if prompted. The two previews show light and dark themes.
 
 ### Change the shared state
 

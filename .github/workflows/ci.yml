@@ -562,6 +562,7 @@ jobs:
         run: |
           dotnet pack src/ios/AdamE.Oahu.iOS/AdamE.Oahu.iOS.csproj -c Release "-p:OahuXCFrameworksFolder=$RUNNER_TEMP/xcframeworks" -o "$RUNNER_TEMP/ios-package"
           dotnet pack src/core/AdamE.Oahu/AdamE.Oahu.csproj -c Release -o "$RUNNER_TEMP/ios-package"
+          dotnet pack src/testing/AdamE.Oahu.Testing/AdamE.Oahu.Testing.csproj -c Release -o "$RUNNER_TEMP/ios-package"
           dotnet pack src/build/AdamE.Oahu.Build/AdamE.Oahu.Build.csproj -c Release -o "$RUNNER_TEMP/ios-package"
 
       - name: Check the iOS package's layout
