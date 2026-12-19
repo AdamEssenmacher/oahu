@@ -25,10 +25,12 @@ public sealed class OahuHostOptions
     /// <remarks>
     /// <para>
     /// It runs on the main thread, once for each failure: a method or an edit the screen called that threw, a method
-    /// whose <see cref="Task"/> failed or was cancelled, or a callback on a screen's token that threw as the screen
-    /// closed. It is given the failure as <see cref="Hosting.IOahuFailureSink.ReportFailure"/> describes it, with the
-    /// contract and the member it came from; a screen's cleanup failures arrive together in one
-    /// <see cref="AggregateException"/>, which names the contract and no member.
+    /// whose <see cref="Task"/> failed or was cancelled, or a callback on a method's token that threw as the token was
+    /// cancelled, by the screen's close or, for a call awaited in Kotlin, by the cancel of the coroutine that awaits
+    /// it. It is given the failure as <see cref="Hosting.IOahuFailureSink.ReportFailure"/> describes it, with the
+    /// contract and the member it came from. A cancel's callback failures arrive one by one, each naming the call's
+    /// member. The close's are among the screen's cleanup failures, which arrive together in one
+    /// <see cref="AggregateException"/> that names the contract and no member.
     /// </para>
     /// <para>
     /// It must not throw. What it throws is a fault, and ends the app through <see cref="OnFault"/>.

@@ -44,7 +44,8 @@ public sealed class OahuFailure
     /// <summary>
     /// The native name of the member the screen ran that failed: a method, or the editable an edit was for. For an
     /// exporter that gives no names, the member's number, as <c>4</c>. Null when the failure came from no member: a
-    /// screen's close, or a callback on the screen's own token, which the methods of every member share.
+    /// hosted screen's close, whose report also gathers what callbacks on awaited calls' tokens threw, or a callback on
+    /// the screen's own token, which the methods of every member share.
     /// </summary>
     public string? MemberName { get; }
 }
