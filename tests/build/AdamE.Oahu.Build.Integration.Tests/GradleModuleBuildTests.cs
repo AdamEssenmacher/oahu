@@ -369,6 +369,23 @@ public sealed class GradleModuleBuildTests : IDisposable
         Assert.Single(_gradle.Runs);
     }
 
+    // A module that is the project's folder holds the project's bin and obj, and obj holds the list of inputs and the
+    // stamp: neither is an input, so builds with nothing else changed run Gradle once.
+    [Fact]
+    public void A_module_that_is_the_projects_folder_runs_Gradle_once_while_only_its_bin_and_obj_change()
+    {
+        var gradle = new GradleStub(Path.Combine(_app.Root, "App"), Path.Combine(_app.Root, "gradle-stub-app"));
+        File.WriteAllText(Path.Combine(_app.Root, "App", "build.gradle.kts"), "plugins { }\n");
+        Build("-p:Module=.").Succeeded();
+        Directory.CreateDirectory(Path.Combine(_app.Root, "App", "bin"));
+        File.WriteAllText(Path.Combine(_app.Root, "App", "bin", "a"), "one");
+        Build("-p:Module=.").Succeeded();
+        Build("-p:Module=.").Succeeded();
+
+        Assert.Equal(":", gradle.Last("OAHU_GRADLE_MODULE"));
+        Assert.Single(gradle.Runs);
+    }
+
     // Each a change of one kind of input, by content, which reruns Gradle; and files that tools write, which do not.
     // build-logic is a build of its own in the root, as pluginManagement { includeBuild("build-logic") } includes, and
     // its project convention has a package named build. With groovy, the root's settings script and build-logic's
@@ -438,6 +455,37 @@ public sealed class GradleModuleBuildTests : IDisposable
 
         Assert.Equal(_app.Root + S, gradle.Last("OAHU_GRADLE_ROOT"));
         Assert.Single(gradle.Runs);
+    }
+
+    // The Gradle root above the project's folder, with the module beside it, and a settings script in the project's
+    // folder, which makes that folder another build under the root: the project's obj, which holds the list of inputs
+    // and the stamp, and its bin are no inputs of that build, so builds with nothing changed run Gradle once, and a
+    // change of another file of the build reruns it.
+    [Theory]
+    [InlineData("App/src/main/kotlin/Plugin.kt", true)]
+    [InlineData("App/obj/a", false)]
+    [InlineData("App/bin/a", false)]
+    public void With_the_projects_folder_a_build_under_the_root_Gradle_reruns_only_for_a_change_outside_its_bin_and_obj(string file, bool reruns)
+    {
+        File.Delete(Path.Combine(Android, "settings.gradle.kts"));
+        var gradle = new GradleStub(_app.Root, Path.Combine(_app.Root, "gradle-stub-root"));
+        Directory.CreateDirectory(Path.Combine(_app.Root, "Screens"));
+        File.WriteAllText(Path.Combine(_app.Root, "Screens", "build.gradle.kts"), "plugins { }\n");
+        File.WriteAllText(Path.Combine(_app.Root, "App", "settings.gradle.kts"), "");
+        var path = Path.Combine(_app.Root, file);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, "one");
+        Build("-p:Module=../Screens").Succeeded();
+        Build("-p:Module=../Screens").Succeeded();
+        Build("-p:Module=../Screens").Succeeded();
+        Assert.Single(gradle.Runs);
+
+        File.WriteAllText(path, "two");
+        Build("-p:Module=../Screens").Succeeded();
+
+        Assert.Equal(_app.Root + S, gradle.Last("OAHU_GRADLE_ROOT"));
+        Assert.Equal(":Screens", gradle.Last("OAHU_GRADLE_MODULE"));
+        Assert.Equal(reruns ? 2 : 1, gradle.Runs.Count);
     }
 
     [Fact]
