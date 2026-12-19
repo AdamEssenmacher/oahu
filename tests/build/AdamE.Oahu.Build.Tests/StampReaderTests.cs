@@ -432,12 +432,12 @@ public sealed class StampReaderTests : IDisposable
 
     // What is not an assembly as a compiler writes one: each is unreadable, with no exception and with no more memory
     // than the file's size asks for. A pipe, a file of 2 GiB and portable PDB metadata each say which they are, and a
-    // file a byte shorter is read as any other.
+    // file a byte shorter is read as any other. A pipe that nothing writes to is one as well, and is not waited for.
     public static TheoryData<string> Hostile =>
     [
         "empty", "truncated in the headers", "truncated in the metadata", "not a PE file", "a native image",
         "a PE with no metadata", "a huge signature length", "a huge blob length", "a module", "missing",
-        "a pipe", "2 GiB long", "a byte short of 2 GiB", "portable PDB metadata",
+        "a pipe", "a pipe with no writer", "2 GiB long", "a byte short of 2 GiB", "portable PDB metadata",
     ];
 
     [Theory]
@@ -448,7 +448,7 @@ public sealed class StampReaderTests : IDisposable
         var image = File.ReadAllBytes(built.Path(reference: false));
         var path = Path.Combine(_directory.FullName, "hostile.dll");
         string? reason = null;
-        Task? writer = null;
+        FileStream? writer = null;
         switch (what)
         {
             case "empty":
@@ -480,7 +480,12 @@ public sealed class StampReaderTests : IDisposable
                 break;
             case "a pipe":
                 Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no mkfifo.");
-                writer = await Fifo(path, image);
+                writer = await FifoWithWriter(path);
+                reason = "it is a pipe, or another stream that cannot seek.";
+                break;
+            case "a pipe with no writer":
+                Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no mkfifo.");
+                await MakeFifo(path);
                 reason = "it is a pipe, or another stream that cannot seek.";
                 break;
             case "2 GiB long":
@@ -501,13 +506,22 @@ public sealed class StampReaderTests : IDisposable
                 break;
         }
 
-        var allocated = GC.GetAllocatedBytesForCurrentThread();
-        var read = StampReader.Read(path);
-        allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
-        // The writer's open returns only once a reader's has, so a read that never opens the FIFO fails here rather
-        // than hangs.
-        if (writer is not null)
-            await writer.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        // The read has a thread of its own and a time limit, so that one that never returns, as .NET's open of a FIFO
+        // with no writer does not, fails the test rather than hangs it.
+        AssemblyStamps read;
+        long allocated;
+        using (writer)
+        {
+            (read, allocated) = await Task.Run(
+                    () =>
+                    {
+                        var before = GC.GetAllocatedBytesForCurrentThread();
+                        var stamps = StampReader.Read(path);
+                        return (stamps, GC.GetAllocatedBytesForCurrentThread() - before);
+                    },
+                    CancellationToken.None)
+                .WaitAsync(Limit, TestContext.Current.CancellationToken);
+        }
 
         Assert.Empty(read.Contracts);
         var diagnostic = Assert.Single(read.Diagnostics);
@@ -524,31 +538,28 @@ public sealed class StampReaderTests : IDisposable
         Assert.True(allocated < 1024 * 1024 + 4L * image.Length, $"Reading allocated {allocated} bytes.");
     }
 
-    // Makes a FIFO at the path and writes the image into it from another thread, as `cat App.dll > fifo` does. Each
-    // end's open returns once the other end is open. Once this returns the test opens the FIFO, so the writer runs
-    // even if the test is cancelled.
-    private static async Task<Task> Fifo(string path, byte[] image)
-    {
-        using (var mkfifo = System.Diagnostics.Process.Start("mkfifo", [path]))
-        {
-            await mkfifo.WaitForExitAsync(TestContext.Current.CancellationToken);
-            Assert.Equal(0, mkfifo.ExitCode);
-        }
+    // How long a read or an open may take before the test fails.
+    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(30);
 
-        return Task.Run(
-            () =>
-            {
-                try
-                {
-                    using var pipe = new FileStream(path, FileMode.Open, FileAccess.Write);
-                    pipe.Write(image);
-                }
-                catch (IOException)
-                {
-                    // The reader closed its end first.
-                }
-            },
-            CancellationToken.None);
+    // Makes a FIFO at the path and opens it for writing, as `cat App.dll > fifo` has it open once a reader has come.
+    // Each end's open returns once the other end is open, so a reader is opened beside the writer and closed once
+    // both are open. That leaves the FIFO with its writer alone, whenever the read under test opens it.
+    private static async Task<FileStream> FifoWithWriter(string path)
+    {
+        await MakeFifo(path);
+        var reader = Task.Run(() => new FileStream(path, FileMode.Open, FileAccess.Read), CancellationToken.None);
+        var writer = Task.Run(() => new FileStream(path, FileMode.Open, FileAccess.Write), CancellationToken.None);
+        var open = await writer.WaitAsync(Limit, TestContext.Current.CancellationToken);
+        (await reader.WaitAsync(Limit, TestContext.Current.CancellationToken)).Dispose();
+        return open;
+    }
+
+    // Makes a FIFO at the path, which nothing has open.
+    private static async Task MakeFifo(string path)
+    {
+        using var mkfifo = System.Diagnostics.Process.Start("mkfifo", [path]);
+        await mkfifo.WaitForExitAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(0, mkfifo.ExitCode);
     }
 
     // A path that is none, or that names no file the system can open, is the assembly's diagnostic, with the path as
