@@ -59,6 +59,9 @@ class ConsumerTests(unittest.TestCase):
 
     def test_platform_guide_must_document_the_candidate_version(self):
         version, other = guide_version(), "9.9.9"
+        testing = (candidate.ROOT / "docs/getting-started-testing.md").read_text()
+        with self.assertRaisesRegex(ValueError, "Testing guide commands"):
+            consumer.guide_commands(testing, "Testing", other)
         for platform in ("iOS", "Android"):
             text = (candidate.ROOT / f"docs/getting-started-{platform.lower()}.md").read_text()
             with self.subTest(platform=platform):
