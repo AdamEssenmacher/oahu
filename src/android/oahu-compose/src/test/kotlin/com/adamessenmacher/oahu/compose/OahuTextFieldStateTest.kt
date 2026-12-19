@@ -1077,6 +1077,47 @@ class OahuTextFieldStateTest {
         assertEquals(listOf("ax👍b"), model.proposals)
     }
 
+    // Compose reports a change by the units that changed, so a grapheme typed over another that shares a code point
+    // with it is a change that starts or ends inside the selected grapheme. It replaces that whole grapheme.
+
+    /** raf:fa162de778. Both emoji start with U+D83D, so Compose reports only the low half as changed. */
+    @Test
+    fun aModelChangeThenAnEmojiOverOneThatSharesItsHighHalfInOneTurnReplacesItInTheModelsValue() {
+        val model = Model("a👍b")
+        changeThenEdit(model, 1, 3, "za👍b") { commitText("😀", 1) }
+        assertShows("za😀b", TextRange(4))
+        assertEquals(listOf("za😀b"), model.proposals)
+    }
+
+    /** Both emoji end with U+DE01, so Compose reports only the high half as changed. */
+    @Test
+    fun aModelChangeThenAnEmojiOverOneThatSharesItsLowHalfInOneTurnReplacesItInTheModelsValue() {
+        val model = Model("a😁b")
+        changeThenEdit(model, 1, 3, "za😁b") { commitText("🈁", 1) }
+        assertShows("za🈁b", TextRange(4))
+        assertEquals(listOf("za🈁b"), model.proposals)
+    }
+
+    /** Compose reports only the low half of the skin tone as changed. */
+    @Test
+    fun aModelChangeThenAnEmojiOverOneOfAnotherSkinToneInOneTurnReplacesItInTheModelsValue() {
+        val model = Model("a👍🏽b")
+        changeThenEdit(model, 1, 5, "za👍🏽b") { commitText("👍🏿", 1) }
+        assertShows("za👍🏿b", TextRange(6))
+        assertEquals(listOf("za👍🏿b"), model.proposals)
+    }
+
+    /** Compose reports three units put in before the low half of "👨" as the change, which grows the text by three. */
+    @Test
+    fun aModelChangeThenALongerJoinedEmojiOverAJoinedOneInOneTurnReplacesItInTheModelsValue() {
+        val couple = "👩\u200D❤\uFE0F\u200D👨"
+        val kiss = "👩\u200D❤\uFE0F\u200D💋\u200D👨"
+        val model = Model("a${couple}b")
+        changeThenEdit(model, 1, 9, "za${couple}b") { commitText(kiss, 1) }
+        assertShows("za${kiss}b", TextRange(13))
+        assertEquals(listOf("za${kiss}b"), model.proposals)
+    }
+
     /** The end of the backspace is strictly inside the part where "Hello" and the model's value differ. */
     @Test
     fun aModelChangeThenAnEditInsideThePartItChangedInOneTurnShowsTheModelsValue() {
