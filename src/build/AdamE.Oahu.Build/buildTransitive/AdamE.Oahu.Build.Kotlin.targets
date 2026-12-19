@@ -118,7 +118,8 @@
           build such as build-logic, but for what tools write in each of its projects: its build, .gradle, .kotlin,
           .idea, .cxx, .git and .vs outside the module's folder, the gradle folder and buildSrc, and Finder's .DS_Store
           outside the gradle folder and buildSrc;
-        - the OahuGradleInput items, as an included build outside the root;
+        - the OahuGradleInput items, as an included build outside the root, or one in a folder that the search for other
+          builds below skips, as .build-logic;
         - these targets and the init script;
         - and the settings: the variant, the module's path and coordinates, the runtime's version and repository, the
           JDK and the Android SDK.
