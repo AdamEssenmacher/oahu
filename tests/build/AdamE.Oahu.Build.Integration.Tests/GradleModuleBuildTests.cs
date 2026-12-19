@@ -416,6 +416,29 @@ public sealed class GradleModuleBuildTests : IDisposable
         Assert.Equal(reruns ? 2 : 1, _gradle.Runs.Count);
     }
 
+    // The Gradle root above the project's folder, as a repository's, where the SDK's default excludes reach only the
+    // project's folder: the search for other builds still skips a folder under the root whose name starts with a dot,
+    // and the project's obj, so a build in one is no input.
+    [Theory]
+    [InlineData(".cache/build-logic")]
+    [InlineData("App/obj/build-logic")]
+    public void With_the_root_above_the_projects_folder_a_build_in_a_folder_the_search_skips_is_no_input(string folder)
+    {
+        File.Delete(Path.Combine(Android, "settings.gradle.kts"));
+        var gradle = new GradleStub(_app.Root, Path.Combine(_app.Root, "gradle-stub-root"));
+        var build = Path.Combine(_app.Root, folder);
+        Directory.CreateDirectory(build);
+        File.WriteAllText(Path.Combine(build, "settings.gradle.kts"), "");
+        File.WriteAllText(Path.Combine(build, "Plugin.kt"), "one");
+        Build().Succeeded();
+
+        File.WriteAllText(Path.Combine(build, "Plugin.kt"), "two");
+        Build().Succeeded();
+
+        Assert.Equal(_app.Root + S, gradle.Last("OAHU_GRADLE_ROOT"));
+        Assert.Single(gradle.Runs);
+    }
+
     [Fact]
     public void A_changed_contract_reruns_Gradle_as_the_generated_Kotlin_changed()
     {

@@ -134,12 +134,13 @@
         </PropertyGroup>
         <!--
             Each other build under the root is a folder with a settings script, and each project a folder with a build or
-            settings script. The search skips what the SDK's default items skip, as bin, obj and folders whose names start
-            with a dot, since the root may be the project's folder. The globs go through properties, since an Include does
-            not search the paths a transform writes.
+            settings script. The search skips every folder under the root whose name starts with a dot, as .git and
+            .gradle, and what the SDK's default items skip, as the project's bin and obj: the root may be the project's
+            folder or above it, and the SDK's globs reach only the project's folder. The globs go through properties,
+            since an Include does not search the paths a transform writes.
         -->
         <ItemGroup>
-            <_OahuGradleScript Include="$(_OahuGradleRoot)**/settings.gradle.kts;$(_OahuGradleRoot)**/settings.gradle;$(_OahuGradleRoot)**/build.gradle.kts;$(_OahuGradleRoot)**/build.gradle" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
+            <_OahuGradleScript Include="$(_OahuGradleRoot)**/settings.gradle.kts;$(_OahuGradleRoot)**/settings.gradle;$(_OahuGradleRoot)**/build.gradle.kts;$(_OahuGradleRoot)**/build.gradle" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder);$(_OahuGradleRoot)**/.*/**" />
             <_OahuGradleNestedBuild Include="@(_OahuGradleScript)" Exclude="$(_OahuGradleRoot)settings.gradle.kts;$(_OahuGradleRoot)settings.gradle" Condition="'%(Filename)' == 'settings' or '%(Filename)' == 'settings.gradle'" />
         </ItemGroup>
         <PropertyGroup>
