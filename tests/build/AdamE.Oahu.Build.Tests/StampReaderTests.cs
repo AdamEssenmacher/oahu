@@ -431,20 +431,23 @@ public sealed class StampReaderTests : IDisposable
     }
 
     // What is not an assembly as a compiler writes one: each is unreadable, with no exception and with no more memory
-    // than the file's size asks for.
+    // than the file's size asks for. A pipe, a file of 2 GiB and portable PDB metadata each say which they are.
     public static TheoryData<string> Hostile =>
     [
         "empty", "truncated in the headers", "truncated in the metadata", "not a PE file", "a native image",
         "a PE with no metadata", "a huge signature length", "a huge blob length", "a module", "missing",
+        "a pipe", "2 GiB long", "portable PDB metadata",
     ];
 
     [Theory]
     [MemberData(nameof(Hostile))]
-    public void What_is_not_an_assembly_as_a_compiler_writes_one_is_unreadable(string what)
+    public async Task What_is_not_an_assembly_as_a_compiler_writes_one_is_unreadable(string what)
     {
         var built = Build("App.Contracts", [Screen]);
         var image = File.ReadAllBytes(built.Path(reference: false));
         var path = Path.Combine(_directory.FullName, "hostile.dll");
+        string? reason = null;
+        Task? writer = null;
         switch (what)
         {
             case "empty":
@@ -474,11 +477,28 @@ public sealed class StampReaderTests : IDisposable
             case "a module":
                 File.WriteAllBytes(path, Build("App.Module", [Screen], generate: false, kind: OutputKind.NetModule).Image);
                 break;
+            case "a pipe":
+                Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no mkfifo.");
+                writer = await Fifo(path, image);
+                reason = "it is a pipe, or another stream that cannot seek.";
+                break;
+            case "2 GiB long":
+                Assert.SkipWhen(OperatingSystem.IsWindows(), "SetLength does not make a sparse file on NTFS.");
+                using (var file = File.Create(path))
+                    file.SetLength(int.MaxValue + 1L);
+                reason = "it is 2 GiB or larger, too large to be read as a PE image.";
+                break;
+            case "portable PDB metadata":
+                File.WriteAllBytes(path, PortablePdbImage());
+                reason = "it is portable PDB debug metadata, not an assembly.";
+                break;
         }
 
         var allocated = GC.GetAllocatedBytesForCurrentThread();
         var read = StampReader.Read(path);
         allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+        if (writer is not null)
+            await writer;
 
         Assert.Empty(read.Contracts);
         var diagnostic = Assert.Single(read.Diagnostics);
@@ -490,7 +510,35 @@ public sealed class StampReaderTests : IDisposable
                 : "The assembly cannot be read: ",
             diagnostic.Message,
             StringComparison.Ordinal);
+        if (reason is not null)
+            Assert.Equal($"The assembly cannot be read: {reason}", diagnostic.Message);
         Assert.True(allocated < 1024 * 1024 + 4L * image.Length, $"Reading allocated {allocated} bytes.");
+    }
+
+    // Makes a FIFO at the path and writes the image into it from another thread, as `cat App.dll > fifo` does. Each
+    // end's open returns once the other end is open.
+    private static async Task<Task> Fifo(string path, byte[] image)
+    {
+        using (var mkfifo = System.Diagnostics.Process.Start("mkfifo", [path]))
+        {
+            await mkfifo.WaitForExitAsync(TestContext.Current.CancellationToken);
+            Assert.Equal(0, mkfifo.ExitCode);
+        }
+
+        return Task.Run(
+            () =>
+            {
+                try
+                {
+                    using var pipe = new FileStream(path, FileMode.Open, FileAccess.Write);
+                    pipe.Write(image);
+                }
+                catch (IOException)
+                {
+                    // The reader closed its end first.
+                }
+            },
+            TestContext.Current.CancellationToken);
     }
 
     // A path that is none, or that names no file the system can open, is the assembly's diagnostic, with the path as
@@ -998,6 +1046,24 @@ public sealed class StampReaderTests : IDisposable
         // The CLI header is the 15th data directory, after the 96 (PE32) or 112 (PE32+) bytes of the optional header.
         var directories = optional + (pe.PEHeaders.PEHeader!.Magic == PEMagic.PE32 ? 96 : 112);
         Array.Clear(copy, directories + (14 * 8), 8);
+        return copy;
+    }
+
+    // An image of an assembly's tables whose metadata says it is portable PDB debug metadata: its GUID heap's stream
+    // header renamed #Pdb, a name of the same 8 bytes. The heap's two GUIDs are read as the #Pdb stream's 32 bytes: a
+    // PDB ID, no entry point and no referenced type system tables.
+    private static byte[] PortablePdbImage()
+    {
+        var metadata = new MetadataBuilder();
+        metadata.AddModule(0, metadata.GetOrAddString("Pdb.dll"), metadata.GetOrAddGuid(Guid.NewGuid()), default, default);
+        metadata.GetOrAddGuid(new Guid([1, 2, 3, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+        metadata.AddAssembly(metadata.GetOrAddString("Pdb"), new Version(1, 0, 0, 0), default, default, 0, AssemblyHashAlgorithm.None);
+        metadata.AddTypeDefinition(
+            default, default, metadata.GetOrAddString("<Module>"), default, MetadataTokens.FieldDefinitionHandle(1), MetadataTokens.MethodDefinitionHandle(1));
+        var image = new BlobBuilder();
+        new ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), new MetadataRootBuilder(metadata), new BlobBuilder()).Serialize(image);
+        var copy = image.ToArray();
+        "#Pdb\0\0\0\0"u8.CopyTo(copy.AsSpan(IndexOf(copy, [.. "#GUID\0\0\0"u8])));
         return copy;
     }
 
