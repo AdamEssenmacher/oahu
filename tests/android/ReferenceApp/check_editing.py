@@ -1,7 +1,7 @@
 """Check the gallery's text fields and the values settled by the shared C# model."""
 
 from emulator import adb, launch, package, screen, tap, tap_node, wait_for
-from search_delivery import check_burst, check_notes
+from search_delivery import check_burst, check_notes, wait_for_title_focus
 
 
 def input_event(*args):
@@ -72,6 +72,7 @@ launch()
 tap("Text editing")
 tap("Letters")
 tap("Title")
+wait_for_title_focus(screen)
 input_event("text", "ab1c")
 verify("abc", "Managed: abc")
 input_event("keyevent", "DPAD_LEFT")

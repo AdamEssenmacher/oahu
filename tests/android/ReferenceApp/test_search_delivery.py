@@ -1,8 +1,10 @@
 """Exercise the log and outcome rules without an emulator."""
 
 import unittest
+from unittest.mock import Mock, patch
+from xml.etree.ElementTree import fromstring
 
-from search_delivery import InputDeliveryError, classify, classify_notes
+from search_delivery import InputDeliveryError, classify, classify_notes, wait_for_title_focus
 
 
 def message(tag, body, pid=42):
@@ -19,6 +21,23 @@ timeout = message("InputMethodManager", "Timeout waiting for IME to handle input
 
 
 class SearchDeliveryTests(unittest.TestCase):
+    @patch("search_delivery.time.sleep")
+    def test_waits_for_title_instead_of_a_focused_notes_field(self, _):
+        def field(label, focus):
+            return fromstring(f'<node class="android.widget.EditText" focused="{focus}">'
+                              f'<node text="{label}"/></node>')
+
+        screen = Mock(side_effect=[[], [field("Title", "false"), field("Notes", "true")],
+                                   [field("Title", "true")]])
+        wait_for_title_focus(screen)
+        self.assertEqual(screen.call_count, 3)
+
+    @patch("search_delivery.time.sleep")
+    @patch("search_delivery.time.monotonic", side_effect=[0, 1, 46])
+    def test_missing_focus_never_accepts_a_burst(self, _, __):
+        with self.assertRaisesRegex(AssertionError, "Title did not receive focus"):
+            wait_for_title_focus(lambda: [])
+
     def test_burst_or_batched_edits(self):
         for events in [edits("map"), edits(["ma", "p"]), edits(["map"])]:
             classify([start, *events, end], "token", "42", "MAP", "MAP")
