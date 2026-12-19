@@ -8,6 +8,34 @@
 
 Keep your business rules, persistence, and view models in a shared .NET library. A view model implements a **contract**, a C# interface that says what a screen can observe, what it can edit, and which methods it can call.
 
+This is the contract for the reference app’s alerts screen, from [Controls.cs](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/Contracts/Controls.cs).
+
+```csharp
+public enum Delivery
+{
+    Daily,
+    Weekly
+}
+
+[OahuContract]
+public interface IControlsViewModel
+{
+    IOahuEditable<bool> Enabled { get; }
+    IOahuEditable<Delivery> Frequency { get; }
+    IOahuEditable<double> Volume { get; }
+    IOahuEditable<int> Repeats { get; }
+    IOahuState<bool> Allowed { get; }
+    IOahuState<double> Limit { get; }
+    IOahuState<string> Summary { get; }
+
+    void Grant();
+    void LowerLimit();
+    void Reset();
+}
+```
+
+The screen can read each `IOahuEditable<T>` and propose changes to it, read each `IOahuState<T>`, and call the methods.
+
 | | iOS | Android |
 | --- | --- | --- |
 | Oahu generates | Observable Swift model | Observable Kotlin model |
@@ -20,62 +48,77 @@ The contract defines a **seam** between your C# view model and the native screen
 
 State, events, and lists travel to the screen. Edits and method calls travel back to C#. Across the seam, Oahu encodes contract values as bytes using a shared [wire format](https://github.com/AdamEssenmacher/oahu/blob/main/docs/wire-format.md). A small, fixed interface carries those messages between .NET and native code in the same app process. Neither your view model nor your screen handles the bytes.
 
-## Why Oahu?
-
-Oahu lets you share your app’s behavior in C# and build each screen with the tools and libraries of its platform. Write SwiftUI views for iOS and Compose functions for Android, backed by the same C# view models.
-
-Use Xcode and Android Studio previews with state captured from C#, add native libraries without writing C# bindings, and let Oahu keep the screens in sync. Build your .NET app and Oahu generates the models, runs the native builds, and packages the screens with your app.
-
-### Work in Xcode and Android Studio
-
-Write SwiftUI in Swift and Jetpack Compose in Kotlin, using Xcode and Android Studio. You have access to each platform’s native libraries, documentation, previews, debugger, and build tools.
-
-Your platform build uses the .NET SDK and the corresponding native toolchain. Run `dotnet build` and Oahu invokes `xcodebuild` for your [Swift package](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/iOS/Screens/Package.swift) or Gradle for your [Android library](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/Android/Screens/build.gradle.kts), then packages the result with your app. After that first build, you can open the package in Xcode or the Gradle project in Android Studio.
-
-Your native code works with the tooling around those IDEs too, including [Figma’s MCP server](https://developers.figma.com/docs/figma-mcp-server/) and [Xcode’s Preview Snapshot MCP tool](https://developer.apple.com/documentation/xcode-release-notes/xcode-27-release-notes).
-
-### Use native libraries directly
-
-Want [Navigation 3](https://developer.android.com/jetpack/androidx/releases/navigation3) in your Compose app? Pull it from Google’s Maven repository and use `NavDisplay` in Kotlin. The .NET app [packages the Android libraries with `Bind="false"`](https://github.com/AdamEssenmacher/oahu/blob/main/docs/child-screens.md#getting-navigation-3-in-a-net-android-app). No binding project. No waiting for an Oahu update.
-
-The same goes for third-party UI libraries. Add a chart with Swift Package Manager or Gradle. C# supplies the readings. Swift and Kotlin draw the chart. You never have to expose the chart’s API to C#.
-
-### Keep screens in sync with C#
+## Keep screens in sync with C#
 
 The generated models expose C# state as observable properties. Your SwiftUI views and Compose functions read those properties and update when the view model changes them. User actions call methods on the same model, so the application logic stays in C#.
 
-For example, the reference app’s alerts screen has a button that lowers the maximum volume to 30%. Each screen calls `lowerLimit()` and disables the button when the limit is already 30%. The C# view model applies the limit to the current volume.
+For example, the reference app’s alerts screen has a button that lowers the maximum volume to 30%. Each screen calls `lowerLimit()` and disables the button when the limit is already 30%. The C# view model applies the limit to the current volume. The Swift and Kotlin excerpts omit accessibility modifiers.
 
-| [C# · View model](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/Shared/Examples/Controls.cs) | [Swift · SwiftUI](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/iOS/Screens/Sources/Screens/ControlsViewModelScreen.swift) | [Kotlin · Compose](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/Android/Screens/src/main/kotlin/ControlsViewModelScreen.kt) |
-| --- | --- | --- |
-| `void LowerLimit()` | `model.lowerLimit()` | `model.lowerLimit()` |
-| `_limit.Set(30)` | `.disabled(model.limit == 30)` | `enabled = model.limit > 30` |
-| `_volume.Edit(_volume.Current)` | | |
+**[C# · View model](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/Shared/Examples/Controls.cs)**
 
+```csharp
+public void LowerLimit()
+{
+    _limit.Set(30);
+    _volume.Edit(_volume.Current);
+}
+```
+
+**[Swift · SwiftUI](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/iOS/Screens/Sources/Screens/ControlsViewModelScreen.swift)**
+
+```swift
+Slider(value: $model.volume, in: 0...model.limit)
+LabeledContent("Maximum", value: "\(Int(model.limit))%")
+Button("Lower maximum to 30%") { model.lowerLimit() }
+    .disabled(model.limit == 30)
+```
+
+**[Kotlin · Compose](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/Android/Screens/src/main/kotlin/ControlsViewModelScreen.kt)**
+
+```kotlin
+Slider(
+    value = model.volume.toFloat(),
+    onValueChange = { model.volume = it.toDouble() },
+    valueRange = 0f..model.limit.toFloat(),
+)
+Text("Maximum: ${model.limit.toInt()}%")
+TextButton(onClick = model::lowerLimit, enabled = model.limit > 30) {
+    Text("Lower maximum to 30%")
+}
+```
 
 Oahu delivers the updated values to the native model. SwiftUI and Compose then refresh the controls that read them. [Try the full controls example](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/Guides/controls.md).
 
-### Understand the cost of the seam
+## Take it for a spin
 
-Encoding values has a cost. In early on-device tests, a C# call that updates one integer took around **1.7–2.3 µs** through Oahu, compared with **0.4–0.9 µs** through a native model accessed through .NET bindings. The difference was roughly **1.3–1.4 µs per call** on the two tested devices.
+The [reference app](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/README.md) lets you create, schedule, and manage tasks with shared C# logic and native screens. Clone the repository to get started.
 
-For a batch replacing 1,000 rows, Oahu took **0.58 ms on Android** and **1.74 ms on iOS**. The peered comparison took **1.91 ms** and **3.32 ms**, respectively. The benchmark creates native row objects through their .NET peers and disposes those peers after the update. Oahu sends a batch across the seam and decodes the rows on the native side.
+```sh
+git clone https://github.com/AdamEssenmacher/oahu.git
+cd oahu
+```
 
-These are early measurements from three runs of default Release builds on a Pixel 9 Pro XL and an iPhone SE (2nd generation), using .NET 11. Read the [benchmark and methodology](https://github.com/AdamEssenmacher/oahu/blob/3f3620bdc471ba1907fc8b753a34456067c7e013/benchmarks/seam/README.md) and the [Android](https://github.com/AdamEssenmacher/oahu/blob/3f3620bdc471ba1907fc8b753a34456067c7e013/benchmarks/seam/results/android/20261218-default-3-runs.md) and [iOS](https://github.com/AdamEssenmacher/oahu/blob/3f3620bdc471ba1907fc8b753a34456067c7e013/benchmarks/seam/results/ios/20261218-default-3-runs.md) results. They time a native call into C# until the native model is updated, without layout or drawing. Results depend on the workload. For example, the same tests found that transferring a 1 MB byte array was faster through the peered path, and Oahu allocated more memory for several cases.
+### iOS
 
-For the small updates tested, the extra time is unlikely to be noticeable on its own. For the 1,000-row replacement, Oahu was faster by about 1.3–1.6 ms per update. Actual UI performance also depends on how often updates happen, how much they allocate, and the work needed to lay out and draw the screen.
+Use an Apple silicon Mac with the .NET 11 SDK, the iOS workload, the Xcode version it requires, and an iOS 17 or newer simulator runtime. Boot one iPhone in Simulator, then run the following command.
 
-### Give each screen a clear lifetime
+```sh
+bash tests/ReferenceApp/preview.sh ios --run
+```
 
-A screen may need to stay alive while it’s hidden, then release its resources when the user is finished with it. Oahu provides a **mount** that gives your app control over that lifetime.
+The first run builds Oahu’s packages and Swift frameworks from source, then builds, installs, and launches the reference app. See the [iOS setup guide](https://github.com/AdamEssenmacher/oahu/blob/main/docs/getting-started-ios.md) for toolchain details.
 
-When you dispose a mount, Oahu closes the screen, removes its subscriptions, requests cancellation of pending calls that take a token, and disposes resources owned by the screen. In the reference app, the [task list disposes a detail screen’s mount](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/Shared/Planner/TaskBoard.cs) when the task is deleted.
+### Android
 
-### Start with one screen
+Install the .NET 11 SDK with the Android workload, JDK 21, Android SDK platform 37, Build Tools 36.0.0, and Platform-Tools. Set `JAVA_HOME` and `ANDROID_HOME`, and put `adb` on your path. Start an arm64 or x86-64 emulator running Android 9 or later, then use its serial from `adb devices` in the following command.
 
-In a .NET for iOS or .NET for Android app, you can host an Oahu screen as a `UIViewController` or `View` and [adapt an existing C# view model](https://github.com/AdamEssenmacher/oahu/blob/main/docs/adapters.md). Hosting Oahu screens inside .NET MAUI is an idea for the future.
+```sh
+bash tests/android/ReferenceApp/run.sh emulator-5554
+```
 
-Build a first screen with the [iOS guide](https://github.com/AdamEssenmacher/oahu/blob/main/docs/getting-started-ios.md) or the [Android guide](https://github.com/AdamEssenmacher/oahu/blob/main/docs/getting-started-android.md). Each walks through a contract, C# view model, native screen, and platform host.
+Replace `emulator-5554` with your emulator’s serial. The script builds the packages from source and launches the app. The [Android setup guide](https://github.com/AdamEssenmacher/oahu/blob/main/docs/getting-started-android.md) covers the toolchain in more detail.
+
+Open **Projects → Agenda** to schedule and complete tasks, or open **Explore** for smaller examples. For iOS, edit the app in `samples/ReferenceApp`. The Android script prints a workspace containing an editable copy under `app/`. The [reference app guide](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/README.md) covers rebuilding changes and running previews.
 
 ## Preview both platforms from one C# fixture
 
@@ -114,7 +157,6 @@ Oahu captures the values the view model sends when a screen first subscribes and
 | ![Weekly alerts in SwiftUI, light appearance](https://raw.githubusercontent.com/AdamEssenmacher/oahu/44f4e34b7b61c792b5878537b9a68aff84efc7b5/docs/images/alerts-swiftui-light.png) | ![Weekly alerts in SwiftUI, dark appearance](https://raw.githubusercontent.com/AdamEssenmacher/oahu/44f4e34b7b61c792b5878537b9a68aff84efc7b5/docs/images/alerts-swiftui-dark.png) | ![Weekly alerts in Compose, light theme](https://raw.githubusercontent.com/AdamEssenmacher/oahu/44f4e34b7b61c792b5878537b9a68aff84efc7b5/docs/images/alerts-compose-light.png) | ![Weekly alerts in Compose, dark theme](https://raw.githubusercontent.com/AdamEssenmacher/oahu/44f4e34b7b61c792b5878537b9a68aff84efc7b5/docs/images/alerts-compose-dark.png) |
 
 These screen-only captures use the same fixture in the iOS Simulator and Robolectric’s native Android graphics renderer.
-
 
 ### See the preview code
 
@@ -165,45 +207,47 @@ private fun WeeklyAlerts() {
 }
 ```
 
+## Why Oahu?
 
-## Take it for a spin
+Oahu lets you share your app’s behavior in C# and build each screen with the tools and libraries of its platform. Write SwiftUI views for iOS and Compose functions for Android, backed by the same C# view models.
 
-The [reference app](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/README.md) lets you create, schedule, and manage tasks with shared C# logic and native screens. Clone the repository to get started.
+Use Xcode and Android Studio previews with state captured from C#, add native libraries without writing C# bindings, and let Oahu keep the screens in sync. Build your .NET app and Oahu generates the models, runs the native builds, and packages the screens with your app.
 
-```sh
-git clone https://github.com/AdamEssenmacher/oahu.git
-cd oahu
-```
+### Work in Xcode and Android Studio
 
-### iOS
+Write SwiftUI in Swift and Jetpack Compose in Kotlin, using Xcode and Android Studio. You have access to each platform’s native libraries, documentation, previews, debugger, and build tools.
 
-Use an Apple silicon Mac with the .NET 11 SDK, the iOS workload, the Xcode version it requires, and an iOS 17 or newer simulator runtime. Boot one iPhone in Simulator, then run the following command.
+Your platform build uses the .NET SDK and the corresponding native toolchain. Run `dotnet build` and Oahu invokes `xcodebuild` for your [Swift package](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/iOS/Screens/Package.swift) or Gradle for your [Android library](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/Android/Screens/build.gradle.kts), then packages the result with your app. After that first build, you can open the package in Xcode or the Gradle project in Android Studio.
 
-```sh
-bash tests/ReferenceApp/preview.sh ios --run
-```
+Your native code works with the tooling around those IDEs too, including [Figma’s MCP server](https://developers.figma.com/docs/figma-mcp-server/) and [Xcode’s Preview Snapshot MCP tool](https://developer.apple.com/documentation/xcode-release-notes/xcode-27-release-notes).
 
-The first run builds Oahu’s packages and Swift frameworks from source, then builds, installs, and launches the reference app. See the [iOS setup guide](https://github.com/AdamEssenmacher/oahu/blob/main/docs/getting-started-ios.md) for toolchain details.
+### Use native libraries directly
 
-### Android
+Want [Navigation 3](https://developer.android.com/jetpack/androidx/releases/navigation3) in your Compose app? Pull it from Google’s Maven repository and use `NavDisplay` in Kotlin. The .NET app [packages the Android libraries with `Bind="false"`](https://github.com/AdamEssenmacher/oahu/blob/main/docs/child-screens.md#getting-navigation-3-in-a-net-android-app). No binding project. No waiting for an Oahu update.
 
-Install the .NET 11 SDK with the Android workload, JDK 21, Android SDK platform 37, and Build Tools 36.0.0. Set `JAVA_HOME` and `ANDROID_HOME`, and put `adb` on your path. Start an arm64 or x86-64 emulator running Android 9 or later, then use its serial from `adb devices` in the following command.
+The same goes for third-party UI libraries. Add a chart with Swift Package Manager or Gradle. C# supplies the readings. Swift and Kotlin draw the chart. You never have to expose the chart’s API to C#.
 
-```sh
-bash tests/android/ReferenceApp/run.sh emulator-5554
-```
+### Give each screen a clear lifetime
 
-Replace `emulator-5554` with your emulator’s serial. The script builds the packages from source and launches the app. The [Android setup guide](https://github.com/AdamEssenmacher/oahu/blob/main/docs/getting-started-android.md) covers the toolchain in more detail.
+A screen may need to stay alive while it’s hidden, then release its resources when the user is finished with it. Oahu provides a **mount** that gives your app control over that lifetime.
 
-Open **Projects → Agenda** to schedule and complete tasks, or open **Explore** for smaller examples. For iOS, edit the app in `samples/ReferenceApp`. The Android script prints a workspace containing an editable copy under `app/`. The [reference app guide](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/README.md) covers rebuilding changes and running previews.
+When you dispose a mount, Oahu closes the screen, removes its subscriptions, requests cancellation of pending calls that take a token, and disposes resources owned by the screen. In the reference app, the [task list disposes a detail screen’s mount](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/Shared/Planner/TaskBoard.cs) when the task is deleted.
+
+### Start with one screen
+
+In a .NET for iOS or .NET for Android app, you can host an Oahu screen as a `UIViewController` or `View` and [adapt an existing C# view model](https://github.com/AdamEssenmacher/oahu/blob/main/docs/adapters.md). Hosting Oahu screens inside .NET MAUI is an idea for the future.
+
+Build a first screen with the [iOS guide](https://github.com/AdamEssenmacher/oahu/blob/main/docs/getting-started-ios.md) or the [Android guide](https://github.com/AdamEssenmacher/oahu/blob/main/docs/getting-started-android.md). Each walks through a contract, C# view model, native screen, and platform host.
+
+## Understand the cost of the seam
+
+Encoding values has a cost. In early on-device tests, a C# call that updates one integer took around **1.7–2.3 µs** through Oahu, compared with **0.4–0.9 µs** when C# set the value on a native model through a .NET binding. For the small updates tested, the extra time is unlikely to be noticeable on its own. A batch replacing 1,000 rows went the other way. Oahu took **0.58 ms on Android** and **1.74 ms on iOS**, and the binding, which creates and disposes a .NET peer for each row, took **1.91 ms** and **3.32 ms**.
+
+These are early measurements from three runs of default Release builds on a Pixel 9 Pro XL and an iPhone SE (2nd generation), using .NET 11. They time a native call into C# until the native model is updated, without layout or drawing. Results depend on the workload. A 1 MB byte array was faster through the binding, and Oahu allocated more memory for several cases. Read the [benchmark and methodology](https://github.com/AdamEssenmacher/oahu/blob/3f3620bdc471ba1907fc8b753a34456067c7e013/benchmarks/seam/README.md) and the [Android](https://github.com/AdamEssenmacher/oahu/blob/3f3620bdc471ba1907fc8b753a34456067c7e013/benchmarks/seam/results/android/20261218-default-3-runs.md) and [iOS](https://github.com/AdamEssenmacher/oahu/blob/3f3620bdc471ba1907fc8b753a34456067c7e013/benchmarks/seam/results/ios/20261218-default-3-runs.md) results.
 
 ## What could be next?
 
-Oahu keeps the boundary between C# and native code small. A fixed interface carries contract values and calls between the C# view model and the native screen. Oahu generates a C# exporter and a native model for each contract. The platform host connects them through that interface. There’s no need to build and maintain C# bindings for every control or wrap an entire UI framework in a shared abstraction.
-
-That means developers can work in each platform’s own language and tools, adopt native libraries as they become available, and keep sharing the C# logic behind their screens. As those libraries and toolkits evolve, Oahu’s fixed interface stays independent of their individual APIs.
-
-That same boundary gives me a starting point for new hosts and tools. Here are a few ideas I’d like to explore.
+Oahu’s fixed interface is independent of any one UI toolkit’s APIs. That gives me a starting point for new hosts and tools. Here are a few ideas I’d like to explore.
 
 - **GTK and KDE on Linux.** Write GTK or Qt Quick and Kirigami interfaces using their native languages and tools. Each platform would need a host, a model generator, and a wire codec, without requiring C# bindings for the entire UI toolkit.
 - **AppKit on macOS.** Build Mac apps with native windows, menus, and controls alongside shared C# application logic, independent of Mac Catalyst.
