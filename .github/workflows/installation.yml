@@ -31,7 +31,6 @@ jobs:
     env:
       VERSION: ${{ inputs.version }}
       DIGEST: ${{ inputs.digest }}
-      PLATFORM: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -53,12 +52,14 @@ jobs:
       - name: Build the example in the setup guide
         env:
           CANDIDATE: ${{ inputs.candidate }}
+          # MSBuild imports PLATFORM and adds its value to the bin and obj paths.
+          GUIDE_PLATFORM: ${{ matrix.platform }}
         run: |
           args=()
           if [[ $CANDIDATE == true ]]; then args=(--feed artifacts/feed --digest "$DIGEST"); fi
-          if [[ $PLATFORM == Android ]]; then args+=(--output Guide.apk); fi
-          if [[ $PLATFORM == iOS ]]; then args+=(--output Guide.app); fi
-          python3 -B tests/release/consumer.py "$PLATFORM" "$VERSION" "${args[@]}"
+          if [[ $GUIDE_PLATFORM == Android ]]; then args+=(--output Guide.apk); fi
+          if [[ $GUIDE_PLATFORM == iOS ]]; then args+=(--output Guide.app); fi
+          python3 -B tests/release/consumer.py "$GUIDE_PLATFORM" "$VERSION" "${args[@]}"
       - name: Exercise the first SwiftUI screen
         if: matrix.platform == 'iOS'
         run: bash tests/ios/ReferenceApp/run.sh Guide.app -only-testing:ReferenceAppTests/ReferenceAppTests/testCounterRoundTrip
