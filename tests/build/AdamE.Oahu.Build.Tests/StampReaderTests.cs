@@ -517,6 +517,8 @@ public sealed class StampReaderTests : IDisposable
                 reason = unix ? "it is a folder." : null;
                 break;
             case "held with no reading shared":
+                // On Linux and macOS the test holds the file by .NET's lock, which the process's setting can turn off.
+                Assert.SkipWhen(unix && LockingIsOff(), "File locking is off in this process, so nothing holds the file.");
                 File.WriteAllBytes(path, image);
                 held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
                 reason = unix ? "another process holds it with no reading shared." : null;
@@ -557,17 +559,24 @@ public sealed class StampReaderTests : IDisposable
 
     // .NET's setting that turns its file locks off turns the reader's off as well: a file held with no reading shared
     // is then read, as .NET's own open reads it. The switch is the process's, so it is set back; nothing else in these
-    // tests reads it, as .NET itself read it once, when the process opened its first file.
+    // tests reads it, as .NET itself read it once, when the process opened its first file. The test needs a process
+    // where locking is on and the switch is the one to say so: the environment variable, where it says yes or no,
+    // says so over the switch.
     [Fact]
     public void A_file_held_with_no_reading_shared_is_read_once_file_locking_is_off()
     {
         Assert.SkipUnless(
             OperatingSystem.IsLinux() || OperatingSystem.IsMacOS(), "Only Linux and macOS share a file by a lock that can be turned off.");
+        Assert.SkipWhen(LockingIsOff(), "File locking is off in this process, so nothing holds the file.");
+        var variable = Environment.GetEnvironmentVariable(LockingVariable);
+        Assert.SkipWhen(
+            UnixFile.LockingDisabled(variable, true) == UnixFile.LockingDisabled(variable, false),
+            $"{LockingVariable} says whether files are locked in this process, whatever the switch says.");
         var path = Build("App.Contracts", [Screen]).Path(reference: false);
         using var held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
         Assert.Null(StampReader.Read(path).Mvid);
 
-        AppContext.SetSwitch("System.IO.DisableFileLocking", true);
+        AppContext.SetSwitch(LockingSwitch, true);
         try
         {
             var read = StampReader.Read(path);
@@ -577,9 +586,19 @@ public sealed class StampReaderTests : IDisposable
         }
         finally
         {
-            AppContext.SetSwitch("System.IO.DisableFileLocking", false);
+            AppContext.SetSwitch(LockingSwitch, false);
         }
     }
+
+    // .NET's setting that turns its file locks off, by its two names.
+    private const string LockingVariable = "DOTNET_SYSTEM_IO_DISABLEFILELOCKING";
+    private const string LockingSwitch = "System.IO.DisableFileLocking";
+
+    // Whether the setting is on in this process, by either name. A test's own hold on a file is then no lock.
+    private static bool LockingIsOff() =>
+        UnixFile.LockingDisabled(
+            Environment.GetEnvironmentVariable(LockingVariable),
+            AppContext.TryGetSwitch(LockingSwitch, out var off) ? off : null);
 
     // The setting is read as .NET reads it: the environment variable where it says yes or no, in any letter case, and
     // otherwise the switch, which is off when it is not set.
