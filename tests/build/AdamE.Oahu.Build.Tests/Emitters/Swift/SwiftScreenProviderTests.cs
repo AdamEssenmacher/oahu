@@ -26,8 +26,8 @@ public sealed class SwiftScreenProviderTests
 
         Assert.Empty(emitted.Diagnostics);
         Assert.Contains("@objc(OAHUPreviewScreenProvider)\nfinal class PreviewScreenProvider: ", provider, StringComparison.Ordinal);
-        Assert.Contains("    let _model = Preview(connection: OahuRuntime.OahuConnection(port: port))\n", provider, StringComparison.Ordinal);
-        Assert.Contains("        PreviewScreen(model: _model)\n", provider, StringComparison.Ordinal);
+        Assert.Contains("\n    let _model = Preview(connection: OahuRuntime.OahuConnection(port: port))\n", provider, StringComparison.Ordinal);
+        Assert.Contains("\n        PreviewScreen(model: _model)\n", provider, StringComparison.Ordinal);
     }
 
     // Inside the provider, an NSObject, a type nested in NSObject hides a model of its name, as Foundation's
