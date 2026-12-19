@@ -78,7 +78,7 @@ public sealed class OahuFixedValues<TContract>
         ArgumentNullException.ThrowIfNull(list);
         ArgumentNullException.ThrowIfNull(rows);
         var found = Find(list(_model), nameof(list), "a keyed list", "Tasks");
-        ((KeyedListSource<T>)found.Source).Reconcile(rows);
+        ((FixedRows<T>)found).Give(rows);
         found.Given = true;
         return this;
     }
@@ -116,13 +116,19 @@ public sealed class OahuFixedValues<TContract>
 }
 
 /// <summary>
-/// A stream of a fixed model: the source the model's property returns, which holds what the stream was given.
+/// A stream of a fixed model, with the source the model's property returns. A source is made with what the stream is
+/// given, and never changed, so it is bound to no loop until a screen subscribes to it, and holds the value as given: a
+/// source's Set leaves out a value equal to the one it has, as negative zero is to zero, and binds the source to the
+/// loop of the thread that calls it.
 /// </summary>
 internal abstract class FixedStream(StreamModel model)
 {
     public StreamModel Model { get; } = model;
 
-    /// <summary>The source: what the contract's property returns, and what a selector selects.</summary>
+    /// <summary>
+    /// The source: what the contract's property returns, and what a selector selects. Until the stream is given a
+    /// value it is a source of the default, and then another, made with the value.
+    /// </summary>
     public abstract object Source { get; }
 
     /// <summary>The type of the stream's value, or of a keyed list's row.</summary>
@@ -161,7 +167,7 @@ internal abstract class FixedStream(StreamModel model)
 /// <summary>A state. Until it is given a value it holds the default: null, or the empty list.</summary>
 internal sealed class FixedState<T>(StreamModel model) : FixedStream(model)
 {
-    private readonly StateSource<T> _source = new(default!);
+    private StateSource<T> _source = new(default!);
 
     public override object Source => _source;
 
@@ -169,13 +175,13 @@ internal sealed class FixedState<T>(StreamModel model) : FixedStream(model)
 
     public override bool Takes(object? value) => value is T || (value is null && default(T) is null);
 
-    public override void Give(object? value) => _source.Set((T)value!);
+    public override void Give(object? value) => _source = new StateSource<T>((T)value!);
 }
 
 /// <summary>An editable, which accepts each edit as proposed. Until it is given a value it holds the default.</summary>
 internal sealed class FixedEditable<T>(StreamModel model) : FixedStream(model)
 {
-    private readonly EditableSource<T> _source = new(default!);
+    private EditableSource<T> _source = new(default!);
 
     public override object Source => _source;
 
@@ -183,7 +189,7 @@ internal sealed class FixedEditable<T>(StreamModel model) : FixedStream(model)
 
     public override bool Takes(object? value) => value is T || (value is null && default(T) is null);
 
-    public override void Give(object? value) => _source.Set((T)value!);
+    public override void Give(object? value) => _source = new EditableSource<T>((T)value!);
 }
 
 /// <summary>Events, which never occur.</summary>
@@ -198,9 +204,35 @@ internal sealed class FixedEvents<T>(StreamModel model) : FixedStream(model)
 internal sealed class FixedRows<T>(StreamModel model) : FixedStream(model)
     where T : IOahuKeyed
 {
-    public override object Source { get; } = new KeyedListSource<T>();
+    private KeyedListSource<T> _source = new();
+
+    public override object Source => _source;
 
     public override Type Value => typeof(T);
+
+    /// <summary>
+    /// Gives the list its rows, read once, here. The source is one over rows that another system holds, which here
+    /// never change: it reads them at each first subscription, and binds only then.
+    /// </summary>
+    /// <exception cref="ArgumentException">A row is not valid, as <see cref="KeyedListSource{T}.Reconcile"/> says.</exception>
+    public void Give(IEnumerable<T> rows)
+    {
+        T[] kept = [.. rows];
+        var source = KeyedListSource<T>.FromConnection(() => kept, static _ => NoChanges.Instance);
+
+        // A source with no subscription reads its rows for Items, and checks them as Reconcile does.
+        _ = source.Items;
+        _source = source;
+    }
+
+    private sealed class NoChanges : IDisposable
+    {
+        public static readonly NoChanges Instance = new();
+
+        public void Dispose()
+        {
+        }
+    }
 }
 
 /// <summary>
@@ -211,11 +243,11 @@ internal sealed class FixedRows<T>(StreamModel model) : FixedStream(model)
 [RequiresUnreferencedCode("Is created as a proxy of a contract interface by reflection.")]
 internal class FixedModelProxy : DispatchProxy
 {
-    internal Dictionary<MethodInfo, object> Streams { get; set; } = null!;
+    internal Dictionary<MethodInfo, FixedStream> Streams { get; set; } = null!;
 
     /// <inheritdoc />
     protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) =>
-        Streams.TryGetValue(targetMethod!, out var stream) ? stream
+        Streams.TryGetValue(targetMethod!, out var stream) ? stream.Source
         : targetMethod!.ReturnType == typeof(Task) ? Task.CompletedTask
         : null;
 }

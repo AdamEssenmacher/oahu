@@ -31,3 +31,11 @@ public interface IOptionalViewModel
     IOahuState<string?> Note { get; }
     IOahuKeyedList<CardRow> Cards { get; }
 }
+
+/// <summary>A screen of a state and an editable of a double, whose zero has a sign.</summary>
+[OahuContract]
+public interface ISignedViewModel
+{
+    IOahuState<double> Shown { get; }
+    IOahuEditable<double> Amount { get; }
+}

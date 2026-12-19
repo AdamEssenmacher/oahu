@@ -108,7 +108,9 @@ public static class OahuPreviews
     /// </para>
     /// <para>
     /// The streams are those of the signature the contract's registration records. It needs no loop, and can be called
-    /// on any thread.
+    /// on any thread, with or without one: each source is made with its value and not changed, so the model is bound
+    /// to no loop until a screen subscribes to it, as a view model just made is, and a value is held as it was given,
+    /// a negative zero with its sign.
     /// </para>
     /// </remarks>
     /// <typeparam name="TContract">The contract interface, given as the type argument.</typeparam>
@@ -134,7 +136,7 @@ public static class OahuPreviews
 
         var registered = RegisteredContract.Read(contract);
         var streams = new FixedStream[registered.Model.Streams.Length];
-        var getters = new Dictionary<MethodInfo, object>();
+        var getters = new Dictionary<MethodInfo, FixedStream>();
         const BindingFlags Declared =
             BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly;
         try
@@ -144,7 +146,7 @@ public static class OahuPreviews
                 var property = ScreenContract.StreamProperty(contract, stream);
                 var fixedStream = FixedStream.Create(stream, property.PropertyType.GetGenericArguments()[0]);
                 streams[stream.Number] = fixedStream;
-                getters.Add(property.GetMethod!, fixedStream.Source);
+                getters.Add(property.GetMethod!, fixedStream);
             }
 
             // A property the signature lacks would have no source to return.

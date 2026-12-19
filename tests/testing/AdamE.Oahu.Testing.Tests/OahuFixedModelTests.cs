@@ -170,6 +170,79 @@ public sealed class OahuFixedModelTests
         test.Finish();
     }
 
+    // Made inside a run of a test loop, with a value of each kind that is not its default: the model is bound to no
+    // loop, so another test loop opens it, on this thread once the first has ended, and on another thread's too.
+    [Fact]
+    public void A_fixed_model_made_under_one_loop_is_opened_under_another()
+    {
+        static IDefaultsViewModel Make()
+        {
+            IDefaultsViewModel? made = null;
+            using var first = new OahuTestLoop();
+            first.Run(() => made = OahuPreviews.Fixed<IDefaultsViewModel>(values =>
+                Required(values).Set(m => m.Note, "noted").Set(m => m.Names, ["x"]).Rows(m => m.Cards, TwoCards)));
+            first.Finish();
+            return made!;
+        }
+
+        IDefaultsViewModel? elsewhere = null;
+        var maker = new Thread(() => elsewhere = Make());
+        maker.Start();
+        maker.Join();
+
+        foreach (var model in new[] { Make(), elsewhere! })
+        {
+            using var second = new OahuTestLoop();
+            using var screen = second.Open<IDefaultsViewModel>(model);
+
+            Assert.Equal(1, screen.Model.Count.Current);
+            Assert.Equal("t", screen.Model.Title.Current);
+            Assert.Equal("noted", screen.Model.Note.Current);
+            Assert.Equal(["x"], screen.Model.Names.Current);
+            Assert.Equal(TwoCards, screen.Model.Cards.Items);
+            screen.Model.Title.Edit("edited");
+            Assert.Equal("edited", screen.Model.Title.Current);
+            screen.Close();
+            second.Finish();
+        }
+    }
+
+    // A source's Set leaves out a value equal to the one it has, and negative zero equals the zero a source of a
+    // double starts with. A fixed model's source is made with the value, so the first replay has the sign.
+    [Fact]
+    public void A_negative_zero_keeps_its_sign_in_the_model_and_on_the_first_replay()
+    {
+        var model = OahuPreviews.Fixed<ISignedViewModel>(values => values.Set(m => m.Shown, -0.0).Set(m => m.Amount, -0.0));
+
+        Assert.True(double.IsNegative(model.Shown.Current));
+        Assert.True(double.IsNegative(model.Amount.Current));
+
+        using var test = new OahuTestLoop();
+        using var screen = test.Open<ISignedViewModel>(model);
+
+        Assert.True(double.IsNegative(Assert.Single(screen.Received(m => m.Shown))));
+        Assert.True(double.IsNegative(Assert.Single(screen.Received(m => m.Amount))));
+        screen.Close();
+        test.Finish();
+    }
+
+    // The rows are read once, as they are given: what the fixture does to its own list afterwards is not the model's.
+    [Fact]
+    public void The_rows_given_are_read_once()
+    {
+        var rows = new List<CardRow>(TwoCards);
+        var model = OahuPreviews.Fixed<IDefaultsViewModel>(values => Required(values).Rows(m => m.Cards, rows));
+
+        rows.Clear();
+
+        Assert.Equal(TwoCards, model.Cards.Items);
+        using var test = new OahuTestLoop();
+        using var screen = test.Open<IDefaultsViewModel>(model);
+        Assert.Equal(TwoCards, screen.Model.Cards.Items);
+        screen.Close();
+        test.Finish();
+    }
+
     // An internal contract, and one nested in an internal class.
     [Fact]
     public void A_fixed_model_is_made_of_a_contract_that_is_not_public()
