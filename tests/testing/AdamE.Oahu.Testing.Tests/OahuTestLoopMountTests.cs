@@ -130,7 +130,7 @@ public sealed class OahuTestLoopMountTests
     }
 
     [Fact]
-    public void Mount_of_a_contract_with_no_registration_names_it_and_leaves_owned()
+    public void Mount_of_a_contract_with_no_registration_names_it_and_disposes_owned()
     {
         using var test = new OahuTestLoop();
         var owned = new Owned();
@@ -139,7 +139,24 @@ public sealed class OahuTestLoopMountTests
 
         Assert.Equal($"No exporter is registered for contract '{typeof(IUnregistered)}'.", thrown.Message);
         Assert.Null(thrown.InnerException);
-        Assert.Equal(0, owned.Disposals);
+        Assert.Equal(1, owned.Disposals);
+        test.Finish();
+    }
+
+    [Fact]
+    public void An_owned_resource_that_throws_after_creation_failed_is_a_failure_and_the_creations_exception_leaves()
+    {
+        using var test = new OahuTestLoop();
+        var broke = new ArgumentException("Owned broke.");
+
+        var thrown = Record.Exception(() => test.Mount<IUnregistered>(new Child(), new Owned(() => throw broke)));
+
+        Assert.Equal(
+            $"No exporter is registered for contract '{typeof(IUnregistered)}'.",
+            Assert.IsType<InvalidOperationException>(thrown).Message);
+        var failure = Assert.Single(test.TakeFailures());
+        Assert.Same(broke, failure.Exception);
+        Assert.Equal(("Unregistered", null), (failure.ContractName, failure.MemberName));
         test.Finish();
     }
 
@@ -158,7 +175,7 @@ public sealed class OahuTestLoopMountTests
             created.Message + " If Mount inferred the view model's class, pass the contract interface as the type " +
             "argument, as in Mount<IContract>(viewModel).",
             thrown.Message);
-        Assert.Equal(0, owned.Disposals);
+        Assert.Equal(1, owned.Disposals);
         test.Finish();
     }
 
@@ -201,7 +218,7 @@ public sealed class OahuTestLoopMountTests
     }
 
     [Fact]
-    public void Mount_on_a_faulted_loop_throws_and_leaves_owned()
+    public void Mount_on_a_faulted_loop_throws_and_disposes_owned()
     {
         using var test = new OahuTestLoop();
         var source = new StateSource<int>(0);
@@ -211,7 +228,7 @@ public sealed class OahuTestLoopMountTests
 
         Assert.Throws<InvalidOperationException>(() => test.Mount<IChild>(new Child(), owned));
 
-        Assert.Equal(0, owned.Disposals);
+        Assert.Equal(1, owned.Disposals);
         Assert.Throws<OahuFaultException>(test.Finish);
     }
 
@@ -230,7 +247,7 @@ public sealed class OahuTestLoopMountTests
 
     // The core refuses every call into an exporter from code that reads a value, so Mount throws the fault there.
     [Fact]
-    public void Mount_from_code_that_reads_a_value_throws_the_fault_and_leaves_owned_and_no_mount_open()
+    public void Mount_from_code_that_reads_a_value_throws_the_fault_disposes_owned_and_leaves_no_mount_open()
     {
         using var test = new OahuTestLoop();
         var parent = new Child();
@@ -243,7 +260,7 @@ public sealed class OahuTestLoopMountTests
 
         Assert.IsType<OahuFaultException>(refused);
         Assert.True(test.Loop.IsFirstFaultDiagnostic(Assert.IsType<OahuFaultException>(thrown)));
-        Assert.Equal(0, owned.Disposals);
+        Assert.Equal(1, owned.Disposals);
         parentMount.Dispose();
         test.Finish();
     }
@@ -267,9 +284,9 @@ public sealed class OahuTestLoopMountTests
     }
 
     // The drain that ends screen creation delivers a change whose observer faults the loop. Registration then refuses,
-    // and Mount closes the screen it created: owned is untouched, the exporter disposed and no mount is left open.
+    // and Mount closes the screen it created, which disposes the exporter and then owned. No mount is left open.
     [Fact]
-    public void Mount_whose_screen_creation_faults_the_loop_leaves_owned_and_nothing_open()
+    public void Mount_whose_screen_creation_faults_the_loop_disposes_owned_and_leaves_nothing_open()
     {
         using var test = new OahuTestLoop();
         var source = new StateSource<int>(0);
@@ -284,21 +301,54 @@ public sealed class OahuTestLoopMountTests
 
         Assert.Throws<InvalidOperationException>(() => test.Mount<IChild>(child, owned));
 
-        Assert.Equal(0, owned.Disposals);
+        Assert.Equal(1, owned.Disposals);
         child.Exporter!.Run(Child.Fails, []);
         Assert.Empty(test.TakeFailures());
         var fault = Assert.Throws<OahuFaultException>(test.Finish);
         Assert.IsType<FormatException>(fault.InnerException);
     }
 
+    // The test loop issues mount IDs from long.MaxValue, so registration throws. Inside a native call the stand-in
+    // screen's close waits for a later pass, and the fault the call's drain raises ends the test loop before it comes.
+    [Fact]
+    public void Mount_whose_registration_fails_inside_a_native_call_disposes_owned_when_a_fault_ends_the_test_loop()
+    {
+        using var test = new OahuTestLoop(long.MaxValue);
+        var source = new StateSource<int>(0);
+        source.Subscribe(new Observer<int>(value =>
+        {
+            if (value == 1)
+                throw new FormatException("The observer broke.");
+        }));
+        var owned = new Owned();
+        Exception? thrown = null;
+        var disposalsInside = -1;
+
+        var fault = Assert.Throws<OahuFaultException>(() => test.RunAsNativeCall(() =>
+        {
+            thrown = Record.Exception(() => test.Mount<IChild>(new Child(), owned));
+            disposalsInside = owned.Disposals;
+            source.Set(1);
+        }));
+
+        Assert.IsType<OverflowException>(thrown);
+        Assert.Equal(0, disposalsInside);
+        Assert.IsType<FormatException>(fault.InnerException);
+        Assert.Equal(1, owned.Disposals);
+        test.Finish();
+        Assert.Equal(1, owned.Disposals);
+    }
+
     [Fact]
     public void Mount_of_a_null_view_model_throws_ArgumentNullException()
     {
         using var test = new OahuTestLoop();
+        var owned = new Owned();
 
-        var thrown = Assert.Throws<ArgumentNullException>(() => test.Mount<IChild>((IChild)null!));
+        var thrown = Assert.Throws<ArgumentNullException>(() => test.Mount<IChild>((IChild)null!, owned));
 
         Assert.Equal("viewModel", thrown.ParamName);
+        Assert.Equal(0, owned.Disposals);
         test.Finish();
     }
 
