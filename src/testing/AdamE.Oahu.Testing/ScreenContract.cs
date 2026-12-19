@@ -63,6 +63,31 @@ internal sealed class ScreenContract
         }
     }
 
+    /// <summary>The interface's property of a stream its signature has: a get-only property of the stream's kind.</summary>
+    /// <exception cref="InvalidOperationException">
+    /// The interface has no such property. The message starts in lower case, to follow the contract's name.
+    /// </exception>
+    internal static PropertyInfo StreamProperty(Type contract, StreamModel stream)
+    {
+        var definition = stream.Kind switch
+        {
+            StreamKind.State => typeof(IOahuState<>),
+            StreamKind.Editable => typeof(IOahuEditable<>),
+            StreamKind.Events => typeof(IOahuEvents<>),
+            _ => typeof(IOahuKeyedList<>),
+        };
+        var property = contract.GetProperty(stream.Name, Declared);
+        if (property?.GetMethod is null || !property.PropertyType.IsGenericType ||
+            property.PropertyType.GetGenericTypeDefinition() != definition)
+        {
+            throw new InvalidOperationException(
+                $"its signature has the stream {stream.Name}, a {definition.Name[..^2]}, and the interface has no " +
+                "such property.");
+        }
+
+        return property;
+    }
+
     private static ScreenContract Read(Type contract, RegisteredContract registered)
     {
         var model = registered.Model;
@@ -72,29 +97,21 @@ internal sealed class ScreenContract
         var streams = new StreamBinding[model.Streams.Length];
         foreach (var stream in model.Streams)
         {
-            var property = contract.GetProperty(stream.Name, Declared);
-            var (definition, client) = stream.Kind switch
+            var property = StreamProperty(contract, stream);
+            var client = stream.Kind switch
             {
-                StreamKind.State => (typeof(IOahuState<>), typeof(ClientState<>)),
-                StreamKind.Editable => (typeof(IOahuEditable<>), typeof(ClientEditable<>)),
-                StreamKind.Events => (typeof(IOahuEvents<>), typeof(ClientEvents<>)),
-                _ => (typeof(IOahuKeyedList<>), typeof(ClientKeyedList<>)),
+                StreamKind.State => typeof(ClientState<>),
+                StreamKind.Editable => typeof(ClientEditable<>),
+                StreamKind.Events => typeof(ClientEvents<>),
+                _ => typeof(ClientKeyedList<>),
             };
-            if (property?.GetMethod is not { } getter || !property.PropertyType.IsGenericType ||
-                property.PropertyType.GetGenericTypeDefinition() != definition)
-            {
-                throw new InvalidOperationException(
-                    $"its signature has the stream {stream.Name}, a {definition.Name[..^2]}, and the interface has no " +
-                    "such property.");
-            }
-
             var value = property.PropertyType.GetGenericArguments()[0];
             var codec = stream.Kind == StreamKind.KeyedList
                 ? codecs.Batch(stream.Type, value)
                 : codecs.For(stream.Type, value, $"Stream {stream.Name}'s value");
             var edit = model.Members.FirstOrDefault(member => member.EditedStream == stream.Number);
             streams[stream.Number] = new StreamBinding(stream, client.MakeGenericType(value), codec, edit?.Number);
-            calls.Add(getter, new Binding(stream.Number, null));
+            calls.Add(property.GetMethod!, new Binding(stream.Number, null));
         }
 
         var members = new MemberBinding[model.Members.Length];

@@ -95,7 +95,7 @@ The Kotlin runtime, the Kotlin emitter and the Android host build on the shared 
 
 These need no new platform. Each starts in C# and covers iOS and Android together.
 
-- [x] **Previews from C# fixtures.** A preview's state written once, in C#, as a method that returns a view model. A build runs it through the generated exporter, captures what its screen would first receive, and generates a catalog of named previews for SwiftUI and for Compose, in debug builds only. An app declares its fixtures' project, and its build [captures them and generates the catalogs](previews.md#in-an-apps-build).
+- [x] **Previews from C# fixtures.** A preview's state written once, in C#, as a method that returns a view model, or a [fixed model](previews.md#fixed-values) of values given by hand. A build runs it through the generated exporter, captures what its screen would first receive, and generates a catalog of named previews for SwiftUI and for Compose, in debug builds only. An app declares its fixtures' project, and its build [captures them and generates the catalogs](previews.md#in-an-apps-build).
 - [x] **A test screen.** A stand-in for the native side of a contract in a C# test: it shows what crossed the seam, in the contract's own types, and edits and calls through the exporter.
 - [x] **Failures and faults that say where they came from.** The contract and the member or stream of each, and why a screen could not show.
 - [x] **Tracing.** Events for a screen's opening and closing, and a list of the screens that are open.
