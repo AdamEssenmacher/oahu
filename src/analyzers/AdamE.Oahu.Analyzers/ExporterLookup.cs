@@ -104,7 +104,9 @@ internal static class ExporterLookup
         // A receiver is an instance of its type when that is a class or struct. One typed as a type parameter is an
         // instance of every class reached through its constraints, also through a type parameter it is constrained to,
         // and the method's ordinal is marked for it when any of those classes marks it. Each type parameter is read once.
-        // The set of those read is made only for a receiver typed as a type parameter.
+        // The set of those read is made only for a receiver typed as a type parameter. An interface constraint is not
+        // read, on purpose: whether the method would implement that interface's method for a class derived from the
+        // constraint's class cannot be asked of a type parameter, and signatures are not matched by hand.
         private bool MarkedThroughReceiver(ITypeSymbol? receiver, IMethodSymbol definition, int ordinal,
             HashSet<ITypeParameterSymbol>? visited = null)
         {
