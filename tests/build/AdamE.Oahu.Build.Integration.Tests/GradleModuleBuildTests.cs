@@ -390,6 +390,8 @@ public sealed class GradleModuleBuildTests : IDisposable
     [InlineData("build-logic/convention/build/a", false)]
     [InlineData("build-logic/.gradle/a", false)]
     [InlineData("build-logic/.kotlin/a", false)]
+    [InlineData("build-logic/.DS_Store", false)]
+    [InlineData("build-logic/.git/HEAD", false)]
     [InlineData("build/a", false)]
     [InlineData("Other/b.kt", false)]
     [InlineData("build-logic/convention/src/main/kotlin/Plugin.kt", true, true)]

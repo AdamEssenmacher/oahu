@@ -115,8 +115,9 @@
         - the root's Gradle scripts and properties, oahu.local.properties among them, its gradle folder, which holds the
           wrapper's files and version catalogs, buildSrc but for what its build writes, and the wrapper's scripts;
         - every file of each other build under the root, a folder with a settings script of its own, as an included
-          build such as build-logic, but for each of its projects' build, .gradle and .kotlin outside the module's
-          folder and the gradle folder;
+          build such as build-logic, but for what tools write in each of its projects: its build, .gradle, .kotlin,
+          .idea, .cxx, .git and .vs outside the module's folder, the gradle folder and buildSrc, and Finder's .DS_Store
+          outside the gradle folder and buildSrc;
         - the OahuGradleInput items, as an included build outside the root;
         - these targets and the init script;
         - and the settings: the variant, the module's path and coordinates, the runtime's version and repository, the
@@ -143,7 +144,7 @@
         </ItemGroup>
         <PropertyGroup>
             <_OahuGradleNestedFiles>@(_OahuGradleNestedBuild->'%(RootDir)%(Directory)**/*')</_OahuGradleNestedFiles>
-            <_OahuGradleNestedExcludes>@(_OahuGradleScript->'%(RootDir)%(Directory)build/**;%(RootDir)%(Directory).gradle/**;%(RootDir)%(Directory).kotlin/**')</_OahuGradleNestedExcludes>
+            <_OahuGradleNestedExcludes>@(_OahuGradleScript->'%(RootDir)%(Directory)build/**;%(RootDir)%(Directory).gradle/**;%(RootDir)%(Directory).kotlin/**;%(RootDir)%(Directory).idea/**;%(RootDir)%(Directory).cxx/**;%(RootDir)%(Directory)**/.DS_Store;%(RootDir)%(Directory).git/**;%(RootDir)%(Directory).vs/**')</_OahuGradleNestedExcludes>
         </PropertyGroup>
         <ItemGroup>
             <_OahuGradleInput Include="$(_OahuGradleModuleFolder)**/*" Exclude="$(_OahuGradleModuleExcludes)" />
