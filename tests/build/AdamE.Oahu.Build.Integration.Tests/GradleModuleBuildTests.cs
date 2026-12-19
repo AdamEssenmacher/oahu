@@ -58,6 +58,13 @@ public sealed class GradleModuleBuildTests : IDisposable
     private string Work(string configuration = "Debug") =>
         Path.Combine(_app.Root, "App", "obj", configuration, AppBuild.Framework, "oahu", "gradle") + S;
 
+    // The work folder of a Debug build with the properties given: in the IntermediateOutputPath one of them names, or
+    // in obj.
+    private string WorkOf(string[] properties) =>
+        properties.Where(property => property.StartsWith("-p:IntermediateOutputPath=", StringComparison.Ordinal))
+            .Select(property => Path.GetFullPath(Path.Combine(_app.Root, "App", property.Split('=', 2)[1], "oahu", "gradle")) + S)
+            .SingleOrDefault() ?? Work();
+
     // The target with an Android build's properties, and those given after them.
     private BuildRun Build(params string[] properties) => _app.MSBuild(
     [
@@ -369,23 +376,66 @@ public sealed class GradleModuleBuildTests : IDisposable
         Assert.Single(_gradle.Runs);
     }
 
+    // A module that is the project's folder holds the project's bin and obj, and the work folder, with the list of inputs
+    // and the stamp, in obj or, with an IntermediateOutputPath outside it, beside it: none is an input, so builds with
+    // nothing else changed run Gradle once. A source of the module is still an input with the intermediate folder moved.
+    [Theory]
+    [InlineData("bin/a", false)]
+    [InlineData("tmpobj/oahu/gradle/a", false, "-p:IntermediateOutputPath=tmpobj/")]
+    [InlineData("src/main/kotlin/Screen.kt", true, "-p:IntermediateOutputPath=tmpobj/")]
+    public void A_module_that_is_the_projects_folder_reruns_Gradle_only_for_a_change_outside_its_bin_obj_and_work_folder(string file, bool reruns, params string[] properties)
+    {
+        var gradle = new GradleStub(Path.Combine(_app.Root, "App"), Path.Combine(_app.Root, "gradle-stub-app"));
+        File.WriteAllText(Path.Combine(_app.Root, "App", "build.gradle.kts"), "plugins { }\n");
+        Build(["-p:Module=.", .. properties]).Succeeded();
+        var path = Path.Combine(_app.Root, "App", file);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, "one");
+        Build(["-p:Module=.", .. properties]).Succeeded();
+        Build(["-p:Module=.", .. properties]).Succeeded();
+
+        Assert.Equal(":", gradle.Last("OAHU_GRADLE_MODULE"));
+        Assert.Equal(WorkOf(properties), gradle.Last("OAHU_GRADLE_WORK"));
+        Assert.Equal(reruns ? 2 : 1, gradle.Runs.Count);
+    }
+
     // Each a change of one kind of input, by content, which reruns Gradle; and files that tools write, which do not.
+    // build-logic is a build of its own in the root, as pluginManagement { includeBuild("build-logic") } includes, and
+    // its project convention has a package named build. With groovy, the root's settings script and build-logic's
+    // scripts are Groovy's.
     [Theory]
     [InlineData("Screens/build.gradle.kts", true)]
     [InlineData("Screens/src/main/kotlin/Screen.kt", true)]
     [InlineData("gradle.properties", true)]
     [InlineData("gradle/libs.versions.toml", true)]
     [InlineData("buildSrc/build.gradle.kts", true)]
+    [InlineData("build-logic/convention/src/main/kotlin/Plugin.kt", true)]
+    [InlineData("build-logic/convention/src/main/kotlin/build/Plugin.kt", true)]
     [InlineData("../Shared/input.txt", true)]
     [InlineData("Screens/build/outputs/a.aar", false)]
     [InlineData("Screens/.gradle/a", false)]
     [InlineData("Screens/.kotlin/a", false)]
     [InlineData("Screens/.idea/a.xml", false)]
     [InlineData("buildSrc/build/a", false)]
+    [InlineData("build-logic/convention/build/a", false)]
+    [InlineData("build-logic/.gradle/a", false)]
+    [InlineData("build-logic/.kotlin/a", false)]
+    [InlineData("build-logic/.DS_Store", false)]
+    [InlineData("build-logic/convention/src/main/kotlin/.DS_Store", false)]
+    [InlineData("build-logic/.git/HEAD", false)]
     [InlineData("build/a", false)]
     [InlineData("Other/b.kt", false)]
-    public void A_changed_input_reruns_Gradle_and_a_tools_file_does_not(string file, bool reruns)
+    [InlineData("build-logic/convention/src/main/kotlin/Plugin.kt", true, true)]
+    [InlineData("build-logic/convention/build/a", false, true)]
+    [InlineData("Other/b.kt", false, true)]
+    public void A_changed_input_reruns_Gradle_and_a_tools_file_does_not(string file, bool reruns, bool groovy = false)
     {
+        var script = groovy ? ".gradle" : ".gradle.kts";
+        if (groovy)
+            File.Move(Path.Combine(Android, "settings.gradle.kts"), Path.Combine(Android, "settings.gradle"));
+        Directory.CreateDirectory(Path.Combine(Android, "build-logic", "convention"));
+        File.WriteAllText(Path.Combine(Android, "build-logic", $"settings{script}"), "include(\"convention\")\n");
+        File.WriteAllText(Path.Combine(Android, "build-logic", "convention", $"build{script}"), groovy ? "plugins { id 'groovy-gradle-plugin' }\n" : "plugins { `kotlin-dsl` }\n");
         var path = Path.GetFullPath(Path.Combine(Android, file));
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, "one");
@@ -395,6 +445,84 @@ public sealed class GradleModuleBuildTests : IDisposable
         Build().Succeeded();
 
         Assert.Equal(reruns ? 2 : 1, _gradle.Runs.Count);
+    }
+
+    // The Gradle root above the project's folder, as a repository's, where the SDK's default excludes reach only the
+    // project's folder: a build under the root, as build-logic, is an input, but the search for other builds still
+    // skips a folder under the root whose name starts with a dot, and the project's obj, so a build in one is no input.
+    [Theory]
+    [InlineData("build-logic", true)]
+    [InlineData(".cache/build-logic", false)]
+    [InlineData("App/obj/build-logic", false)]
+    public void With_the_root_above_the_projects_folder_a_build_under_it_is_an_input_and_one_in_a_folder_the_search_skips_is_not(string folder, bool reruns)
+    {
+        File.Delete(Path.Combine(Android, "settings.gradle.kts"));
+        var gradle = new GradleStub(_app.Root, Path.Combine(_app.Root, "gradle-stub-root"));
+        var build = Path.Combine(_app.Root, folder);
+        Directory.CreateDirectory(build);
+        File.WriteAllText(Path.Combine(build, "settings.gradle.kts"), "");
+        File.WriteAllText(Path.Combine(build, "Plugin.kt"), "one");
+        Build().Succeeded();
+
+        File.WriteAllText(Path.Combine(build, "Plugin.kt"), "two");
+        Build().Succeeded();
+
+        Assert.Equal(_app.Root + S, gradle.Last("OAHU_GRADLE_ROOT"));
+        Assert.Equal(reruns ? 2 : 1, gradle.Runs.Count);
+    }
+
+    // The Gradle root above the project's folder, with the module beside it, and a settings script in the project's
+    // folder, which makes that folder another build under the root: the project's obj and bin, and the work folder, in
+    // obj or, with an IntermediateOutputPath outside it, beside it, where Gradle writes too, are no inputs of that build,
+    // so builds with nothing changed run Gradle once, and a change of another file of the build reruns it.
+    [Theory]
+    [InlineData("App/src/main/kotlin/Plugin.kt", true)]
+    [InlineData("App/obj/a", false)]
+    [InlineData("App/bin/a", false)]
+    [InlineData("App/src/main/kotlin/Plugin.kt", true, "-p:IntermediateOutputPath=tmpobj/")]
+    [InlineData("App/tmpobj/oahu/gradle/build/Screens/a", false, "-p:IntermediateOutputPath=tmpobj/")]
+    public void With_the_projects_folder_a_build_under_the_root_Gradle_reruns_only_for_a_change_outside_its_bin_obj_and_work_folder(string file, bool reruns, params string[] properties)
+    {
+        File.Delete(Path.Combine(Android, "settings.gradle.kts"));
+        var gradle = new GradleStub(_app.Root, Path.Combine(_app.Root, "gradle-stub-root"));
+        Directory.CreateDirectory(Path.Combine(_app.Root, "Screens"));
+        File.WriteAllText(Path.Combine(_app.Root, "Screens", "build.gradle.kts"), "plugins { }\n");
+        File.WriteAllText(Path.Combine(_app.Root, "App", "settings.gradle.kts"), "");
+        var path = Path.Combine(_app.Root, file);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, "one");
+        Build(["-p:Module=../Screens", .. properties]).Succeeded();
+        Build(["-p:Module=../Screens", .. properties]).Succeeded();
+        Build(["-p:Module=../Screens", .. properties]).Succeeded();
+        Assert.Single(gradle.Runs);
+
+        File.WriteAllText(path, "two");
+        Build(["-p:Module=../Screens", .. properties]).Succeeded();
+
+        Assert.Equal(_app.Root + S, gradle.Last("OAHU_GRADLE_ROOT"));
+        Assert.Equal(":Screens", gradle.Last("OAHU_GRADLE_MODULE"));
+        Assert.Equal(WorkOf(properties), gradle.Last("OAHU_GRADLE_WORK"));
+        Assert.Equal(reruns ? 2 : 1, gradle.Runs.Count);
+    }
+
+    // An IntermediateOutputPath or OutputPath that holds the module, as the Gradle build's folder: leaving it out would
+    // leave out the module's sources too, and the build would keep an AAR built from older ones.
+    [Theory]
+    [InlineData("-p:OutputPath=Android/")]
+    [InlineData("-p:IntermediateOutputPath=Android/")]
+    public void An_intermediate_or_output_folder_that_holds_the_module_hides_none_of_its_sources(string property)
+    {
+        var path = Path.Combine(Module, "src", "main", "kotlin", "Screen.kt");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, "one");
+        Build(property).Succeeded();
+        Build(property).Succeeded();
+        Assert.Single(_gradle.Runs);
+
+        File.WriteAllText(path, "two");
+        Build(property).Succeeded();
+
+        Assert.Equal(2, _gradle.Runs.Count);
     }
 
     [Fact]
