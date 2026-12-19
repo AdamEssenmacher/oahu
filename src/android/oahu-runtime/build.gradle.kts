@@ -1,10 +1,13 @@
+import groovy.json.JsonSlurper
 import groovy.xml.MarkupBuilder
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.util.zip.ZipFile
 import javax.inject.Inject
+import javax.xml.parsers.DocumentBuilderFactory
 import org.gradle.process.ExecOperations
 import org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation
+import org.w3c.dom.Element
 
 plugins {
     alias(libs.plugins.kotlin.jvm)
@@ -15,26 +18,36 @@ plugins {
 // cannot be replaced by another Gradle run between their build and the .NET build moving the JARs out.
 providers.gradleProperty("oahuBuildDirectory").orNull?.let { layout.buildDirectory.set(file(it)) }
 
-// Google's copy of Maven Central first, as in settings.gradle.kts, which says why. R8 is published only to Google's
-// Maven repository, so it is asked for there alone.
+// Google's copy of Maven Central first, as in settings.gradle.kts, which says why. R8 and AndroidX are published only to
+// Google's Maven repository, so they are asked for there alone.
 repositories {
     exclusiveContent {
         forRepository { google() }
-        filter { includeModule("com.android.tools", "r8") }
+        filter {
+            includeModule("com.android.tools", "r8")
+            includeGroupByRegex("androidx.*")
+        }
     }
     maven("https://maven-central.storage-download.googleapis.com/maven2/") { name = "MavenCentralMirror" }
     mavenCentral()
 }
 
+// Built for the oldest Kotlin and JVM target a module that uses the runtime may have, which kotlinFloorCheck below
+// checks: the language version of the catalog's kotlin-floor, and JVM 1.8, as the standard library and coroutines are.
+// A module cannot inline bytecode built for a higher target than its own.
 java {
-    sourceCompatibility = JavaVersion.VERSION_17
-    targetCompatibility = JavaVersion.VERSION_17
+    sourceCompatibility = JavaVersion.VERSION_1_8
+    targetCompatibility = JavaVersion.VERSION_1_8
 }
 
 kotlin {
     explicitApi()
+    val floor = libs.versions.kotlin.floor.get()
+    coreLibrariesVersion = floor
     compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8)
+        languageVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.fromVersion(floor.substringBeforeLast('.')))
+        apiVersion.set(languageVersion)
         allWarningsAsErrors.set(true)
         // The runtime and its own tests use the surface it marks for generated code.
         optIn.add("com.adamessenmacher.oahu.runtime.OahuGeneratedApi")
@@ -48,6 +61,7 @@ val animalSniffer = configurations.create("animalSniffer")
 val androidSignature = configurations.create("androidSignature")
 val r8 = configurations.create("r8")
 val kotlinCompiler = configurations.create("kotlinCompiler")
+val kotlinFloorCompiler = configurations.create("kotlinFloorCompiler")
 
 dependencies {
     // Check the shipped bytecode against the APIs available on Android 9.
@@ -56,6 +70,7 @@ dependencies {
     androidSignature(variantOf(libs.android.signature.api28) { artifactType("signature") })
     r8(libs.r8)
     kotlinCompiler(libs.kotlin.compiler.embeddable)
+    kotlinFloorCompiler(libs.kotlin.compiler.embeddable.floor)
     // Events are a Flow and a keyed list a StateFlow in the surface generated code calls.
     api(libs.kotlinx.coroutines.core)
 
@@ -394,7 +409,7 @@ abstract class GeneratedApiOptInCheck @Inject constructor(private val exec: Exec
             isIgnoreExitValue = true
             classpath = compiler
             mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
-            args("-no-stdlib", "-no-reflect", "-jvm-target", "17", "-module-name", "outside-the-runtime")
+            args("-no-stdlib", "-no-reflect", "-jvm-target", "1.8", "-module-name", "outside-the-runtime")
             args("-classpath", this@GeneratedApiOptInCheck.classpath.asPath, "-d", directory.resolve("classes").absolutePath)
             args(files.map { it.absolutePath })
             standardOutput = output
@@ -405,7 +420,8 @@ abstract class GeneratedApiOptInCheck @Inject constructor(private val exec: Exec
 }
 
 // What a module that depends on the runtime compiles against: the runtime's API variant, so its JAR and its api
-// dependencies only. The samples' own test library is declared beside it.
+// dependencies only. The samples' own test library is declared beside it, and Compose's runtime, whose snapshot state
+// the Kotlin emitter's models hold.
 val optInCheckClasspath = configurations.create("optInCheckClasspath") {
     isCanBeConsumed = false
     isCanBeResolved = true
@@ -422,6 +438,7 @@ val optInCheckClasspath = configurations.create("optInCheckClasspath") {
 dependencies {
     optInCheckClasspath(project(":oahu-runtime"))
     optInCheckClasspath(libs.junit)
+    optInCheckClasspath(libs.compose.runtime)
 }
 
 val generatedApiOptInCheck = tasks.register<GeneratedApiOptInCheck>("generatedApiOptInCheck") {
@@ -444,3 +461,104 @@ val generatedApiOptInCheck = tasks.register<GeneratedApiOptInCheck>("generatedAp
 }
 
 tasks.check { dependsOn(generatedApiOptInCheck) }
+
+/**
+ * Checks that a module on the Kotlin language version the runtime is built for, at JVM target 1.8, can compile against
+ * it. The runtime JAR's Kotlin metadata must be of the language version of the catalog's kotlin-floor, and its POM and
+ * Gradle module file must ask for kotlin-floor's standard library. Then kotlin-floor's compiler compiles the samples
+ * written as generated code and the Kotlin emitter's checked-in output at JVM target 1.8, against the runtime as a
+ * module that depends on it sees it. Finding none of that output fails the check.
+ */
+abstract class KotlinFloorCheck @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
+    @get:Input abstract val floor: Property<String>
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val runtimeJar: RegularFileProperty
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val pom: RegularFileProperty
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val moduleMetadata: RegularFileProperty
+    @get:Classpath abstract val compiler: ConfigurableFileCollection
+    @get:Classpath abstract val classpath: ConfigurableFileCollection
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val sources: ConfigurableFileCollection
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val emitterOutput: ConfigurableFileCollection
+    @get:OutputDirectory abstract val workDirectory: DirectoryProperty
+
+    @TaskAction
+    fun check() {
+        val floor = floor.get()
+        val language = floor.substringBeforeLast('.')
+        // A moved or renamed folder of the emitter's output would otherwise leave only the samples to compile.
+        if (emitterOutput.isEmpty) {
+            throw GradleException("The check found none of the Kotlin emitter's checked-in output to compile.")
+        }
+        val metadata = ZipFile(runtimeJar.get().asFile).use { jar ->
+            jar.entries().asSequence().filter { it.name.endsWith(".kotlin_module") }.map { entry ->
+                // A .kotlin_module file starts with its metadata version: the number of parts, then each part.
+                DataInputStream(jar.getInputStream(entry)).use { input -> List(input.readInt()) { input.readInt() } }
+                    .joinToString(".")
+            }.toList()
+        }
+        val pomStdlib = stdlibInPom(pom.get().asFile)
+        val moduleStdlib = stdlibInModule(moduleMetadata.get().asFile)
+        val problems = listOfNotNull(
+            "its Kotlin metadata is $metadata".takeIf { metadata.isEmpty() || metadata.any { !it.startsWith("$language.") } },
+            "its POM asks for kotlin-stdlib $pomStdlib".takeIf { pomStdlib.isEmpty() || pomStdlib.any { it != floor } },
+            "its Gradle module file asks for kotlin-stdlib $moduleStdlib"
+                .takeIf { moduleStdlib.isEmpty() || moduleStdlib.any { it != floor } },
+        )
+        if (problems.isNotEmpty()) {
+            throw GradleException(
+                "The runtime must be built for Kotlin $floor, the catalog's kotlin-floor, but ${problems.joinToString("; ")}."
+            )
+        }
+
+        val work = workDirectory.get().asFile
+        work.deleteRecursively()
+        val files = sources.files + emitterOutput.files
+        val output = ByteArrayOutputStream()
+        val result = exec.javaexec {
+            isIgnoreExitValue = true
+            classpath = compiler
+            mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
+            args("-no-stdlib", "-no-reflect", "-jvm-target", "1.8", "-module-name", "outside-the-runtime")
+            args("-classpath", this@KotlinFloorCheck.classpath.asPath, "-d", work.resolve("classes").absolutePath)
+            args(files.map { it.absolutePath })
+            standardOutput = output
+            errorOutput = output
+        }
+        if (result.exitValue != 0) {
+            throw GradleException("Generated code did not compile with Kotlin $floor at JVM target 1.8:\n$output")
+        }
+        logger.lifecycle("Kotlin $floor compiled ${files.size} files of generated code at JVM target 1.8.")
+    }
+
+    private fun stdlibInPom(file: File): List<String> {
+        val dependencies = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file)
+            .getElementsByTagName("dependency")
+        return (0 until dependencies.length).map { dependencies.item(it) as Element }
+            .filter { it.getElementsByTagName("artifactId").item(0)?.textContent == "kotlin-stdlib" }
+            .map { it.getElementsByTagName("version").item(0)?.textContent.toString() }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun stdlibInModule(file: File): List<String> =
+        ((JsonSlurper().parse(file) as Map<String, Any?>)["variants"] as List<Map<String, Any?>>)
+            .flatMap { (it["dependencies"] as List<Map<String, Any?>>?).orEmpty() }
+            .filter { it["module"] == "kotlin-stdlib" }
+            .map { (it["version"] as Map<String, Any?>?)?.get("requires").toString() }
+}
+
+val kotlinFloorCheck = tasks.register<KotlinFloorCheck>("kotlinFloorCheck") {
+    group = "verification"
+    description = "Check that a module on the runtime's Kotlin language version and JVM target can compile against it."
+    floor.set(libs.versions.kotlin.floor)
+    runtimeJar.set(tasks.jar.flatMap { it.archiveFile })
+    pom.fileProvider(tasks.named<GenerateMavenPom>("generatePomFileForOahuPublication").map { it.destination })
+    moduleMetadata.set(tasks.named<GenerateModuleMetadata>("generateMetadataFileForOahuPublication").flatMap { it.outputFile })
+    compiler.from(kotlinFloorCompiler)
+    classpath.from(optInCheckClasspath)
+    val samples = layout.projectDirectory.dir("src/test/kotlin/com/example/generated")
+    sources.from(samples.file("SampleModel.kt"), samples.file("SampleModelTest.kt"))
+    // The emitter's checked-in output that oahu-emitter-vectors compiles.
+    emitterOutput.from(fileTree("../oahu-emitter-vectors/src") { include("oahu*/kotlin/**/*.kt") })
+    workDirectory.set(layout.buildDirectory.dir("verification/kotlinFloorCheck"))
+}
+
+tasks.check { dependsOn(kotlinFloorCheck) }
