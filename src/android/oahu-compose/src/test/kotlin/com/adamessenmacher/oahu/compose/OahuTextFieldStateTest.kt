@@ -1077,8 +1077,8 @@ class OahuTextFieldStateTest {
         assertEquals(listOf("ax👍b"), model.proposals)
     }
 
-    // Compose reports a change by the units that changed, so a grapheme typed over another that shares a code point
-    // with it is a change that starts or ends inside the selected grapheme. It replaces that whole grapheme.
+    // Compose reports a change by the UTF-16 units that changed, so a grapheme typed over one that starts or ends with
+    // the same units is a change that starts or ends inside the selected grapheme. It replaces that whole grapheme.
 
     /** raf:fa162de778. Both emoji start with U+D83D, so Compose reports only the low half as changed. */
     @Test
