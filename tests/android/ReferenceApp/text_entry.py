@@ -1,0 +1,143 @@
+"""Type into a text field through the keyboard and check that the field holds what was typed."""
+
+import re
+import time
+
+# `adb shell input text` goes through the soft keyboard, so the keyboard decides what reaches the field. It can drop
+# the first key while its connection to a newly focused field starts, and it can replace a word when Enter commits it.
+# The accessibility tree shows focus but not the keyboard. When the first key was lost on API 36, Gboard had already
+# started input on the field and then timed out on its connection, so `dumpsys input_method` saying input had started
+# would not have shown the problem. So the field is checked instead, and the typed part is typed again a few times,
+# each time printed. Each attempt has as long as wait_for gives a label.
+attempts = 3
+wait = 45
+
+
+def escape(text):
+    # The device's shell reads the command, and `input text` reads %s as a space. Only what the checks type passes.
+    if not re.fullmatch(r"[A-Za-z0-9 ]+", text):
+        raise ValueError(f"Expected letters, digits and spaces to type, not {text!r}")
+    return text.replace(" ", "%s")
+
+
+def fields(nodes):
+    return [node for node in nodes if node.get("class") == "android.widget.EditText"]
+
+
+def shown(text):
+    return "no text field" if text is None else repr(text)
+
+
+def failure(message, history):
+    # What each attempt left follows the message, so a failed check's output shows every attempt.
+    return AssertionError(" ".join([message, *history]))
+
+
+def focused_field(screen, holds, deadline):
+    # The tapped field, once it has focus and holds what it should. Its place among the text fields finds it again
+    # after a commit has moved focus away.
+    found = "no focused text field"
+    while True:
+        for index, node in enumerate(fields(screen())):
+            if node.get("focused") == "true":
+                if node.get("text", "") == holds:
+                    return index
+                found = repr(node.get("text", ""))
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"Expected a focused text field holding {holds!r}, found {found}")
+        time.sleep(0.3)
+
+
+def settle(screen, index, want, deadline, *, twice):
+    # The field's text once it holds `want`, in two reads in a row when `twice`, or once two reads in a row agree on
+    # other text: the keyboard has stopped changing it. At the deadline, the text of the last read.
+    previous = object()
+    while True:
+        found = fields(screen())
+        text = found[index].get("text", "") if index < len(found) else None
+        if text == previous or (text == want and not twice) or time.monotonic() >= deadline:
+            return text
+        previous = text
+        time.sleep(0.3)
+
+
+def refocus(screen, adb, index, deadline, history):
+    # A commit can leave the field without focus. Tap it once, as tap_node would, and wait for focus to return.
+    tapped = False
+    while True:
+        found = fields(screen())
+        node = found[index] if index < len(found) else None
+        if node is not None and node.get("focused") == "true":
+            return node.get("text", "")
+        if node is not None and not tapped:
+            left, top, right, bottom = map(int, re.findall(r"-?\d+", node.get("bounds")))
+            adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
+            tapped = True
+        elif time.monotonic() >= deadline:
+            problem = "take focus again" if node is not None else "stay on screen"
+            raise failure(f"Expected the text field to {problem}.", history)
+        time.sleep(0.3)
+
+
+def type_text(screen, adb, text, *, prefix="", replacing=None, shows=None, commit=None):
+    """Type text into the focused text field, which the caller has tapped, and return once the field holds it.
+
+    prefix     what the field holds before typing and keeps. The text goes at its end, and only what follows it is
+               ever deleted.
+    replacing  instead, what the field holds before typing, selected and typed over. The select-all key needs
+               `input keycombination`, which API 28 lacks.
+    shows      what the field holds afterwards when the app changes the keys, such as to uppercase. By default the
+               prefix followed by the text.
+    commit     a key that commits the text, such as ENTER. It is sent once the field holds the text, and the field is
+               checked again after it.
+    """
+    keys = escape(text)
+    expected = prefix + text if shows is None else shows
+    if replacing is not None and prefix:
+        raise ValueError("Expected a prefix or text to replace, not both")
+    if not expected.startswith(prefix):
+        raise ValueError(f"Expected {expected!r} to start with {prefix!r}")
+    history = []
+
+    def record(attempt, held, stage):
+        # Keep what the attempt left, and print it when another attempt follows. A field that lost the prefix, or that
+        # went away, fails here: what to delete would be a guess.
+        history.append(f"Attempt {attempt} left {shown(held)} {stage}.")
+        if held is None:
+            raise failure("Expected the text field to stay on screen.", history)
+        if not held.startswith(prefix):
+            raise failure(f"Expected the field to keep {prefix!r} ahead of the typed text, so nothing more was typed.",
+                          history)
+        if attempt < attempts:
+            print(f"{history[-1]} Typing {text!r} again, attempt {attempt + 1} of {attempts}.")
+
+    deadline = time.monotonic() + wait
+    index = focused_field(screen, prefix if replacing is None else replacing, deadline)
+    if replacing is not None:
+        adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
+    elif prefix:
+        adb("shell", "input", "keyevent", "KEYCODE_MOVE_END")
+    for attempt in range(1, attempts + 1):
+        if attempt > 1:
+            deadline = time.monotonic() + wait
+            held = refocus(screen, adb, index, deadline, history)
+            if not held.startswith(prefix):
+                record(attempt, held, "before typing again")  # Fails.
+            if len(held) > len(prefix):
+                # Clear only what follows the prefix. API 28 has no select-all key.
+                adb("shell", "input", "keyevent", "KEYCODE_MOVE_END", *["DEL"] * (len(held) - len(prefix)))
+                held = settle(screen, index, prefix, deadline, twice=False)
+                if held != prefix:
+                    record(attempt, held, f"after clearing back to {prefix!r}")
+                    continue
+        adb("shell", "input", "text", keys)
+        held = settle(screen, index, expected, deadline, twice=commit is None)
+        stage = f"after typing {text!r}"
+        if held == expected and commit is not None:
+            adb("shell", "input", "keyevent", commit)
+            held = settle(screen, index, expected, deadline, twice=True)
+            stage = f"after {commit}"
+        if held == expected:
+            return
+        record(attempt, held, stage)
+    raise failure(f"Expected the field to hold {expected!r}.", history)
