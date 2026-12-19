@@ -371,7 +371,8 @@ public sealed class GradleModuleBuildTests : IDisposable
 
     // Each a change of one kind of input, by content, which reruns Gradle; and files that tools write, which do not.
     // build-logic is a build of its own in the root, as pluginManagement { includeBuild("build-logic") } includes, and
-    // its project convention has a package named build.
+    // its project convention has a package named build. With groovy, the root's settings script and build-logic's
+    // scripts are Groovy's.
     [Theory]
     [InlineData("Screens/build.gradle.kts", true)]
     [InlineData("Screens/src/main/kotlin/Screen.kt", true)]
@@ -391,11 +392,17 @@ public sealed class GradleModuleBuildTests : IDisposable
     [InlineData("build-logic/.kotlin/a", false)]
     [InlineData("build/a", false)]
     [InlineData("Other/b.kt", false)]
-    public void A_changed_input_reruns_Gradle_and_a_tools_file_does_not(string file, bool reruns)
+    [InlineData("build-logic/convention/src/main/kotlin/Plugin.kt", true, true)]
+    [InlineData("build-logic/convention/build/a", false, true)]
+    [InlineData("Other/b.kt", false, true)]
+    public void A_changed_input_reruns_Gradle_and_a_tools_file_does_not(string file, bool reruns, bool groovy = false)
     {
+        var script = groovy ? ".gradle" : ".gradle.kts";
+        if (groovy)
+            File.Move(Path.Combine(Android, "settings.gradle.kts"), Path.Combine(Android, "settings.gradle"));
         Directory.CreateDirectory(Path.Combine(Android, "build-logic", "convention"));
-        File.WriteAllText(Path.Combine(Android, "build-logic", "settings.gradle.kts"), "include(\"convention\")\n");
-        File.WriteAllText(Path.Combine(Android, "build-logic", "convention", "build.gradle.kts"), "plugins { `kotlin-dsl` }\n");
+        File.WriteAllText(Path.Combine(Android, "build-logic", $"settings{script}"), "include(\"convention\")\n");
+        File.WriteAllText(Path.Combine(Android, "build-logic", "convention", $"build{script}"), groovy ? "plugins { id 'groovy-gradle-plugin' }\n" : "plugins { `kotlin-dsl` }\n");
         var path = Path.GetFullPath(Path.Combine(Android, file));
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, "one");
