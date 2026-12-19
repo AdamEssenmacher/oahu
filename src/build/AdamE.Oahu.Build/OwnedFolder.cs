@@ -1406,7 +1406,9 @@ internal static class OwnedFolder
             }
 
             // Files first: of a file and a folder whose names read as one path, the file is the entry, and no folder is
-            // listed by a path that can be a file's.
+            // listed by a path that can be a file's. A known limit (#986): that holds also where the path leads to the
+            // folder, as with a folder named x\uFFFD beside a file whose name only reads so. What the folder holds is
+            // then not named while the file is there, and is from the first scan after the file is moved away.
             foreach (var info in infos.OrderBy(info => info is DirectoryInfo))
             {
                 var path = relative.Length == 0 ? info.Name : relative + "/" + info.Name;
