@@ -11,9 +11,11 @@ struct StackFloorTests {
     }
 
     @Test func keptBoundsBelowThePositionAreFoundAgain() {
-        // A small stack wholly below this one, so that the position is above its top.
-        let (_, bottom) = Self.currentStack()
-        var floor = StackFloor(keeping: pthread_self(), top: bottom - 4096, bottom: bottom - (4096 + 32 << 10))
+        // A stack smaller than the reserve just below the position, so that the position is above its top and the kept
+        // bounds alone would refuse it. This needs `hasRoom`'s own position to lie less than 4 KiB below this one.
+        var marker: UInt8 = 0
+        let position = withUnsafeMutablePointer(to: &marker) { UInt(bitPattern: $0) }
+        var floor = StackFloor(keeping: pthread_self(), top: position - 4096, bottom: position - 8192)
         let room = floor.hasRoom(outermost: false)
         #expect(room)
     }
