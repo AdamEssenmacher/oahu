@@ -110,14 +110,14 @@
         reruns Gradle whatever its time, and one that was only touched does not. The inputs are:
         - every file of the module's folder, but for what tools write there that no build reads: Gradle's build and
           .gradle, Kotlin's .kotlin, Android Studio's .idea and .cxx, Finder's .DS_Store, git's .git and Visual Studio's
-          .vs, which a module that is the project's folder holds, and the project's own bin and obj, its intermediate
-          folder, which holds the work folder, and its output folder, wherever they are;
+          .vs, which a module that is the project's folder holds, and the project's own bin and obj and the work
+          folder, wherever they are;
         - the generated folder and the previews folder, also when they are outside the module's folder;
         - the root's Gradle scripts and properties, oahu.local.properties among them, its gradle folder, which holds the
           wrapper's files and version catalogs, buildSrc but for what its build writes, and the wrapper's scripts;
         - every file of each other build under the root, a folder with a settings script of its own, as an included
-          build such as build-logic, but for the project's own bin and obj and its intermediate and output folders, and
-          for what tools write in each of its projects: its build, .gradle, .kotlin, .idea, .cxx, .git and .vs outside
+          build such as build-logic, but for the project's own bin and obj and the work folder, and for what tools
+          write in each of its projects: its build, .gradle, .kotlin, .idea, .cxx, .git and .vs outside
           the module's folder, the gradle folder and buildSrc, and Finder's .DS_Store outside the gradle folder and
           buildSrc;
         - the OahuGradleInput items, as an included build outside the root, or one in a folder that the search for other
@@ -133,15 +133,15 @@
             Condition="'$(TargetPlatformIdentifier)' == 'android' and '$(OahuKotlin)' != 'false' and '@(OahuGradleModule)' != ''">
         <PropertyGroup>
             <!--
-                The project's own bin and obj, and its intermediate and output folders, which may be outside them, left
-                out of the module's files and of each other build's: no Gradle build reads them, and the .NET build
-                writes into them after this list is made, its assembly and APK among the rest. They are this build's
-                folders, after the SDK appends the target framework to them: the SDK's default items leave out the
-                folders as the project sets them, before that, so another framework's folder beside this one stays an
-                input. The intermediate folder holds the work folder, with the list of inputs, the stamp,
-                the AAR and POM the build holds, and each Gradle project's build folder.
+                The project's own bin and obj, and the work folder, which is in obj unless IntermediateOutputPath is
+                outside it, left out of the module's files and of each other build's: no Gradle build reads them, and
+                the work folder, with the list of inputs, the stamp, the AAR and POM the build holds and each Gradle
+                project's build folder, changes on every build, so as an input it would rerun Gradle each time. An
+                IntermediateOutputPath or OutputPath that a project moves out of obj and bin is not left out, so that
+                no folder left out can hold the module's sources: in the module's folder or another build, a change
+                that the .NET build writes there reruns Gradle.
             -->
-            <_OahuGradleProjectExcludes>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)'))**;$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseOutputPath)'))**;$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)'))**;$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OutputPath)'))**</_OahuGradleProjectExcludes>
+            <_OahuGradleProjectExcludes>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)'))**;$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseOutputPath)'))**;$(_OahuGradleWork)**</_OahuGradleProjectExcludes>
             <_OahuGradleModuleExcludes>$(_OahuGradleModuleFolder)build/**;$(_OahuGradleModuleFolder).gradle/**;$(_OahuGradleModuleFolder).kotlin/**;$(_OahuGradleModuleFolder).idea/**;$(_OahuGradleModuleFolder).cxx/**;$(_OahuGradleModuleFolder)**/.DS_Store;$(_OahuGradleModuleFolder).git/**;$(_OahuGradleModuleFolder).vs/**</_OahuGradleModuleExcludes>
             <_OahuGradleModuleExcludes>$(_OahuGradleModuleExcludes);$(_OahuGradleProjectExcludes)</_OahuGradleModuleExcludes>
         </PropertyGroup>
