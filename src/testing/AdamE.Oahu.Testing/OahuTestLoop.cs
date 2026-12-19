@@ -858,11 +858,12 @@ public sealed partial class OahuTestLoop : IDisposable
     /// After a refusal, the next test loop created on the owner thread outside this test loop's runs disposes it if
     /// the thread still records it. If you disposed <see cref="Loop"/> directly and created another test loop,
     /// dispose this instance explicitly on its creating thread outside a run.
-    /// It closes no mount from <see cref="Mount{TContract}(TContract, IDisposable)"/> or
-    /// <see cref="Mount{TContract}(Func{OahuScope, TContract})"/>, and disposes no resource or scope given with one.
-    /// After the end, a mount disposed on the test loop's thread closes at once, also one whose close was still waiting
-    /// for a pass. A screen from <see cref="Open{TContract}"/> whose close was still waiting is closed as the test loop
-    /// ends.
+    /// It closes no mount that <see cref="Mount{TContract}(TContract, IDisposable)"/> or
+    /// <see cref="Mount{TContract}(Func{OahuScope, TContract})"/> returned, and disposes no resource or scope given
+    /// with one. After the end, a mount disposed on the test loop's thread closes at once, also one whose close was
+    /// still waiting for a pass. A screen from <see cref="Open{TContract}"/> whose close was still waiting is closed as
+    /// the test loop ends. So is the stand-in screen of a Mount whose registration failed inside a native call, which
+    /// disposes the resource or scope given to Mount last.
     /// </remarks>
     /// <exception cref="InvalidOperationException">
     /// Called on another thread, or inside a run, on a test loop that has not ended. When refused on another thread,
