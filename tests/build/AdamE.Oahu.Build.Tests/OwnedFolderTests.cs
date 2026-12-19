@@ -379,6 +379,15 @@ public sealed class OwnedFolderTests : IDisposable
             touch "$(printf 'd\377/A.kt')" "$(printf 'd\376/A.kt')"
             """);
 
+    // So are a file named x\uFFFD and a folder named x\377, whichever the listing gives first. The file is the entry: the
+    // folder would be listed by the path they read as, which is the file's.
+    [Fact]
+    public void A_file_and_a_folder_whose_names_read_as_one_are_named_once() =>
+        NamedOnce("x\uFFFD", """
+            touch "$(printf 'x\357\277\275')"
+            mkdir "$(printf 'x\377')"
+            """);
+
     // A folder that cannot be listed, beside a folder whose name reads as its own: .NET takes both for the one folder,
     // which the tool lists once, and names once as a folder it cannot list.
     [Fact]

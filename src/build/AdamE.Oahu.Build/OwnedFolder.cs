@@ -1365,7 +1365,9 @@ internal static class OwnedFolder
                 continue;
             }
 
-            foreach (var info in infos)
+            // Files first: of a file and a folder whose names read as one path, the file is the entry, and no folder is
+            // listed by a path that can be a file's.
+            foreach (var info in infos.OrderBy(info => info is DirectoryInfo))
             {
                 var path = relative.Length == 0 ? info.Name : relative + "/" + info.Name;
                 // Two names can read as one path, as on Linux .NET reads a name that is not valid UTF-8 with U+FFFD in
