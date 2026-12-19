@@ -10,7 +10,10 @@ public enum OahuWriteError: Error, Equatable {
     case countTooLarge
     /// A Swift Int was outside the signed 32-bit range of a contract int.
     case intOverflow
-    /// A date was nonfinite or outside UTC years 0001 through 9999.
+    /// A date was nonfinite or outside UTC years 0001 through 9999 of the proleptic Gregorian calendar. The first valid
+    /// instant, 0001-01-01T00:00:00Z, is `Date(timeIntervalSince1970: -62_135_596_800)`, which Foundation's Gregorian
+    /// calendar and `Date.description` show as 0001-01-03. So `Date.distantPast` and any date that Foundation shows on
+    /// 0001-01-01 or 0001-01-02 UTC are refused.
     case instantOutOfRange
     /// A duration was shorter than `Int64.min` or at least `Int64.max + 1` ticks of 100 nanoseconds.
     case durationOutOfRange
@@ -209,7 +212,11 @@ public struct OahuWriter: ~Copyable {
     }
 
     /// Writes Unix milliseconds, rounding down between representable wire instants.
-    /// A nonfinite or out-of-range date is refused before any of its bytes.
+    /// A nonfinite date, or one outside UTC years 0001 through 9999 of the proleptic Gregorian calendar, is refused
+    /// before any of its bytes. The first valid instant, 0001-01-01T00:00:00Z, is
+    /// `Date(timeIntervalSince1970: -62_135_596_800)`, which Foundation's Gregorian calendar and `Date.description`
+    /// show as 0001-01-03. So `Date.distantPast` and any date that Foundation shows on 0001-01-01 or 0001-01-02 UTC
+    /// are refused.
     public mutating func writeInstant(_ value: Date) throws(OahuWriteError) {
         do throws(OahuWriteError) {
             try writeLong(WireInstant.milliseconds(value))
