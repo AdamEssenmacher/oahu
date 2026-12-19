@@ -1,7 +1,9 @@
-"""Checks that the NuGet packages AdamE.Oahu.Android depends on carry the versions its Kotlin is built against.
+"""Checks that the NuGet packages AdamE.Oahu.Android depends on carry the catalog's versions of their Maven modules.
 
 The Kotlin runtime and the Compose library run on these packages in an app, so a package at another version than the
-catalog's would run them against libraries they were neither compiled nor tested against.
+catalog's would run them against libraries they were neither compiled nor tested against. The Kotlin standard library
+is the exception: they are compiled and tested against the version of the catalog's kotlin-floor, and the package
+brings the newer version of the catalog's kotlin.
 
 Each Xamarin package the binding references must be listed here with the Gradle version catalog entry it stands for,
 and the first three parts of its version in Directory.Packages.props must be that entry's version: the Xamarin
@@ -56,7 +58,7 @@ def check():
             errors.append(f"No version for {package} in {PACKAGES.name}.")
         elif ".".join(nuget.split(".")[:3]) != expected:
             errors.append(f"{package} is {nuget} in {PACKAGES.name}, "
-                          f"but the catalog builds the Kotlin against {expected}.")
+                          f"but the catalog's version for it is {expected}.")
     return errors
 
 

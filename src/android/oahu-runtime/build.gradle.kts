@@ -33,8 +33,8 @@ repositories {
 }
 
 // Built for the oldest Kotlin and JVM target a module that uses the runtime may have, which kotlinFloorCheck below
-// checks: the catalog's kotlin-floor, and JVM 1.8, as the standard library and coroutines are. A module cannot inline
-// bytecode built for a higher target than its own.
+// checks: the language version of the catalog's kotlin-floor, and JVM 1.8, as the standard library and coroutines are.
+// A module cannot inline bytecode built for a higher target than its own.
 java {
     sourceCompatibility = JavaVersion.VERSION_1_8
     targetCompatibility = JavaVersion.VERSION_1_8
@@ -463,10 +463,11 @@ val generatedApiOptInCheck = tasks.register<GeneratedApiOptInCheck>("generatedAp
 tasks.check { dependsOn(generatedApiOptInCheck) }
 
 /**
- * Checks that a module on the oldest Kotlin the runtime supports, at JVM target 1.8, can compile against it. The runtime
- * JAR's Kotlin metadata must be of that Kotlin's language version, and its POM and Gradle module file must ask for that
- * Kotlin's standard library. Then that Kotlin's compiler compiles the samples written as generated code and the Kotlin
- * emitter's checked-in output at JVM target 1.8, against the runtime as a module that depends on it sees it.
+ * Checks that a module on the Kotlin language version the runtime is built for, at JVM target 1.8, can compile against
+ * it. The runtime JAR's Kotlin metadata must be of the language version of the catalog's kotlin-floor, and its POM and
+ * Gradle module file must ask for kotlin-floor's standard library. Then kotlin-floor's compiler compiles the samples
+ * written as generated code and the Kotlin emitter's checked-in output at JVM target 1.8, against the runtime as a
+ * module that depends on it sees it.
  */
 abstract class KotlinFloorCheck @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
     @get:Input abstract val floor: Property<String>
@@ -540,7 +541,7 @@ abstract class KotlinFloorCheck @Inject constructor(private val exec: ExecOperat
 
 val kotlinFloorCheck = tasks.register<KotlinFloorCheck>("kotlinFloorCheck") {
     group = "verification"
-    description = "Check that a module on the oldest Kotlin and JVM target the runtime supports can compile against it."
+    description = "Check that a module on the runtime's Kotlin language version and JVM target can compile against it."
     floor.set(libs.versions.kotlin.floor)
     runtimeJar.set(tasks.jar.flatMap { it.archiveFile })
     pom.fileProvider(tasks.named<GenerateMavenPom>("generatePomFileForOahuPublication").map { it.destination })

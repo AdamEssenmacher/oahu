@@ -142,8 +142,8 @@ publishing {
 
 /**
  * Checks that the library is built for the oldest Kotlin the runtime supports, as the runtime's kotlinFloorCheck checks
- * the runtime: the Kotlin metadata of the release AAR's classes must be of that Kotlin's language version, and the POM
- * and Gradle module file must ask for that Kotlin's standard library.
+ * the runtime: the Kotlin metadata of the release AAR's classes must be of the language version of the catalog's
+ * kotlin-floor, and the POM and Gradle module file must ask for kotlin-floor's standard library.
  */
 abstract class KotlinFloorCheck : DefaultTask() {
     @get:Input abstract val floor: Property<String>
