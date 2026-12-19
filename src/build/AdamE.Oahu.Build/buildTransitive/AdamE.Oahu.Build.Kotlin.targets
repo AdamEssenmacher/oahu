@@ -110,8 +110,8 @@
         reruns Gradle whatever its time, and one that was only touched does not. The inputs are:
         - every file of the module's folder, but for what tools write there that no build reads: Gradle's build and
           .gradle, Kotlin's .kotlin, Android Studio's .idea and .cxx, Finder's .DS_Store, git's .git and Visual Studio's
-          .vs, which a module that is the project's folder holds, and the project's own bin and obj and its intermediate
-          and output folders, which hold the work folder, wherever they are;
+          .vs, which a module that is the project's folder holds, and the project's own bin and obj, its intermediate
+          folder, which holds the work folder, and its output folder, wherever they are;
         - the generated folder and the previews folder, also when they are outside the module's folder;
         - the root's Gradle scripts and properties, oahu.local.properties among them, its gradle folder, which holds the
           wrapper's files and version catalogs, buildSrc but for what its build writes, and the wrapper's scripts;
@@ -134,9 +134,11 @@
         <PropertyGroup>
             <!--
                 The project's own bin and obj, and its intermediate and output folders, which may be outside them, left
-                out of the module's files and of each other build's, as the SDK leaves them out of its default items: no
-                Gradle build reads them, and the .NET build writes into them after this list is made, its assembly and
-                APK among the rest. The intermediate folder holds the work folder, with the list of inputs, the stamp,
+                out of the module's files and of each other build's: no Gradle build reads them, and the .NET build
+                writes into them after this list is made, its assembly and APK among the rest. They are this build's
+                folders, after the SDK appends the target framework to them: the SDK's default items leave out the
+                folders as the project sets them, before that, so another framework's folder beside this one stays an
+                input. The intermediate folder holds the work folder, with the list of inputs, the stamp,
                 the AAR and POM the build holds, and each Gradle project's build folder.
             -->
             <_OahuGradleProjectExcludes>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)'))**;$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseOutputPath)'))**;$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)'))**;$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OutputPath)'))**</_OahuGradleProjectExcludes>
