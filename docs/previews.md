@@ -73,7 +73,7 @@ A fixture that fails is a build error, `OAHU260`, that names it by its type and 
 
 ## Using a catalog
 
-A build of the app in any configuration other than `Debug` compiles no catalog, as it builds the Swift package's Release configuration and the Gradle module's release variant. So code that names a catalog must sit behind the catalog's gate: in Swift inside `#if DEBUG`, and in Kotlin in the Gradle module's `src/debug/kotlin`. Outside the gate, it compiles in a Debug build and fails a Release build.
+A build of the app in any configuration other than `Debug` builds the Swift package's Release configuration and the Gradle module's release variant, and with the default Kotlin previews folder it compiles no catalog. So code that names a catalog must sit behind the catalog's gate: in Swift inside `#if DEBUG`, and in Kotlin in the Gradle module's source folder that holds the Kotlin previews folder, `src/debug/kotlin` unless `OahuKotlinPreviewsFolder` names another. Outside the gate, it compiles in a Debug build and fails a Release build.
 
 In SwiftUI, the fixture `Seeded` above is the case `seeded` of the catalog `TasksViewModelPreviews`:
 
