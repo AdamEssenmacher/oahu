@@ -114,6 +114,8 @@
         - the generated folder and the previews folder, also when they are outside the module's folder;
         - the root's Gradle scripts and properties, oahu.local.properties among them, its gradle folder, which holds the
           wrapper's files and version catalogs, buildSrc but for what its build writes, and the wrapper's scripts;
+        - every file of each other build under the root, a folder with a settings script of its own, as an included
+          build such as build-logic, but for each of its projects' build, .gradle and .kotlin;
         - the OahuGradleInput items, as an included build outside the root;
         - these targets and the init script;
         - and the settings: the variant, the module's path and coordinates, the runtime's version and repository, the
@@ -128,6 +130,20 @@
             <_OahuGradleModuleExcludes>$(_OahuGradleModuleFolder)build/**;$(_OahuGradleModuleFolder).gradle/**;$(_OahuGradleModuleFolder).kotlin/**;$(_OahuGradleModuleFolder).idea/**;$(_OahuGradleModuleFolder).cxx/**;$(_OahuGradleModuleFolder)**/.DS_Store;$(_OahuGradleModuleFolder).git/**;$(_OahuGradleModuleFolder).vs/**</_OahuGradleModuleExcludes>
             <_OahuGradleModuleExcludes>$(_OahuGradleModuleExcludes);$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)'))**;$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseOutputPath)'))**</_OahuGradleModuleExcludes>
         </PropertyGroup>
+        <!--
+            Each other build under the root is a folder with a settings script, and each project a folder with a build or
+            settings script. The search skips what the SDK's default items skip, as bin, obj and folders whose names start
+            with a dot, since the root may be the project's folder. The globs go through properties, since an Include does
+            not search the paths a transform writes.
+        -->
+        <ItemGroup>
+            <_OahuGradleScript Include="$(_OahuGradleRoot)**/settings.gradle.kts;$(_OahuGradleRoot)**/settings.gradle;$(_OahuGradleRoot)**/build.gradle.kts;$(_OahuGradleRoot)**/build.gradle" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
+            <_OahuGradleNestedBuild Include="@(_OahuGradleScript)" Exclude="$(_OahuGradleRoot)settings.gradle.kts;$(_OahuGradleRoot)settings.gradle" Condition="'%(Filename)' == 'settings' or '%(Filename)' == 'settings.gradle'" />
+        </ItemGroup>
+        <PropertyGroup>
+            <_OahuGradleNestedFiles>@(_OahuGradleNestedBuild->'%(RootDir)%(Directory)**/*')</_OahuGradleNestedFiles>
+            <_OahuGradleNestedExcludes>@(_OahuGradleScript->'%(RootDir)%(Directory)build/**;%(RootDir)%(Directory).gradle/**;%(RootDir)%(Directory).kotlin/**')</_OahuGradleNestedExcludes>
+        </PropertyGroup>
         <ItemGroup>
             <_OahuGradleInput Include="$(_OahuGradleModuleFolder)**/*" Exclude="$(_OahuGradleModuleExcludes)" />
             <_OahuGradleInput Include="$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OahuKotlinGeneratedFolder)'))**/*" />
@@ -137,6 +153,7 @@
             <_OahuGradleInput Include="$(_OahuGradleRoot)gradlew" Condition="Exists('$(_OahuGradleRoot)gradlew')" />
             <_OahuGradleInput Include="$(_OahuGradleRoot)gradlew.bat" Condition="Exists('$(_OahuGradleRoot)gradlew.bat')" />
             <_OahuGradleInput Include="$(_OahuGradleRoot)buildSrc/**/*" Exclude="$(_OahuGradleRoot)buildSrc/build/**;$(_OahuGradleRoot)buildSrc/.gradle/**;$(_OahuGradleRoot)buildSrc/.kotlin/**" />
+            <_OahuGradleInput Include="$(_OahuGradleNestedFiles)" Exclude="$(_OahuGradleNestedExcludes)" />
             <_OahuGradleInput Include="@(OahuGradleInput)" />
             <_OahuGradleInput Include="$(MSBuildThisFileFullPath);$(_OahuGradleInit)" />
         </ItemGroup>

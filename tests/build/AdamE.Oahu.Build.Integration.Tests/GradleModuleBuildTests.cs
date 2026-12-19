@@ -370,22 +370,32 @@ public sealed class GradleModuleBuildTests : IDisposable
     }
 
     // Each a change of one kind of input, by content, which reruns Gradle; and files that tools write, which do not.
+    // build-logic is a build of its own in the root, as pluginManagement { includeBuild("build-logic") } includes, and
+    // its project convention has a package named build.
     [Theory]
     [InlineData("Screens/build.gradle.kts", true)]
     [InlineData("Screens/src/main/kotlin/Screen.kt", true)]
     [InlineData("gradle.properties", true)]
     [InlineData("gradle/libs.versions.toml", true)]
     [InlineData("buildSrc/build.gradle.kts", true)]
+    [InlineData("build-logic/convention/src/main/kotlin/Plugin.kt", true)]
+    [InlineData("build-logic/convention/src/main/kotlin/build/Plugin.kt", true)]
     [InlineData("../Shared/input.txt", true)]
     [InlineData("Screens/build/outputs/a.aar", false)]
     [InlineData("Screens/.gradle/a", false)]
     [InlineData("Screens/.kotlin/a", false)]
     [InlineData("Screens/.idea/a.xml", false)]
     [InlineData("buildSrc/build/a", false)]
+    [InlineData("build-logic/convention/build/a", false)]
+    [InlineData("build-logic/.gradle/a", false)]
+    [InlineData("build-logic/.kotlin/a", false)]
     [InlineData("build/a", false)]
     [InlineData("Other/b.kt", false)]
     public void A_changed_input_reruns_Gradle_and_a_tools_file_does_not(string file, bool reruns)
     {
+        Directory.CreateDirectory(Path.Combine(Android, "build-logic", "convention"));
+        File.WriteAllText(Path.Combine(Android, "build-logic", "settings.gradle.kts"), "include(\"convention\")\n");
+        File.WriteAllText(Path.Combine(Android, "build-logic", "convention", "build.gradle.kts"), "plugins { `kotlin-dsl` }\n");
         var path = Path.GetFullPath(Path.Combine(Android, file));
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, "one");
