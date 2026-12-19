@@ -137,6 +137,8 @@ internal sealed record FolderResult(EquatableArray<NativeDiagnostic> Diagnostics
 /// tell, as the file or folder cannot be read. Cannot tell never deletes, never drops an entry from the marker, never
 /// takes a file as the tool's and never writes over it or in it; it is always a FileSystemFailure naming the path, and
 /// the run goes on with the rest, as it does when a delete fails.
+/// Two names that read as one path are one entry: on Linux, .NET reads a name that is not valid UTF-8 with U+FFFD in
+/// place of what it cannot read.
 /// A planned path is looked for in any letter case, as it is one path on a file system that ignores case: a file or
 /// folder there in other letter case is taken unless it is going away or re-spelled, on every file system, but for a
 /// folder beside one of the planned spelling. The only cells that delete
@@ -1337,11 +1339,12 @@ internal static class OwnedFolder
         Stale,
     }
 
-    // Every entry of the folder, at any depth, by its path relative to it, in ordinal order, and each folder in it that
-    // cannot be listed, with why. A link is an entry, and is not looked into.
+    // Every entry of the folder, at any depth, by its path relative to it, each path once, in ordinal order, and each
+    // folder in it that cannot be listed, with why. A link is an entry, and is not looked into.
     private static List<Entry> Scan(string full, Dictionary<string, string> unlisted, CancellationToken cancellationToken)
     {
         var entries = new List<Entry>();
+        var paths = new HashSet<string>(StringComparer.Ordinal);
         var folders = new Stack<(DirectoryInfo Folder, string Path)>();
         folders.Push((new DirectoryInfo(full), ""));
         while (folders.Count > 0)
@@ -1365,6 +1368,11 @@ internal static class OwnedFolder
             foreach (var info in infos)
             {
                 var path = relative.Length == 0 ? info.Name : relative + "/" + info.Name;
+                // Two names can read as one path, as on Linux .NET reads a name that is not valid UTF-8 with U+FFFD in
+                // place of what it cannot read: the path is one entry, and a folder there is listed once.
+                if (!paths.Add(path))
+                    continue;
+
                 // Whether an entry in the folder is a link, not where it leads: no walk, so not ReadLink's; a failure is the
                 // listing's, OAHU206.
                 var kind = (info.Attributes & FileAttributes.ReparsePoint) != 0 || info.LinkTarget is not null

@@ -10,7 +10,8 @@ namespace AdamE.Oahu.Build.Tests;
 /// The owned output folder, on real folders of this machine's file system. Where file systems differ, a test says which
 /// part runs where: letter case is tested so that the same expectations hold on a file system that ignores it (macOS,
 /// Windows) and on one that does not (Linux); links are made where the system lets the test make them; a read-only
-/// entry is a read-only folder on Unix and a read-only file on Windows; a locked file is Windows's alone.
+/// entry is a read-only folder on Unix and a read-only file on Windows; a locked file is Windows's alone; a name that is
+/// not valid UTF-8 is Linux's alone.
 /// </summary>
 public sealed class OwnedFolderTests : IDisposable
 {
@@ -21,8 +22,21 @@ public sealed class OwnedFolderTests : IDisposable
 
     private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("oahu-owned-folder-");
 
+    // Whether a test ran the shell, which can make a name .NET cannot spell.
+    private bool _shell;
+
     public void Dispose()
     {
+        // .NET cannot delete a name it cannot spell.
+        if (_shell)
+        {
+            Shell("""
+                chmod -R u+rwx "$1"
+                rm -rf "$1"
+                """);
+            return;
+        }
+
         // Links are not walked into: one of these tests links a folder to its own parent, and Windows would follow it
         // without end.
         Unlock(_directory);
@@ -346,6 +360,68 @@ public sealed class OwnedFolderTests : IDisposable
 
         Assert.Equal(NativeRules.UnexpectedEntries, diagnostic.Id);
         Assert.Contains("Mine00.txt, Mine01.txt, Mine02.txt, Mine03.txt, Mine04.txt, Mine05.txt, Mine06.txt, Mine07.txt, Mine08.txt, Mine09.txt, and 2 more.", diagnostic.Message, StringComparison.Ordinal);
+    }
+
+    // On Linux .NET reads a name that is not valid UTF-8 with U+FFFD in place of what it cannot read, so f\377.kt and
+    // f\376.kt both read as f\uFFFD.kt (#938). That path is one entry: a check, a rehearsal and a write each name it
+    // once, as what the tool did not write, and leave both names.
+    [Fact]
+    public void Two_files_whose_names_read_as_one_are_named_once() =>
+        NamedOnce("f\uFFFD.kt", """
+            touch "$(printf 'f\377.kt')" "$(printf 'f\376.kt')"
+            """);
+
+    // So are two folders, neither looked into, as no folder is at the path they read as.
+    [Fact]
+    public void Two_folders_whose_names_read_as_one_are_named_once() =>
+        NamedOnce("d\uFFFD", """
+            mkdir "$(printf 'd\377')" "$(printf 'd\376')"
+            touch "$(printf 'd\377/A.kt')" "$(printf 'd\376/A.kt')"
+            """);
+
+    // A folder that cannot be listed, beside a folder whose name reads as its own: .NET takes both for the one folder,
+    // which the tool lists once, and names once as a folder it cannot list.
+    [Fact]
+    public void A_folder_that_cannot_be_listed_beside_one_whose_name_reads_as_its_own_is_named_once()
+    {
+        OutputFile[] plan = [Source("Board.kt", "class Board\n")];
+        Write(Out, "kotlin", plan, []);
+        Shell("""
+            mkdir "$(printf 'd\377')"
+            """);
+        Directory.CreateDirectory(Path.Combine(Out, "d\uFFFD"));
+        if (!MakeUnreadable(Path.Combine(Out, "d\uFFFD")))
+            return;
+
+        FolderResult[] results =
+        [
+            Check(Out, "kotlin", plan, []),
+            OwnedFolder.Rehearse(Out, "kotlin", plan, [], TestContext.Current.CancellationToken),
+            Write(Out, "kotlin", plan, []),
+        ];
+        foreach (var result in results)
+        {
+            var diagnostic = Assert.Single(result.Diagnostics);
+            Assert.Equal(NativeRules.FileSystemFailure, diagnostic.Id);
+            Assert.StartsWith($"The kotlin output folder d\uFFFD in {Out} cannot be listed", diagnostic.Message, StringComparison.Ordinal);
+        }
+    }
+
+    // Makes names by the shell in a folder the tool wrote; then a check, a rehearsal and a write each give the one
+    // warning that names the path they read as, and leave every name.
+    private void NamedOnce(string path, string make)
+    {
+        OutputFile[] plan = [Source("Board.kt", "class Board\n")];
+        Write(Out, "kotlin", plan, []);
+        var before = Shell(make + "\nls -A -b -R");
+        var warning = new NativeDiagnostic(NativeRules.UnexpectedEntries, NativeSeverity.Warning,
+            $"The kotlin output folder {Out} holds what the tool did not write, which it leaves: {path}. " +
+            "Move it out of the folder, as a build that takes every source file in it would compile it.", null);
+
+        Assert.Equal([warning], Check(Out, "kotlin", plan, []).Diagnostics);
+        Assert.Equal([warning], OwnedFolder.Rehearse(Out, "kotlin", plan, [], TestContext.Current.CancellationToken).Diagnostics);
+        Assert.Equal([warning], Write(Out, "kotlin", plan, []).Diagnostics);
+        Assert.Equal(before, Shell("ls -A -b -R"));
     }
 
     // A path planned in other letter case than the file or folder there: on a file system that ignores case (macOS,
@@ -1884,6 +1960,24 @@ public sealed class OwnedFolderTests : IDisposable
         {
             return false;
         }
+    }
+
+    // Runs the script with /bin/sh in the output folder, to its first command that fails, with the test's folder as $1,
+    // and gives what it printed. The shell can make a name that is not valid UTF-8, as "$(printf 'f\377')", which only a
+    // Linux file system holds, so the test is skipped elsewhere.
+    private string Shell(string script)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Only a Linux file system holds a name that is not valid UTF-8.");
+        _shell = true;
+        var start = new System.Diagnostics.ProcessStartInfo("/bin/sh") { WorkingDirectory = Out, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var argument in (string[])["-ec", script, "sh", _directory.FullName])
+            start.ArgumentList.Add(argument);
+        using var process = System.Diagnostics.Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEnd();
+        var error = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        Assert.True(process.ExitCode == 0, error);
+        return output;
     }
 
     private static bool TryLink(Action link)
