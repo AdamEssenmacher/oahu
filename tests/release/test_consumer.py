@@ -1,5 +1,6 @@
 """Exercise the guide and phone checks without requiring a connected device."""
 from pathlib import Path
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -8,6 +9,13 @@ import candidate
 import consumer
 
 VERSION = "0.1.0-preview.1"
+
+
+def guide_version():
+    # Each preview updates the guides, so read their version. The candidate's guides job checks it.
+    text = (candidate.ROOT / "docs/getting-started-testing.md").read_text()
+    version, = re.findall(r"^dotnet add package AdamE\.Oahu\.Testing --version (\S+)$", text, re.M)
+    return version
 
 
 class ConsumerTests(unittest.TestCase):
@@ -34,11 +42,12 @@ class ConsumerTests(unittest.TestCase):
                 consumer.check_bytes(package, manifest, candidate.CORE, VERSION)
 
     def test_guide_commands_and_default(self):
+        version = guide_version()
         for platform in ("Testing", "Android", "iOS"):
             text = (candidate.ROOT / f"docs/getting-started-{platform.lower()}.md").read_text()
-            consumer.guide_commands(text, platform, VERSION)
+            consumer.guide_commands(text, platform, version)
             with self.assertRaisesRegex(ValueError, "guide commands"):
-                consumer.guide_commands(text.replace("dotnet ", "dotnet broken "), platform, VERSION)
+                consumer.guide_commands(text.replace("dotnet ", "dotnet broken "), platform, version)
         with tempfile.TemporaryDirectory() as work:
             props = Path(work) / "Directory.Build.props"
             props.write_text("<Other>0.0.0-local</Other>")
@@ -49,15 +58,16 @@ class ConsumerTests(unittest.TestCase):
             self.assertIn(f">{VERSION}</OahuVersion>", props.read_text())
 
     def test_platform_guide_must_document_the_candidate_version(self):
+        version, other = guide_version(), "9.9.9"
         for platform in ("iOS", "Android"):
             text = (candidate.ROOT / f"docs/getting-started-{platform.lower()}.md").read_text()
             with self.subTest(platform=platform):
                 with self.assertRaisesRegex(ValueError, "OahuVersion"):
-                    consumer.guide_commands(text, platform, "0.1.0-preview.2")
-                updated = text.replace(VERSION, "0.1.0-preview.2")
-                consumer.guide_commands(updated, platform, "0.1.0-preview.2")
+                    consumer.guide_commands(text, platform, other)
+                updated = text.replace(version, other)
+                consumer.guide_commands(updated, platform, other)
                 with self.assertRaisesRegex(ValueError, "OahuVersion"):
-                    consumer.guide_commands(text.replace("OahuVersion", "OtherVersion"), platform, VERSION)
+                    consumer.guide_commands(text.replace("OahuVersion", "OtherVersion"), platform, version)
 
     def test_rejects_emulator_before_install(self):
         for serial, properties in [("emulator-5554", {}), ("localhost:5555", {"ro.kernel.qemu": "1"}),
