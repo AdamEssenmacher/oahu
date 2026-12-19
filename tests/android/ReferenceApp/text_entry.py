@@ -61,6 +61,11 @@ def settle(screen, index, want, deadline, *, twice):
         time.sleep(0.3)
 
 
+def wait_for_focus(screen, holds=""):
+    """Wait for a focused text field holding `holds`, before keys that the caller sends once and does not check."""
+    focused_field(screen, holds, time.monotonic() + wait)
+
+
 def refocus(screen, adb, index, deadline, history):
     # A commit can leave the field without focus. Tap it once, as tap_node would, and wait for focus to return.
     tapped = False
@@ -121,10 +126,14 @@ def type_text(screen, adb, text, *, prefix="", replacing=None, commit=None):
             deadline = time.monotonic() + wait
             held = refocus(screen, adb, index, deadline, history)
             if not held.startswith(prefix):
-                record(attempt, held, "before typing again")  # Fails.
-            if len(held) > len(prefix):
-                # Clear only what follows the prefix. API 28 has no select-all key.
-                adb("shell", "input", "keyevent", "KEYCODE_MOVE_END", *["DEL"] * (len(held) - len(prefix)))
+                # Still what the last attempt left, read later.
+                record(attempt - 1, held, f"when read again before attempt {attempt}")  # Fails.
+            extra = len(held) - len(prefix)
+            if prefix or extra:
+                # The text goes at the end, and a tap to take focus again leaves the caret where it tapped. Clear only
+                # what follows the prefix. API 28 has no select-all key.
+                adb("shell", "input", "keyevent", "KEYCODE_MOVE_END", *["DEL"] * extra)
+            if extra:
                 held = settle(screen, index, prefix, deadline, twice=False)
                 if held != prefix:
                     record(attempt, held, f"after clearing back to {prefix!r}")

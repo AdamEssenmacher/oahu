@@ -7,7 +7,7 @@ from contextlib import redirect_stdout
 from unittest.mock import patch
 from xml.etree.ElementTree import Element, SubElement
 
-from text_entry import type_text
+from text_entry import type_text, wait_for_focus
 
 
 def on(text):
@@ -56,7 +56,8 @@ class Device:
         self.log.append(args[2:])
 
     def inputs(self):
-        return [event for event in self.log if isinstance(event[0], str)]
+        # A read is a tuple of fields, empty when no text field is on screen. An input starts with its command.
+        return [event for event in self.log if event and isinstance(event[0], str)]
 
 
 def enter(device, text, **options):
@@ -170,6 +171,61 @@ class TypingTests(unittest.TestCase):
         enter(device, "11", replacing="09")
         self.assertEqual(device.inputs(), [("keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A"), ("text", "11"),
                                            ("keyevent", "KEYCODE_MOVE_END", "DEL"), ("text", "11")])
+
+    def test_a_field_after_another_text_field_is_read_at_its_own_place(self, _):
+        # The focused field follows a title that holds other text throughout. A retry reads and clears that field.
+        title = ("Check the proof", False)
+        device = Device([(title, ("", True)), (title, ("ne", True)), (title, ("ne", True)), (title, ("ne", True)),
+                         (title, ("", True)), (title, ("one", True)), (title, ("one", True))])
+        output = enter(device, "one")
+        self.assertEqual(device.inputs(), [("text", "one"), ("keyevent", "KEYCODE_MOVE_END", "DEL", "DEL"),
+                                           ("text", "one")])
+        self.assertEqual(output, ["Attempt 1 left 'ne' after typing 'one'. Typing 'one' again, attempt 2 of 3."])
+
+    def test_a_field_that_leaves_the_screen_fails_without_another_key(self, _):
+        device = Device([on(""), (), ()])
+        output = io.StringIO()
+        with redirect_stdout(output), self.assertRaises(AssertionError) as error:
+            type_text(device.screen, device.adb, "Check")
+        self.assertEqual(str(error.exception), "Expected the text field to stay on screen. "
+                         "Attempt 1 left no text field after typing 'Check'.")
+        self.assertEqual(device.inputs(), [("text", "Check")])
+        self.assertEqual(output.getvalue(), "")
+
+    def test_a_retry_after_a_tap_moves_to_the_end_before_typing_after_the_prefix(self, _):
+        # Nothing arrived and the field lost focus. The tap that brings focus back leaves the caret where it tapped.
+        prefix, draft = "Check the proof", "Check the proof draft"
+        device = Device([on(prefix), off(prefix), off(prefix), off(prefix), on(prefix), on(draft), on(draft)])
+        output = enter(device, " draft", prefix=prefix)
+        self.assertEqual(device.inputs(), [("keyevent", "KEYCODE_MOVE_END"), ("text", "%sdraft"), ("tap", "540", "360"),
+                                           ("keyevent", "KEYCODE_MOVE_END"), ("text", "%sdraft")])
+        self.assertEqual(output, ["Attempt 1 left 'Check the proof' after typing ' draft'. "
+                                  "Typing ' draft' again, attempt 2 of 3."])
+
+    def test_a_prefix_lost_before_a_retry_is_put_down_to_the_attempt_that_left_it(self, _):
+        draft, replaced = "Check the proof draft", "Check the proof on it"
+        device = Device([on("Check the proof"), on(draft), on(replaced), on(replaced), on("Check on it")])
+        output = io.StringIO()
+        with redirect_stdout(output), self.assertRaises(AssertionError) as error:
+            type_text(device.screen, device.adb, " draft", prefix="Check the proof", commit="ENTER")
+        self.assertEqual(str(error.exception), "Expected the field to keep 'Check the proof' ahead of the typed text, "
+                         "so nothing more was typed. Attempt 1 left 'Check the proof on it' after ENTER. "
+                         "Attempt 1 left 'Check on it' when read again before attempt 2.")
+        self.assertEqual(device.inputs(), [("keyevent", "KEYCODE_MOVE_END"), ("text", "%sdraft"),
+                                           ("keyevent", "ENTER")])
+        self.assertEqual(len(output.getvalue().splitlines()), 1)
+
+    def test_waiting_for_focus_alone_reads_until_the_field_has_it_and_sends_nothing(self, _):
+        device = Device([off("Check the proof"), on("Check the proof")])
+        wait_for_focus(device.screen, "Check the proof")
+        self.assertEqual(device.log, [off("Check the proof"), on("Check the proof")])
+
+    def test_waiting_for_focus_alone_fails_at_the_deadline(self, _):
+        device = Device(itertools.repeat(on("")))
+        with patch("text_entry.time.monotonic", device.now):
+            with self.assertRaisesRegex(AssertionError, "^Expected a focused text field holding 'Check', found ''$"):
+                wait_for_focus(device.screen, "Check")
+        self.assertEqual(device.clock, 45)
 
     def test_only_letters_digits_and_spaces_are_typed(self, _):
         for text in ("it's", "50%s", "a;b", "", "ab\n"):
