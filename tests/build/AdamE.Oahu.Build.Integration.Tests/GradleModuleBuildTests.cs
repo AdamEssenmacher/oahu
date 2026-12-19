@@ -58,6 +58,13 @@ public sealed class GradleModuleBuildTests : IDisposable
     private string Work(string configuration = "Debug") =>
         Path.Combine(_app.Root, "App", "obj", configuration, AppBuild.Framework, "oahu", "gradle") + S;
 
+    // The work folder of a Debug build with the properties given: in the IntermediateOutputPath one of them names, or
+    // in obj.
+    private string WorkOf(string[] properties) =>
+        properties.Where(property => property.StartsWith("-p:IntermediateOutputPath=", StringComparison.Ordinal))
+            .Select(property => Path.GetFullPath(Path.Combine(_app.Root, "App", property.Split('=', 2)[1], "oahu", "gradle")) + S)
+            .SingleOrDefault() ?? Work();
+
     // The target with an Android build's properties, and those given after them.
     private BuildRun Build(params string[] properties) => _app.MSBuild(
     [
@@ -369,23 +376,27 @@ public sealed class GradleModuleBuildTests : IDisposable
         Assert.Single(_gradle.Runs);
     }
 
-    // A module that is the project's folder holds the project's bin and obj, and the work folder, which holds the list
-    // of inputs and the stamp, in obj or, with an IntermediateOutputPath outside obj, there: none is an input, so
-    // builds with nothing else changed run Gradle once.
+    // A module that is the project's folder holds the project's bin and obj, and its intermediate and output folders,
+    // in them or, with an IntermediateOutputPath or OutputPath outside them, beside them, where the .NET build writes,
+    // the work folder, with the list of inputs and the stamp, among the rest: none is an input, so builds with nothing
+    // else changed run Gradle once.
     [Theory]
-    [InlineData]
-    [InlineData("-p:IntermediateOutputPath=tmpobj/")]
-    public void A_module_that_is_the_projects_folder_runs_Gradle_once_while_only_its_bin_obj_and_work_folder_change(params string[] properties)
+    [InlineData("bin/a")]
+    [InlineData("tmpobj/a", "-p:IntermediateOutputPath=tmpobj/")]
+    [InlineData("out/a", "-p:OutputPath=out/")]
+    public void A_module_that_is_the_projects_folder_runs_Gradle_once_while_only_its_bin_obj_intermediate_and_output_folders_change(string file, params string[] properties)
     {
         var gradle = new GradleStub(Path.Combine(_app.Root, "App"), Path.Combine(_app.Root, "gradle-stub-app"));
         File.WriteAllText(Path.Combine(_app.Root, "App", "build.gradle.kts"), "plugins { }\n");
         Build(["-p:Module=.", .. properties]).Succeeded();
-        Directory.CreateDirectory(Path.Combine(_app.Root, "App", "bin"));
-        File.WriteAllText(Path.Combine(_app.Root, "App", "bin", "a"), "one");
+        var path = Path.Combine(_app.Root, "App", file);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, "one");
         Build(["-p:Module=.", .. properties]).Succeeded();
         Build(["-p:Module=.", .. properties]).Succeeded();
 
         Assert.Equal(":", gradle.Last("OAHU_GRADLE_MODULE"));
+        Assert.Equal(WorkOf(properties), gradle.Last("OAHU_GRADLE_WORK"));
         Assert.Single(gradle.Runs);
     }
 
@@ -462,16 +473,19 @@ public sealed class GradleModuleBuildTests : IDisposable
     }
 
     // The Gradle root above the project's folder, with the module beside it, and a settings script in the project's
-    // folder, which makes that folder another build under the root: the project's obj and bin, and the work folder,
-    // which holds the list of inputs and the stamp, in obj or, with an IntermediateOutputPath outside obj, there, are
-    // no inputs of that build, so builds with nothing changed run Gradle once, and a change of another file of the
-    // build reruns it.
+    // folder, which makes that folder another build under the root: the project's obj and bin, and its intermediate and
+    // output folders, in them or, with an IntermediateOutputPath or OutputPath outside them, beside them, where the .NET
+    // build writes, and Gradle too, in the work folder, are no inputs of that build, so builds with nothing changed run
+    // Gradle once, and a change of another file of the build reruns it.
     [Theory]
     [InlineData("App/src/main/kotlin/Plugin.kt", true)]
     [InlineData("App/obj/a", false)]
     [InlineData("App/bin/a", false)]
     [InlineData("App/src/main/kotlin/Plugin.kt", true, "-p:IntermediateOutputPath=tmpobj/")]
-    public void With_the_projects_folder_a_build_under_the_root_Gradle_reruns_only_for_a_change_outside_its_bin_obj_and_work_folder(string file, bool reruns, params string[] properties)
+    [InlineData("App/tmpobj/a", false, "-p:IntermediateOutputPath=tmpobj/")]
+    [InlineData("App/tmpobj/oahu/gradle/build/Screens/a", false, "-p:IntermediateOutputPath=tmpobj/")]
+    [InlineData("App/out/a", false, "-p:OutputPath=out/")]
+    public void With_the_projects_folder_a_build_under_the_root_Gradle_reruns_only_for_a_change_outside_its_bin_obj_intermediate_and_output_folders(string file, bool reruns, params string[] properties)
     {
         File.Delete(Path.Combine(Android, "settings.gradle.kts"));
         var gradle = new GradleStub(_app.Root, Path.Combine(_app.Root, "gradle-stub-root"));
@@ -491,6 +505,7 @@ public sealed class GradleModuleBuildTests : IDisposable
 
         Assert.Equal(_app.Root + S, gradle.Last("OAHU_GRADLE_ROOT"));
         Assert.Equal(":Screens", gradle.Last("OAHU_GRADLE_MODULE"));
+        Assert.Equal(WorkOf(properties), gradle.Last("OAHU_GRADLE_WORK"));
         Assert.Equal(reruns ? 2 : 1, gradle.Runs.Count);
     }
 
