@@ -845,6 +845,86 @@ class OahuTextFieldStateTest {
         assertEquals(listOf("a", "ab", "", "ab"), model.proposals)
     }
 
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test
+    fun undoAfterARefusedKeyUndoesTheKeyBeforeIt() {
+        val model = Model("ab", noDigits)
+        show(model)
+        select(2)
+        type("c", "1")
+        assertShows("abc", TextRange(3))
+        ui.runOnIdle { field.state.undoState.undo() }
+        assertShows("ab", TextRange(2))
+        assertEquals(listOf("abc", "abc1", "ab"), model.proposals)
+    }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test
+    fun aRefusedKeyLeavesNothingToUndoAndKeepsRedo() {
+        val model = Model("x", noDigits)
+        show(model)
+        select(1)
+        type("a", "b")
+        ui.runOnIdle { field.state.undoState.undo() }
+        assertShows("x", TextRange(1))
+        type("1")
+        assertShows("x", TextRange(1))
+        ui.runOnIdle {
+            assertEquals(false, field.state.undoState.canUndo)
+            assertEquals(true, field.state.undoState.canRedo)
+            field.state.undoState.redo()
+        }
+        assertShows("xab", TextRange(3))
+        assertEquals(listOf("xa", "xab", "x", "x1", "xab"), model.proposals)
+    }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test
+    fun undoAfterKeysTheModelUpperCasesUndoesThemAsOne() {
+        val model = Model("", upper)
+        show(model)
+        type("a", "b", "c")
+        assertShows("ABC", TextRange(3))
+        ui.runOnIdle { field.state.undoState.undo() }
+        assertShows("", TextRange(0))
+        assertEquals(listOf("a", "Ab", "ABc", ""), model.proposals)
+    }
+
+    /** Undo would only write the refused clear again, so the history is cleared and nothing is proposed again. */
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test
+    fun aClearTheModelRefusesLeavesNothingToUndo() {
+        val model = Model("abc", notEmpty)
+        show(model)
+        select(0, 3)
+        type("x")
+        ui.runOnIdle { field.state.clearText() }
+        assertShows("x", TextRange(1))
+        ui.runOnIdle {
+            assertEquals(false, field.state.undoState.canUndo)
+            assertEquals(false, field.state.undoState.canRedo)
+            field.state.undoState.undo()
+        }
+        assertShows("x", TextRange(1))
+        assertEquals(listOf("x", ""), model.proposals)
+    }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test
+    fun aClearTheModelSettlesOnAnotherTextLeavesNothingToUndo() {
+        val model = Model("") { _, p -> p.ifEmpty { "0" } }
+        show(model)
+        type("5")
+        ui.runOnIdle { field.state.clearText() }
+        assertShows("0", TextRange(1))
+        ui.runOnIdle {
+            assertEquals(false, field.state.undoState.canUndo)
+            field.state.undoState.undo()
+        }
+        assertShows("0", TextRange(1))
+        assertEquals(listOf("5", ""), model.proposals)
+    }
+
     // Two events in one turn, before the effect runs between them: a key (K), a change the model makes (M), a write
     // past the input transformation by the app (W) or by undo (U).
 
