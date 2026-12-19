@@ -250,6 +250,8 @@ Run the [suite](check.sh) from the repository root with an unlocked portrait emu
 bash tests/android/ReferenceApp/check.sh emulator-5554 /absolute/path/to/feed 0.1.0-preview.1
 ```
 
+Set `REFERENCE_EVIDENCE` to a folder to keep what each failed check leaves, in a folder of the check's name: what it printed, the last accessibility tree it read, the device's log from the start of the check, and a screenshot once it ended. A passed check leaves nothing, and collecting never changes a result: a folder that cannot be made keeps nothing, and each device call made only for evidence stops after 30 seconds, or `REFERENCE_EVIDENCE_TIMEOUT`, so a device that stops answering still lets the result be recorded. The Android reference workflow sets it and uploads the folder with `results.txt`. The last tree is what the check saw when it gave up; the screenshot comes after the check restored any display setting it changed. Run the tests of this collection, and of the [delivery classifier](search_delivery.py), without an emulator using `python3 -B -m unittest discover -s tests/android/ReferenceApp -p 'test_*.py'`. CI's `Format and pack` job runs them.
+
 ## Adaptive layout and lifecycle · December 17, 2026 · API 36 · arm64
 
 The [previous regression](#full-regression) signed APK ran unchanged on the Pixel 8 emulator. At 360 × 640 dp, editing the starred task and rotating to landscape retained the title draft and Save action across Home and resume. Back in portrait the duration was still 75 minutes. Resizing to 960 × 800 dp kept the sheet open. Cancel, Keep editing and Save worked with the sidebar visible. Narrowing with the Favorites detail open retained both visits. The same process handled the whole sequence.

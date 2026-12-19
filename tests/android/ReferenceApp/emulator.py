@@ -26,6 +26,20 @@ def screen():
             return nodes
 
 
+def keep(tree):
+    # check.sh names the file and keeps it when the check fails: the last tree the check read is what it saw
+    # when it gave up, before any display setting it restores on the way out. Only a tree is kept, without the
+    # reader's own output around it, so a read that found none leaves the one before. A file that cannot be
+    # written keeps nothing and does not stop the check.
+    last = os.environ.get("REFERENCE_LAST_SCREEN")
+    if last:
+        try:
+            with open(last, "w", encoding="utf-8") as file:
+                file.write(tree)
+        except OSError:
+            pass
+
+
 def read_window():
     if os.environ.get("OAHU_API28_READER") == "1":
         reply = adb("shell", "am", "instrument", "-w", "com.adamessenmacher.testreader/.Snapshot")
@@ -34,12 +48,15 @@ def read_window():
             raise AssertionError("Missing API 28 instrumentation snapshot")
         tree = reply[start:]
         if tree.startswith("<hierarchy />"):
+            keep("<hierarchy />")
             return []
     else:
         tree = adb("exec-out", "uiautomator", "dump", "/dev/tty")
     if "</hierarchy>" not in tree:
         return []
-    root = ET.fromstring(tree.split("</hierarchy>")[0] + "</hierarchy>")
+    tree = tree.split("</hierarchy>")[0] + "</hierarchy>"
+    keep(tree)
+    root = ET.fromstring(tree)
     return [node for node in root.iter("node") if node.get("package") == package]
 
 

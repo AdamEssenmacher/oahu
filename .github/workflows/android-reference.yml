@@ -63,6 +63,8 @@ jobs:
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         env:
           REFERENCE_RESULTS: ${{ runner.temp }}/results.txt
+          # What each failed check printed and last read, with the device's log and screen.
+          REFERENCE_EVIDENCE: ${{ runner.temp }}/evidence
           VERSION: ${{ inputs.version }}
         with:
           api-level: ${{ matrix.api }}
@@ -81,6 +83,8 @@ jobs:
         if: always()
         with:
           name: results-android-${{ matrix.api }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/results.txt
+          path: |
+            ${{ runner.temp }}/results.txt
+            ${{ runner.temp }}/evidence
           retention-days: 90
           if-no-files-found: warn
