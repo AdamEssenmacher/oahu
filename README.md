@@ -89,6 +89,37 @@ TextButton(onClick = model::lowerLimit, enabled = model.limit > 30) {
 
 Oahu delivers the updated values to the native model. SwiftUI and Compose then refresh the controls that read them. [Try the full controls example](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/Guides/controls.md).
 
+## Take it for a spin
+
+The [reference app](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/README.md) lets you create, schedule, and manage tasks with shared C# logic and native screens. Clone the repository to get started.
+
+```sh
+git clone https://github.com/AdamEssenmacher/oahu.git
+cd oahu
+```
+
+### iOS
+
+Use an Apple silicon Mac with the .NET 11 SDK, the iOS workload, the Xcode version it requires, and an iOS 17 or newer simulator runtime. Boot one iPhone in Simulator, then run the following command.
+
+```sh
+bash tests/ReferenceApp/preview.sh ios --run
+```
+
+The first run builds Oahu’s packages and Swift frameworks from source, then builds, installs, and launches the reference app. See the [iOS setup guide](https://github.com/AdamEssenmacher/oahu/blob/main/docs/getting-started-ios.md) for toolchain details.
+
+### Android
+
+Install the .NET 11 SDK with the Android workload, JDK 21, Android SDK platform 37, Build Tools 36.0.0, and Platform-Tools. Set `JAVA_HOME` and `ANDROID_HOME`, and put `adb` on your path. Start an arm64 or x86-64 emulator running Android 9 or later, then use its serial from `adb devices` in the following command.
+
+```sh
+bash tests/android/ReferenceApp/run.sh emulator-5554
+```
+
+Replace `emulator-5554` with your emulator’s serial. The script builds the packages from source and launches the app. The [Android setup guide](https://github.com/AdamEssenmacher/oahu/blob/main/docs/getting-started-android.md) covers the toolchain in more detail.
+
+Open **Projects → Agenda** to schedule and complete tasks, or open **Explore** for smaller examples. For iOS, edit the app in `samples/ReferenceApp`. The Android script prints a workspace containing an editable copy under `app/`. The [reference app guide](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/README.md) covers rebuilding changes and running previews.
+
 ## Preview both platforms from one C# fixture
 
 Set up a screen’s state once in C#, then use it in the native previews for both platforms. This [preview fixture](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/Previews/AlertPreviews.cs) uses the reference app’s [real alerts view model](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/Shared/Examples/Controls.cs).
@@ -175,37 +206,6 @@ private fun WeeklyAlerts() {
     }
 }
 ```
-
-## Take it for a spin
-
-The [reference app](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/README.md) lets you create, schedule, and manage tasks with shared C# logic and native screens. Clone the repository to get started.
-
-```sh
-git clone https://github.com/AdamEssenmacher/oahu.git
-cd oahu
-```
-
-### iOS
-
-Use an Apple silicon Mac with the .NET 11 SDK, the iOS workload, the Xcode version it requires, and an iOS 17 or newer simulator runtime. Boot one iPhone in Simulator, then run the following command.
-
-```sh
-bash tests/ReferenceApp/preview.sh ios --run
-```
-
-The first run builds Oahu’s packages and Swift frameworks from source, then builds, installs, and launches the reference app. See the [iOS setup guide](https://github.com/AdamEssenmacher/oahu/blob/main/docs/getting-started-ios.md) for toolchain details.
-
-### Android
-
-Install the .NET 11 SDK with the Android workload, JDK 21, Android SDK platform 37, Build Tools 36.0.0, and Platform-Tools. Set `JAVA_HOME` and `ANDROID_HOME`, and put `adb` on your path. Start an arm64 or x86-64 emulator running Android 9 or later, then use its serial from `adb devices` in the following command.
-
-```sh
-bash tests/android/ReferenceApp/run.sh emulator-5554
-```
-
-Replace `emulator-5554` with your emulator’s serial. The script builds the packages from source and launches the app. The [Android setup guide](https://github.com/AdamEssenmacher/oahu/blob/main/docs/getting-started-android.md) covers the toolchain in more detail.
-
-Open **Projects → Agenda** to schedule and complete tasks, or open **Explore** for smaller examples. For iOS, edit the app in `samples/ReferenceApp`. The Android script prints a workspace containing an editable copy under `app/`. The [reference app guide](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/README.md) covers rebuilding changes and running previews.
 
 ## Why Oahu?
 
