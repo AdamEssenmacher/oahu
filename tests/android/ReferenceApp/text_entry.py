@@ -126,11 +126,12 @@ def type_text(screen, adb, text, *, prefix="", replacing=None, commit=None):
         adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
     elif prefix:
         adb("shell", "input", "keyevent", "KEYCODE_MOVE_END")
+    # Each attempt's time starts once the field has focus, so a slow focus leaves the attempt its own.
+    deadline = time.monotonic() + wait
     for attempt in range(1, attempts + 1):
-        # Each attempt's time starts once the field has focus, so a slow first focus leaves the first attempt its own.
-        deadline = time.monotonic() + wait
         if attempt > 1:
-            held = refocus(screen, adb, index, deadline, history)
+            held = refocus(screen, adb, index, time.monotonic() + wait, history)
+            deadline = time.monotonic() + wait
             if not held.startswith(prefix):
                 # Still what the last attempt left, read later.
                 record(attempt - 1, held, f"when read again before attempt {attempt}")  # Fails.

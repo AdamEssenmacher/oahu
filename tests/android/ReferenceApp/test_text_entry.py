@@ -315,6 +315,20 @@ class TypingTests(unittest.TestCase):
             self.assertEqual(enter(device, " draft", prefix=prefix), [])
         self.assertEqual(device.inputs(), [("keyevent", "KEYCODE_MOVE_END"), ("text", "%sdraft")])
 
+    def test_a_slow_refocus_leaves_the_last_attempt_its_own_wait(self, _):
+        # Enter replaces the word twice. On the last attempt focus takes 43 seconds to return, and clearing then takes
+        # two reads, which that attempt still waits for.
+        prefix, draft, replaced = "Check the proof", "Check the proof draft", "Check the proof on it"
+        rewrite = [on(draft), on(replaced), on(replaced)]
+        device = Device([on(prefix), *rewrite, on(replaced), on(prefix), on(prefix), *rewrite, *[off(replaced)] * 42,
+                         on(replaced), on(prefix), on(prefix), on(draft), on(draft), on(draft)])
+        with patch("text_entry.time.monotonic", device.now):
+            output = enter(device, " draft", prefix=prefix, commit="ENTER")
+        retype = [("keyevent", "KEYCODE_MOVE_END", *["DEL"] * 6), ("text", "%sdraft"), ("keyevent", "ENTER")]
+        self.assertEqual(device.inputs(), [("keyevent", "KEYCODE_MOVE_END"), ("text", "%sdraft"), ("keyevent", "ENTER"),
+                                           *retype, ("tap", "540", "360"), *retype])
+        self.assertEqual(len(output), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
