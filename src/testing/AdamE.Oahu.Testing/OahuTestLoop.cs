@@ -578,7 +578,7 @@ public sealed partial class OahuTestLoop : IDisposable
     // a native call its close waits for a later pass, and the test loop's end closes it if that pass never comes.
     private OahuMount RegisterStandIn(OahuScreen<StandIn> screen)
     {
-        var standIn = screen.Handle;
+        var handle = screen.Handle;
         try
         {
             return screen.RegisterMount(
@@ -597,7 +597,7 @@ public sealed partial class OahuTestLoop : IDisposable
             // Such as a loop that ended in the drain that ended screen creation: nothing is left open. A close the
             // core already ran or queued is not run again.
             screen.Dispose();
-            if (!standIn.IsClosed)
+            if (!handle.IsClosed)
                 _closing.Add(screen);
             throw;
         }
