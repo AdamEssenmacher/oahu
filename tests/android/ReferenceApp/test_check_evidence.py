@@ -139,6 +139,17 @@ class CheckEvidenceTests(unittest.TestCase):
         self.assertEqual(kept["logcat.txt"], "the log since the check started\n")
         self.assertEqual(kept["after.png"], "PNG")
 
+    def test_password_failure_reports_status_without_capturing_the_screen_or_log(self):
+        (self.script.parent / "check_password.py").write_text(textwrap.dedent(failing))
+        stale = self.evidence / "check_password"
+        stale.mkdir(parents=True)
+        (stale / "last-screen.xml").write_text("previous run")
+        run = self.run_checks()
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("FAIL check_password.py", self.results.read_text().splitlines())
+        self.assertFalse(stale.exists())
+        self.assertIn("last-screen.xml", self.kept())
+
     def test_the_whole_log_is_kept_when_the_start_time_cannot_be_used(self):
         for refuses in ("date", "time", "since"):
             with self.subTest(refuses=refuses):

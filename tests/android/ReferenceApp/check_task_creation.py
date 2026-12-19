@@ -3,10 +3,7 @@
 import re
 
 from emulator import adb, button, launch, screen, tap, tap_node, wait_for
-
-
-def bounds(node):
-    return tuple(map(int, re.findall(r"\d+", node.get("bounds"))))
+from swipes import bounds, dismiss_task, swipe_when_ready
 
 
 def field(nodes):
@@ -71,9 +68,7 @@ nodes = screen()
 if any(n.get("content-desc", "").startswith("Move ") or n.get("text") == "Check the proof" for n in nodes):
     raise AssertionError("Filtered results exposed a drag handle or unrelated row")
 tap_node(button(nodes, "Done"))
-_, top, _, bottom = bounds(wait_for("Print copies"))
-y = str((top + bottom) // 2)
-adb("shell", "input", "swipe", str(width * 3 // 4), y, str(width // 10), y, "300")
+swipe_when_ready(screen, adb, lambda nodes: dismiss_task(nodes, "Print copies"))
 wait_for("No matching tasks")
 tap_node(next(n for n in screen() if n.get("content-desc") == "Clear search"))
 nodes = screen()

@@ -1,82 +1,69 @@
 """Drive the installed password example. Never print or persist the input or UI tree."""
 
+import os
+
 from emulator import adb, launch, screen, tap, tap_node
+from password_form import wait_for_form
+
+os.environ.pop("REFERENCE_LAST_SCREEN", None)
 
 
-def keys(*codes):
-    adb("shell", "input", "keyevent", *codes)
+def key(code):
+    adb("shell", "input", "keyevent", code)
 
 
-def check(submit=False, reset=False, revealed=False, focus=None):
-    nodes = screen()
-    fields = [n for n in nodes if n.get("class") == "android.widget.EditText"]
-    if len(fields) != 2 or any(n.get("password") != "true" for n in fields):
-        raise AssertionError("Expected two secure input controls")
-    if not reset and any(n.get("text") for n in fields):
-        raise AssertionError("Inputs did not clear")
-    if focus is not None:
-        focused = [i for i, field in enumerate(fields) if field.get("focused") == "true"]
-        if focused != focus:
-            raise AssertionError(f"Expected focus {focus}, got {focused}")
-
-    # Material exposes enabled on the clickable parent, even for a disabled button.
-    def button(label, enabled):
-        for node in nodes:
-            if node.get("clickable") == "true" and any(child.get("text") == label for child in node.iter()):
-                if (node.get("enabled") == "true") != enabled:
-                    raise AssertionError(f"{label} should be {'enabled' if enabled else 'disabled'}")
-                return node
-        raise AssertionError(f"Missing {label}")
-
-    button("Reset", reset)
-    button("Submit", submit)
-    return button("Hide password" if revealed else "Show password", True)
+def check(lengths=(0, 0), **expected):
+    return wait_for_form(screen, lengths, **expected)
 
 
 launch()
 tap("Password form")
 check()
 tap("Password")
-keys("KEYCODE_A", "KEYCODE_B", "KEYCODE_C")
-check(reset=True, focus=[0])
-keys("ENTER")
-check(reset=True, focus=[1])
-keys("KEYCODE_A", "KEYCODE_B")
-check(reset=True, focus=[1])
-keys("KEYCODE_D")
-check(reset=True, focus=[1])
+check(focus=[0])
+for count, code in enumerate(("KEYCODE_A", "KEYCODE_B", "KEYCODE_C"), 1):
+    key(code)
+    check((count, 0), focus=[0])
+key("ENTER")
+check((3, 0), focus=[1])
+for count, code in enumerate(("KEYCODE_A", "KEYCODE_B", "KEYCODE_D"), 1):
+    key(code)
+    check((3, count), focus=[1])
 # Confirm the shorter value is still invalid before completing the match.
-keys("DEL")
-check(reset=True, focus=[1])
-keys("KEYCODE_C")
-check(submit=True, reset=True, focus=[1])
-keys("ENTER")
-show = check(submit=True, reset=True, focus=[])
+key("DEL")
+check((3, 2), focus=[1])
+key("KEYCODE_C")
+check((3, 3), submit=True, focus=[1])
+key("ENTER")
+show = check((3, 3), submit=True, focus=[])
 print("PASS Next, incomplete and equal-length mismatched confirmation, match, Done without submit")
 
 tap_node(show)
-tap_node(check(submit=True, reset=True, revealed=True))
-tap_node(check(submit=True, reset=True))
-check(submit=True, reset=True, revealed=True)
+tap_node(check((3, 3), submit=True, revealed=True))
+tap_node(check((3, 3), submit=True))
+check((3, 3), submit=True, revealed=True)
 tap("Submit")
 check(focus=[])
 print("PASS reveal, hide, reveal again and submit clears and conceals")
 
 tap("Password")
-keys("KEYCODE_A")
-tap_node(check(reset=True))
-check(reset=True, revealed=True)
+check(focus=[0])
+key("KEYCODE_A")
+tap_node(check((1, 0)))
+check((1, 0), revealed=True)
 tap("Reset")
 check()
 print("PASS reset with a single visible entry")
 
 tap("Confirm password")
-keys("KEYCODE_B")
-check(reset=True, focus=[1])
+check(focus=[1])
+key("KEYCODE_B")
+check((0, 1), focus=[1])
 tap("Password")
-keys("KEYCODE_B")
-tap_node(check(submit=True, reset=True))
-check(submit=True, reset=True, revealed=True)
+check((0, 1), focus=[0])
+key("KEYCODE_B")
+tap_node(check((1, 1), submit=True))
+check((1, 1), submit=True, revealed=True)
 tap_node(next(n for n in screen() if n.get("content-desc") == "Navigate up"))
 tap("Password form")
 check()

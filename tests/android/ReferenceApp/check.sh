@@ -22,7 +22,7 @@ esac
 #   last-screen.xml  the last accessibility tree the check read, so what it saw when it gave up
 #   logcat.txt       the device's log from the start of the check
 #   after.png        the screen once the check ended, after any display setting it restores
-# A check that passes leaves none. Collecting never changes a check's result.
+# A passed check and the password check leave none. Collecting never changes a check's result.
 serial=$1
 evidence=${REFERENCE_EVIDENCE:-}
 # A device call made only to keep evidence, stopped after REFERENCE_EVIDENCE_TIMEOUT seconds, 30 by default, so a
@@ -47,6 +47,15 @@ if [[ -n $evidence ]]; then
 fi
 run_check() {
     local kept started status
+    # A failed visibility check can leave a revealed password on screen.
+    # Keep its status and safe assertions only, even if a previous run left files.
+    if [[ ${1##*/} == check_password.py ]]; then
+        if [[ -n $evidence ]]; then
+            rm -rf -- "$evidence/check_password" || echo "Could not clear earlier password evidence" >&2
+        fi
+        REFERENCE_LAST_SCREEN= python3 "$1" "$serial"
+        return
+    fi
     if [[ -z $evidence ]]; then
         python3 "$1" "$serial"
         return
