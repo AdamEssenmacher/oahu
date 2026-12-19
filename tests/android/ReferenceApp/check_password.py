@@ -43,7 +43,7 @@ tap_node(check((3, 3), submit=True, revealed=True))
 tap_node(check((3, 3), submit=True))
 check((3, 3), submit=True, revealed=True)
 tap("Submit")
-check(focus=[])
+check(focus=[], submitted_lengths=(3, 3))
 print("PASS reveal, hide, reveal again and submit clears and conceals")
 
 tap("Password")

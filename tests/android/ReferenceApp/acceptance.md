@@ -255,7 +255,7 @@ Set `REFERENCE_EVIDENCE` to a folder to keep what each failed check leaves, in a
 
 The password check runs last so no later check can capture a revealed form. It reports its result and safe assertion messages in the job log and keeps no screen, accessibility tree or device log. On failure the runner also tries to close the app within the evidence timeout. The result stands even if the emulator does not respond.
 
-The check waits for focus before typing and checks the length of each synthetic edit before sending the next key. A missing edit and a Submit button that stays disabled after both edits arrived have separate failures. An enabled Submit button for empty or mismatched entries fails immediately, even while the check waits for an edit.
+The check waits for focus before typing and checks the length of each synthetic edit before sending the next key. A missing edit and a Submit button that stays disabled after both edits arrived have separate failures. Submit must stay disabled throughout the deliberate mismatch, including while deleting the wrong character. After tapping Submit, the last valid match may remain visible until the form clears.
 
 The inbox pull and the filtered task swipe each use two consecutive observations of the same gesture coordinates. The pull starts at the hint in the inbox scroll area. The deletion waits for the normal task card to replace the edit row and starts inside the title, away from the trailing toggle. Each check sends a single gesture and still requires the expected change to the model. The Letters check waits for Title to have focus before sending `ab1c` in one burst.
 

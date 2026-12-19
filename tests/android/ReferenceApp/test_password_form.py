@@ -53,20 +53,34 @@ class PasswordTests(TestCase):
     def test_enabled_submit_cannot_be_hidden_by_a_later_edit(self):
         for observed, expected, submit in [
             ((3, 2), (3, 3), False),  # The deliberately mismatched third character.
+            ((3, 3), (3, 2), False),  # Deleting that character cannot create a match.
             ((3, 2), (3, 3), True),   # The correction to a match.
             ((0, 0), (1, 0), False),  # The first keystroke.
+            ((1, 1), (0, 0), False),  # Reopening must start empty.
         ]:
-            with self.subTest(observed=observed, submit=submit):
+            with self.subTest(observed=observed, expected=expected, submit=submit):
                 screen = Mock(side_effect=[form(observed, submit=True), form(expected, submit=submit)])
                 with self.assertRaisesRegex(AssertionError, "empty or mismatched"):
                     wait_for_form(screen, expected, submit=submit)
                 self.assertEqual(screen.call_count, 1)
 
     @patch("password_form.time.sleep")
+    def test_deleting_a_mismatched_character_can_take_two_reads(self, _):
+        screen = Mock(side_effect=[form(), form((3, 2))])
+        wait_for_form(screen, (3, 2), focus=[1])
+        self.assertEqual(screen.call_count, 2)
+
+    @patch("password_form.time.sleep")
     def test_a_previous_valid_match_can_still_be_visible_while_submitting(self, _):
         screen = Mock(side_effect=[form(submit=True), form((0, 0))])
-        wait_for_form(screen, (0, 0))
+        wait_for_form(screen, (0, 0), submitted_lengths=(3, 3))
         self.assertEqual(screen.call_count, 2)
+
+    def test_only_the_submitted_match_can_remain_enabled_while_clearing(self):
+        screen = Mock(side_effect=[form((1, 1), submit=True), form((0, 0))])
+        with self.assertRaisesRegex(AssertionError, "mismatched"):
+            wait_for_form(screen, (0, 0), submitted_lengths=(3, 3))
+        self.assertEqual(screen.call_count, 1)
 
     def test_unprotected_control_fails_immediately(self):
         snapshot = form()

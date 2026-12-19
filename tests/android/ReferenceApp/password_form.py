@@ -11,7 +11,10 @@ def button(nodes, label):
     raise AssertionError(f"Missing {label}")
 
 
-def wait_for_form(screen, lengths, *, submit=False, revealed=False, focus=None):
+def wait_for_form(screen, lengths, *, submit=False, revealed=False, focus=None, submitted_lengths=None):
+    # Equal lengths alone do not imply a match. Only the known match we just
+    # submitted can remain enabled while we wait for the fields to clear.
+    allowed_match = lengths if submit else submitted_lengths
     deadline = time.monotonic() + 15
     while True:
         nodes = screen()
@@ -23,14 +26,10 @@ def wait_for_form(screen, lengths, *, submit=False, revealed=False, focus=None):
         # key must fail here rather than look like a broken Submit button later.
         observed = tuple(len(f.get("text", "")) for f in fields)
         enabled = button(nodes, "Submit").get("enabled") == "true"
-        # A previous match may still be visible during Submit. Empty or unequal
-        # fields can never justify an enabled button, even between edits.
-        if enabled and (0 in observed or observed[0] != observed[1]):
+        if enabled and (observed != allowed_match or 0 in observed or observed[0] != observed[1]):
             raise AssertionError("Submit enabled for empty or mismatched entries")
         if observed != lengths:
             problem = "Secure fields did not reflect the requested edit"
-        elif enabled and not submit:
-            raise AssertionError("Submit enabled for mismatched entries")
         elif submit and not enabled:
             problem = "Both edits arrived but Submit stayed disabled"
         elif focus is not None and [i for i, f in enumerate(fields) if f.get("focused") == "true"] != focus:
