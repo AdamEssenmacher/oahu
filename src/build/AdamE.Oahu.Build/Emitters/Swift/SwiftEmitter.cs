@@ -20,7 +20,7 @@ namespace AdamE.Oahu.Build.Emitters.Swift;
 /// <b>Files.</b> A file is named after its type or its contract's native name, as <c>Owner.swift</c> and
 /// <c>DownloadViewModel.swift</c>, or for a provider <c>DownloadViewModelScreenProvider.swift</c>, in the folder itself. A type that two contracts
 /// use with one signature line is one type and one file, generated for the first contract in the set's order that uses
-/// it. Every declaration is <c>internal</c>, Swift's default, so no access keyword is written.
+/// it. Every type is <c>internal</c>, Swift's default, so no type has an access keyword.
 /// </para>
 /// <para>
 /// <b>Names.</b> It declares in <see cref="NameTable"/>, compared with letter case, as Swift does: each type, and each
@@ -117,7 +117,7 @@ internal sealed class SwiftEmitter : INativeEmitter
         // Each type's and model's text is written first, and records the aliases it names; a type's file declares its
         // alias when some text names it. So an alias is declared exactly where one is used, whatever place in a row or a
         // model names the type.
-        var cycleOf = Cycles(types.Select(each => each.Type).ToList());
+        var cycleOf = Cycles(types.Select(each => each.Type).ToList(), context.Cancellation);
         var bodies = types.Select(each => new SwiftValueTypes(
             each.Type, held => cycleOf.TryGetValue(held, out var component) && component == cycleOf[each.Type.Name])).ToList();
         var catalogs = Catalogs(context, models.Select(each => (each.Contract, each.Origin)));
@@ -346,54 +346,21 @@ internal sealed class SwiftEmitter : INativeEmitter
 
     // The cycles of inline storage, as the strongly connected components of the graph "type A stores type B inline",
     // where a field or payload of type B or B? is stored inline and a list is not: each type's component, by a number,
-    // found by Tarjan's algorithm over the types in order and their edges in field order, so the numbers are the same in
-    // every run. A type stores a type of its own component inline only when it is in a cycle.
-    internal static Dictionary<string, int> Cycles(IReadOnlyList<NamedTypeModel> types)
+    // its place in the list ContractChecks.Components finds over the types in order and their edges in field order, so
+    // the numbers are the same in every run. That walk keeps its own stack, so a long chain of types does not overflow
+    // the thread's. A type stores a type of its own component inline only when it is in a cycle.
+    internal static Dictionary<string, int> Cycles(IReadOnlyList<NamedTypeModel> types, CancellationToken cancellationToken)
     {
-        var byName = types.ToDictionary(type => type.Name, StringComparer.Ordinal);
-        var index = new Dictionary<string, int>(StringComparer.Ordinal);
-        var low = new Dictionary<string, int>(StringComparer.Ordinal);
+        var at = Enumerable.Range(0, types.Count).ToDictionary(node => types[node].Name, StringComparer.Ordinal);
+        var components = ContractChecks.Components(
+            Enumerable.Range(0, types.Count),
+            node => Values(types[node]).Select(SwiftValueTypes.Inline).OfType<string>().Where(at.ContainsKey).Select(name => at[name]),
+            cancellationToken);
         var component = new Dictionary<string, int>(StringComparer.Ordinal);
-        var stack = new Stack<string>();
-        var onStack = new HashSet<string>(StringComparer.Ordinal);
-        var components = 0;
-
-        void Visit(string name)
+        for (var number = 0; number < components.Count; number++)
         {
-            index[name] = low[name] = index.Count;
-            stack.Push(name);
-            onStack.Add(name);
-            foreach (var held in Values(byName[name]).Select(SwiftValueTypes.Inline).OfType<string>().Where(byName.ContainsKey))
-            {
-                if (!index.ContainsKey(held))
-                {
-                    Visit(held);
-                    low[name] = Math.Min(low[name], low[held]);
-                }
-                else if (onStack.Contains(held))
-                {
-                    low[name] = Math.Min(low[name], index[held]);
-                }
-            }
-
-            if (low[name] != index[name])
-                return;
-
-            var number = components++;
-            string popped;
-            do
-            {
-                popped = stack.Pop();
-                onStack.Remove(popped);
-                component[popped] = number;
-            }
-            while (popped != name);
-        }
-
-        foreach (var type in types)
-        {
-            if (!index.ContainsKey(type.Name))
-                Visit(type.Name);
+            foreach (var node in components[number])
+                component[types[node].Name] = number;
         }
 
         return component;

@@ -20,9 +20,14 @@ final class NamesScreenProvider: Foundation.NSObject, OahuSwiftUI.OahuScreenProv
 
     @Swift.MainActor
     func createScreen(port: any OahuRuntime.OahuPort) -> any OahuSwiftUI.OahuScreenHandle {
-        let _model = Names(connection: OahuRuntime.OahuConnection(port: port))
-        return OahuSwiftUI.OahuScreen(onClose: { _model._close() }) {
-            NamesScreen(model: _model)
-        }
+        _oahuCreateScreen(port: port)
+    }
+}
+
+@Swift.MainActor
+fileprivate func _oahuCreateScreen(port: any OahuRuntime.OahuPort) -> any OahuSwiftUI.OahuScreenHandle {
+    let _model = Names(connection: OahuRuntime.OahuConnection(port: port))
+    return OahuSwiftUI.OahuScreen(onClose: { _model._close() }) {
+        NamesScreen(model: _model)
     }
 }

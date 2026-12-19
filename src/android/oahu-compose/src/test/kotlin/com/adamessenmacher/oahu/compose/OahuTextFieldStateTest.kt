@@ -845,6 +845,107 @@ class OahuTextFieldStateTest {
         assertEquals(listOf("a", "ab", "", "ab"), model.proposals)
     }
 
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test
+    fun undoAfterARefusedKeyUndoesTheKeyBeforeIt() {
+        val model = Model("ab", noDigits)
+        show(model)
+        select(2)
+        type("c", "1")
+        assertShows("abc", TextRange(3))
+        ui.runOnIdle { field.state.undoState.undo() }
+        assertShows("ab", TextRange(2))
+        assertEquals(listOf("abc", "abc1", "ab"), model.proposals)
+    }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test
+    fun aRefusedKeyLeavesNothingToUndoAndKeepsRedo() {
+        val model = Model("x", noDigits)
+        show(model)
+        select(1)
+        type("a", "b")
+        ui.runOnIdle { field.state.undoState.undo() }
+        assertShows("x", TextRange(1))
+        type("1")
+        assertShows("x", TextRange(1))
+        ui.runOnIdle {
+            assertEquals(false, field.state.undoState.canUndo)
+            assertEquals(true, field.state.undoState.canRedo)
+            field.state.undoState.redo()
+        }
+        assertShows("xab", TextRange(3))
+        assertEquals(listOf("xa", "xab", "x", "x1", "xab"), model.proposals)
+    }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test
+    fun undoAfterKeysTheModelUpperCasesUndoesThemAsOne() {
+        val model = Model("", upper)
+        show(model)
+        type("a", "b", "c")
+        assertShows("ABC", TextRange(3))
+        ui.runOnIdle { field.state.undoState.undo() }
+        assertShows("", TextRange(0))
+        assertEquals(listOf("a", "Ab", "ABc", ""), model.proposals)
+    }
+
+    /**
+     * The "1" is typed onto the model's "abX" and refused. The model's value replaces the whole "ab" the field showed,
+     * a step that Compose does not merge with the keys typed before it, so Undo takes back the model's change alone.
+     */
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test
+    fun undoAfterAModelChangeThenARefusedKeyInOneTurnUndoesTheModelsChangeAlone() {
+        val model = Model("", noDigits)
+        show(model)
+        type("a", "b")
+        select(0)
+        ui.runOnIdle {
+            model.change("abX")
+            input.commitText("1", 1)
+        }
+        assertShows("abX", TextRange(0))
+        ui.runOnIdle { field.state.undoState.undo() }
+        assertShows("ab", TextRange(0))
+        assertEquals(listOf("a", "ab", "1abX", "ab"), model.proposals)
+    }
+
+    /** Undo would only write the refused clear again, so the history is cleared and nothing is proposed again. */
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test
+    fun aClearTheModelRefusesLeavesNothingToUndo() {
+        val model = Model("abc", notEmpty)
+        show(model)
+        select(0, 3)
+        type("x")
+        ui.runOnIdle { field.state.clearText() }
+        assertShows("x", TextRange(1))
+        ui.runOnIdle {
+            assertEquals(false, field.state.undoState.canUndo)
+            assertEquals(false, field.state.undoState.canRedo)
+            field.state.undoState.undo()
+        }
+        assertShows("x", TextRange(1))
+        assertEquals(listOf("x", ""), model.proposals)
+    }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test
+    fun aClearTheModelSettlesOnAnotherTextLeavesNothingToUndo() {
+        val model = Model("") { _, p -> p.ifEmpty { "0" } }
+        show(model)
+        type("5")
+        ui.runOnIdle { field.state.clearText() }
+        assertShows("0", TextRange(1))
+        ui.runOnIdle {
+            assertEquals(false, field.state.undoState.canUndo)
+            field.state.undoState.undo()
+        }
+        assertShows("0", TextRange(1))
+        assertEquals(listOf("5", ""), model.proposals)
+    }
+
     // Two events in one turn, before the effect runs between them: a key (K), a change the model makes (M), a write
     // past the input transformation by the app (W) or by undo (U).
 
@@ -1075,6 +1176,75 @@ class OahuTextFieldStateTest {
         changeThenEdit(model, 1, 1, "a👍b") { commitText("x", 1) }
         assertShows("ax👍b", TextRange(2))
         assertEquals(listOf("ax👍b"), model.proposals)
+    }
+
+    // Compose reports a change by the UTF-16 units that changed, so a grapheme typed over another can be a change that
+    // starts or ends inside the selected grapheme: "😀" over "👍" changes the low half alone. Such a change replaces
+    // that whole grapheme.
+
+    /** raf:fa162de778. Both emoji start with U+D83D, so Compose reports only the low half as changed. */
+    @Test
+    fun aModelChangeThenAnEmojiOverOneThatSharesItsHighHalfInOneTurnReplacesItInTheModelsValue() {
+        val model = Model("a👍b")
+        changeThenEdit(model, 1, 3, "za👍b") { commitText("😀", 1) }
+        assertShows("za😀b", TextRange(4))
+        assertEquals(listOf("za😀b"), model.proposals)
+    }
+
+    /** Both emoji end with U+DE01, so Compose reports only the high half as changed. */
+    @Test
+    fun aModelChangeThenAnEmojiOverOneThatSharesItsLowHalfInOneTurnReplacesItInTheModelsValue() {
+        val model = Model("a😁b")
+        changeThenEdit(model, 1, 3, "za😁b") { commitText("🈁", 1) }
+        assertShows("za🈁b", TextRange(4))
+        assertEquals(listOf("za🈁b"), model.proposals)
+    }
+
+    /** Compose reports only the low half of the skin tone as changed. */
+    @Test
+    fun aModelChangeThenAnEmojiOverOneOfAnotherSkinToneInOneTurnReplacesItInTheModelsValue() {
+        val model = Model("a👍🏽b")
+        changeThenEdit(model, 1, 5, "za👍🏽b") { commitText("👍🏿", 1) }
+        assertShows("za👍🏿b", TextRange(6))
+        assertEquals(listOf("za👍🏿b"), model.proposals)
+    }
+
+    /** Compose reports three units put in before the low half of "👨" as the change, which grows the text by three. */
+    @Test
+    fun aModelChangeThenALongerJoinedEmojiOverAJoinedOneInOneTurnReplacesItInTheModelsValue() {
+        val couple = "👩\u200D❤\uFE0F\u200D👨"
+        val kiss = "👩\u200D❤\uFE0F\u200D💋\u200D👨"
+        val model = Model("a${couple}b")
+        changeThenEdit(model, 1, 9, "za${couple}b") { commitText(kiss, 1) }
+        assertShows("za${kiss}b", TextRange(13))
+        assertEquals(listOf("za${kiss}b"), model.proposals)
+    }
+
+    /** The change is widened to the emoji's start, where the model's "Z" ends, and no further. */
+    @Test
+    fun aModelChangeJustBeforeAnEmojiThenAnEmojiOverItInOneTurnReplacesItInTheModelsValue() {
+        val model = Model("a👍b")
+        changeThenEdit(model, 1, 3, "aZ👍b") { commitText("😀", 1) }
+        assertShows("aZ😀b", TextRange(4))
+        assertEquals(listOf("aZ😀b"), model.proposals)
+    }
+
+    /** The change is widened to the emoji's end, where the model's "Z" starts, and no further. */
+    @Test
+    fun aModelChangeJustAfterAnEmojiThenAnEmojiOverItInOneTurnReplacesItInTheModelsValue() {
+        val model = Model("a😁b")
+        changeThenEdit(model, 1, 3, "a😁Zb") { commitText("🈁", 1) }
+        assertShows("a🈁Zb", TextRange(3))
+        assertEquals(listOf("a🈁Zb"), model.proposals)
+    }
+
+    /** The backspace takes only the skin tone, inside "👍🏽", so the change is "👍" put in place of the whole emoji. */
+    @Test
+    fun aModelChangeThenABackspaceAfterAnEmojiWithASkinToneInOneTurnTakesTheToneFromTheModelsValue() {
+        val model = Model("a👍🏽b")
+        changeThenEdit(model, 5, 5, "za👍🏽b") { deleteSurroundingText(1, 0) }
+        assertShows("za👍b", TextRange(4))
+        assertEquals(listOf("za👍b"), model.proposals)
     }
 
     /** The end of the backspace is strictly inside the part where "Hello" and the model's value differ. */

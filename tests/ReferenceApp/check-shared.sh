@@ -20,7 +20,7 @@ for name in AdamE.Oahu AdamE.Oahu.Testing; do
 done
 cp global.json "$work/"
 cd samples/ReferenceApp
-rsync -r --exclude bin/ --exclude obj/ Contracts Shared Shared.Tests Directory.Build.props Directory.Packages.props "$work/app/"
+rsync -r --exclude bin/ --exclude obj/ Contracts Shared Previews Shared.Tests Directory.Build.props Directory.Packages.props "$work/app/"
 cd "$work/app"
 cat >NuGet.config <<'XML'
 <configuration>

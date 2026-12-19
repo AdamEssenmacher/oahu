@@ -27,6 +27,10 @@ if refuses stall && [[ "$*" =~ ^(logcat|shell\ date|exec-out\ screencap) ]]; the
 fi
 case "$*" in
     "shell getprop ro.build.version.sdk") echo 36 ;;
+    "shell cmd package resolve-activity --brief com.adamessenmacher.referenceapp") exit 1 ;;
+    "shell am force-stop com.adamessenmacher.referenceapp")
+        if refuses stop; then exit 1; fi
+        rm -f "$FAKE_TREE.revealed" ;;
     "logcat -G 16M") ! refuses buffer ;;
     shell\ date*)
         if refuses date; then exit 1; fi
@@ -38,6 +42,7 @@ case "$*" in
         if refuses log; then exit 1; fi
         echo 'the whole log' ;;
     "exec-out screencap -p")
+        if [[ -f $FAKE_TREE.revealed ]]; then printf 'revealed'; exit 0; fi
         # A refused capture can still have written part of the picture.
         if refuses screen; then printf 'PN'; exit 1; fi
         if ! refuses blank; then printf 'PNG'; fi ;;
@@ -59,6 +64,15 @@ passing = """
 from emulator import read_window
 read_window()
 print("PASS it passed")
+"""
+
+failed_reveal = """
+import os
+from pathlib import Path
+from emulator import read_window
+Path(os.environ["FAKE_TREE"] + ".revealed").touch()
+read_window()
+raise SystemExit("Visibility check failed")
 """
 
 failing = """
@@ -87,6 +101,7 @@ class CheckEvidenceTests(unittest.TestCase):
         (checks / "check_a_first.py").write_text(textwrap.dedent(passing))
         (checks / "check_b_broken.py").write_text(textwrap.dedent(failing))
         (checks / "check_c_last.py").write_text(textwrap.dedent(passing))
+        (checks / "check_password.py").write_text(textwrap.dedent(passing))
         for name, text in (("adb", fake_adb), ("tee", fake_tee)):
             (tools / name).write_text(text)
             (tools / name).chmod(0o755)
@@ -119,7 +134,8 @@ class CheckEvidenceTests(unittest.TestCase):
         # The result of every check is the same whatever was kept, and a failure does not stop the later checks.
         self.assertEqual(run.returncode, 1, run.stdout)
         self.assertEqual(self.results.read_text().splitlines(),
-                         ["PASS check_a_first.py", "FAIL check_b_broken.py", "PASS check_c_last.py"], run.stdout)
+                         ["PASS check_a_first.py", "FAIL check_b_broken.py", "PASS check_c_last.py",
+                          "PASS check_password.py"], run.stdout)
         self.assertIn("Failed: check_b_broken.py", run.stdout)
         self.assertNotIn("Unexpected adb call", run.stdout)
 
@@ -138,6 +154,30 @@ class CheckEvidenceTests(unittest.TestCase):
         self.assertEqual(kept["last-screen.xml"], tree)
         self.assertEqual(kept["logcat.txt"], "the log since the check started\n")
         self.assertEqual(kept["after.png"], "PNG")
+
+    def test_password_failure_reports_status_without_capturing_the_screen_or_log(self):
+        (self.script.parent / "check_password.py").write_text(failed_reveal)
+        stale = self.evidence / "check_password"
+        stale.mkdir(parents=True)
+        (stale / "last-screen.xml").write_text("previous run")
+        run = self.run_checks()
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("FAIL check_password.py", self.results.read_text().splitlines())
+        self.assertFalse((self.root / "tree.xml.revealed").exists())
+        self.assertFalse(stale.exists())
+        self.assertIn("last-screen.xml", self.kept())
+
+    def test_a_failed_launch_cannot_capture_a_revealed_form_even_if_force_stop_fails(self):
+        (self.script.parent / "check_password.py").write_text(failed_reveal)
+        (self.script.parent / "check_planner_journey.py").write_text("from emulator import launch\nlaunch()\n")
+        run = self.run_checks("stop")
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertNotIn("Unexpected adb call", run.stdout)
+        self.assertTrue((self.root / "tree.xml.revealed").exists())
+        self.assertEqual((self.evidence / "check_planner_journey/after.png").read_bytes(), b"PNG")
+        self.assertEqual(self.results.read_text().splitlines()[-2:],
+                         ["FAIL check_planner_journey.py", "FAIL check_password.py"])
+        self.assertFalse((self.evidence / "check_password").exists())
 
     def test_the_whole_log_is_kept_when_the_start_time_cannot_be_used(self):
         for refuses in ("date", "time", "since"):

@@ -326,6 +326,40 @@ public sealed class OahuPreviewsTests
             thrown.Message);
     }
 
+    // A keyed list that is not Oahu's own can replay a key twice, rows out of order, or rows with no clear before
+    // them. A test screen refuses each, and the fixture fails in its words, which name the stream.
+    [Fact]
+    public void A_fixture_whose_keyed_list_replays_what_a_test_screen_refuses_is_reported()
+    {
+        var thrown = Fails(typeof(Replays.Refused));
+
+        Assert.Equal(
+            Header(3) +
+            "AdamE.Oahu.Testing.Tests.Replays+Refused.Key_twice (BoardViewModel.Key_twice): stream 3, Cards: the batch " +
+            "is not valid at the operation at position 2, where the list has 1 rows: the row at index 0 already has the " +
+            "key of the row it inserts. None of it is applied.\n" +
+            "AdamE.Oahu.Testing.Tests.Replays+Refused.No_clear (BoardViewModel.No_clear): stream 3, Cards: the batch is " +
+            "not valid at the operation at position 0, where the list has 0 rows: a replay starts with a clear. None of " +
+            "it is applied.\n" +
+            "AdamE.Oahu.Testing.Tests.Replays+Refused.Out_of_order (BoardViewModel.Out_of_order): stream 3, Cards: the " +
+            "batch is not valid at the operation at position 2, where the list has 1 rows: a replay is a clear, then an " +
+            "insert of each row at the end. None of it is applied.",
+            thrown.Message);
+    }
+
+    // The same list replaying a clear, then an insert of each row at the end, is captured as it replayed.
+    [Fact]
+    public void A_keyed_list_that_is_not_Oahus_own_and_replays_what_a_test_screen_takes_is_captured()
+    {
+        using var output = new MemoryStream();
+
+        OahuPreviews.Capture([typeof(Replays.Taken)], output);
+
+        Assert.Equal(
+            $$"""[{"number":0,"value":"AA=="},{"number":1,"value":"AA=="},{"number":3,"value":"{{Base64(Batch(("a", "A"), ("b", "B")))}}"}]""",
+            Streams(output));
+    }
+
     // A fixture whose return type's assembly is missing: its signature cannot be read, and its ID, given, is still
     // checked against the others'. One with an attribute of that assembly cannot have its attributes read. The other
     // fixture of their type is checked too.
@@ -1016,6 +1050,45 @@ internal static class Registrations
     private sealed class Stub(Action disposing) : IMismatched, ISilent, IDisposable
     {
         public void Dispose() => disposing();
+    }
+}
+
+/// <summary>Fixtures of a board whose keyed list is not Oahu's own, and replays the operations it is given.</summary>
+internal static class Replays
+{
+    internal static class Refused
+    {
+        [OahuPreview]
+        public static IBoardViewModel Key_twice() => Board(new ListOp<CardRow>.Clear(), Insert(0, "a"), Insert(1, "a"));
+
+        [OahuPreview]
+        public static IBoardViewModel No_clear() => Board(Insert(0, "a"), Insert(1, "b"));
+
+        [OahuPreview]
+        public static IBoardViewModel Out_of_order() => Board(new ListOp<CardRow>.Clear(), Insert(0, "a"), Insert(0, "b"));
+    }
+
+    internal static class Taken
+    {
+        [OahuPreview]
+        public static IBoardViewModel Two_rows() => Board(new ListOp<CardRow>.Clear(), Insert(0, "a"), Insert(1, "b"));
+    }
+
+    private static BoardViewModel Board(params ListOp<CardRow>[] replay) => new(new Replayed(replay));
+
+    // A row whose title is its key in upper case.
+    private static ListOp<CardRow> Insert(int index, string key) =>
+        new ListOp<CardRow>.Insert(index, new CardRow(key, key.ToUpperInvariant()));
+
+    private sealed class Replayed(ListOp<CardRow>[] replay) : IOahuKeyedList<CardRow>
+    {
+        public IReadOnlyList<CardRow> Items => [];
+
+        public IDisposable Subscribe(IObserver<IReadOnlyList<ListOp<CardRow>>> observer)
+        {
+            observer.OnNext(replay);
+            return new Owned();
+        }
     }
 }
 

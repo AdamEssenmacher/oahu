@@ -44,7 +44,7 @@ jobs:
       - name: Lint, assemble and run the Robolectric presentation tests
         id: gradle-build
         working-directory: src/android
-        run: JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew --no-daemon :oahu-compose:lintRelease :oahu-compose:assembleRelease :oahu-compose:testDebugUnitTest :oahu-runtime:jar
+        run: JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew --no-daemon :oahu-compose:lintRelease :oahu-compose:assembleRelease :oahu-compose:kotlinFloorCheck :oahu-compose:testDebugUnitTest :oahu-runtime:jar
 
       # A provider is generated into the app, so a stand-in compiled here, which no rule of its own keeps, is shrunk
       # with the AAR. Only the AAR's consumer rules can keep it, its no-argument constructor and the interface's

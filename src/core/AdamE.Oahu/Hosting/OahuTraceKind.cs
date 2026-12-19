@@ -6,7 +6,9 @@ namespace AdamE.Oahu.Hosting;
 /// <see cref="ScreenOpening"/>, then exactly one of <see cref="ScreenOpened"/> and <see cref="ScreenOpenFailed"/>. A
 /// screen that opened then raises <see cref="ScreenCloseRequested"/> at most once, and <see cref="ScreenClosed"/> at most
 /// once, after it. Every way a screen closes, by its owner, its mount or its exporter, is a request first. A close that
-/// waits for a later pass and never runs, as when the loop ends first, raises no <see cref="ScreenClosed"/>.
+/// waits for a later pass raises <see cref="ScreenClosed"/> whenever it runs, after the loop has ended too. One that
+/// never runs, because the dispatcher refused it or ran no further pass and the host did not dispose the owner again,
+/// raises none. <see cref="OahuScreenState.CloseRequested"/> gives the host's part.
 /// </remarks>
 public enum OahuTraceKind
 {

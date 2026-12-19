@@ -4,6 +4,7 @@ import re
 import time
 
 from emulator import adb, button, launch, screen, tap, tap_node, wait_for
+from swipes import inbox_pull, swipe_when_ready
 
 
 density = int(adb("shell", "wm", "density").split()[-1])
@@ -74,9 +75,7 @@ wait_for("Add to Favorites")
 print("PASS offline retained 2, retry counted another success, imported 4 opened as a task")
 
 open_inbox()
-width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
-x = str(width // 2)
-adb("shell", "input", "swipe", x, str(height // 4), x, str(3 * height // 4), "600")
+swipe_when_ready(screen, adb, inbox_pull)
 nodes = check(1, 1, 0)
 tap_node(button(nodes, "Hold next reply"))
 nodes = check(1, 1, 0, busy=True, holding=True)

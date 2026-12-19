@@ -9,10 +9,10 @@
 //
 // Each project of the build, and of buildSrc and included builds, builds in a folder of the work folder named after its
 // own folder, so the build folders Android Studio uses are untouched, and two .NET builds never write one folder.
-// The task oahuHandBack, on the module, which must compile Kotlin, builds the variant's AAR and writes it, and a POM of
-// the module's direct runtime dependencies at the versions Gradle resolved, as staged/module.aar and staged/module.pom in
-// the work folder. A line that starts with "oahu-error: " is a build error of the .NET build, with the rest of the line
-// as its text.
+// The task oahuHandBack, on the module, which must have the variant and compile Kotlin, builds the variant's AAR and
+// writes it, and a POM of the module's direct runtime dependencies at the versions Gradle resolved, as
+// staged/module.aar and staged/module.pom in the work folder. A line that starts with "oahu-error: " is a build error of
+// the .NET build, with the rest of the line as its text.
 
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
@@ -79,6 +79,17 @@ fun registerHandBack(project: Project) {
     val module = oahuModule
     val (group, artifact, version) = oahuArtifact
     project.tasks.register("oahuHandBack") {
+        // A module with product flavors has only flavored variants, as freeDebug, and a module may disable a variant:
+        // either way it has no task that builds this variant's AAR. The error lists the variants it has, from their
+        // tasks, as bundleFreeDebugAar.
+        if ("bundle${capitalized}Aar" !in project.tasks.names) {
+            val bundle = Regex("bundle(.+?)(?:LocalLint)?Aar")
+            val variants = project.tasks.names.mapNotNull { bundle.matchEntire(it)?.groupValues?.get(1)?.replaceFirstChar(Char::lowercase) }
+                .distinct().joinToString(", ")
+            throw GradleException(
+                "oahu-error: The module $module has no $variant variant to build for the app; its variants: ${variants.ifEmpty { "none" }}. " +
+                    "Use a module without product flavors, with its debug and release variants enabled.")
+        }
         // The generated models are Kotlin, which com.android.library alone on the Android Gradle plugin 8 does not
         // compile: its AAR would hand back no model, and the app fail only when a screen opens.
         if ("compile${capitalized}Kotlin" !in project.tasks.names) {

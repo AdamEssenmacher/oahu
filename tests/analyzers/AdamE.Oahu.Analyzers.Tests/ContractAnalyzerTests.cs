@@ -402,6 +402,10 @@ public sealed class ContractAnalyzerTests
     // a class derived from it, the implicit this inside D, and a method group on such a receiver. A receiver typed as B
     // is not read, as B implements nothing marked. A receiver of a type parameter constrained to IHost calls IHost's
     // marked method itself. A call on a class that overrides a virtual method and declares IHost binds to the override.
+    // A receiver of a type parameter is read through every class reached through its constraints, also through another
+    // type parameter: U is constrained to D, V to U, and X reaches B through W before D through U. Y, constrained to D
+    // and IHost, calls B's method, which hides IHost's. A call on Z, constrained only to an interface that marks
+    // nothing, is not a lookup.
     [Fact]
     public async Task A_method_that_implements_a_marked_method_for_the_receivers_type_is_a_lookup()
     {
@@ -411,6 +415,7 @@ public sealed class ContractAnalyzerTests
             public interface IScreen { }
             public class Screen : IScreen { }
             public interface IHost { T Mount<[OahuContractLookup] T>(T viewModel) where T : class; }
+            public interface IPlain { T Mount<T>(T viewModel) where T : class; }
             public class B { public T Mount<T>(T viewModel) where T : class => viewModel; }
             public class D : B, IHost
             {
@@ -439,6 +444,17 @@ public sealed class ContractAnalyzerTests
                     Func<Screen, Screen> baseGroup = b.Mount;
                     _ = overriding.Mount(screen);
                 }
+
+                public static void Constrained<U, V, W, X, Y, Z>(U u, V v, X x, Y y, Z z, Screen screen)
+                    where U : D where V : U where W : B where X : W, U where Y : D, IHost where Z : IPlain
+                {
+                    _ = u.Mount(screen);
+                    _ = v.Mount(screen);
+                    Func<Screen, Screen> constrainedGroup = u.Mount;
+                    _ = x.Mount(screen);
+                    _ = y.Mount(screen);
+                    _ = z.Mount(screen);
+                }
             }
             """);
         Assert.Equal(
@@ -450,6 +466,11 @@ public sealed class ContractAnalyzerTests
                 "_ = t.Mount(screen); IHost.Mount infers the class 'Screen'",
                 "Func<Screen, Screen> group = d.Mount; B.Mount infers the class 'Screen'",
                 "_ = overriding.Mount(screen); Overriding.Mount infers the class 'Screen'",
+                "_ = u.Mount(screen); B.Mount infers the class 'Screen'",
+                "_ = v.Mount(screen); B.Mount infers the class 'Screen'",
+                "Func<Screen, Screen> constrainedGroup = u.Mount; B.Mount infers the class 'Screen'",
+                "_ = x.Mount(screen); B.Mount infers the class 'Screen'",
+                "_ = y.Mount(screen); B.Mount infers the class 'Screen'",
             ],
             await LookupMessages(compilation));
     }

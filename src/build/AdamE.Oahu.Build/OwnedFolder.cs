@@ -137,10 +137,15 @@ internal sealed record FolderResult(EquatableArray<NativeDiagnostic> Diagnostics
 /// tell, as the file or folder cannot be read. Cannot tell never deletes, never drops an entry from the marker, never
 /// takes a file as the tool's and never writes over it or in it; it is always a FileSystemFailure naming the path, and
 /// the run goes on with the rest, as it does when a delete fails.
+/// Two names that read as one path are one entry: on Linux, .NET reads a name that is not valid UTF-8 with U+FFFD in
+/// place of what it cannot read.
 /// A planned path is looked for in any letter case, as it is one path on a file system that ignores case: a file or
 /// folder there in other letter case is taken unless it is going away or re-spelled, on every file system, but for a
-/// folder beside one of the planned spelling. The only cells that delete
-/// or write over are those the marker on disk justifies, and a write puts nothing at a path through a link.
+/// folder beside one of the planned spelling. Where the scan has nothing in any letter case at a planned path, a folder
+/// on it, its staged name, the Git attributes or their staged name, the file system is asked for that exact path, as it
+/// may hold a name spelled another way as the same one: anything there is taken. So is anything there at the marker's
+/// staged name, when the marker is to be written. The only cells that delete or write over are those the marker on disk
+/// justifies, and a write puts nothing at a path through a link.
 /// </para>
 /// <para>
 /// <b>Writing</b> keeps this, whenever a run stops, by a crash, a failure or cancellation: no path is deleted or written
@@ -170,9 +175,12 @@ internal sealed record FolderResult(EquatableArray<NativeDiagnostic> Diagnostics
 /// removed, a planned file not written, and its staged name.</description></item>
 /// </list>
 /// A file, the marker included, whose bytes are the same is not written, and keeps its time; so is a marker that
-/// differs only in ending its lines with a carriage return and a line feed. A write names the marker changed only when
-/// the marker on disk is the plan's. A failure to write or delete is <see cref="NativeRules.FileSystemFailure"/>, and the
-/// rest is still done, the first marker and the Git attributes excepted.
+/// differs only in ending its lines with a carriage return and a line feed. A file, the marker included, that was missing
+/// is moved to its path only if nothing is there when the move starts, so what has come there since the scan fails the
+/// write. Windows refuses in the rename itself; on macOS and Linux, .NET looks first and then renames, which replaces
+/// what comes between the two. A write names the marker changed only when the marker on disk is the plan's. A failure to
+/// write or delete is <see cref="NativeRules.FileSystemFailure"/>, and the rest is still done, the first marker and the
+/// Git attributes excepted.
 /// </para>
 /// <para>
 /// <b>Owning.</b> A folder that is not there is made, and an empty one is taken; either gets the marker. So is a folder
@@ -219,11 +227,11 @@ internal sealed record FolderResult(EquatableArray<NativeDiagnostic> Diagnostics
 /// <listheader><term>Step, in order</term><description>Fails for certain when / what the write does first</description></listheader>
 /// <item><term>The folder made, with each folder above it not there</term><description>a folder above it is a file, or a link that leads to no folder / refused, <see cref="NativeRules.FolderRefused"/></description></item>
 /// <item><term>A staged marker left by a stopped run deleted</term><description>never: it is a regular file, the tool's by its name; anything else there is the next row's</description></item>
-/// <item><term>The first marker, and the last, each made new at its staged name and renamed over it, when it differs</term><description>a folder or a link at the staged name, or anything there in other letter case / refused, <see cref="NativeRules.PathTaken"/>; when the marker needs no writing, nothing is in its way</description></item>
+/// <item><term>The first marker, and the last, each made new at its staged name and renamed over it, when it differs</term><description>a folder or a link at the staged name, or anything there in other letter case or that the file system has there under another spelling / refused, <see cref="NativeRules.PathTaken"/>; when the marker needs no writing, nothing is in its way</description></item>
 /// <item><term>Each stale file deleted, then each folder the tool's to remove</term><description>never by what is on the disk: what is in a folder to remove is the tool's to delete, by the scan</description></item>
 /// <item><term>Each folder re-spelled, renamed to its planned folder's staged name and then to the planned spelling</term><description>anything at that staged name, in any letter case, that is not going away / refused, PathTaken; a folder of the planned spelling there already is no rename at all</description></item>
 /// <item><term>The Git attributes, at their staged name</term><description>anything at the Git attributes or their staged name that is not the tool's / refused, PathTaken</description></item>
-/// <item><term>Each planned file's folders made, and the file made new at its staged name and renamed over it</term><description>a file or link at one of its folders, anything at its staged name that is not going away, or anything at its path that is not the tool's / refused, PathTaken</description></item>
+/// <item><term>Each planned file's folders made, and the file made new at its staged name and renamed over it</term><description>a file or link at one of its folders, or anything the file system has at one under another spelling, anything at its staged name that is not going away, or anything at its path that is not the tool's / refused, PathTaken</description></item>
 /// </list>
 /// A step can still fail by what no look can tell before it is tried: a folder or file the user may not change, as
 /// permissions, an access list, a read-only mount or a locked file decide; a full disk; and another process. Those are
@@ -412,13 +420,23 @@ internal static class OwnedFolder
         // then when the last differs from the first, as it does when no step fails: anything at that name but a regular
         // file, which the tool deletes as its own by the name, fails that, whatever the disk does.
         var expectedLast = MarkerBytes(language, known.Select(file => new MarkerEntry(file.Path, MarkerKind.File, null)).Concat(first.Where(entry => state.IsUnknown(entry.Path))));
-        if ((Difference(full, Marker, claimed, state.ByPath, anyLineBreaks: true) is not null || !expectedLast.AsSpan().SequenceEqual(claimed)) &&
+        var markerStaged = Difference(full, Marker, claimed, state.ByPath, anyLineBreaks: true) is not null || !expectedLast.AsSpan().SequenceEqual(claimed);
+        if (markerStaged &&
             state.ByPath.Values.FirstOrDefault(entry => string.Equals(entry.Path, Marker + Staged, StringComparison.OrdinalIgnoreCase) &&
                 !(entry.Path == Marker + Staged && entry.Kind == EntryKind.File)) is { } inTheWay)
         {
             diagnostics.Add(Error(NativeRules.PathTaken,
                 $"The {language} output folder {full} cannot have its {Marker} written: {inTheWay.Path}, the name it is written by, is " +
                 $"{(inTheWay.Kind == EntryKind.Link ? "a link" : inTheWay.Kind == EntryKind.Folder ? "a folder" : "a file")} the tool did not make. Move it out of the folder."));
+            return Stop(Result(diagnostics, []));
+        }
+
+        // So does what the file system holds at that name under another spelling.
+        if (markerStaged && state.MarkerStagedElsewhere)
+        {
+            diagnostics.Add(Error(NativeRules.PathTaken,
+                $"The {language} output folder {full} cannot have its {Marker} written: the file system has something at {Marker + Staged}, the name it is " +
+                "written by, under another spelling, that the tool did not make. Move it out of the folder."));
             return Stop(Result(diagnostics, []));
         }
 
@@ -457,10 +475,10 @@ internal static class OwnedFolder
             return Result(diagnostics, changes);
 
         // 2. The first marker, before anything else changes.
-        if (Difference(full, Marker, claimed, state.ByPath, anyLineBreaks: true) is not null)
+        if (Difference(full, Marker, claimed, state.ByPath, anyLineBreaks: true) is { } firstKind)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!WriteFile(full, Marker, claimed, diagnostics))
+            if (!WriteFile(full, Marker, claimed, firstKind == FolderChangeKind.Missing, diagnostics))
                 return Result(diagnostics, changes);
             changed?.Invoke(Marker);
         }
@@ -507,7 +525,7 @@ internal static class OwnedFolder
         if (attributesChange is { } written)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!WriteFile(full, GitAttributes, GitAttributesBytes, diagnostics))
+            if (!WriteFile(full, GitAttributes, GitAttributesBytes, written == FolderChangeKind.Missing, diagnostics))
                 return Result(diagnostics, changes);
             changed?.Invoke(GitAttributes);
             changes.Add(new FolderChange(written, GitAttributes));
@@ -529,7 +547,7 @@ internal static class OwnedFolder
                 continue;
             }
 
-            if (WriteFile(full, file.Path, file.Bytes, diagnostics, language))
+            if (WriteFile(full, file.Path, file.Bytes, kind == FolderChangeKind.Missing, diagnostics, language))
             {
                 changed?.Invoke(file.Path);
                 changes.Add(new FolderChange(kind, file.Path));
@@ -552,7 +570,7 @@ internal static class OwnedFolder
         if (!lastBytes.AsSpan().SequenceEqual(claimed))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            markerIsLast = WriteFile(full, Marker, lastBytes, diagnostics);
+            markerIsLast = WriteFile(full, Marker, lastBytes, missing: false, diagnostics);
             if (markerIsLast)
                 changed?.Invoke(Marker);
         }
@@ -1056,6 +1074,11 @@ internal static class OwnedFolder
             bool Away(Entry entry, string name) => Gone(entry) || (entry.Kind == EntryKind.Folder && entry.Path != name &&
                 (moved.ContainsKey(entry.Path) || (ByPath.TryGetValue(name, out var there) && there.Kind == EntryKind.Folder)));
             var byFold = entries.ToLookup(entry => entry.Path, StringComparer.OrdinalIgnoreCase);
+
+            // A name the scan has in no letter case can still be taken: a file system may hold a name spelled another
+            // way as the same one, as macOS holds U+212A KELVIN SIGN as K and ß as ss. So the file system is asked for
+            // the exact path, and anything there, a link included, is taken.
+            bool Elsewhere(string name) => !byFold[name].Any() && Path.Exists(Native(full, name));
             var taken = new List<(string Path, string Message)>();
             static string What(Entry entry, string name) => entry.Kind switch
             {
@@ -1087,6 +1110,11 @@ internal static class OwnedFolder
                     taken.Add((file.Path, $"The {language} output {file.Path} in {full} cannot be written: {other.Path} is {What(other, blocked.Name)}. " +
                         "Move it out of the folder."));
                 }
+                else if (Folders(file.Path).Append(file.Path).Append(file.Path + Staged).FirstOrDefault(Elsewhere) is { } elsewhere)
+                {
+                    taken.Add((file.Path, $"The {language} output {file.Path} in {full} cannot be written: the file system has something at {elsewhere}, " +
+                        "under another spelling, that the tool did not write. Move it out of the folder."));
+                }
             }
 
             foreach (var name in new[] { GitAttributes, GitAttributes + Staged })
@@ -1097,7 +1125,14 @@ internal static class OwnedFolder
                     taken.Add((GitAttributes, $"The {language} output {GitAttributes} in {full} cannot be written: {blocked.Path} is {What(blocked, name)}, " +
                         $"and not the {GitAttributes} this tool writes. Move it out of the folder."));
                 }
+                else if (Elsewhere(name))
+                {
+                    taken.Add((GitAttributes, $"The {language} output {GitAttributes} in {full} cannot be written: the file system has something at {name}, " +
+                        "under another spelling, that the tool did not write. Move it out of the folder."));
+                }
             }
+
+            MarkerStagedElsewhere = Elsewhere(Marker + Staged);
 
             // A folder is re-spelled by way of its planned folder's staged name: anything there that is not going away fails
             // the rename, whatever the disk does, after the stale files are deleted.
@@ -1145,6 +1180,9 @@ internal static class OwnedFolder
         internal List<(string From, string To, bool ByStaged)> Renames { get; }
 
         internal List<NativeDiagnostic> Taken { get; }
+
+        // Whether the file system has something at the marker's staged name that the scan has in no letter case.
+        internal bool MarkerStagedElsewhere { get; }
 
         internal List<Entry> Unexpected { get; }
 
@@ -1268,9 +1306,13 @@ internal static class OwnedFolder
         }
     }
 
-    // Writes the bytes beside the path, flushes them to the disk and renames them over it. The staged file is made new,
-    // never opened through what is at its name, and only a staged file this call made is deleted when it fails.
-    private static bool WriteFile(string full, string path, byte[] bytes, ImmutableArray<NativeDiagnostic>.Builder diagnostics, string? language = null)
+    // Writes the bytes beside the path, flushes them to the disk and renames them over it, or, to a path that was
+    // missing, moves them there only if nothing is there when the move starts, so what has come there since fails the
+    // move: in the rename itself on Windows, and by .NET's look before a plain rename on macOS and Linux. The staged
+    // file is made new, never opened through what is at its name, and only a staged file this call made is deleted when
+    // it fails.
+    private static bool WriteFile(
+        string full, string path, byte[] bytes, bool missing, ImmutableArray<NativeDiagnostic>.Builder diagnostics, string? language = null)
     {
         var target = Native(full, path);
         var staged = target + Staged;
@@ -1285,7 +1327,7 @@ internal static class OwnedFolder
                 stream.Flush(flushToDisk: true);
             }
 
-            File.Move(staged, target, overwrite: true);
+            File.Move(staged, target, overwrite: !missing);
             return true;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -1337,11 +1379,12 @@ internal static class OwnedFolder
         Stale,
     }
 
-    // Every entry of the folder, at any depth, by its path relative to it, in ordinal order, and each folder in it that
-    // cannot be listed, with why. A link is an entry, and is not looked into.
+    // Every entry of the folder, at any depth, by its path relative to it, each path once, in ordinal order, and each
+    // folder in it that cannot be listed, with why. A link is an entry, and is not looked into.
     private static List<Entry> Scan(string full, Dictionary<string, string> unlisted, CancellationToken cancellationToken)
     {
         var entries = new List<Entry>();
+        var paths = new HashSet<string>(StringComparer.Ordinal);
         var folders = new Stack<(DirectoryInfo Folder, string Path)>();
         folders.Push((new DirectoryInfo(full), ""));
         while (folders.Count > 0)
@@ -1362,9 +1405,16 @@ internal static class OwnedFolder
                 continue;
             }
 
-            foreach (var info in infos)
+            // Files first: of a file and a folder whose names read as one path, the file is the entry, and no folder is
+            // listed by a path that can be a file's.
+            foreach (var info in infos.OrderBy(info => info is DirectoryInfo))
             {
                 var path = relative.Length == 0 ? info.Name : relative + "/" + info.Name;
+                // Two names can read as one path, as on Linux .NET reads a name that is not valid UTF-8 with U+FFFD in
+                // place of what it cannot read: the path is one entry, and a folder there is listed once.
+                if (!paths.Add(path))
+                    continue;
+
                 // Whether an entry in the folder is a link, not where it leads: no walk, so not ReadLink's; a failure is the
                 // listing's, OAHU206.
                 var kind = (info.Attributes & FileAttributes.ReparsePoint) != 0 || info.LinkTarget is not null

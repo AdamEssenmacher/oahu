@@ -51,7 +51,7 @@ public static class OahuPreviews
     /// <para>
     /// The streams' numbers and kinds are those of the signature the registration records. Each state, editable and
     /// keyed list is kept as the bytes of the message it replays when subscribed. An event stream replays nothing, and
-    /// is left out.
+    /// is left out. A keyed list's replay that a test screen refuses fails the fixture, in the screen's words.
     /// </para>
     /// <para>
     /// The culture and the time zone are the caller's. Nothing is written unless every fixture is captured.
@@ -286,6 +286,7 @@ public static class OahuPreviews
                     standIn.Subscribe(exporter, stream.Number);
             });
 
+            step = "its replays were checked";
             var replays = new List<(int, byte[])>();
             foreach (var stream in model.Streams.Where(each => each.Kind != StreamKind.Events))
             {
@@ -293,6 +294,12 @@ public static class OahuPreviews
                 {
                     fixture.Fail(string.Create(CultureInfo.InvariantCulture,
                         $"its stream {stream.Number}, {stream.Name}, sent no value when it was subscribed"));
+                    return;
+                }
+
+                if (stream.Kind == StreamKind.KeyedList && Refusal(fixture.Contract, stream, replay) is { } refused)
+                {
+                    fixture.Fail(refused);
                     return;
                 }
 
@@ -371,6 +378,18 @@ public static class OahuPreviews
                 loop.Dispose();
             }
         }
+    }
+
+    // Why a test screen refuses a keyed list's replay, in its words, which name the stream, or null. The replay is
+    // decoded with the rows' codec alone and checked by a test screen's keyed list, which reads no connection.
+    [RequiresDynamicCode("Builds the codec and the keyed list of a contract's row type found by reflection.")]
+    [RequiresUnreferencedCode("Reads a contract's row type by reflection.")]
+    private static string? Refusal(RegisteredContract contract, StreamModel stream, byte[] replay)
+    {
+        var row = contract.Contract.GetProperty(stream.Name)!.PropertyType.GetGenericArguments()[0];
+        var client = typeof(ClientKeyedList<>).MakeGenericType(row);
+        var binding = new StreamBinding(stream, client, new WireCodecs(contract.Model).Batch(stream.Type, row), null);
+        return ((ClientStream)Activator.CreateInstance(client, null, binding)!).Receive(replay, first: true);
     }
 
     // Calls the action once: inside a run, so that code after an await in it resumes on the loop, or, if the run was

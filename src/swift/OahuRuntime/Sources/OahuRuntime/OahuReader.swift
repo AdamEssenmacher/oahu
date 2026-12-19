@@ -32,7 +32,9 @@ public struct OahuFormatError: Error, Equatable {
         case invalidUTF8
         /// The bytes value's length exceeded the bytes available after it.
         case bytesLengthExceedsBytes
-        /// The instant fell outside UTC years 0001 through 9999.
+        /// The instant fell outside UTC years 0001 through 9999 of the proleptic Gregorian calendar. The first valid
+        /// instant, 0001-01-01T00:00:00Z, is `Date(timeIntervalSince1970: -62_135_596_800)`, which Foundation's
+        /// Gregorian calendar and `Date.description` show as 0001-01-03.
         case instantOutOfRange
         /// The day fell outside 0001-01-01 through 9999-12-31.
         case dayOutOfRange
@@ -288,7 +290,8 @@ public struct OahuReader: ~Copyable {
         return bytes
     }
 
-    /// Reads a Unix millisecond instant in UTC years 0001 through 9999.
+    /// Reads a Unix millisecond instant in UTC years 0001 through 9999 of the proleptic Gregorian calendar. Foundation
+    /// shows the first valid instant, 0001-01-01T00:00:00Z, as 0001-01-03.
     public mutating func readInstant() throws(OahuFormatError) -> Date {
         let start = offset
         let milliseconds = try readLong()

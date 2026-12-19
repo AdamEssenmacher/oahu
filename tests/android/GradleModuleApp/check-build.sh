@@ -19,7 +19,9 @@ set -Eeuo pipefail
 #    the generator rewrites no catalog;
 # 8. a module that compiles no Kotlin, as com.android.library alone on the Android Gradle plugin 8: the build fails
 #    with the init script's error, which names the plugin to apply;
-# 9. Clean, then a build: Clean deletes the Gradle work folder, and the build runs Gradle and makes the APK again.
+# 9. a module with product flavors, which has no debug variant: the build fails with the init script's error, which
+#    lists the variants it has;
+# 10. Clean, then a build: Clean deletes the Gradle work folder, and the build runs Gradle and makes the APK again.
 # The app it last builds is the copy as it is checked in, Debug, which an emulator can run. The Release APK of step 7,
 # built from the copy as it is checked in, stays in place for CI's emulator to run.
 #
@@ -337,7 +339,24 @@ LC_ALL=C grep -m 1 -F 'error : The module :Screens compiles no Kotlin, so its AA
     fail "The build gave no error that the module compiles no Kotlin."
 sync_sources
 
-step '9. Clean, then a build' clean
+step '9. A module with product flavors' flavors
+# Two flavors, so that every variant of the module is a flavor's, as freeDebug, and none is debug.
+python3 - "$app/Screens/build.gradle.kts" <<'PY'
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+features = "    buildFeatures { compose = true }\n"
+assert text.count(features) == 1
+flavors = '    flavorDimensions += "tier"\n    productFlavors {\n        create("free") { dimension = "tier" }\n        create("paid") { dimension = "tier" }\n    }\n'
+open(sys.argv[1], "w", encoding="utf-8").write(text.replace(features, flavors + features))
+PY
+if build Debug; then
+    fail 'The build of a module with product flavors succeeded.'
+fi
+LC_ALL=C grep -m 1 -F 'error : The module :Screens has no debug variant to build for the app; its variants: freeDebug, freeRelease, paidDebug, paidRelease.' "$log" ||
+    fail "The build gave no error that the module has no debug variant, with the variants it has."
+sync_sources
+
+step '10. Clean, then a build' clean
 log=$copy/logs/clean-only.log
 (cd "$copy" && dotnet clean "$app" -c Debug -r android-x64 "-p:OahuPackageVersion=$version" \
     "-p:RestorePackagesPath=$copy/packages" ${java[@]+"${java[@]}"} -v:n) > "$log" 2>&1 || fail 'Clean failed.'
