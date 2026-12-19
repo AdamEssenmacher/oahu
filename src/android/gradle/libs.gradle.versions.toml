@@ -1,6 +1,9 @@
 [versions]
 agp = "9.5.2"
 kotlin = "2.4.0"
+# The oldest Kotlin that a module using the runtime and the Compose library may compile with. Both are built for its
+# language and API version and ask for its standard library, and the runtime's build compiles generated code with it.
+kotlin-floor = "2.2.20"
 compose = "1.11.3"
 coroutines = "1.11.0"
 
@@ -16,6 +19,8 @@ android-signature-api28 = { module = "net.sf.androidscents.signature:android-api
 r8 = { module = "com.android.tools:r8", version = "9.5.26" }
 # Compiles a model outside the runtime to check the opt-in for generated code.
 kotlin-compiler-embeddable = { module = "org.jetbrains.kotlin:kotlin-compiler-embeddable", version.ref = "kotlin" }
+# Compiles generated code against the runtime at the oldest Kotlin it supports.
+kotlin-compiler-embeddable-floor = { module = "org.jetbrains.kotlin:kotlin-compiler-embeddable", version.ref = "kotlin-floor" }
 
 # The Compose presentation library.
 # Dispatchers.Main on Android, where a call the runtime runs awaited resumes.

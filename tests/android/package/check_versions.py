@@ -22,6 +22,8 @@ BINDING = ROOT / "src/android/AdamE.Oahu.Android/AdamE.Oahu.Android.csproj"
 
 # NuGet package -> the catalog's version for the Maven module it carries.
 UPSTREAM = {
+    # The catalog's Kotlin, above the kotlin-floor standard library that the POMs ask for so that an older Kotlin can
+    # compile against the libraries. The SDK's Java dependency check accepts a POM that asks for an older version.
     "Xamarin.Kotlin.StdLib": lambda catalog: catalog["versions"]["kotlin"],
     "Xamarin.KotlinX.Coroutines.Core": lambda catalog: catalog["versions"]["coroutines"],
     "Xamarin.AndroidX.Compose.Foundation": lambda catalog: catalog["versions"]["compose"],

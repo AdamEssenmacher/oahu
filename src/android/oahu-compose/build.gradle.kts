@@ -1,4 +1,11 @@
+import com.android.build.api.artifact.SingleArtifact
+import groovy.json.JsonSlurper
+import java.io.DataInputStream
 import java.util.Properties
+import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
+import javax.xml.parsers.DocumentBuilderFactory
+import org.w3c.dom.Element
 
 plugins {
     alias(libs.plugins.android.library)
@@ -42,8 +49,8 @@ android {
     // app's module does, and drive each provider as the host does.
     sourceSets.named("test") { kotlin.directories.add("src/oahu-screens/kotlin") }
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_1_8
+        targetCompatibility = JavaVersion.VERSION_1_8
     }
     testOptions {
         unitTests.isIncludeAndroidResources = true
@@ -78,10 +85,16 @@ dependencies {
     }
 }
 
+// Built for the oldest Kotlin and JVM target a module that uses the library may have, as the runtime is.
+// kotlinFloorCheck below checks the Kotlin, and the Java targets in compileOptions match the JVM one.
 kotlin {
     explicitApi()
+    val floor = libs.versions.kotlin.floor.get()
+    coreLibrariesVersion = floor
     compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8)
+        languageVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.fromVersion(floor.substringBeforeLast('.')))
+        apiVersion.set(languageVersion)
         allWarningsAsErrors.set(true)
     }
 }
@@ -126,3 +139,73 @@ publishing {
         }
     }
 }
+
+/**
+ * Checks that the library is built for the oldest Kotlin the runtime supports, as the runtime's kotlinFloorCheck checks
+ * the runtime: the Kotlin metadata of the release AAR's classes must be of that Kotlin's language version, and the POM
+ * and Gradle module file must ask for that Kotlin's standard library.
+ */
+abstract class KotlinFloorCheck : DefaultTask() {
+    @get:Input abstract val floor: Property<String>
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val aar: RegularFileProperty
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val pom: RegularFileProperty
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val moduleMetadata: RegularFileProperty
+
+    @TaskAction
+    fun check() {
+        val floor = floor.get()
+        val language = floor.substringBeforeLast('.')
+        val metadata = ZipFile(aar.get().asFile).use { archive ->
+            ZipInputStream(archive.getInputStream(archive.getEntry("classes.jar"))).use { classes ->
+                generateSequence { classes.nextEntry }.filter { it.name.endsWith(".kotlin_module") }.map {
+                    // A .kotlin_module file starts with its metadata version: the number of parts, then each part.
+                    DataInputStream(classes).let { input -> List(input.readInt()) { input.readInt() } }.joinToString(".")
+                }.toList()
+            }
+        }
+        val pomStdlib = stdlibInPom(pom.get().asFile)
+        val moduleStdlib = stdlibInModule(moduleMetadata.get().asFile)
+        val problems = listOfNotNull(
+            "its Kotlin metadata is $metadata".takeIf { metadata.isEmpty() || metadata.any { !it.startsWith("$language.") } },
+            "its POM asks for kotlin-stdlib $pomStdlib".takeIf { pomStdlib.isEmpty() || pomStdlib.any { it != floor } },
+            "its Gradle module file asks for kotlin-stdlib $moduleStdlib"
+                .takeIf { moduleStdlib.isEmpty() || moduleStdlib.any { it != floor } },
+        )
+        if (problems.isNotEmpty()) {
+            throw GradleException(
+                "The Compose library must be built for Kotlin $floor, the catalog's kotlin-floor, but " +
+                    "${problems.joinToString("; ")}."
+            )
+        }
+    }
+
+    private fun stdlibInPom(file: File): List<String> {
+        val dependencies = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file)
+            .getElementsByTagName("dependency")
+        return (0 until dependencies.length).map { dependencies.item(it) as Element }
+            .filter { it.getElementsByTagName("artifactId").item(0)?.textContent == "kotlin-stdlib" }
+            .map { it.getElementsByTagName("version").item(0)?.textContent.toString() }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun stdlibInModule(file: File): List<String> =
+        ((JsonSlurper().parse(file) as Map<String, Any?>)["variants"] as List<Map<String, Any?>>)
+            .flatMap { (it["dependencies"] as List<Map<String, Any?>>?).orEmpty() }
+            .filter { it["module"] == "kotlin-stdlib" }
+            .map { (it["version"] as Map<String, Any?>?)?.get("requires").toString() }
+}
+
+val kotlinFloorCheck = tasks.register<KotlinFloorCheck>("kotlinFloorCheck") {
+    group = "verification"
+    description = "Check that the library is built for the oldest Kotlin the runtime supports."
+    floor.set(libs.versions.kotlin.floor)
+    pom.fileProvider(tasks.named<GenerateMavenPom>("generatePomFileForOahuPublication").map { it.destination })
+    moduleMetadata.set(tasks.named<GenerateModuleMetadata>("generateMetadataFileForOahuPublication").flatMap { it.outputFile })
+}
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        kotlinFloorCheck.configure { aar.set(variant.artifacts.get(SingleArtifact.AAR)) }
+    }
+}
+
+tasks.check { dependsOn(kotlinFloorCheck) }
