@@ -20,8 +20,9 @@ updates:
 
   - package-ecosystem: nuget
     # Raise Microsoft.CodeAnalysis.CSharp by hand. The analyzer is built against a Roslyn no newer than
-    # the one in Visual Studio at the minimum SDK's MinimumMSBuildVersion (18.7, so 5.7), so every
-    # Visual Studio that SDK accepts can load it. The tests use the minimum SDK's own Roslyn.
+    # the one in Visual Studio at the minimum SDK's MinimumMSBuildVersion, so every Visual Studio that
+    # SDK accepts can load it. For 18.7 that is 5.7, as inferred from SDK bands that pair MSBuild 18.N
+    # with Roslyn 5.N. The tests use the minimum SDK's own Roslyn.
     ignore:
       - dependency-name: "Microsoft.CodeAnalysis.CSharp"
         update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]

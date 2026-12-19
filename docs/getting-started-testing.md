@@ -2,7 +2,7 @@
 
 The tests for the [reference app](../samples/ReferenceApp) exercise scheduling and persistence on the desktop. Start here with a single counter to see how a C# test observes the values a native screen receives.
 
-Create a .NET 11 console project in an empty directory. Copy [the contract](../samples/ReferenceApp/Contracts/Counter.cs) and [its implementation](../samples/ReferenceApp/Shared/Examples/Counter.cs) into the project under their respective folders and use the commands below. In Visual Studio, use version 18.7 or later, so that the editor runs Oahu's analyzer and generator. This floor is inferred from .NET SDK bands, which pair MSBuild 18.N with Roslyn 5.N. Before public indexing, use the [candidate feed](release.md).
+Create a .NET 11 console project in an empty directory. Copy [the contract](../samples/ReferenceApp/Contracts/Counter.cs) and [its implementation](../samples/ReferenceApp/Shared/Examples/Counter.cs) into the project under their respective folders and use the commands below. In Visual Studio, use version 18.7 or later, the oldest that the .NET 11 SDK accepts. Its editor runs Oahu's analyzer and generator, as inferred from .NET SDK bands, which pair MSBuild 18.N with Roslyn 5.N. Before public indexing, use the [candidate feed](release.md).
 
 ```sh
 dotnet new console -f net11.0
