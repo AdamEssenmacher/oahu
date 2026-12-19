@@ -504,8 +504,10 @@ public sealed class StampReaderTests : IDisposable
         var allocated = GC.GetAllocatedBytesForCurrentThread();
         var read = StampReader.Read(path);
         allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+        // The writer's open returns only once a reader's has, so a read that never opens the FIFO fails here rather
+        // than hangs.
         if (writer is not null)
-            await writer;
+            await writer.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
 
         Assert.Empty(read.Contracts);
         var diagnostic = Assert.Single(read.Diagnostics);
