@@ -422,6 +422,53 @@ public sealed class SwiftEmitterTests
             File(emitted, "Expression"), StringComparison.Ordinal);
     }
 
+    // One type for each link, numbered by {0}, whose field or case's field is of the next, numbered by {1}: a line of the
+    // signature.
+    public static TheoryData<string, string> Chains => new()
+    {
+        { "records through a nullable field", "type T{0} = record {{Next: T{1}?}}" },
+        { "unions through a case's field", "type T{0} = union {{Stop {{}}, More {{Next: T{1}}}}}" },
+    };
+
+    // The cycles of inline storage are found with a stack of the walk's own. The thread here has a stack of 128 KiB, so
+    // that the chain is too long for one call inside another for each type. A stack overflow cannot be caught: if the
+    // walk goes back to a call for each type, this test does not fail by name. The test host dies with "Stack overflow"
+    // and the run ends with fewer tests than it has.
+    [Theory]
+    [MemberData(nameof(Chains))]
+    public void A_chain_of_types_too_long_for_the_stack_is_emitted_with_each_type_inline(string chain, string line)
+    {
+        const int Length = 1_500;
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+        var signature = new System.Text.StringBuilder("oahu 4 contract Deep\nstream 0 state Top: T0?\n");
+        for (var i = 0; i < Length; i++)
+            signature.AppendFormat(culture, line, i, i + 1).Append('\n');
+        signature.Append(culture, $"type T{Length} = record {{End: int}}");
+        var set = EmitContextTests.Set(("App.IDeep", signature.ToString()));
+
+        var emitted = OnASmallStack(() => Run(set));
+
+        Assert.NotEmpty(chain);
+        Assert.Empty(emitted.Diagnostics);
+        Assert.Equal(Length + 3, emitted.Files.Length);
+        for (var i = 0; i <= Length; i++)
+            Assert.DoesNotContain("indirect", File(emitted, $"T{i}"), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Finding_the_cycles_of_inline_storage_stops_when_cancelled()
+    {
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        var types = EmitContextTests.Parsed("""
+            oahu 4 contract Owners
+            stream 0 state Value: Owner
+            type Owner = record {Name: string, Manager: Owner?}
+            """).Types.ToList();
+
+        Assert.Throws<OperationCanceledException>(() => SwiftEmitter.Cycles(types, cancelled.Token));
+    }
+
     // Each keyword is in backticks where it is declared, after a dot and in a pattern, and bare as a label at a call,
     // but inout. A field or label named self is allowed in a case's payload, where Swift takes it.
     [Fact]
@@ -860,6 +907,31 @@ public sealed class SwiftEmitterTests
     }
 
     internal static string File(Emitted emitted, string stem) => Assert.Single(emitted.Files, file => file.Path.Stem == stem).Text;
+
+    // Runs the code on a thread with a stack of 128 KiB, as the analyzer's tests of a long chain do, and gives what it
+    // returns or throws.
+    private static T OnASmallStack<T>(Func<T> run)
+    {
+        T result = default!;
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo? thrown = null;
+        var thread = new Thread(
+            () =>
+            {
+                try
+                {
+                    result = run();
+                }
+                catch (Exception exception)
+                {
+                    thrown = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(exception);
+                }
+            },
+            maxStackSize: 128 * 1024);
+        thread.Start();
+        thread.Join();
+        thrown?.Throw();
+        return result;
+    }
 
     private static int Count(string text, string part) => (text.Length - text.Replace(part, "", StringComparison.Ordinal).Length) / part.Length;
 

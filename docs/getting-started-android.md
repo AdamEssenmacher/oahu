@@ -2,7 +2,7 @@
 
 The [reference app](../samples/ReferenceApp) uses a Compose checkbox to complete an appointment in **Projects → Agenda**. The shared C# planner updates the workload. This walkthrough uses the same project structure to connect a counter to Compose.
 
-Use .NET 11, the Android workload (`dotnet workload install android`), JDK 21, Android SDK platform 37.0, Build Tools 36.0.0 and an API 28 or newer emulator. The Gradle module needs Kotlin 2.2 or newer and a JVM target of 1.8 or newer. Set `ANDROID_HOME` and `JAVA_HOME`. Before public indexing, use the [candidate feed](release.md).
+Use .NET 11, the Android workload (`dotnet workload install android`), JDK 21, Android SDK platform 37.0, Build Tools 36.0.0 and an API 28 or newer emulator. The Gradle module needs Kotlin 2.2 or newer and a JVM target of 1.8 or newer. Set `ANDROID_HOME` and `JAVA_HOME`. In Visual Studio, use version 18.7 or later, the oldest that the .NET 11 SDK accepts. Its editor runs Oahu's analyzer and generator, as inferred from .NET SDK bands, which pair MSBuild 18.N with Roslyn 5.N. Before public indexing, use the [candidate feed](release.md).
 
 ## Create the projects
 

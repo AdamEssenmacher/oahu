@@ -481,6 +481,45 @@ public sealed class ScreenTracingTests
         Assert.Single(host.Sink.Faults);
     }
 
+    [Theory]
+    [InlineData("dispose during call")]
+    [InlineData("dispose after post")]
+    [InlineData("fault during call")]
+    [InlineData("worker fault after post")]
+    public void A_deferred_close_that_runs_after_the_loop_ends_is_traced_as_closed(string end)
+    {
+        using var host = Harness();
+        var exporter = new Exporter();
+        var fault = new Exception("fatal");
+        var screen = exporter.CreateOwnedScreen(new Provider(), _ => _log.Add("native close"));
+        exporter.Action = () =>
+        {
+            screen.Dispose();
+            if (end == "dispose during call")
+                host.Loop.Dispose();
+            if (end == "fault during call")
+                host.Loop.RaiseFault(fault);
+        };
+
+        exporter.Run(0, []);
+        if (end == "dispose after post")
+            host.Loop.Dispose();
+        if (end == "worker fault after post")
+            OtherThread.Run(() => host.Loop.RaiseFault(fault));
+        Assert.False(host.Loop.TakesWork);
+        Assert.Equal([new OahuOpenScreen("Screen", 1, null, OahuScreenState.CloseRequested)], host.Loop.OpenScreens);
+
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(
+            [
+                "ScreenOpening Screen 1 -", "ScreenOpened Screen 1 -", "ScreenCloseRequested Screen 1 -", "native close",
+                "ScreenClosed Screen 1 -",
+            ],
+            _log);
+        Assert.Empty(host.Loop.OpenScreens);
+    }
+
     [Fact]
     public void A_deferred_close_that_never_runs_stays_listed_as_requested()
     {

@@ -1302,6 +1302,8 @@ public abstract class OahuExporter : IDisposable
     /// checks that result at the end of a delivery turn if no native call is still active. An outermost native call
     /// that drains checks after its drain, before returning. This includes edits made in the initial replay of an
     /// outermost subscription, even when its callback pumps a turn and the edit is made during that turn.
+    /// The check runs before <see cref="IOahuSink.Complete"/> at that point, so an edit made during that call is
+    /// checked after its own delivery.
     /// Work the run loop reaches during the check waits until it has ended. The value last sent to
     /// the screen on <paramref name="stream"/> must then be equal to <see cref="IOahuState{T}.Current"/>, as values
     /// are compared for a state. If it is not, the editable settled late or delivered out of order, and that is a
@@ -1364,7 +1366,7 @@ public abstract class OahuExporter : IDisposable
         if (_settling is null)
         {
             _settling = [];
-            _loop.WhenDelivered(CheckSettlements, DropSettlements);
+            _loop.WhenDelivered(CheckSettlements, DropSettlements, check: true);
         }
         else
         {

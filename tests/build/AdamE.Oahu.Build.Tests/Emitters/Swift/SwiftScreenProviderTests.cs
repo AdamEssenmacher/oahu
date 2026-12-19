@@ -26,8 +26,39 @@ public sealed class SwiftScreenProviderTests
 
         Assert.Empty(emitted.Diagnostics);
         Assert.Contains("@objc(OAHUPreviewScreenProvider)\nfinal class PreviewScreenProvider: ", provider, StringComparison.Ordinal);
-        Assert.Contains("        let _model = Preview(connection: OahuRuntime.OahuConnection(port: port))\n", provider, StringComparison.Ordinal);
-        Assert.Contains("            PreviewScreen(model: _model)\n", provider, StringComparison.Ordinal);
+        Assert.Contains("\n    let _model = Preview(connection: OahuRuntime.OahuConnection(port: port))\n", provider, StringComparison.Ordinal);
+        Assert.Contains("\n        PreviewScreen(model: _model)\n", provider, StringComparison.Ordinal);
+    }
+
+    // Inside the provider, an NSObject, a type nested in NSObject hides a model of its name, as Foundation's
+    // KeyValueObservingPublisher does. The class names no model or screen: a function outside it makes both.
+    [Fact]
+    public void A_provider_makes_its_model_and_screen_outside_the_class()
+    {
+        var emitted = SwiftEmitterTests.Run(EmitContextTests.Set(
+            ("App.IKeyValueObservingPublisher", "oahu 4 contract KeyValueObservingPublisher\nstream 0 state Count: int")));
+        var provider = SwiftEmitterTests.File(emitted, "KeyValueObservingPublisherScreenProvider");
+
+        Assert.Empty(emitted.Diagnostics);
+        Assert.EndsWith(
+            """
+                @Swift.MainActor
+                func createScreen(port: any OahuRuntime.OahuPort) -> any OahuSwiftUI.OahuScreenHandle {
+                    _oahuCreateScreen(port: port)
+                }
+            }
+
+            @Swift.MainActor
+            fileprivate func _oahuCreateScreen(port: any OahuRuntime.OahuPort) -> any OahuSwiftUI.OahuScreenHandle {
+                let _model = KeyValueObservingPublisher(connection: OahuRuntime.OahuConnection(port: port))
+                return OahuSwiftUI.OahuScreen(onClose: { _model._close() }) {
+                    KeyValueObservingPublisherScreen(model: _model)
+                }
+            }
+
+            """,
+            provider,
+            StringComparison.Ordinal);
     }
 
     // A type named as a contract's screen or provider clashes with it, and the contract's model and provider are not
@@ -85,10 +116,15 @@ public sealed class SwiftScreenProviderTests
 
             @Swift.MainActor
             func createScreen(port: any OahuRuntime.OahuPort) -> any OahuSwiftUI.OahuScreenHandle {
-                let _model = DownloadViewModel(connection: OahuRuntime.OahuConnection(port: port))
-                return OahuSwiftUI.OahuScreen(onClose: { _model._close() }) {
-                    DownloadViewModelScreen(model: _model)
-                }
+                _oahuCreateScreen(port: port)
+            }
+        }
+
+        @Swift.MainActor
+        fileprivate func _oahuCreateScreen(port: any OahuRuntime.OahuPort) -> any OahuSwiftUI.OahuScreenHandle {
+            let _model = DownloadViewModel(connection: OahuRuntime.OahuConnection(port: port))
+            return OahuSwiftUI.OahuScreen(onClose: { _model._close() }) {
+                DownloadViewModelScreen(model: _model)
             }
         }
 

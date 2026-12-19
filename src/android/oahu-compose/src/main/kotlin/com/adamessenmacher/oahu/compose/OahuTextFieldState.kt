@@ -63,7 +63,8 @@ public class OahuTextFieldState internal constructor(value: () -> String, propos
     /**
      * The text field's own state: its text, which is the model's value, its selection and its undo history. A text
      * written here by undo or redo, or by the app, such as `state.clearText()` for a clear button, is proposed once the
-     * code that wrote it has run, and the field then shows what the model settled on.
+     * code that wrote it has run, and the field then shows what the model settled on. If the model settled on another
+     * text, the undo history is cleared.
      */
     public val state: TextFieldState = TextFieldState(initial)
 
@@ -74,12 +75,14 @@ public class OahuTextFieldState internal constructor(value: () -> String, propos
      * goes to the end of the selection from before the edit otherwise; when it settled on another text, the selection
      * is mapped by [TextDifference.map]. If the model's value changed and the field does not show it yet, a single
      * change in text the model did not change is first made to that value, by [TextDifference.place], with the
-     * selections from before the edit and after it carried into it. An edit that touches what the model changed, one
-     * whose selection has an end that cannot be given one place there, several changes at once, or an edit while a
-     * write is pending, leaves the model's value. A call in which only the selection or the composition changed
-     * proposes nothing. A half of a surrogate pair of the text from before the edit that the edit left unpaired, as a
-     * keyboard's `deleteSurroundingText` can, as it counts UTF-16 units, is first removed too, so no half of a pair the
-     * edit split is proposed: a backspace after "a👍" proposes "a". A text the edit leaves valid is not touched.
+     * selections from before the edit and after it carried into it. The change is first widened to whole graphemes of
+     * the text from before the edit, so "😀" typed over "👍" replaces the whole "👍", though Compose reports only the
+     * low half as changed. An edit that touches what the model changed, one whose selection has an end that cannot be
+     * given one place there, several changes at once, or an edit while a write is pending, leaves the model's value. A
+     * call in which only the selection or the composition changed proposes nothing. A half of a surrogate pair of the
+     * text from before the edit that the edit left unpaired, as a keyboard's `deleteSurroundingText` can, as it counts
+     * UTF-16 units, is first removed too, so no half of a pair the edit split is proposed: a backspace after "a👍"
+     * proposes "a". A text the edit leaves valid is not touched.
      */
     public val inputTransformation: InputTransformation = InputTransformation { settle() }
 
@@ -101,10 +104,18 @@ public class OahuTextFieldState internal constructor(value: () -> String, propos
         // and the field shows the model's value as for a change of its own. The change is read from the buffer's
         // change list before anything here changes the buffer.
         val placed = if (shown == agreed && changes.changeCount == 1) {
+            // Compose reports a change by the units that changed, so "😀" typed over "👍" changes the low half alone.
+            // The change is widened to the whole graphemes of the shown text it touches. The text around the change is
+            // the same in the shown and the typed text, so the typed text from the same start to the end moved by the
+            // change's growth replaces them.
             val replaced = changes.getOriginalRange(0)
-            val made = changes.getRange(0)
-            val replacement = typed.substring(made.min, made.max)
-            TextDifference.place(shown, current, replaced.min, replaced.max, replacement, originalSelection, selection)
+            val units = graphemes(shown)
+            val start = TextDifference.utf16(TextDifference.units(replaced.min, units), units)
+            var last = TextDifference.units(replaced.max, units)
+            if (TextDifference.utf16(last, units) < replaced.max) last++
+            val end = TextDifference.utf16(last, units)
+            val replacement = typed.substring(start, end + typed.length - shown.length)
+            TextDifference.place(shown, current, start, end, replacement, originalSelection, selection)
         } else {
             null
         }
@@ -176,17 +187,33 @@ public class OahuTextFieldState internal constructor(value: () -> String, propos
             val kept = caret > selectionBefore.min && settled.startsWith(typed.substring(0, caret)) &&
                 isGraphemeBoundary(caret, settled)
             val end = if (kept) caret else selectionBefore.max
-            replace(0, length, settled)
+            // Reverting leaves no undo step for the edit. For an edit made to the model's newer value, the revert
+            // leaves the text the field showed, so the model's value then replaces that whole text, which Compose
+            // keeps as a step of its own, as it does the model's own change.
+            revertAllChanges()
+            if (!originalText.contentEquals(settled)) replace(0, length, settled)
             selection = TextRange(end)
         } else if (settled != typed || !asCharSequence().contentEquals(typed)) {
             // The model changed the edit, or the edit was made to the model's value in place of the buffer's text.
             val mapped = TextDifference.map(selectionAfter, graphemes(typed), graphemes(settled))
-            replace(0, length, settled)
+            replaceDiffering(settled)
             selection = mapped
         }
         // The field now shows the model's value. Agreeing on it here, not when the effect next runs, keeps a model
         // change or an app's write made before the effect runs from being judged against the text before this edit.
         agreed = settled
+    }
+
+    /**
+     * Replaces this buffer's text with [text] by the part between their common prefix and the common suffix that does
+     * not overlap it, as Compose's own transformations do: a key the model changed keeps to its own range, and Compose
+     * can merge its undo step with the key before it.
+     */
+    private fun TextFieldBuffer.replaceDiffering(text: String) {
+        val held = asCharSequence().toString()
+        val prefix = held.commonPrefixWith(text).length
+        val suffix = held.substring(prefix).commonSuffixWith(text.substring(prefix)).length
+        replace(prefix, held.length - suffix, text.substring(prefix, text.length - suffix))
     }
 
     /** Whether UTF-16 offset [offset] of [text] is between two of its graphemes, or at either end. */
@@ -205,15 +232,22 @@ public class OahuTextFieldState internal constructor(value: () -> String, propos
     /**
      * Brings the field's text [shown] and the model's value [settled] together: equal, they are agreed; a model's value
      * other than the agreed text wins, as the model changed; otherwise the field's text was written past the input
-     * transformation, so it is proposed and the field shows what the model settled on.
+     * transformation, so it is proposed and the field shows what the model settled on. If that is another text, the
+     * undo history is cleared.
      */
+    @OptIn(ExperimentalFoundationApi::class)
     internal fun reconcile(shown: String, settled: String) {
         when {
             shown == settled -> agreed = shown
             settled != agreed -> show(shown, settled)
             else -> {
                 propose(shown)
-                show(shown, value())
+                val now = value()
+                show(shown, now)
+                // Undo would pop the step that shows the model's value and write the refused text again, and the
+                // step under it ends at the written text, not at the model's value. Neither can be dropped alone, so
+                // the history goes.
+                if (now != shown) state.undoState.clearHistory()
             }
         }
     }

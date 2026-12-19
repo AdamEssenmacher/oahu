@@ -20,9 +20,14 @@ final class PreviewScreenProvider: Foundation.NSObject, OahuSwiftUI.OahuScreenPr
 
     @Swift.MainActor
     func createScreen(port: any OahuRuntime.OahuPort) -> any OahuSwiftUI.OahuScreenHandle {
-        let _model = Preview(connection: OahuRuntime.OahuConnection(port: port))
-        return OahuSwiftUI.OahuScreen(onClose: { _model._close() }) {
-            PreviewScreen(model: _model)
-        }
+        _oahuCreateScreen(port: port)
+    }
+}
+
+@Swift.MainActor
+fileprivate func _oahuCreateScreen(port: any OahuRuntime.OahuPort) -> any OahuSwiftUI.OahuScreenHandle {
+    let _model = Preview(connection: OahuRuntime.OahuConnection(port: port))
+    return OahuSwiftUI.OahuScreen(onClose: { _model._close() }) {
+        PreviewScreen(model: _model)
     }
 }

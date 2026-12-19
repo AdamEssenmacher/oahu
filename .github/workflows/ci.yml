@@ -344,7 +344,8 @@ jobs:
       # An app with its own Gradle module, built from the packages packed above with real Gradle: a cold build whose
       # APK holds the module's screen, the generated model and the preview catalog, a build that runs no Gradle, a changed screen, a renamed
       # contract, a generation error that runs no Gradle, a Kotlin error at its file, line and column, a Release build,
-      # a module that compiles no Kotlin, and Clean then a build. It builds and edits a copy of the app, and ends with the copy as it is checked in.
+      # a module that compiles no Kotlin, a module with product flavors, and Clean then a build. It builds and edits a copy of the app, and ends
+      # with the copy as it is checked in.
       - name: Check the build of an app's Gradle module
         id: gradle-module-app
         if: ${{ !cancelled() && steps.companion-pack.outcome == 'success' }}
@@ -1130,9 +1131,24 @@ jobs:
         shell: bash
         run: |
           packages="$PWD/artifacts/packages"
+          version=$(dotnet msbuild src/build/AdamE.Oahu.Build/AdamE.Oahu.Build.csproj -getProperty:PackageVersion)
           consumer="$RUNNER_TEMP/build-consumer"
           mkdir -p "$consumer/Contracts" "$consumer/App"
           cd "$consumer"
+          # Oahu's packages come from the packed folder alone, and every other package from nuget.org.
+          cat > NuGet.config <<XML
+          <configuration>
+            <packageSources>
+              <clear />
+              <add key="packed" value="$packages" />
+              <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+            </packageSources>
+            <packageSourceMapping>
+              <packageSource key="packed"><package pattern="AdamE.Oahu*" /></packageSource>
+              <packageSource key="nuget.org"><package pattern="*" /></packageSource>
+            </packageSourceMapping>
+          </configuration>
+          XML
           cat > Contracts/Contracts.csproj <<'XML'
           <Project Sdk="Microsoft.NET.Sdk">
             <PropertyGroup><TargetFramework>net11.0</TargetFramework><Nullable>enable</Nullable></PropertyGroup>
@@ -1159,7 +1175,7 @@ jobs:
           </Project>
           XML
           echo 'internal static class Program { private static void Main() { } }' > App/Program.cs
-          dotnet restore App/App.csproj --source "$packages" --packages "$consumer/packages"
+          dotnet restore App/App.csproj --packages "$consumer/packages"
           dotnet build App/App.csproj -c Release --no-restore
           ls -la App/Swift/Generated
           test -f App/Swift/Generated/CounterViewModel.swift
@@ -1177,7 +1193,8 @@ jobs:
           sed -e 's#<TargetFramework>net11.0</TargetFramework>#<TargetFrameworks>net11.0;net10.0</TargetFrameworks>#' \
             -e 's#<ProjectReference Include="../Contracts/Contracts.csproj" />##' App/App.csproj > Both/Both.csproj
           cp App/Program.cs Both/
-          dotnet restore Both/Both.csproj --source "$packages" --source https://api.nuget.org/v3/index.json --packages "$consumer/packages"
+          dotnet restore Both/Both.csproj --packages "$consumer/packages"
+          grep -F "\"AdamE.Oahu.Build/$version\"" Both/obj/project.assets.json || { grep -F '"AdamE.Oahu.Build/' Both/obj/project.assets.json; exit 1; }
           if dotnet msbuild Both/Both.csproj -m -clp:NoSummary -p:Configuration=Release > both.log 2>&1; then
             cat both.log
             echo "::error::The packed build targets let two target frameworks' builds generate into one folder"
@@ -1195,7 +1212,8 @@ jobs:
             Both/Both.csproj > One/One.csproj
           cp App/Program.cs One/
           grep -c "== 'net11.0'" One/One.csproj | grep -qx 2
-          dotnet restore One/One.csproj --source "$packages" --source https://api.nuget.org/v3/index.json --packages "$consumer/packages"
+          dotnet restore One/One.csproj --packages "$consumer/packages"
+          grep -F "\"AdamE.Oahu.Build/$version\"" One/obj/project.assets.json || { grep -F '"AdamE.Oahu.Build/' One/obj/project.assets.json; exit 1; }
           dotnet build One/One.csproj -c Release --no-restore -m
           test -f One/Swift/Generated/.oahu-generated
 

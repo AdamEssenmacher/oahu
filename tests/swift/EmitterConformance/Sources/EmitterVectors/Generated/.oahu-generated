@@ -33,6 +33,8 @@ file Identifiable.swift
 file Int32.swift
 file Int64.swift
 file Item.swift
+file KeyValueObservingPublisher.swift
+file KeyValueObservingPublisherScreenProvider.swift
 file KeyedTree.swift
 file Keyword.swift
 file Keywords.swift

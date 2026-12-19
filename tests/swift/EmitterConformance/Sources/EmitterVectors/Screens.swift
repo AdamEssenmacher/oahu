@@ -34,3 +34,11 @@ struct CatalogScreen: View {
         EmptyView()
     }
 }
+
+struct KeyValueObservingPublisherScreen: View {
+    init(model: KeyValueObservingPublisher) {}
+
+    var body: some View {
+        EmptyView()
+    }
+}

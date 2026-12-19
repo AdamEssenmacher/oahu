@@ -10,7 +10,8 @@ namespace AdamE.Oahu.Build.Tests;
 /// The owned output folder, on real folders of this machine's file system. Where file systems differ, a test says which
 /// part runs where: letter case is tested so that the same expectations hold on a file system that ignores it (macOS,
 /// Windows) and on one that does not (Linux); links are made where the system lets the test make them; a read-only
-/// entry is a read-only folder on Unix and a read-only file on Windows; a locked file is Windows's alone.
+/// entry is a read-only folder on Unix and a read-only file on Windows; a locked file is Windows's alone; a name that is
+/// not valid UTF-8 is Linux's alone.
 /// </summary>
 public sealed class OwnedFolderTests : IDisposable
 {
@@ -21,8 +22,21 @@ public sealed class OwnedFolderTests : IDisposable
 
     private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("oahu-owned-folder-");
 
+    // Whether a test ran the shell, which can make a name .NET cannot spell.
+    private bool _shell;
+
     public void Dispose()
     {
+        // .NET cannot delete a name it cannot spell.
+        if (_shell)
+        {
+            Shell("""
+                chmod -R u+rwx "$1"
+                rm -rf "$1"
+                """);
+            return;
+        }
+
         // Links are not walked into: one of these tests links a folder to its own parent, and Windows would follow it
         // without end.
         Unlock(_directory);
@@ -348,6 +362,77 @@ public sealed class OwnedFolderTests : IDisposable
         Assert.Contains("Mine00.txt, Mine01.txt, Mine02.txt, Mine03.txt, Mine04.txt, Mine05.txt, Mine06.txt, Mine07.txt, Mine08.txt, Mine09.txt, and 2 more.", diagnostic.Message, StringComparison.Ordinal);
     }
 
+    // On Linux .NET reads a name that is not valid UTF-8 with U+FFFD in place of what it cannot read, so f\377.kt and
+    // f\376.kt both read as f\uFFFD.kt (#938). That path is one entry: a check, a rehearsal and a write each name it
+    // once, as what the tool did not write, and leave both names.
+    [Fact]
+    public void Two_files_whose_names_read_as_one_are_named_once() =>
+        NamedOnce("f\uFFFD.kt", """
+            touch "$(printf 'f\377.kt')" "$(printf 'f\376.kt')"
+            """);
+
+    // So are two folders, neither looked into, as no folder is at the path they read as.
+    [Fact]
+    public void Two_folders_whose_names_read_as_one_are_named_once() =>
+        NamedOnce("d\uFFFD", """
+            mkdir "$(printf 'd\377')" "$(printf 'd\376')"
+            touch "$(printf 'd\377/A.kt')" "$(printf 'd\376/A.kt')"
+            """);
+
+    // So are a file named x\uFFFD and a folder named x\377, whichever the listing gives first. The file is the entry: the
+    // folder would be listed by the path they read as, which is the file's.
+    [Fact]
+    public void A_file_and_a_folder_whose_names_read_as_one_are_named_once() =>
+        NamedOnce("x\uFFFD", """
+            touch "$(printf 'x\357\277\275')"
+            mkdir "$(printf 'x\377')"
+            """);
+
+    // A folder that cannot be listed, beside a folder whose name reads as its own: .NET takes both for the one folder,
+    // which the tool lists once, and names once as a folder it cannot list.
+    [Fact]
+    public void A_folder_that_cannot_be_listed_beside_one_whose_name_reads_as_its_own_is_named_once()
+    {
+        OutputFile[] plan = [Source("Board.kt", "class Board\n")];
+        Write(Out, "kotlin", plan, []);
+        Shell("""
+            mkdir "$(printf 'd\377')"
+            """);
+        Directory.CreateDirectory(Path.Combine(Out, "d\uFFFD"));
+        if (!MakeUnreadable(Path.Combine(Out, "d\uFFFD")))
+            return;
+
+        FolderResult[] results =
+        [
+            Check(Out, "kotlin", plan, []),
+            OwnedFolder.Rehearse(Out, "kotlin", plan, [], TestContext.Current.CancellationToken),
+            Write(Out, "kotlin", plan, []),
+        ];
+        foreach (var result in results)
+        {
+            var diagnostic = Assert.Single(result.Diagnostics);
+            Assert.Equal(NativeRules.FileSystemFailure, diagnostic.Id);
+            Assert.StartsWith($"The kotlin output folder d\uFFFD in {Out} cannot be listed", diagnostic.Message, StringComparison.Ordinal);
+        }
+    }
+
+    // Makes names by the shell in a folder the tool wrote; then a check, a rehearsal and a write each give the one
+    // warning that names the path they read as, and leave every name.
+    private void NamedOnce(string path, string make)
+    {
+        OutputFile[] plan = [Source("Board.kt", "class Board\n")];
+        Write(Out, "kotlin", plan, []);
+        var before = Shell(make + "\nls -A -b -R");
+        var warning = new NativeDiagnostic(NativeRules.UnexpectedEntries, NativeSeverity.Warning,
+            $"The kotlin output folder {Out} holds what the tool did not write, which it leaves: {path}. " +
+            "Move it out of the folder, as a build that takes every source file in it would compile it.", null);
+
+        Assert.Equal([warning], Check(Out, "kotlin", plan, []).Diagnostics);
+        Assert.Equal([warning], OwnedFolder.Rehearse(Out, "kotlin", plan, [], TestContext.Current.CancellationToken).Diagnostics);
+        Assert.Equal([warning], Write(Out, "kotlin", plan, []).Diagnostics);
+        Assert.Equal(before, Shell("ls -A -b -R"));
+    }
+
     // A path planned in other letter case than the file or folder there: on a file system that ignores case (macOS,
     // Windows) the old entry is the same one and must not be deleted after the new is written; on one that does not
     // (Linux) it is another, and stale. On both the folder ends with the planned names alone.
@@ -596,6 +681,90 @@ public sealed class OwnedFolderTests : IDisposable
         }
 
         Assert.Equal(before, Snapshot(Out));
+    }
+
+    public static TheoryData<string, string?, string> OtherSpellings => new()
+    {
+        { "\u212Aey.swift", "Key.swift", "Key.swift" },
+        { "Stra\u00DFe.swift", "Strasse.swift", "Strasse.swift" },
+        { "\u212Aeys/Notes.txt", "Keys/Row.swift", "Keys" },
+        { "\u212Aey.swift.oahu-tmp", "Key.swift", "Key.swift.oahu-tmp" },
+        { ".gitattribute\u017F", null, ".gitattributes" },
+        { ".gitattribute\u017F.oahu-tmp", null, ".gitattributes.oahu-tmp" },
+    };
+
+    // A user's name that the file system holds as one with a planned file, a folder of it, its staged name, the Git
+    // attributes or their staged name, though no letter case makes the two one, is taken, writing, checking and
+    // rehearsing, and nothing is touched: macOS holds U+212A KELVIN SIGN, in Unicode's decomposed form, as K, and ß and ſ,
+    // in its letter case, as ss and s. Where the file system holds the two as two names, the test is skipped (#937).
+    [Theory]
+    [MemberData(nameof(OtherSpellings))]
+    public void A_name_the_file_system_holds_as_a_planned_one_is_taken_before_anything_is_touched(string held, string? planned, string name)
+    {
+        OutputFile[] plan = planned is null ? [Source("Board.swift", "b\n")] : [Source("Board.swift", "b\n"), Source(planned, "x\n")];
+        Write(Out, "swift", [Source("Board.swift", "b\n")], []);
+        // Where the user's name is the Git attributes', the tool's are taken away, as the file system holds one of the two.
+        if (name == ".gitattributes")
+            File.Delete(Path.Combine(Out, ".gitattributes"));
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(Out, held))!);
+        File.WriteAllText(Path.Combine(Out, held), "mine");
+        if (!Path.Exists(Path.Combine(Out, name)))
+        {
+            Assert.Skip($"This file system holds {held} and {name} as two names.");
+            return;
+        }
+
+        var before = Snapshot(Out);
+
+        var rehearsal = OwnedFolder.Rehearse(Out, "swift", plan, [], TestContext.Current.CancellationToken);
+
+        Assert.True(rehearsal.Refused);
+        foreach (var result in new[] { rehearsal, Write(Out, "swift", plan, []), Check(Out, "swift", plan, []) })
+        {
+            Assert.Equal(
+                [new NativeDiagnostic(NativeRules.PathTaken, NativeSeverity.Error, $"The swift output {planned ?? ".gitattributes"} in {Out} cannot be written: " +
+                    $"the file system has something at {name}, under another spelling, that the tool did not write. Move it out of the folder.", null)],
+                result.Diagnostics);
+            Assert.Empty(result.Changes);
+        }
+
+        Assert.Equal(before, Snapshot(Out));
+    }
+
+    // What comes at a missing path while a write runs, after the folder was read and before the move starts, is not
+    // written over: the move that would put the tool's file there fails, as a failed write does, and what came there
+    // keeps its bytes (#937).
+    [Theory]
+    [InlineData(".oahu-generated", ".oahu-generated.oahu-tmp")]
+    [InlineData(".gitattributes", ".oahu-generated")]
+    [InlineData("New.swift", ".oahu-generated")]
+    public void What_comes_at_a_missing_path_during_a_write_is_not_written_over(string path, string after)
+    {
+        if (path == ".oahu-generated")
+        {
+            Directory.CreateDirectory(Out);
+            File.WriteAllText(Path.Combine(Out, ".oahu-generated.oahu-tmp"), "half a marker");
+        }
+        else
+        {
+            Write(Out, "swift", [Source("Board.swift", "b\n")], []);
+            if (path == ".gitattributes")
+                File.Delete(Path.Combine(Out, ".gitattributes"));
+        }
+
+        var native = Path.Combine(Out, path);
+        var result = OwnedFolder.Write(Out, "swift", [Source("Board.swift", "b, changed\n"), Source("New.swift", "n\n")], [], TestContext.Current.CancellationToken,
+            changed =>
+            {
+                if (changed == after && !Path.Exists(native))
+                    File.WriteAllText(native, "mine\n");
+            });
+
+        var diagnostic = Assert.Single(result.Diagnostics, each => each.Severity == NativeSeverity.Error);
+        Assert.Equal(NativeRules.FileSystemFailure, diagnostic.Id);
+        Assert.Contains($" {path} in {Out} cannot be written: ", diagnostic.Message, StringComparison.Ordinal);
+        Assert.Equal("mine\n", File.ReadAllText(native));
+        Assert.False(Path.Exists(native + ".oahu-tmp"));
     }
 
     // An input assembly in the folder that the rails do not see, as no input is given here, or as it is given by
@@ -1884,6 +2053,24 @@ public sealed class OwnedFolderTests : IDisposable
         {
             return false;
         }
+    }
+
+    // Runs the script with /bin/sh in the output folder, to its first command that fails, with the test's folder as $1,
+    // and gives what it printed. The shell can make a name that is not valid UTF-8, as "$(printf 'f\377')", which only a
+    // Linux file system holds, so the test is skipped elsewhere.
+    private string Shell(string script)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Only a Linux file system holds a name that is not valid UTF-8.");
+        _shell = true;
+        var start = new System.Diagnostics.ProcessStartInfo("/bin/sh") { WorkingDirectory = Out, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var argument in (string[])["-ec", script, "sh", _directory.FullName])
+            start.ArgumentList.Add(argument);
+        using var process = System.Diagnostics.Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEnd();
+        var error = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        Assert.True(process.ExitCode == 0, error);
+        return output;
     }
 
     private static bool TryLink(Action link)

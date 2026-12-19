@@ -20,9 +20,14 @@ final class LookupScreenProvider: Foundation.NSObject, OahuSwiftUI.OahuScreenPro
 
     @Swift.MainActor
     func createScreen(port: any OahuRuntime.OahuPort) -> any OahuSwiftUI.OahuScreenHandle {
-        let _model = Lookup(connection: OahuRuntime.OahuConnection(port: port))
-        return OahuSwiftUI.OahuScreen(onClose: { _model._close() }) {
-            LookupScreen(model: _model)
-        }
+        _oahuCreateScreen(port: port)
+    }
+}
+
+@Swift.MainActor
+fileprivate func _oahuCreateScreen(port: any OahuRuntime.OahuPort) -> any OahuSwiftUI.OahuScreenHandle {
+    let _model = Lookup(connection: OahuRuntime.OahuConnection(port: port))
+    return OahuSwiftUI.OahuScreen(onClose: { _model._close() }) {
+        LookupScreen(model: _model)
     }
 }
