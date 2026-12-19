@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status:** this page describes the design Oahu is being built to. It arrives in small pull requests in the order set out in the [roadmap](roadmap.md), which records what has landed under each milestone, and until a part has landed, the types named here do not exist yet. Type names are the planned ones and may change before they ship. Sections will link to code as it lands.
+> **Status:** this page describes Oahu's design. The [roadmap](roadmap.md) records which parts of it are on `main` and which are still to come. No package is published yet, and a type's name may change before the first preview.
 
 ## The central idea
 
@@ -787,4 +787,4 @@ A host **must not**:
 
 ## Not part of this design yet
 
-Some things are expected to follow the first iOS preview and are not designed here, among them adapters for Rx and DynamicData, services, and hosts for platforms other than iOS and Android. The [roadmap](roadmap.md#not-scheduled) keeps the list.
+Some things are expected to follow the first preview and are not designed here, among them adapters for Rx and DynamicData, services, and hosts for platforms other than iOS and Android. The [roadmap](roadmap.md#not-scheduled) keeps the list.

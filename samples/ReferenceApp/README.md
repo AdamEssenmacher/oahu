@@ -167,7 +167,7 @@ The [test instructions](../../tests/ios/README.md#reference-app) explain how to 
 
 ## Run on Android
 
-Install the .NET 11 SDK with the Android workload, JDK 21 and the Android SDK with API 37, and platform tools. Set `JAVA_HOME` and `ANDROID_HOME` and put `adb` on your path. Start an arm64 or x86_64 emulator running API 28 or later. From the repository root, substitute its serial from `adb devices`.
+Install the .NET 11 SDK with the Android workload, JDK 21, Android SDK platform 37, and Build Tools 36.0.0. Set `JAVA_HOME` and `ANDROID_HOME` and put `adb` on your path. Start an arm64 or x86_64 emulator running API 28 or later. From the repository root, substitute its serial from `adb devices`.
 
 ```sh
 bash tests/android/ReferenceApp/run.sh emulator-5554

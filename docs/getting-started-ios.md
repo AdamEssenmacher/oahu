@@ -2,7 +2,7 @@
 
 The [reference app](../samples/ReferenceApp) uses a SwiftUI button to complete an appointment in **Projects → Agenda**. The shared C# planner updates the workload. This walkthrough uses the same project structure to connect a counter to SwiftUI.
 
-Use an Apple silicon Mac with .NET 11, the iOS workload (`dotnet workload install ios`), the Xcode version that workload requests and an iOS 17 or newer simulator. The first preview uses `0.1.0-preview.1` for all packages. Before public indexing, use the [candidate feed](release.md).
+Use an Apple silicon Mac with .NET 11, the iOS workload (`dotnet workload install ios`), the Xcode version that workload requests and an iOS 17 or newer simulator. The first preview uses `0.1.0-preview.1` for all packages. Until the packages are on NuGet.org, [restore them from a local folder](release.md#follow-a-setup-guide-before-publication).
 
 ## Create the projects
 
