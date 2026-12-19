@@ -88,12 +88,12 @@ class TypingTests(unittest.TestCase):
                                       on("Print copies"), on("Print copies")])
 
     def test_a_lost_first_key_is_cleared_and_typed_again(self, _):
-        device = Device([on(""), on("heck the proof"), on("heck the proof"), on("heck the proof"), on(""),
+        device = Device([on(""), on("heck the proof"), on("heck the proof"), on("heck the proof"), on(""), on(""),
                          on("Check the proof"), on("Check the proof")])
         output = enter(device, "Check the proof")
         self.assertEqual(device.log, [
             on(""), ("text", "Check%sthe%sproof"), on("heck the proof"), on("heck the proof"),
-            on("heck the proof"), ("keyevent", "KEYCODE_MOVE_END", *["DEL"] * 14), on(""),
+            on("heck the proof"), ("keyevent", "KEYCODE_MOVE_END", *["DEL"] * 14), on(""), on(""),
             ("text", "Check%sthe%sproof"), on("Check the proof"), on("Check the proof")])
         self.assertEqual(output, ["Attempt 1 left 'heck the proof' after typing 'Check the proof'. "
                                   "Typing 'Check the proof' again, attempt 2 of 3."])
@@ -101,13 +101,13 @@ class TypingTests(unittest.TestCase):
     def test_a_word_replaced_on_enter_is_typed_again_before_anything_else_is_sent(self, _):
         draft, replaced = "Check the proof draft", "Check the proof on it"
         device = Device([on("Check the proof"), on(draft), off(replaced), off(replaced), off(replaced), on(replaced),
-                         on("Check the proof"), on(draft), on(draft), on(draft)])
+                         on("Check the proof"), on("Check the proof"), on(draft), on(draft), on(draft)])
         output = enter(device, " draft", prefix="Check the proof", commit="ENTER")
         self.assertEqual(device.log, [
             on("Check the proof"), ("keyevent", "KEYCODE_MOVE_END"), ("text", "%sdraft"), on(draft),
             ("keyevent", "ENTER"), off(replaced), off(replaced),
             off(replaced), ("tap", "540", "360"), on(replaced),
-            ("keyevent", "KEYCODE_MOVE_END", *["DEL"] * 6), on("Check the proof"),
+            ("keyevent", "KEYCODE_MOVE_END", *["DEL"] * 6), on("Check the proof"), on("Check the proof"),
             ("text", "%sdraft"), on(draft), ("keyevent", "ENTER"), on(draft), on(draft)])
         self.assertEqual(output, ["Attempt 1 left 'Check the proof on it' after ENTER. "
                                   "Typing ' draft' again, attempt 2 of 3."])
@@ -115,7 +115,7 @@ class TypingTests(unittest.TestCase):
     def test_enter_waits_for_two_reads_of_the_text_after_it(self, _):
         draft, replaced = "Check the proof draft", "Check the proof on it"
         device = Device([on("Check the proof"), on(draft), on(draft), on(replaced), on(replaced), on(replaced),
-                         on("Check the proof"), on(draft), on(draft), on(draft)])
+                         on("Check the proof"), on("Check the proof"), on(draft), on(draft), on(draft)])
         output = enter(device, " draft", prefix="Check the proof", commit="ENTER")
         self.assertEqual(device.inputs(), [
             ("keyevent", "KEYCODE_MOVE_END"), ("text", "%sdraft"), ("keyevent", "ENTER"),
@@ -124,16 +124,16 @@ class TypingTests(unittest.TestCase):
 
     def test_clearing_deletes_only_what_follows_the_prefix(self, _):
         device = Device([on("Check the proof"), on("Check the proof dr"), on("Check the proof dr"),
-                         on("Check the proof dr"), on("Check the proof"), on("Check the proof draft"),
-                         on("Check the proof draft")])
+                         on("Check the proof dr"), on("Check the proof"), on("Check the proof"),
+                         on("Check the proof draft"), on("Check the proof draft")])
         enter(device, " draft", prefix="Check the proof")
         self.assertEqual(device.inputs(), [
             ("keyevent", "KEYCODE_MOVE_END"), ("text", "%sdraft"),
             ("keyevent", "KEYCODE_MOVE_END", "DEL", "DEL", "DEL"), ("text", "%sdraft")])
 
     def test_clearing_that_leaves_text_ends_the_attempt_and_the_next_clears_the_rest(self, _):
-        device = Device([on(""), on("heck"), on("heck"), on("heck"), on("h"), on("h"), on("h"), on(""), on("Check"),
-                         on("Check")])
+        device = Device([on(""), on("heck"), on("heck"), on("heck"), on("h"), on("h"), on("h"), on(""), on(""),
+                         on("Check"), on("Check")])
         output = enter(device, "Check")
         self.assertEqual(device.inputs(), [
             ("text", "Check"), ("keyevent", "KEYCODE_MOVE_END", "DEL", "DEL", "DEL", "DEL"),
@@ -143,7 +143,7 @@ class TypingTests(unittest.TestCase):
             "Attempt 2 left 'h' after clearing back to ''. Typing 'Check' again, attempt 3 of 3."])
 
     def test_every_attempt_is_listed_when_the_field_never_holds_the_text(self, _):
-        attempt = [on("heck the proof"), on("heck the proof"), on("heck the proof"), on("")]
+        attempt = [on("heck the proof"), on("heck the proof"), on("heck the proof"), on(""), on("")]
         device = Device([on(""), *attempt * 3])
         output = io.StringIO()
         with redirect_stdout(output), self.assertRaises(AssertionError) as error:
@@ -166,8 +166,8 @@ class TypingTests(unittest.TestCase):
     def test_select_all_types_over_the_value_and_reads_that_field_after_focus_moves(self, _):
         # The hour and minute fields of a time input. A retry clears the hour and types it again.
         device = Device([(("09", True), ("15", False)), (("1", True), ("15", False)), (("1", True), ("15", False)),
-                         (("1", True), ("15", False)), (("", True), ("15", False)), (("11", False), ("15", True)),
-                         (("11", False), ("15", True))])
+                         (("1", True), ("15", False)), (("", True), ("15", False)), (("", True), ("15", False)),
+                         (("11", False), ("15", True)), (("11", False), ("15", True))])
         enter(device, "11", replacing="09")
         self.assertEqual(device.inputs(), [("keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A"), ("text", "11"),
                                            ("keyevent", "KEYCODE_MOVE_END", "DEL"), ("text", "11")])
@@ -176,7 +176,7 @@ class TypingTests(unittest.TestCase):
         # The focused field follows a title that holds other text throughout. A retry reads and clears that field.
         title = ("Check the proof", False)
         device = Device([(title, ("", True)), (title, ("ne", True)), (title, ("ne", True)), (title, ("ne", True)),
-                         (title, ("", True)), (title, ("one", True)), (title, ("one", True))])
+                         (title, ("", True)), (title, ("", True)), (title, ("one", True)), (title, ("one", True))])
         output = enter(device, "one")
         self.assertEqual(device.inputs(), [("text", "one"), ("keyevent", "KEYCODE_MOVE_END", "DEL", "DEL"),
                                            ("text", "one")])
@@ -193,12 +193,15 @@ class TypingTests(unittest.TestCase):
         self.assertEqual(output.getvalue(), "")
 
     def test_a_retry_after_a_tap_moves_to_the_end_before_typing_after_the_prefix(self, _):
-        # Nothing arrived and the field lost focus. The tap that brings focus back leaves the caret where it tapped.
+        # Nothing arrived in the attempt's 45 seconds and the field lost focus. The tap that brings focus back leaves
+        # the caret where it tapped.
         prefix, draft = "Check the proof", "Check the proof draft"
-        device = Device([on(prefix), off(prefix), off(prefix), off(prefix), on(prefix), on(draft), on(draft)])
-        output = enter(device, " draft", prefix=prefix)
-        self.assertEqual(device.inputs(), [("keyevent", "KEYCODE_MOVE_END"), ("text", "%sdraft"), ("tap", "540", "360"),
-                                           ("keyevent", "KEYCODE_MOVE_END"), ("text", "%sdraft")])
+        device = Device([on(prefix), *[off(prefix)] * 46, on(prefix), on(draft), on(draft)])
+        with patch("text_entry.time.monotonic", device.now):
+            output = enter(device, " draft", prefix=prefix)
+        self.assertEqual(device.inputs(), [
+            ("keyevent", "KEYCODE_MOVE_END"), ("text", "%sdraft"), ("tap", "540", "360"),
+            ("keyevent", "KEYCODE_MOVE_END"), ("text", "%sdraft")])
         self.assertEqual(output, ["Attempt 1 left 'Check the proof' after typing ' draft'. "
                                   "Typing ' draft' again, attempt 2 of 3."])
 
@@ -276,13 +279,41 @@ class TypingTests(unittest.TestCase):
     def test_each_attempt_has_its_own_wait(self, _):
         # The first attempt's text keeps changing until its 45 seconds are over. The second attempt's text then takes
         # four reads to arrive, past the first attempt's deadline.
-        device = Device([on(""), *[on("C"), on("Ch")] * 22, on("Ch"), on(""), on("Che"), on("Chec"), on("Check"),
-                         on("Check")])
+        device = Device([on(""), *[on("C"), on("Ch")] * 22, on("Ch"), on("Ch"), on(""), on(""), on("Che"), on("Chec"),
+                         on("Check"), on("Check")])
         with patch("text_entry.time.monotonic", device.now):
             output = enter(device, "Check")
         self.assertEqual(output, ["Attempt 1 left 'Ch' after typing 'Check'. Typing 'Check' again, attempt 2 of 3."])
         self.assertEqual(device.inputs(), [("text", "Check"), ("keyevent", "KEYCODE_MOVE_END", "DEL", "DEL"),
                                            ("text", "Check")])
+
+    def test_keys_that_arrive_after_two_reads_of_the_old_text_are_typed_once(self, _):
+        # Two reads that still show the field as it was before typing do not settle it: the keys may still arrive.
+        prefix, draft = "Check the proof", "Check the proof draft"
+        device = Device([on(prefix), on(prefix), on(prefix), on(prefix), on(draft), on(draft)])
+        self.assertEqual(enter(device, " draft", prefix=prefix), [])
+        self.assertEqual(device.inputs(), [("keyevent", "KEYCODE_MOVE_END"), ("text", "%sdraft")])
+
+    def test_text_read_once_at_the_deadline_is_not_taken_as_typed(self, _):
+        # The draft shows only in the read that reaches the deadline, so Enter is not sent and the attempt fails.
+        prefix, draft = "Check the proof", "Check the proof draft"
+        device = Device([on(prefix), *[on(prefix + " d"), on(prefix + " dr")] * 22, on(draft), on(draft), on(prefix),
+                         on(prefix), on(draft), on(draft), on(draft)])
+        with patch("text_entry.time.monotonic", device.now):
+            output = enter(device, " draft", prefix=prefix, commit="ENTER")
+        self.assertEqual(device.inputs(), [
+            ("keyevent", "KEYCODE_MOVE_END"), ("text", "%sdraft"), ("keyevent", "KEYCODE_MOVE_END", *["DEL"] * 6),
+            ("text", "%sdraft"), ("keyevent", "ENTER")])
+        self.assertEqual(output, ["Attempt 1 left 'Check the proof draft' after typing ' draft'. "
+                                  "Typing ' draft' again, attempt 2 of 3."])
+
+    def test_a_slow_focus_leaves_the_first_attempt_its_own_wait(self, _):
+        # Focus takes 44 seconds. The keys then take a few reads to arrive, which the first attempt still waits for.
+        prefix, draft = "Check the proof", "Check the proof draft"
+        device = Device([*[off(prefix)] * 44, on(prefix), on(prefix), on(prefix), on(draft), on(draft)])
+        with patch("text_entry.time.monotonic", device.now):
+            self.assertEqual(enter(device, " draft", prefix=prefix), [])
+        self.assertEqual(device.inputs(), [("keyevent", "KEYCODE_MOVE_END"), ("text", "%sdraft")])
 
 
 if __name__ == "__main__":

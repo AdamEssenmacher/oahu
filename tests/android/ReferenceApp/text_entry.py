@@ -48,15 +48,19 @@ def focused_field(screen, holds, deadline):
         time.sleep(0.3)
 
 
-def settle(screen, index, want, deadline, *, twice):
-    # The field's text once it holds `want`, in two reads in a row when `twice`, or once two reads in a row agree on
-    # other text: the keyboard has stopped changing it. At the deadline, the text of the last read.
+def settle(screen, index, want, deadline, *, twice, before=None):
+    # The field's text and whether it holds `want`: in two reads in a row when `twice`, else in one. Otherwise the text
+    # once two reads in a row agree on other text, so the keyboard has stopped changing it. Two reads of `before`, the
+    # text from before the keys were sent, do not count: the keys may not have arrived yet. At the deadline, the text of
+    # the last read, unconfirmed even when it is `want`.
     previous = object()
     while True:
         found = fields(screen())
         text = found[index].get("text", "") if index < len(found) else None
-        if text == previous or (text == want and not twice) or time.monotonic() >= deadline:
-            return text
+        if text == want and (not twice or text == previous) and time.monotonic() < deadline:
+            return text, True
+        if (text == previous and text != before) or time.monotonic() >= deadline:
+            return text, False
         previous = text
         time.sleep(0.3)
 
@@ -116,15 +120,16 @@ def type_text(screen, adb, text, *, prefix="", replacing=None, commit=None):
         if attempt < attempts:
             print(f"{history[-1]} Typing {text!r} again, attempt {attempt + 1} of {attempts}.")
 
-    deadline = time.monotonic() + wait
-    index = focused_field(screen, prefix if replacing is None else replacing, deadline)
+    before = prefix if replacing is None else replacing
+    index = focused_field(screen, before, time.monotonic() + wait)
     if replacing is not None:
         adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
     elif prefix:
         adb("shell", "input", "keyevent", "KEYCODE_MOVE_END")
     for attempt in range(1, attempts + 1):
+        # Each attempt's time starts once the field has focus, so a slow first focus leaves the first attempt its own.
+        deadline = time.monotonic() + wait
         if attempt > 1:
-            deadline = time.monotonic() + wait
             held = refocus(screen, adb, index, deadline, history)
             if not held.startswith(prefix):
                 # Still what the last attempt left, read later.
@@ -135,18 +140,20 @@ def type_text(screen, adb, text, *, prefix="", replacing=None, commit=None):
                 # what follows the prefix. API 28 has no select-all key.
                 adb("shell", "input", "keyevent", "KEYCODE_MOVE_END", *["DEL"] * extra)
             if extra:
-                held = settle(screen, index, prefix, deadline, twice=False)
-                if held != prefix:
+                # Two reads, as a late key from the last attempt could still arrive after the first.
+                held, cleared = settle(screen, index, prefix, deadline, twice=True, before=held)
+                if not cleared:
                     record(attempt, held, f"after clearing back to {prefix!r}")
                     continue
+            before = prefix
         adb("shell", "input", "text", keys)
-        held = settle(screen, index, expected, deadline, twice=commit is None)
+        held, typed = settle(screen, index, expected, deadline, twice=commit is None, before=before)
         stage = f"after typing {text!r}"
-        if held == expected and commit is not None:
+        if typed and commit is not None:
             adb("shell", "input", "keyevent", commit)
-            held = settle(screen, index, expected, deadline, twice=True)
+            held, typed = settle(screen, index, expected, deadline, twice=True)
             stage = f"after {commit}"
-        if held == expected:
+        if typed:
             return
         record(attempt, held, stage)
     raise failure(f"Expected the field to hold {expected!r}.", history)
