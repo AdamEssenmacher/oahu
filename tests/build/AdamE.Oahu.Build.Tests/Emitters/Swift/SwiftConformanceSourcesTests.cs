@@ -15,7 +15,8 @@ namespace AdamE.Oahu.Build.Tests.Emitters.Swift;
 /// own named as one of them; <c>Sources/PreviewModel/Generated</c>, the model of <see cref="SelfNamed"/>, named as
 /// the handle it holds, in a module of its own; and <c>Sources/Sessions/Generated</c>, the contract of the recorded
 /// sessions of <c>tests/conformance/sessions</c>, from <see cref="SessionsSignature"/>, which the package plays them
-/// through. <c>EmitterVectors</c> also holds the contract of <see cref="CatalogConformance"/> and its preview catalog. Each contract's model and screen provider are in its folder too, as the emitter writes them for every
+/// through. <c>EmitterVectors</c> also holds the contract of <see cref="CatalogConformance"/> and its preview catalog,
+/// and the contract of <see cref="NestedInNSObject"/>. Each contract's model and screen provider are in its folder too, as the emitter writes them for every
 /// contract. This test checks that each folder is what the emitter writes now. Run it with <c>OAHU_WRITE_SWIFT_VECTORS=1</c> to write the folders instead, then review the
 /// change; under CI, where the variable could only hide a difference, it fails instead of writing.
 /// </summary>
@@ -139,6 +140,15 @@ public sealed class SwiftConformanceSourcesTests
         member 1 method Rename(title: string)
         """;
 
+    /// <summary>
+    /// A contract whose model is named as the type Foundation nests in <c>NSObject</c>, which hides the model inside
+    /// the class of its screen provider, an <c>NSObject</c>.
+    /// </summary>
+    internal const string NestedInNSObject = """
+        oahu 4 contract KeyValueObservingPublisher
+        stream 0 state Count: int
+        """;
+
     // Every Swift keyword a member may be: all but self, which OAHU303 refuses.
     private static IEnumerable<string> Keywords => SwiftNames.Keywords.Where(keyword => keyword != "self").Order(StringComparer.Ordinal);
 
@@ -170,7 +180,7 @@ public sealed class SwiftConformanceSourcesTests
         {
             "EmitterVectors" => EmitContextTests.Set(
                 ("Conformance.IWireValues", KotlinConformanceSourcesTests.Signature()), ("Conformance.INames", Names), ("Conformance.IHostile", Hostile),
-                (CatalogConformance.FullName, CatalogConformance.Signature)),
+                (CatalogConformance.FullName, CatalogConformance.Signature), ("Conformance.IKeyValueObservingPublisher", NestedInNSObject)),
             "Results" => EmitContextTests.Set(("Conformance.ILookup", Lookup)),
             "PreviewModel" => EmitContextTests.Set(("Conformance.IPreview", SelfNamed)),
             _ => EmitContextTests.Set(("Sessions.ISessionViewModel", SessionsSignature())),
