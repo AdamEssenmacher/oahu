@@ -548,16 +548,44 @@ public sealed class OahuTestScreenTests
         screen.Close();
     }
 
+    // The type argument is checked with the arguments, before the thread and the test loop.
     [Fact]
-    public void Open_refuses_a_class_or_an_unregistered_contract_and_leaves_owned_untouched()
+    public void Open_refuses_a_null_view_model_a_class_or_another_thread_and_leaves_owned_untouched()
     {
         using var test = new OahuTestLoop();
         var owned = new Owned();
+        Exception? onOtherThread = null;
+        var thread = new Thread(() =>
+            onOtherThread = Record.Exception(() => test.Open<IBoardViewModel>(new BoardViewModel(), owned)));
 
-        Assert.Throws<InvalidOperationException>(() => test.Open(new BoardViewModel(), owned));
-        Assert.Throws<InvalidOperationException>(() => test.Open<IUnregistered>(new Child(), owned));
+        Assert.Throws<ArgumentNullException>(() => test.Open<IBoardViewModel>(null!, owned));
+        var notInterface = Assert.Throws<InvalidOperationException>(() => test.Open(new BoardViewModel(), owned));
+        thread.Start();
+        thread.Join();
 
+        Assert.StartsWith(
+            "Open takes the contract interface as its type argument", notInterface.Message, StringComparison.Ordinal);
+        Assert.Equal(
+            "Open must be called on the thread that created the test loop.",
+            Assert.IsType<InvalidOperationException>(onOtherThread).Message);
         Assert.Equal(0, owned.Disposals);
+        test.Finish();
+    }
+
+    [Fact]
+    public void Open_of_an_unregistered_contract_disposes_owned_and_records_what_it_throws()
+    {
+        using var test = new OahuTestLoop();
+        var broke = new ArgumentException("Owned broke.");
+        var owned = new Owned(() => throw broke);
+
+        var thrown = Record.Exception(() => test.Open<IUnregistered>(new Child(), owned));
+
+        Assert.IsType<InvalidOperationException>(thrown);
+        Assert.Equal(1, owned.Disposals);
+        var failure = Assert.Single(test.TakeFailures());
+        Assert.Same(broke, failure.Exception);
+        Assert.Equal(("Unregistered", null), (failure.ContractName, failure.MemberName));
         test.Finish();
     }
 
@@ -570,7 +598,7 @@ public sealed class OahuTestScreenTests
     }
 
     [Fact]
-    public void Open_outside_a_run_throws_a_fault_of_the_replay_and_leaves_owned_untouched()
+    public void Open_outside_a_run_throws_a_fault_of_the_replay_and_disposes_owned()
     {
         using var test = new OahuTestLoop();
         var owned = new Owned();
@@ -578,10 +606,10 @@ public sealed class OahuTestScreenTests
         var fault = Assert.Throws<OahuFaultException>(() => test.Open<IValuesViewModel>(Unwritable(), owned));
 
         Assert.Contains("Values.Text is null", fault.ToString(), StringComparison.Ordinal);
-        Assert.Equal(0, owned.Disposals);
+        Assert.Equal(1, owned.Disposals);
         // Outside a run nothing ended the test loop, so Finish throws the loop's first fault too.
         Assert.Equal(fault.Message, Assert.Throws<OahuFaultException>(test.Finish).Message);
-        Assert.Equal(0, owned.Disposals);
+        Assert.Equal(1, owned.Disposals);
     }
 
     [Theory]
@@ -598,10 +626,10 @@ public sealed class OahuTestScreenTests
             : Assert.Throws<OahuFaultException>(() => test.Run(Open));
 
         Assert.Contains("Values.Text is null", fault.ToString(), StringComparison.Ordinal);
-        Assert.Equal(0, owned.Disposals);
+        Assert.Equal(1, owned.Disposals);
         // The run threw the fault, so Finish checks for screens still open, and finds none.
         test.Finish();
-        Assert.Equal(0, owned.Disposals);
+        Assert.Equal(1, owned.Disposals);
     }
 
     // Inside a native call the close waits for a later pass, and the fault ends the test loop before it comes.
@@ -622,7 +650,7 @@ public sealed class OahuTestScreenTests
 
         Assert.Contains("Cards, sent no value", fault.ToString(), StringComparison.Ordinal);
         Assert.False(cards.IsSubscribed);
-        Assert.Equal(0, owned.Disposals);
+        Assert.Equal(1, owned.Disposals);
         test.Finish();
     }
 
