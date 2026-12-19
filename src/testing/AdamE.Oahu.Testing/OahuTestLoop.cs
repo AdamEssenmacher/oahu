@@ -410,17 +410,17 @@ public sealed partial class OahuTestLoop : IDisposable
     /// </para>
     /// <para>
     /// Call it on the test loop's thread, inside or outside a run, inside a native call or a delivery. If
-    /// <paramref name="viewModel"/> is null, the call is on another thread, or the test loop is over, this throws and
-    /// leaves <paramref name="owned"/> as it was. From then on <paramref name="owned"/> is the test loop's, as it is a
-    /// host's. If the exporter or the stand-in screen is not created, the test loop disposes it before the exception
-    /// leaves. Once the stand-in screen exists it owns <paramref name="owned"/>, so a registration that fails disposes
-    /// it with the screen, last in teardown order. What <paramref name="owned"/> throws then is recorded as a failure
-    /// for <see cref="TakeFailures"/>, and the creation's exception is the one thrown. No mount is recorded as open.
-    /// Outside a native call, a stand-in screen it created is closed at once, which disposes its exporter, as when the
-    /// drain that ends screen creation faults the loop. Inside a native call its close waits for a later pass, and if
-    /// the test loop ends first, as a fault ends it, its end closes the screen. If the core refuses the call, as from
-    /// code that reads or writes a value, the stand-in's exporter may be left undisposed; it holds the view model and
-    /// nothing of a screen.
+    /// <paramref name="viewModel"/> is null, the call is on another thread, the test loop is over, or its
+    /// <see cref="Loop"/> was disposed directly, this throws and leaves <paramref name="owned"/> as it was. From then
+    /// on <paramref name="owned"/> is the test loop's, as it is a host's. If the exporter or the stand-in screen is not
+    /// created, the test loop disposes it before the exception leaves. Once the stand-in screen exists it owns
+    /// <paramref name="owned"/>, so a registration that fails disposes it with the screen, last in teardown order. What
+    /// <paramref name="owned"/> throws then is recorded as a failure for <see cref="TakeFailures"/>, and the creation's
+    /// exception is the one thrown. No mount is recorded as open. Outside a native call, a stand-in screen it created
+    /// is closed at once, which disposes its exporter, as when the drain that ends screen creation faults the loop.
+    /// Inside a native call its close waits for a later pass, and if the test loop ends first, as a fault ends it, its
+    /// end closes the screen. If the core refuses the call, as from code that reads or writes a value, the stand-in's
+    /// exporter may be left undisposed; it holds the view model and nothing of a screen.
     /// </para>
     /// </remarks>
     /// <typeparam name="TContract">
@@ -642,13 +642,13 @@ public sealed partial class OahuTestLoop : IDisposable
     /// <para>
     /// Call it on the test loop's thread, inside or outside a run. The test loop keeps the screen as open until its native
     /// close runs, and <see cref="Finish"/> throws for one still open. If <paramref name="viewModel"/> is null,
-    /// <typeparamref name="TContract"/> is not an interface, the call is on another thread, or the test loop is over,
-    /// this throws and leaves <paramref name="owned"/> as it was. From then on <paramref name="owned"/> is the test
-    /// loop's, as it is a host's. If the screen is not created, the test loop disposes it before the exception leaves,
-    /// and records what it throws as a failure for <see cref="TakeFailures"/>. If the loop faults as the screen is
-    /// created, as for a replay the exporter cannot write, Open closes the screen, which disposes
-    /// <paramref name="owned"/> last, and throws the fault: inside a native call, the screen closes as the test loop
-    /// ends. If it throws, no screen is recorded as open.
+    /// <typeparamref name="TContract"/> is not an interface, the call is on another thread, the test loop is over, or
+    /// its <see cref="Loop"/> was disposed directly, this throws and leaves <paramref name="owned"/> as it was. From
+    /// then on <paramref name="owned"/> is the test loop's, as it is a host's. If the screen is not created, the test
+    /// loop disposes it before the exception leaves, and records what it throws as a failure for
+    /// <see cref="TakeFailures"/>. If the loop faults as the screen is created, as for a replay the exporter cannot
+    /// write, Open closes the screen, which disposes <paramref name="owned"/> last, and throws the fault: inside a
+    /// native call, the screen closes as the test loop ends. If it throws, no screen is recorded as open.
     /// </para>
     /// </remarks>
     /// <typeparam name="TContract">The contract interface, given as the type argument.</typeparam>
