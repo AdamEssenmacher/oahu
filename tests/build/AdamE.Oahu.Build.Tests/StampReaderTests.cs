@@ -433,11 +433,14 @@ public sealed class StampReaderTests : IDisposable
     // What is not an assembly as a compiler writes one: each is unreadable, with no exception and with no more memory
     // than the file's size asks for. A pipe, a file of 2 GiB and portable PDB metadata each say which they are, and a
     // file a byte shorter is read as any other. A pipe that nothing writes to is one as well, and is not waited for.
+    // On Linux and macOS, where the reader opens the file with the system's own open, a file that is missing, a folder
+    // and a file held with no reading shared each say so in the reader's words; on Windows .NET says why.
     public static TheoryData<string> Hostile =>
     [
         "empty", "truncated in the headers", "truncated in the metadata", "not a PE file", "a native image",
         "a PE with no metadata", "a huge signature length", "a huge blob length", "a module", "missing",
         "a pipe", "a pipe with no writer", "2 GiB long", "a byte short of 2 GiB", "portable PDB metadata",
+        "a folder", "held with no reading shared",
     ];
 
     [Theory]
@@ -448,7 +451,9 @@ public sealed class StampReaderTests : IDisposable
         var image = File.ReadAllBytes(built.Path(reference: false));
         var path = Path.Combine(_directory.FullName, "hostile.dll");
         string? reason = null;
-        FileStream? writer = null;
+        // What the test holds open while the file is read.
+        FileStream? held = null;
+        var unix = OperatingSystem.IsLinux() || OperatingSystem.IsMacOS();
         switch (what)
         {
             case "empty":
@@ -480,7 +485,7 @@ public sealed class StampReaderTests : IDisposable
                 break;
             case "a pipe":
                 Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no mkfifo.");
-                writer = await FifoWithWriter(path);
+                held = await FifoWithWriter(path);
                 reason = "it is a pipe, or another stream that cannot seek.";
                 break;
             case "a pipe with no writer":
@@ -504,13 +509,25 @@ public sealed class StampReaderTests : IDisposable
                 File.WriteAllBytes(path, PortablePdbImage());
                 reason = "it is portable PDB debug metadata, not an assembly.";
                 break;
+            case "missing":
+                reason = unix ? "No such file or directory." : null;
+                break;
+            case "a folder":
+                Directory.CreateDirectory(path);
+                reason = unix ? "it is a folder." : null;
+                break;
+            case "held with no reading shared":
+                File.WriteAllBytes(path, image);
+                held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+                reason = unix ? "another process holds it with no reading shared." : null;
+                break;
         }
 
         // The read has a thread of its own and a time limit, so that one that never returns, as .NET's open of a FIFO
         // with no writer does not, fails the test rather than hangs it.
         AssemblyStamps read;
         long allocated;
-        using (writer)
+        using (held)
         {
             (read, allocated) = await Task.Run(
                     () =>
@@ -537,6 +554,47 @@ public sealed class StampReaderTests : IDisposable
             Assert.Equal($"The assembly cannot be read: {reason}", diagnostic.Message);
         Assert.True(allocated < 1024 * 1024 + 4L * image.Length, $"Reading allocated {allocated} bytes.");
     }
+
+    // .NET's setting that turns its file locks off turns the reader's off as well: a file held with no reading shared
+    // is then read, as .NET's own open reads it. The switch is the process's, so it is set back; nothing else in these
+    // tests reads it, as .NET itself read it once, when the process opened its first file.
+    [Fact]
+    public void A_file_held_with_no_reading_shared_is_read_once_file_locking_is_off()
+    {
+        Assert.SkipUnless(
+            OperatingSystem.IsLinux() || OperatingSystem.IsMacOS(), "Only Linux and macOS share a file by a lock that can be turned off.");
+        var path = Build("App.Contracts", [Screen]).Path(reference: false);
+        using var held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+        Assert.Null(StampReader.Read(path).Mvid);
+
+        AppContext.SetSwitch("System.IO.DisableFileLocking", true);
+        try
+        {
+            var read = StampReader.Read(path);
+
+            Assert.Empty(read.Diagnostics);
+            Assert.NotNull(read.Mvid);
+        }
+        finally
+        {
+            AppContext.SetSwitch("System.IO.DisableFileLocking", false);
+        }
+    }
+
+    // The setting is read as .NET reads it: the environment variable where it says yes or no, in any letter case, and
+    // otherwise the switch, which is off when it is not set.
+    [Theory]
+    [InlineData(null, null, false)]
+    [InlineData(null, true, true)]
+    [InlineData(null, false, false)]
+    [InlineData("1", false, true)]
+    [InlineData("TRUE", null, true)]
+    [InlineData("0", true, false)]
+    [InlineData("False", true, false)]
+    [InlineData("yes", true, true)]
+    [InlineData("", null, false)]
+    public void Whether_file_locking_is_off_is_the_variables_to_say_before_the_switchs(string? variable, bool? @switch, bool off) =>
+        Assert.Equal(off, UnixFile.LockingDisabled(variable, @switch));
 
     // How long a read or an open may take before the test fails.
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(30);

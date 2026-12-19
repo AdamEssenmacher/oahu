@@ -65,7 +65,9 @@ internal static class StampReader
     /// one, the file cannot be opened, or what every attribute is read through cannot be read: the PE headers, the
     /// metadata and its tables, the assembly's own row, its module's row with the module version ID, and the list
     /// of its attributes. So is a pipe, whether or not anything writes to it, a file of 2 GiB or more, or portable PDB
-    /// debug metadata. Its diagnostic names the absolute path, or the path as given when it has none.
+    /// debug metadata. Its diagnostic names the absolute path, or the path as given when it has none. Why a file
+    /// cannot be opened is said in the system's words on Linux and macOS, where <see cref="UnixFile"/> opens it, and
+    /// in .NET's elsewhere.
     /// </para>
     /// <para>
     /// Anything else that cannot be read is one assembly attribute's, and the others are read: the attribute's
@@ -82,9 +84,9 @@ internal static class StampReader
         try
         {
             full = System.IO.Path.GetFullPath(path);
-            // .NET's open of a Unix FIFO waits for something to write to it, for ever when nothing does. So a FIFO is
-            // opened without waiting, and anything else as .NET opens it.
-            file = UnixPipe.Open(full) ?? new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read);
+            // .NET's open of a Unix FIFO waits for something to write to it, for ever when nothing does. So on Linux
+            // and macOS the file is opened without waiting, once, and elsewhere as .NET opens it.
+            file = UnixFile.Open(full) ?? new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read);
         }
         catch (Exception exception) when (exception is ArgumentException or NotSupportedException or IOException or
             UnauthorizedAccessException or System.Security.SecurityException)
