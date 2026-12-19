@@ -7,6 +7,7 @@ set -Eeuo pipefail
 #    resource bundle is in its framework, with the compiled asset catalog, the localized string and the plain file;
 # 2. incremental: only the app's C# changed, so the Swift archive is skipped and the framework is not rewritten, and
 #    the app, linked again, still embeds and links the three;
+#    then a linked Swift file changes outside the package: both copies of the binary change, once;
 # 3. a resource changed: the framework is built again, and the app holds the new file;
 # 4. a resource removed, archived in a build that then fails before the SDK copies the frameworks: the next build,
 #    to an app in another folder with the same intermediate folder, archives nothing, and that app does not hold it;
@@ -187,6 +188,38 @@ grep -qF 'Skipping target "_OahuRemoveEmbeddedSwiftFramework" because all output
 [[ $(stat -f %m "$bundle/SwiftPackageApp") != "$linked" ]] || fail 'The incremental build did not link the app again.'
 embedded
 sync_sources
+
+# Only the target changes. Check the compiled value both before and after the SDK embeds the framework.
+linked_value() {
+    local binary
+    for binary in "$framework"/ios-*-simulator/Screens.framework/Screens "$bundle/Frameworks/Screens.framework/Screens"; do
+        grep -aFq "OahuLinkedSourceVersion$1" "$binary" || fail "$binary does not contain linked version $1."
+    done
+}
+
+step '2a. Add a linked Swift source' link
+shared=$copy/Shared.swift
+printf 'public func linkedVersion() -> String { "OahuLinkedSourceVersionAlpha" }\n' > "$shared"
+ln -s "$shared" "$screens/Shared.swift"
+build || fail 'The build with a linked source failed.'
+linked_value Alpha
+
+step '2b. Edit the target of the link' link-edit
+printf 'public func linkedVersion() -> String { "OahuLinkedSourceVersionBravo" }\n' > "$shared"
+build || fail 'The build after editing the linked source failed.'
+linked_value Bravo
+
+step '2c. Rebuild with the linked source unchanged' link-unchanged
+build || fail 'The unchanged build with a linked source failed.'
+grep -qF 'Skipping target "_OahuArchiveSwiftPackage" because all output files are up-to-date' "$log" ||
+    fail 'The unchanged linked source caused another archive.'
+
+step '2d. Remove the linked source' link-remove
+sync_sources
+build || fail 'The build after removing the linked source failed.'
+if grep -aFq OahuLinkedSourceVersion "$bundle/Frameworks/Screens.framework/Screens"; then
+    fail 'The embedded framework still contains the removed source.'
+fi
 
 # The archive runs again for a resource, as for any file of the package, and the app holds the new bundle.
 step '3. A resource changed' resource

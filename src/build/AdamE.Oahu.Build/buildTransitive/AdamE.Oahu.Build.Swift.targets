@@ -133,7 +133,7 @@ let package = Package(
         - every file of the runtime's two XCFrameworks, each slice's binary, headers and module interfaces;
         - the OahuSwiftInput items, as a local package the app's package depends on;
         - the Xcode in use, by its version.plist and its path;
-        - this file and the script it runs;
+        - this file and the scripts it runs;
         - and the settings the script is given, which settings.txt holds: the runtime identifier, so the destination
           and the architecture, the configuration, the iOS version, the module, the bundle identifier and versions, the
           runtime's folder, and the path of every input, so that a file added, removed or renamed is a change too.
@@ -153,6 +153,20 @@ let package = Package(
                              Exclude="$(_OahuSwiftPackageFolder).build/**;$(_OahuSwiftPackageFolder).swiftpm/**;$(_OahuSwiftPackageFolder).oahu/**;$(_OahuSwiftPackageFolder)**/.DS_Store;$(_OahuSwiftPackageFolder).git/**;$(_OahuSwiftPackageFolder).vs/**;$(_OahuSwiftPackageFolder).idea/**;$(_OahuSwiftPackageFolder)**/xcuserdata/**;$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)'))**;$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseOutputPath)'))**" />
             <_OahuSwiftInput Include="$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OahuSwiftGeneratedFolder)'))**/*" />
             <_OahuSwiftInput Include="@(OahuSwiftInput)" />
+        </ItemGroup>
+        <MakeDir Directories="$(_OahuSwiftWork)" />
+        <!-- Read paths as data, including spaces and shell metacharacters. Only linked files need hashing. -->
+        <WriteLinesToFile File="$(_OahuSwiftWork)inputs.txt" Lines="@(_OahuSwiftInput->'%(FullPath)')"
+                          Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <Exec Command="/bin/bash &quot;$OAHU_LINKS&quot; inputs.txt"
+              EnvironmentVariables="OAHU_LINKS=$([MSBuild]::Escape('$(MSBuildThisFileDirectory)oahu-swift-links.sh'))"
+              WorkingDirectory="$(_OahuSwiftWork)" EchoOff="true" ConsoleToMSBuild="true"
+              StandardOutputImportance="low" LogStandardErrorAsError="true" IgnoreStandardErrorWarningFormat="true">
+            <Output TaskParameter="ConsoleOutput" ItemName="_OahuSwiftLink" />
+        </Exec>
+        <ItemGroup>
+            <_OahuSwiftSetting Include="@(_OahuSwiftLink->'link: %(Identity)')" />
+            <_OahuSwiftInput Include="$(MSBuildThisFileDirectory)oahu-swift-links.sh" />
             <_OahuSwiftInput Include="$(_OahuSwiftRuntime)OahuRuntime.xcframework/**/*;$(_OahuSwiftRuntime)OahuSwiftUI.xcframework/**/*" />
             <_OahuSwiftInput Include="$(_OahuXcode)/../version.plist" Condition="Exists('$(_OahuXcode)/../version.plist')" />
             <_OahuSwiftInput Include="$(MSBuildThisFileFullPath);$(MSBuildThisFileDirectory)oahu-swift-build.sh" />
@@ -165,7 +179,6 @@ let package = Package(
             <_OahuSwiftSetting Include="runtime: $(_OahuSwiftRuntime)" />
             <_OahuSwiftSetting Include="@(_OahuSwiftInput->'input: %(FullPath)')" />
         </ItemGroup>
-        <MakeDir Directories="$(_OahuSwiftWork)" />
         <WriteLinesToFile File="$(_OahuSwiftWork)settings.txt" Lines="@(_OahuSwiftSetting)" Overwrite="true" WriteOnlyWhenDifferent="true" />
     </Target>
 
