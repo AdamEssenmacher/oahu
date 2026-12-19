@@ -435,12 +435,13 @@ public sealed class GradleModuleBuildTests : IDisposable
     }
 
     // The Gradle root above the project's folder, as a repository's, where the SDK's default excludes reach only the
-    // project's folder: the search for other builds still skips a folder under the root whose name starts with a dot,
-    // and the project's obj, so a build in one is no input.
+    // project's folder: a build under the root, as build-logic, is an input, but the search for other builds still
+    // skips a folder under the root whose name starts with a dot, and the project's obj, so a build in one is no input.
     [Theory]
-    [InlineData(".cache/build-logic")]
-    [InlineData("App/obj/build-logic")]
-    public void With_the_root_above_the_projects_folder_a_build_in_a_folder_the_search_skips_is_no_input(string folder)
+    [InlineData("build-logic", true)]
+    [InlineData(".cache/build-logic", false)]
+    [InlineData("App/obj/build-logic", false)]
+    public void With_the_root_above_the_projects_folder_a_build_under_it_is_an_input_and_one_in_a_folder_the_search_skips_is_not(string folder, bool reruns)
     {
         File.Delete(Path.Combine(Android, "settings.gradle.kts"));
         var gradle = new GradleStub(_app.Root, Path.Combine(_app.Root, "gradle-stub-root"));
@@ -454,7 +455,7 @@ public sealed class GradleModuleBuildTests : IDisposable
         Build().Succeeded();
 
         Assert.Equal(_app.Root + S, gradle.Last("OAHU_GRADLE_ROOT"));
-        Assert.Single(gradle.Runs);
+        Assert.Equal(reruns ? 2 : 1, gradle.Runs.Count);
     }
 
     // The Gradle root above the project's folder, with the module beside it, and a settings script in the project's
