@@ -1,7 +1,20 @@
 """Correlate synthetic editing bursts with edits in this app process only."""
 
 import re
+import time
 import uuid
+
+
+def wait_for_title_focus(screen):
+    # The first key after opening the editor can arrive before the tap takes effect.
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        for node in screen():
+            if (node.get("class") == "android.widget.EditText" and node.get("focused") == "true"
+                    and any(child.get("text") == "Title" for child in node.iter())):
+                return
+        time.sleep(0.3)
+    raise AssertionError("Title did not receive focus before typing")
 
 
 def trace(lines, marker, pid, tag_name, alphabet):

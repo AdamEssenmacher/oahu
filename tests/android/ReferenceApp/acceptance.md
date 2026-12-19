@@ -255,7 +255,7 @@ Set `REFERENCE_EVIDENCE` to a folder to keep what each failed check leaves, in a
 
 The password check is an exception. It reports its result and safe assertion messages in the job log. It keeps no screen, accessibility tree or device log. It waits for focus before typing and checks the length of each synthetic edit before sending the next key. A missing edit and a Submit button that stays disabled after both edits arrived have separate failures. An enabled Submit button for mismatched entries fails immediately.
 
-The inbox pull and the filtered task swipe each use two consecutive observations of the same gesture coordinates. The pull starts at the hint in the inbox scroll area. The deletion waits for the normal task card to replace the edit row and starts inside the title, away from the trailing toggle. Each check sends a single gesture and still requires the expected change to the model.
+The inbox pull and the filtered task swipe each use two consecutive observations of the same gesture coordinates. The pull starts at the hint in the inbox scroll area. The deletion waits for the normal task card to replace the edit row and starts inside the title, away from the trailing toggle. Each check sends a single gesture and still requires the expected change to the model. The Letters check waits for Title to have focus before sending `ab1c` in one burst.
 
 ## Adaptive layout and lifecycle · December 17, 2026 · API 36 · arm64
 
