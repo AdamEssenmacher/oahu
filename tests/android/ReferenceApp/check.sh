@@ -15,7 +15,8 @@ case "$(adb -s "$1" shell getprop ro.build.version.sdk | tr -d '\r')" in
         export OAHU_API28_READER=1
         checks=( "$here"/check_{counter,editing,task_links,planner_journey}.py )
         ;;
-    *) checks=( "$here"/check_*.py ) ;;
+    # Probe for #923, never merged: the probe, then main's schedule check, then the two fixed checks.
+    *) checks=( "$here"/check_probe_taskbar.py "$here"/check_old_task_schedule.py "$here"/check_task_schedule.py "$here"/check_adaptive.py ) ;;
 esac
 # With REFERENCE_EVIDENCE naming a folder, a failed check leaves a folder of its own name there:
 #   output.txt       what the check printed
