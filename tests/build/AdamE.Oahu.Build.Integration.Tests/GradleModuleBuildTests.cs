@@ -555,24 +555,16 @@ public sealed class GradleModuleBuildTests : IDisposable
     }
 
     // A folder that differs from the module's parent only in letter case holds the module as MSBuild matches the glob
-    // that leaves it out: ignoring case on Windows and macOS, so it is an error there, and minding it on Linux, where
-    // it is another folder, which hides nothing.
+    // that leaves it out, which ignores case on every system. On a file system that tells case apart, as Linux's,
+    // android/ and Android/ are two folders, and the build refuses them all the same, as android/** would hide the
+    // module's files.
     [Fact]
-    public void A_folder_that_differs_from_one_that_holds_the_module_only_by_case_is_an_error_where_MSBuild_ignores_case()
+    public void A_folder_that_differs_from_one_that_holds_the_module_only_by_case_is_an_error()
     {
-        var run = Build("-p:OutputPath=android/");
+        var run = Refused("-p:OutputPath=android/");
 
-        if (OperatingSystem.IsLinux())
-        {
-            run.Succeeded();
-            Assert.Single(_gradle.Runs);
-        }
-        else
-        {
-            Assert.NotEqual(0, run.ExitCode);
-            Assert.Contains($"error OAHU262: The OutputPath {Path.Combine(_app.Root, "App", "android")}{S} is or holds the Gradle module {Module}{S}: ", run.Output, StringComparison.Ordinal);
-            Assert.Empty(_gradle.Runs);
-        }
+        Assert.Contains($"error OAHU262: The OutputPath {Path.Combine(_app.Root, "App", "android")}{S} is or holds the Gradle module {Module}{S}: ", run.Output, StringComparison.Ordinal);
+        Assert.Empty(_gradle.Runs);
     }
 
     // A folder beside the module's parent whose name starts with that folder's name, or is the start of it, holds no

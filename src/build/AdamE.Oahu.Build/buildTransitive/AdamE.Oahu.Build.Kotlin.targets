@@ -62,7 +62,8 @@
             files, and the build would keep an AAR built from older ones: that is OAHU262. The root holds the module, so
             a folder that holds the root holds the module too. Whether one holds another is MSBuild's own match of the
             same glob that leaves it out, folder/** with the folder's trailing separator, so AndroidOut/ does not hold
-            Android/Screens/, and letter case counts as there: not on Windows or macOS, and on Linux it does. Not
+            Android/Screens/, and letter case is ignored as there, on every system: on Linux, where android/ and
+            Android/ are two folders, android/** still hides Android/Screens/, so that is OAHU262 too. Not
             checked are another build under the root, which in one of these folders is no input, as one in bin or obj
             is not, and the generated and previews folders, which are inputs wherever they are.
         -->
