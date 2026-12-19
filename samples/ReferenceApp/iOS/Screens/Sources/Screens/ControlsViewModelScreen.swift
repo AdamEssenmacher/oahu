@@ -1,5 +1,15 @@
 import SwiftUI
 
+#if DEBUG && OAHU_PREVIEWS
+#Preview("Weekly alerts") {
+    let model = ControlsViewModelPreviews.weeklyAlerts.model()
+
+    NavigationStack {
+        ControlsViewModelScreen(model: model)
+    }
+}
+#endif
+
 struct ControlsViewModelScreen: View {
     @Bindable var model: ControlsViewModel
 

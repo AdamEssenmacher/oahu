@@ -7,7 +7,7 @@ here=$(cd "$(dirname "$0")" && pwd)
     exit 2
 }
 python3 "$here/../../ios/ReferenceApp/check_guides.py"
-bash "$here/run.sh" "$@"
+OAHU_CHECK_PREVIEWS=1 bash "$here/run.sh" "$@"
 case "$(adb -s "$1" shell getprop ro.build.version.sdk | tr -d '\r')" in
     28)
         bash "$here/reader/install.sh" "$1"

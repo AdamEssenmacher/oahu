@@ -4,6 +4,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../../.." && pwd)
 work=$(mktemp -d)
+work=$(cd "$work" && pwd -P)
 echo "Reference app workspace: $work"
 cd "$repo"
 python3 "$here/check_guides.py"
@@ -11,7 +12,7 @@ version=${2:-0.0.0-local}
 if [[ $# == 0 ]]; then
     feed=$work/feed
     bash src/swift/build-xcframeworks.sh "$work/xc" "$version"
-    for project in core/AdamE.Oahu build/AdamE.Oahu.Build ios/AdamE.Oahu.iOS; do
+    for project in core/AdamE.Oahu testing/AdamE.Oahu.Testing build/AdamE.Oahu.Build ios/AdamE.Oahu.iOS; do
         dotnet pack "src/$project" -c Release -o "$feed" "-p:PackageVersion=$version" "-p:OahuXCFrameworksFolder=$work/xc"
     done
 elif [[ $# == 2 ]]; then
@@ -39,9 +40,12 @@ cat > NuGet.config <<'XML'
 </configuration>
 XML
 mkdir "$work/feed-source"
-for name in AdamE.Oahu AdamE.Oahu.Build AdamE.Oahu.iOS; do
+for name in AdamE.Oahu AdamE.Oahu.Testing AdamE.Oahu.Build AdamE.Oahu.iOS; do
     cp "$feed/$name.$version.nupkg" "$work/feed-source/"
 done
+
+# The copy remains editable in Debug, with preview capture either on or off.
+bash "$repo/tests/ReferenceApp/check-previews.sh" ios "$work/app" "$version"
 
 cp "$repo/tests/ReferenceApp/ContractChecks.cs" .
 dotnet run --file ContractChecks.cs -c Debug "-p:OahuVersion=$version"
@@ -51,7 +55,7 @@ dotnet publish iOS -c Release -r ios-arm64 "-p:OahuVersion=$version" -p:EnableCo
     echo "Missing Native AOT output for ReferenceApp" >&2
     exit 1
 }
-for name in AdamE.Oahu AdamE.Oahu.Build AdamE.Oahu.iOS; do
+for name in AdamE.Oahu AdamE.Oahu.Testing AdamE.Oahu.Build AdamE.Oahu.iOS; do
     file="$name.$version.nupkg"
     cmp "$feed/$file" "$NUGET_PACKAGES/$(echo "$name/$version/$file" | tr '[:upper:]' '[:lower:]')"
 done
