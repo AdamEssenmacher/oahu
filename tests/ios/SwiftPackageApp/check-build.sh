@@ -17,7 +17,8 @@ set -Eeuo pipefail
 # 7. a generation error: the build fails with the generator's error, runs no xcodebuild and leaves the framework;
 # 8. a Swift compile error: the build fails with the error at its file and line;
 # 9. a cold build for both of the simulator's architectures at once: the generator runs once, each architecture's app
-#    embeds the three frameworks of its own architecture and the resource bundle, and the merged app has both of each;
+#    embeds the three frameworks of its own architecture and the resource bundle, and the merged app has both of each
+#    and the string catalog's binary property lists, which the merge takes only when both apps' bytes are the same;
 # 10. that build again with only the app's C# changed: neither architecture archives the Swift package again, and the
 #     merged app keeps its copy of the framework;
 # 11. that build again with a resource removed: neither architecture's app holds it, nor does the merged one;
@@ -322,6 +323,13 @@ architectures "$products/SwiftPackageApp.app" 'x86_64 arm64'
 lipo -archs "$products/SwiftPackageApp.app/Frameworks/Screens.framework/Screens"
 for each in iossimulator-arm64/SwiftPackageApp.app iossimulator-x64/SwiftPackageApp.app SwiftPackageApp.app; do
     resources "$products/$each" "$note_text"
+done
+# Xcode compiles the package's string catalog to binary property lists. The SDK merges a file only when its bytes are
+# the same in both apps, so the merged app must hold both files, and still binary.
+catalog=$products/SwiftPackageApp.app/Frameworks/Screens.framework/Screens_Screens.bundle/en.lproj
+for file in Catalog.strings Catalog.stringsdict; do
+    [[ -f $catalog/$file && $(head -c 8 "$catalog/$file") == bplist00 ]] ||
+        fail "The merged app's package bundle does not hold $file as a binary property list."
 done
 
 step '10. That build again, with only the C# changed' universal-incremental
