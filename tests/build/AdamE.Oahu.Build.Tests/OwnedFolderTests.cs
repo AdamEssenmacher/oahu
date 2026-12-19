@@ -646,8 +646,9 @@ public sealed class OwnedFolderTests : IDisposable
         Assert.Equal(before, Snapshot(Out));
     }
 
-    // What comes at a missing path while a write runs, after the folder was read, is not written over: the rename that
-    // would put the tool's file there fails, as a failed write does, and what came there keeps its bytes (#937).
+    // What comes at a missing path while a write runs, after the folder was read and before the move starts, is not
+    // written over: the move that would put the tool's file there fails, as a failed write does, and what came there
+    // keeps its bytes (#937).
     [Theory]
     [InlineData(".oahu-generated", ".oahu-generated.oahu-tmp")]
     [InlineData(".gitattributes", ".oahu-generated")]
