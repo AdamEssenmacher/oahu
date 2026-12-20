@@ -93,7 +93,8 @@ Navigation 3's `NavDisplay` can draw the same path. Its back stack may not be em
 ## How the stack behaves
 
 - **The view model pushes.** `Open` mounts the book first and then publishes its ID, so the path never names a screen that is not there.
-- **The screen reports a pop after it happened.** SwiftUI writes a shorter path when the user goes back, and the binding's setter passes the count that is left to `PopTo`, which can remove several books at once. `PopTo` accepts every shorter path. To refuse would come too late: a screen that must ask first, as for unsaved changes, has to ask before it goes back.
+- **In SwiftUI, the screen reports a pop after it happened.** SwiftUI writes a shorter path when the user goes back, and the binding's setter passes the count that is left to `PopTo`, which can remove several books at once. `PopTo` accepts every shorter path. To refuse would come too late: a SwiftUI screen that must ask first, as for unsaved changes, has to ask before it goes back.
+- **In Compose, `onBack` can ask first.** Navigation 3 does not change the back stack itself: it calls `onBack` when the user goes back, and here the path gets shorter only when `onBack` calls `popTo`. So a screen that must ask first can ask in `onBack`, and call `popTo` once the user agrees.
 - **A popped mount can close at once.** A mount view that has found its screen goes on drawing it until it leaves, so the exit animation finishes. The books still open when the library's own screen closes are closed by the scope.
 - **An ID is not saved.** It names a screen of this process only. A path that is restored later needs a key of the app's own for each entry, in a record beside the ID, and a new mount for each key.
 
