@@ -135,6 +135,8 @@ The Gradle build asks Google's copy of Maven Central before Maven Central, which
 
 The `Run the Android JNI smoke APK` check is required for merging into `main`. The job packages the managed Android binding with the Kotlin runtime and test fixture. It launches the Debug build of the smoke activity on an API 28 emulator and requires a fresh `PASS` from the activity. On the same emulator it then runs the smoke app's Release build, published with the SDK's Release defaults so that the binding is trimmed, and requires a fresh `PASS` again, and then the smoke app's NativeAOT build, which reaches the port's hand-written `run` and `runAwaited` callbacks by name, and requires one more. Last it runs the fully trimmed Release build of the registration probe and requires its `PASS registered ItemViewModel`. Workload-specific Android projects build separately from `Oahu.slnx`. See the [Android smoke test](tests/android/README.md) to build the APK locally and run it on an emulator.
 
+The [Android reference app checks](tests/android/ReferenceApp/acceptance.md) run on API 28 and API 36 emulators. They run on pushes to `main` that change the source, the build settings or the suite's own files. They also run on a pull request that is not a draft when it changes `samples/ReferenceApp`, `tests/android/ReferenceApp`, `tests/release/setup-android.sh` or their workflow. They are not required for merging. To run them on another branch, start the `Android reference app` workflow by hand.
+
 ## Pull requests
 
 A pull request must:

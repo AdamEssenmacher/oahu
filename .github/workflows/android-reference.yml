@@ -1,5 +1,15 @@
 name: Android reference app
 on:
+  # A pull request runs the emulators only when it changes the app, its checks or their setup. The wider push
+  # paths cover the rest on main.
+  pull_request:
+    # Converting back to draft lets concurrency cancel the active run.
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    paths:
+      - 'samples/ReferenceApp/**'
+      - 'tests/android/ReferenceApp/**'
+      - 'tests/release/setup-android.sh'
+      - '.github/workflows/android-reference.yml'
   push:
     branches: [main]
     paths:
@@ -26,9 +36,16 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # Only pull requests supersede older runs. Runs on main, manual runs, retries and the candidate's call have
+  # independent groups.
+  group: android-reference-${{ (github.event_name != 'pull_request' || github.run_attempt > 1) && github.run_id || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   consumer:
     name: Android reference API ${{ matrix.api }}
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
