@@ -97,7 +97,7 @@ The native code generator reads the contracts that the app's assemblies register
 | `OAHU200` | **Warning.** An assembly the run was given registers no contract, so there is no native code to generate from it; the run still generates from its other assemblies. Or the run was given only references, and none of them registers a contract, so there is nothing to generate at all. | [The native code generator](architecture.md#the-native-code-generator) |
 | `OAHU201` | A contract's registration has no signature: its assembly was built with a version of AdamE.Oahu that does not record one. Rebuild the assembly with the build tool's version of AdamE.Oahu. | Only here |
 | `OAHU202` | A contract's signature is of a version this build tool does not read. Rebuild the assembly with the build tool's version of AdamE.Oahu. | Only here |
-| `OAHU203` | An assembly, or the signature it records for a contract, cannot be read. | [In an app's build](architecture.md#in-an-apps-build) |
+| `OAHU203` | An assembly, one of its attributes, or the signature it records for a contract, cannot be read. | [In an app's build](architecture.md#in-an-apps-build) |
 | `OAHU204` | An output folder the generator will not own: one that holds files and no marker of its own, one with another language's marker or a marker of a format it does not read, one a rail keeps it from, as the file system's root, or a path through a link the tool cannot follow, to the folder or to an input assembly. Two languages' output folders that are one folder, or one inside the other, are refused too. | [The native code generator](architecture.md#the-native-code-generator), [The Gradle module's build](architecture.md#the-gradle-modules-build) |
 | `OAHU205` | The command line is not one the tool takes, or a run gives an emitter an option or a value it does not take, or leaves out an option it requires. | [The native code generator](architecture.md#the-native-code-generator), [Names](contracts.md#names) |
 | `OAHU206` | The file system refuses to read, make, write, replace or delete a file or folder of an output folder. The message gives the path and the system's reason. | Only here |
@@ -157,8 +157,8 @@ Either language's emitter can report these as it plans its output. Each message 
 | ID | What it reports | Explained in |
 | --- | --- | --- |
 | `OAHU300` | The value of the option `module` is one no app module can have for the generated code: not an identifier, a Swift keyword, or a module generated code names. | [The native code generator](architecture.md#the-native-code-generator) |
-| `OAHU301` | A type is named like a module generated code names, such as `Swift` or `Foundation`. | [Names](contracts.md#names) |
-| `OAHU302` | A type is named `Self` or `Any`, which are Swift keywords, or `View`, the protocol every screen names. | [Names](contracts.md#names) |
+| `OAHU301` | A type, or a contract's model, is named like a module generated code names, such as `Swift` or `Foundation`. | [Names](contracts.md#names) |
+| `OAHU302` | A type, or a contract's model, is named `Self` or `Any`, which are Swift keywords, or `View`, the protocol every screen names. | [Names](contracts.md#names) |
 | `OAHU303` | A record's field, an enum's member, a union's case, a stream or a method has the Swift name `self`. | [Names](contracts.md#names), [Method names](contracts.md#method-names) |
 | `OAHU304` | A case of a keyed union has the Swift name `key`, the name of the row's key. | [Names](contracts.md#names) |
 
