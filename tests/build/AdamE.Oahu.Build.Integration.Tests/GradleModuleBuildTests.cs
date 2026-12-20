@@ -406,9 +406,9 @@ public sealed class GradleModuleBuildTests : IDisposable
     }
 
     // Each a change of one kind of input, by content, which reruns Gradle; and files that tools write, which do not.
-    // build-logic is a build of its own in the root, as pluginManagement { includeBuild("build-logic") } includes, and
-    // its project convention has a package named build. With groovy, the root's settings script and build-logic's
-    // scripts are Groovy's.
+    // build-logic is a build of its own in the root, as pluginManagement { includeBuild("build-logic") } includes, which
+    // the report names with its project convention, which has a package named build. With groovy, the root's settings
+    // script and build-logic's scripts are Groovy's.
     [Theory]
     [InlineData("Screens/build.gradle.kts", true)]
     [InlineData("Screens/src/main/kotlin/Screen.kt", true)]
@@ -442,9 +442,15 @@ public sealed class GradleModuleBuildTests : IDisposable
         Directory.CreateDirectory(Path.Combine(Android, "build-logic", "convention"));
         File.WriteAllText(Path.Combine(Android, "build-logic", $"settings{script}"), "include(\"convention\")\n");
         File.WriteAllText(Path.Combine(Android, "build-logic", "convention", $"build{script}"), groovy ? "plugins { id 'groovy-gradle-plugin' }\n" : "plugins { `kotlin-dsl` }\n");
+        var logic = Path.Combine(Android, "build-logic");
+        _gradle.Report(
+            ["build", Android], ["project", "tasks", Module, Path.Combine(Module, "build.gradle.kts")],
+            ["build", logic], ["project", "no-tasks", logic, Path.Combine(logic, $"build{script}")],
+            ["project", "tasks", Path.Combine(logic, "convention"), Path.Combine(logic, "convention", $"build{script}")]);
         var path = Path.GetFullPath(Path.Combine(Android, file));
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, "one");
+        Settle();
         Build().Succeeded();
 
         File.WriteAllText(path, "two");
@@ -453,16 +459,18 @@ public sealed class GradleModuleBuildTests : IDisposable
         Assert.Equal(reruns ? 2 : 1, _gradle.Runs.Count);
     }
 
-    // The Gradle root above the project's folder, as a repository's, where the SDK's default excludes reach only the
-    // project's folder: a build under the root, as build-logic, is an input, but the search for other builds still
-    // skips a folder under the root whose name starts with a dot, the project's obj, and an output folder moved out of
-    // bin, so a build in one is no input.
+    // The Gradle root above the project's folder, as a repository's: a build under the root is an input when the report
+    // names it, wherever it is, in a folder whose name starts with a dot too, and is not when the report does not, as a
+    // nested build that the app's build does not include (#991). A reported build in one of the .NET build's own
+    // folders, as the project's obj or an output folder moved out of bin, is not, as those folders are no inputs.
     [Theory]
-    [InlineData("build-logic", true)]
-    [InlineData(".cache/build-logic", false)]
-    [InlineData("App/obj/build-logic", false)]
-    [InlineData("App/out/build-logic", false, "-p:OutputPath=out/")]
-    public void With_the_root_above_the_projects_folder_a_build_under_it_is_an_input_and_one_in_a_folder_the_search_skips_is_not(string folder, bool reruns, params string[] properties)
+    [InlineData("build-logic", true, true)]
+    [InlineData("build-logic", false, false)]
+    [InlineData("node_modules/package/android", false, false)]
+    [InlineData(".cache/build-logic", true, true)]
+    [InlineData("App/obj/build-logic", true, false)]
+    [InlineData("App/out/build-logic", true, false, "-p:OutputPath=out/")]
+    public void With_the_root_above_the_projects_folder_a_build_under_it_is_an_input_only_when_the_report_names_it(string folder, bool reported, bool reruns, params string[] properties)
     {
         File.Delete(Path.Combine(Android, "settings.gradle.kts"));
         var gradle = new GradleStub(_app.Root, Path.Combine(_app.Root, "gradle-stub-root"));
@@ -470,7 +478,12 @@ public sealed class GradleModuleBuildTests : IDisposable
         Directory.CreateDirectory(build);
         File.WriteAllText(Path.Combine(build, "settings.gradle.kts"), "");
         File.WriteAllText(Path.Combine(build, "Plugin.kt"), "one");
+        if (reported)
+            gradle.Report(["build", _app.Root], ["build", build], ["project", "no-tasks", build, Path.Combine(build, "build.gradle")]);
+        Settle(build);
         Build(properties).Succeeded();
+        Build(properties).Succeeded();
+        Assert.Single(gradle.Runs);
 
         File.WriteAllText(Path.Combine(build, "Plugin.kt"), "two");
         Build(properties).Succeeded();
@@ -480,9 +493,10 @@ public sealed class GradleModuleBuildTests : IDisposable
     }
 
     // The Gradle root above the project's folder, with the module beside it, and a settings script in the project's
-    // folder, which makes that folder another build under the root: the project's obj and bin, and the work folder, in
-    // obj or, with an IntermediateOutputPath outside it, beside it, where Gradle writes too, are no inputs of that build,
-    // so builds with nothing changed run Gradle once, and a change of another file of the build reruns it.
+    // folder, which makes that folder another build under the root, which the report names: the project's obj and bin,
+    // and the work folder, in obj or, with an IntermediateOutputPath outside it, beside it, where Gradle writes too, are
+    // no inputs of that build, so builds with nothing changed run Gradle once, and a change of another file of the build
+    // reruns it.
     [Theory]
     [InlineData("App/src/main/kotlin/Plugin.kt", true)]
     [InlineData("App/obj/a", false)]
@@ -499,9 +513,13 @@ public sealed class GradleModuleBuildTests : IDisposable
         Directory.CreateDirectory(Path.Combine(_app.Root, "Screens"));
         File.WriteAllText(Path.Combine(_app.Root, "Screens", "build.gradle.kts"), "plugins { }\n");
         File.WriteAllText(Path.Combine(_app.Root, "App", "settings.gradle.kts"), "");
+        gradle.Report(
+            ["build", _app.Root], ["project", "tasks", Path.Combine(_app.Root, "Screens"), Path.Combine(_app.Root, "Screens", "build.gradle.kts")],
+            ["build", Path.Combine(_app.Root, "App")], ["project", "no-tasks", Path.Combine(_app.Root, "App"), Path.Combine(_app.Root, "App", "build.gradle")]);
         var path = Path.Combine(_app.Root, file);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, "one");
+        Settle(Path.Combine(_app.Root, "App"));
         Build(["-p:Module=../Screens", .. properties]).Succeeded();
         Build(["-p:Module=../Screens", .. properties]).Succeeded();
         Build(["-p:Module=../Screens", .. properties]).Succeeded();
@@ -742,6 +760,7 @@ public sealed class GradleModuleBuildTests : IDisposable
 
         Assert.Contains($"error OAHU228: Gradle could not build the module :Screens of {Android}{S} into its AAR. Its log is {Work()}gradle.log.", failed.Output, StringComparison.Ordinal);
         Assert.True(File.Exists($"{Work()}gradle.log"));
+        Assert.False(File.Exists(Report));
         _gradle.Mode(null);
         Build().Succeeded();
         Assert.Equal(3, _gradle.Runs.Count);
@@ -981,5 +1000,395 @@ public sealed class GradleModuleBuildTests : IDisposable
 
         Assert.Contains("error OAHU221: The app supports Android 26, and the Oahu runtime needs API level 28 or later.", run.Output, StringComparison.Ordinal);
         Assert.Empty(_gradle.Runs);
+    }
+
+    private string Report => Path.Combine(Work(), "report", "current.txt");
+
+    private string InAndroid(string path) => Path.Combine(Android, path.Replace('/', S));
+
+    private static string[] BuildLine(string folder) => ["build", folder];
+
+    private static string[] ProjectLine(string mark, string folder, string script = "build.gradle.kts") => ["project", mark, folder, Path.Combine(folder, script)];
+
+    // Gives every file of the folders, by default the root's, a write time an hour ago, as files a clone wrote before the
+    // build: a file that the report names for the first time and that was written since two seconds before the run
+    // started may have changed while it ran, and writes no stamp.
+    private void Settle(params string[] folders)
+    {
+        foreach (var folder in folders.Length == 0 ? [Android] : folders)
+        {
+            foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
+                File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddHours(-1));
+        }
+    }
+
+    // Writes a file of the Gradle build, in the root's folder, and its folders.
+    private string WriteInAndroid(string path, string text = "one")
+    {
+        var full = InAndroid(path);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        File.WriteAllText(full, text);
+        return full;
+    }
+
+    // The main build's projects, by their build's task graph: one with tasks is hashed whole, but for what tools write
+    // in it, and one with none by its build script alone, where it has one.
+    [Theory]
+    [InlineData("sibling/src/main/kotlin/Sibling.kt", true)]
+    [InlineData("sibling/build.gradle.kts", true)]
+    [InlineData("sibling/build/outputs/a.aar", false)]
+    [InlineData("sibling/.gradle/a", false)]
+    [InlineData("idle/src/main/kotlin/Idle.kt", false)]
+    [InlineData("idle/build.gradle.kts", true)]
+    [InlineData("idle/build/a", false)]
+    [InlineData("scriptless/src/main/kotlin/A.kt", false)]
+    public void The_main_builds_projects_are_inputs_by_their_tasks(string file, bool reruns)
+    {
+        WriteInAndroid("sibling/build.gradle.kts");
+        WriteInAndroid("idle/build.gradle.kts");
+        WriteInAndroid("scriptless/README");
+        var path = WriteInAndroid(file);
+        _gradle.Report(
+            BuildLine(Android), ProjectLine("no-tasks", Android), ProjectLine("tasks", Module),
+            ProjectLine("tasks", InAndroid("sibling")), ProjectLine("no-tasks", InAndroid("idle")), ProjectLine("no-tasks", InAndroid("scriptless")));
+        Settle();
+        Build().Succeeded();
+        Build().Succeeded();
+        Assert.Single(_gradle.Runs);
+
+        File.WriteAllText(path, "two");
+        Build().Succeeded();
+
+        Assert.Equal(reruns ? 2 : 1, _gradle.Runs.Count);
+    }
+
+    // A project of the main build with no tasks and no build script yet: one that appears reruns Gradle, as it can give
+    // the project tasks.
+    [Fact]
+    public void A_build_script_that_appears_for_a_project_with_no_tasks_reruns_Gradle()
+    {
+        WriteInAndroid("idle/src/main/kotlin/Idle.kt");
+        _gradle.Report(BuildLine(Android), ProjectLine("tasks", Module), ProjectLine("no-tasks", InAndroid("idle")));
+        Settle();
+        Build().Succeeded();
+        Build().Succeeded();
+
+        WriteInAndroid("idle/build.gradle.kts");
+        Build().Succeeded();
+
+        Assert.Equal(2, _gradle.Runs.Count);
+    }
+
+    // Another build is hashed whole, each of its projects too, wherever it is, and what tools write in each folder the
+    // report names, as a project's own build folder, is not, a project with no script of its own included (#988). A
+    // folder that tools would write but that the report names as a project, as a project in a folder named build, stays
+    // an input, and so does a package named build deeper in a project.
+    [Theory]
+    [InlineData("build-logic/shared/src/main/kotlin/A.kt", true)]
+    [InlineData("build-logic/shared/src/main/kotlin/build/A.kt", true)]
+    [InlineData("build-logic/settings.gradle.kts", true)]
+    [InlineData("build-logic/README", true)]
+    [InlineData("build-logic/shared/build/outputs/a.jar", false)]
+    [InlineData("build-logic/shared/.gradle/a", false)]
+    [InlineData("build-logic/shared/.kotlin/a", false)]
+    [InlineData("build-logic/shared/.idea/a.xml", false)]
+    [InlineData("build-logic/shared/.DS_Store", false)]
+    [InlineData("build-logic/build/a", false)]
+    [InlineData("build-logic/.gradle/a", false)]
+    [InlineData("build-logic/build-folder/build/A.kt", true)]
+    [InlineData("../../outside/src/A.kt", true)]
+    [InlineData("../../outside/build/a", false)]
+    public void Another_build_is_an_input_whole_but_for_what_tools_write_in_each_folder_the_report_names(string file, bool reruns)
+    {
+        var logic = InAndroid("build-logic");
+        var outside = Path.Combine(_app.Root, "outside");
+        WriteInAndroid("build-logic/settings.gradle.kts", "include(\"shared\")\n");
+        WriteInAndroid("build-logic/shared/src/main/kotlin/B.kt");
+        WriteInAndroid("build-logic/build-folder/build/B.kt");
+        Directory.CreateDirectory(outside);
+        File.WriteAllText(Path.Combine(outside, "settings.gradle.kts"), "");
+        var path = WriteInAndroid(file);
+        _gradle.Report(
+            BuildLine(Android), ProjectLine("tasks", Module),
+            BuildLine(logic), ProjectLine("no-tasks", logic, "build.gradle"), ProjectLine("no-tasks", Path.Combine(logic, "shared")),
+            ProjectLine("no-tasks", Path.Combine(logic, "build-folder", "build")),
+            BuildLine(outside), ProjectLine("no-tasks", outside));
+        Settle(Android, outside);
+        Build().Succeeded();
+        Build().Succeeded();
+        Assert.Single(_gradle.Runs);
+
+        File.WriteAllText(path, "two");
+        Build().Succeeded();
+
+        Assert.Equal(reruns ? 2 : 1, _gradle.Runs.Count);
+    }
+
+    // The names of the folders directly in each build's root and in each folder that holds a project of the report: a
+    // folder that appears there reruns Gradle, as a settings script that includes every folder it finds would include
+    // it, but not one that builds make, bin, obj, build or a dot folder, nor one of the .NET build's own folders. A
+    // folder deeper is not seen, nor a build script that appears in a folder that was there and is no project yet.
+    [Theory]
+    [InlineData("extra", true)]
+    [InlineData("features/extra", true)]
+    [InlineData("build-logic/extra", true)]
+    [InlineData("bin", false)]
+    [InlineData("obj", false)]
+    [InlineData("build", false)]
+    [InlineData(".idea", false)]
+    [InlineData("features/home/extra", false)]
+    [InlineData("out", false, "-p:OutputPath=Android/out/")]
+    [InlineData("features/later/build.gradle.kts", false)]
+    public void A_folder_that_appears_beside_a_reported_one_reruns_Gradle(string created, bool reruns, params string[] properties)
+    {
+        WriteInAndroid("features/home/src/A.kt");
+        WriteInAndroid("features/later/README");
+        WriteInAndroid("build-logic/settings.gradle.kts");
+        var logic = InAndroid("build-logic");
+        _gradle.Report(
+            BuildLine(Android), ProjectLine("tasks", Module), ProjectLine("no-tasks", InAndroid("features/home")),
+            BuildLine(logic), ProjectLine("no-tasks", logic));
+        Settle();
+        Build(properties).Succeeded();
+        Build(properties).Succeeded();
+        Assert.Single(_gradle.Runs);
+
+        if (created.EndsWith(".kts", StringComparison.Ordinal))
+            WriteInAndroid(created);
+        else
+            Directory.CreateDirectory(InAndroid(created));
+        Build(properties).Succeeded();
+
+        Assert.Equal(reruns ? 2 : 1, _gradle.Runs.Count);
+    }
+
+    // Each a report that cannot be used, which reruns Gradle on every build, and is never a build error: once the next
+    // run writes a usable report, the build after it runs no Gradle.
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("empty")]
+    [InlineData("version 2")]
+    [InlineData("another header")]
+    [InlineData("no user home")]
+    [InlineData("no build")]
+    [InlineData("project before a build")]
+    [InlineData("relative path")]
+    [InlineData("dot dot")]
+    [InlineData("dot")]
+    [InlineData("double separator")]
+    [InlineData("three fields")]
+    [InlineData("five fields")]
+    [InlineData("unknown mark")]
+    [InlineData("unknown line")]
+    [InlineData("duplicate build")]
+    [InlineData("duplicate project")]
+    [InlineData("no line break at the end")]
+    [InlineData("windows line breaks")]
+    [InlineData("blank line")]
+    [InlineData("space at a line's end")]
+    [InlineData("nul")]
+    [InlineData("a build that holds the root")]
+    [InlineData("a project with tasks that holds the root")]
+    [InlineData("a relative script")]
+    public void A_report_that_cannot_be_used_reruns_Gradle_until_one_can(string kind)
+    {
+        var header = "oahu-gradle-report\t1\nuser-home\t/home\n";
+        var main = $"build\t{Android}\nproject\ttasks\t{Module}\t{Module}{S}build.gradle.kts\n";
+        var text = kind switch
+        {
+            "missing" => "none",
+            "empty" => "",
+            "version 2" => "oahu-gradle-report\t2\nuser-home\t/home\n" + main,
+            "another header" => "oahu-report\t1\nuser-home\t/home\n" + main,
+            "no user home" => "oahu-gradle-report\t1\n" + main,
+            "no build" => header,
+            "project before a build" => header + $"project\ttasks\t{Module}\t{Module}{S}build.gradle.kts\n" + main,
+            "relative path" => header + "build\tAndroid\n",
+            "dot dot" => header + main + $"build\t{Android}{S}..{S}Android{S}lib\n",
+            "dot" => header + main + $"build\t{Android}{S}.{S}lib\n",
+            "double separator" => header + main + $"build\t{Android}{S}{S}lib\n",
+            "three fields" => header + $"build\t{Android}\nproject\ttasks\t{Module}\n",
+            "five fields" => header + $"build\t{Android}\nproject\ttasks\t{Module}\t{Module}{S}build.gradle.kts\textra\n",
+            "unknown mark" => header + $"build\t{Android}\nproject\tsome\t{Module}\t{Module}{S}build.gradle.kts\n",
+            "unknown line" => header + main + "include\tlib\n",
+            "duplicate build" => header + main + $"build\t{Android}{S}lib\nbuild\t{Android}{S}lib\n",
+            "duplicate project" => header + main + $"project\ttasks\t{Module}\t{Module}{S}build.gradle.kts\n",
+            "no line break at the end" => header + main.TrimEnd('\n'),
+            "windows line breaks" => (header + main).Replace("\n", "\r\n", StringComparison.Ordinal),
+            "blank line" => header + "\n" + main,
+            "space at a line's end" => header + $"build\t{Android} \n",
+            "nul" => header + main + $"build\t{Android}{S}l\0b\n",
+            "a build that holds the root" => header + main + $"build\t{Path.GetDirectoryName(Android)}\n",
+            "a project with tasks that holds the root" => header + main + $"project\ttasks\t{Path.GetDirectoryName(Android)}\t{Path.GetDirectoryName(Android)}{S}build.gradle\n",
+            "a relative script" => header + $"build\t{Android}\nproject\ttasks\t{Module}\tbuild.gradle.kts\n",
+            _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+        };
+        _gradle.ReportText(text);
+
+        Build().Succeeded();
+        var run = Build().Succeeded();
+        Assert.Equal(2, _gradle.Runs.Count);
+        Assert.Contains("Gradle left no usable report of what took part in the run", run.Output, StringComparison.Ordinal);
+        Assert.DoesNotContain("warning", run.Output, StringComparison.OrdinalIgnoreCase);
+
+        _gradle.Report();
+        Build().Succeeded();
+        Build().Succeeded();
+
+        Assert.Equal(3, _gradle.Runs.Count);
+    }
+
+    // A report that cannot be read, as one whose permissions forbid it, is a warning, and reruns Gradle, which writes it
+    // anew.
+    [Fact]
+    public void A_report_that_cannot_be_read_is_a_warning_and_reruns_Gradle()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "The test takes the file's read permission away with Unix file modes.");
+        Build().Succeeded();
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(Report, UnixFileMode.None);
+
+        var run = Build().Succeeded();
+
+        Assert.Contains("warning", run.Output, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(2, _gradle.Runs.Count);
+        Build().Succeeded();
+        Assert.Equal(2, _gradle.Runs.Count);
+    }
+
+    // The report names the main build's root as Gradle has it, which can differ from the .NET build's in letter case on
+    // a file system that does not tell case, or through a link: each path in it is taken in the .NET build's root, so
+    // the .NET build's own folders are left out of a module that is the project's folder, and a second build runs no
+    // Gradle.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_reports_root_is_taken_as_the_dotnet_builds_root_through_a_link_or_letter_case(bool linked)
+    {
+        var app = Path.Combine(_app.Root, "App");
+        var gradle = new GradleStub(app, Path.Combine(_app.Root, "gradle-stub-app"));
+        File.WriteAllText(Path.Combine(app, "build.gradle.kts"), "plugins { }\n");
+        var link = Path.Combine(Path.GetTempPath(), $"oahu-link-{Guid.NewGuid():N}");
+        string reported;
+        if (linked)
+        {
+            try
+            {
+                Directory.CreateSymbolicLink(link, _app.Root);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                Assert.Skip("This system does not let the test make a symbolic link.");
+            }
+
+            reported = app;
+        }
+        else
+        {
+            Assert.SkipUnless(Directory.Exists(app.ToUpperInvariant()), "This file system tells letter case, so the two are two folders.");
+            reported = app.ToUpperInvariant();
+        }
+
+        gradle.Report(BuildLine(reported), ProjectLine("tasks", reported));
+        string project = linked ? Path.Combine(link, "App", "App.csproj") : Path.Combine(app, "App.csproj");
+        try
+        {
+            BuildAt(project, "-p:Module=.").Succeeded();
+            BuildAt(project, "-p:Module=.").Succeeded();
+            Assert.Single(gradle.Runs);
+
+            File.WriteAllText(Path.Combine(app, "Screen.kt"), "one");
+            BuildAt(project, "-p:Module=.").Succeeded();
+            Assert.Equal(2, gradle.Runs.Count);
+        }
+        finally
+        {
+            if (linked)
+                Directory.Delete(link);
+        }
+    }
+
+    // After a run that succeeded, the inputs are captured again under the report it wrote, so a build that the report
+    // names for the first time is an input of the stamp, and the build after runs no Gradle. But an input that may have
+    // changed while Gradle ran writes no stamp, so the next build runs Gradle again, and the one after none: a file known
+    // before the run whose content changed, or that is gone; a folder that appeared in a folder listed before; or a file
+    // the run reported for the first time that was written since two seconds before the run started.
+    [Theory]
+    [InlineData("nothing", false)]
+    [InlineData("append Screens/src/Known.kt", true)]
+    [InlineData("delete Screens/src/Known.kt", true)]
+    [InlineData("append lib/src/Lib.kt", true)]
+    [InlineData("append lib/src/New.kt", true)]
+    [InlineData("mkdir extra", true)]
+    [InlineData("mkdir lib/extra", false)]
+    [InlineData("append Other/Unreported.kt", false)]
+    public void The_stamp_after_a_run_is_the_capture_under_its_report_unless_an_input_changed_while_it_ran(string edit, bool runsAgain)
+    {
+        WriteInAndroid("Screens/src/Known.kt");
+        WriteInAndroid("lib/settings.gradle.kts");
+        WriteInAndroid("lib/src/Lib.kt");
+        WriteInAndroid("Other/Unreported.kt");
+        Settle();
+        Build().Succeeded();
+        Assert.Single(_gradle.Runs);
+
+        // The next run reports lib for the first time, and the edit is made while it runs.
+        var lib = InAndroid("lib");
+        _gradle.Report(BuildLine(Android), ProjectLine("tasks", Module), BuildLine(lib), ProjectLine("no-tasks", lib));
+        var (verb, path) = edit == "nothing" ? ("", "") : (edit.Split(' ', 2)[0], InAndroid(edit.Split(' ', 2)[1]));
+        if (verb != "")
+            _gradle.EditWhileRunning($"{verb} {path}");
+        WriteInAndroid("Screens/src/Known.kt", "two");
+        Build().Succeeded();
+        Assert.Equal(2, _gradle.Runs.Count);
+        _gradle.EditWhileRunning();
+
+        var run = Build().Succeeded();
+        Assert.Equal(runsAgain ? 3 : 2, _gradle.Runs.Count);
+        Build().Succeeded();
+        Assert.Equal(runsAgain ? 3 : 2, _gradle.Runs.Count);
+    }
+
+    // Reports that alternate, as two entries of Gradle's configuration cache write, one with lib and one without: each
+    // change of the settings reruns Gradle, the build after each runs none, and an edit in lib reruns Gradle only while
+    // the last report names it. Each edit is an hour old by the next build, as an edit within two seconds of a run that
+    // reports its file for the first time writes no stamp.
+    [Fact]
+    public void Alternating_reports_neither_rerun_Gradle_for_nothing_nor_miss_a_change()
+    {
+        var lib = InAndroid("lib");
+        WriteInAndroid("lib/settings.gradle.kts");
+        var source = WriteInAndroid("lib/src/Lib.kt");
+        string[][] withLib = [BuildLine(Android), ProjectLine("tasks", Module), BuildLine(lib), ProjectLine("no-tasks", lib)];
+        string[][] withoutLib = [BuildLine(Android), ProjectLine("tasks", Module)];
+        var settings = Path.Combine(Android, "settings.gradle.kts");
+        Settle();
+        var expected = 0;
+        void Runs(int added)
+        {
+            expected += added;
+            Build().Succeeded();
+            Assert.Equal(expected, _gradle.Runs.Count);
+        }
+
+        for (var round = 0; round < 2; round++)
+        {
+            _gradle.Report(withLib);
+            File.WriteAllText(settings, "includeBuild(\"lib\")\ninclude(\":Screens\")\n");
+            Runs(1);
+            Runs(0);
+            File.AppendAllText(source, "\n// edited");
+            Settle();
+            Runs(1);
+            Runs(0);
+
+            _gradle.Report(withoutLib);
+            File.WriteAllText(settings, "include(\":Screens\")\n");
+            Runs(1);
+            Runs(0);
+            File.AppendAllText(source, "\n// edited");
+            Settle();
+            Runs(0);
+        }
     }
 }

@@ -122,6 +122,7 @@
             <_OahuGradlePom>$(_OahuGradleWork)module.pom</_OahuGradlePom>
             <_OahuGradleStamp>$(_OahuGradleWork)built.txt</_OahuGradleStamp>
             <_OahuGradleInputList>$(_OahuGradleWork)inputs.txt</_OahuGradleInputList>
+            <_OahuGradleReport>$(_OahuGradleWork)report/current.txt</_OahuGradleReport>
             <_OahuGradleLog>$(_OahuGradleWork)gradle.log</_OahuGradleLog>
             <_OahuGradleInit>$(MSBuildThisFileDirectory)oahu-gradle.init.gradle.kts</_OahuGradleInit>
             <!-- The JDK and Android SDK of the .NET build, which AndroidPrepareForBuild resolved, when the environment names none. -->
@@ -148,9 +149,17 @@
     </Target>
 
     <!--
-        The inputs of the Gradle run, and a list of each one's path and content hash, with the settings of the run,
-        rewritten only when one of them changes. It is the run's only input, so a file edited, added, removed or renamed
-        reruns Gradle whatever its time, and one that was only touched does not. The inputs are:
+        The inputs of the Gradle run: what the run's last report names, and a fixed set that needs no report. Each file is
+        listed with its content's hash, each folder name as it is, with the settings of the run, and the list is rewritten
+        only when one of them changes. It is the run's only input, so a file edited, added, removed or renamed reruns
+        Gradle whatever its time, and one that was only touched does not.
+
+        The rule, stated here once: Gradle runs unless the last run's stamp holds exactly the list this build captures, and
+        a list is complete only when the init script's report, report/current.txt in the work folder, is usable. A capture
+        with no usable report holds the line capture|incomplete, which no stamp holds, as the stamp is written only from a
+        complete capture: so with no usable report Gradle runs. Every outcome of the report is one of two, usable or not.
+
+        The fixed set, captured whatever the report says:
         - every file of the module's folder, but for what tools write there that no build reads: Gradle's build and
           .gradle, Kotlin's .kotlin, Android Studio's .idea and .cxx, Finder's .DS_Store, git's .git and Visual Studio's
           .vs, which a module that is the project's folder holds, and the .NET build's own folders, its base and
@@ -160,54 +169,164 @@
         - the root's Gradle scripts and properties, oahu.local.properties among them, its gradle folder, which holds the
           wrapper's files and version catalogs, buildSrc but for what its build writes, and the wrapper's scripts, each
           whole, a .NET build's folder in them too, so what the .NET build writes there reruns Gradle;
-        - every file of each other build under the root, a folder with a settings script of its own, as an included
-          build such as build-logic, but for the .NET build's own folders and the work folder, and for what tools
-          write in each of its projects: its build, .gradle, .kotlin, .idea, .cxx, .git and .vs outside
-          the module's folder, the gradle folder and buildSrc, and Finder's .DS_Store outside the gradle folder and
-          buildSrc;
-        - the OahuGradleInput items, as an included build outside the root, or one in a folder that the search for other
-          builds below skips, as .build-logic;
-        - these targets and the init script;
-        - and the settings: the variant, the module's path and coordinates, the runtime's version and repository, the
-          JDK and the Android SDK.
-        The stamp holds the list as the run that wrote it captured it, and the hash of the AAR and the POM it handed back.
+        - the OahuGradleInput items;
+        - these targets and the init script.
+        What the report names, when it is usable:
+        - each project of the main build, the first build of the report, by its build's task graph: one marked tasks is
+          hashed whole, and one marked no-tasks only by its build script, where it has one. A project the module compiles
+          against, as a sibling it depends on, has tasks, and Kotlin copies its inline functions and constants into the
+          module's classes, so its sources can change the AAR; one with no tasks cannot, but its script can give it tasks;
+        - every other build of the run, an included build, a plugin build, used or not, and buildSrc, wherever it is,
+          inside the root or outside it: its root and each of its projects' folders, whole. The order in which builds'
+          task graphs become ready is not guaranteed, so their marks are not used;
+        - the names of the folders directly inside each build's root and inside each folder that holds a project of the
+          report, but for those that builds make, bin, obj, build and any whose name starts with a dot, and the .NET
+          build's own folders and the work folder: a settings script that includes each folder it finds there adds a
+          project when such a folder appears, which reruns Gradle. A script that looks deeper can add a project in a
+          folder that holds none of the report's yet, and that is not seen.
+        A folder hashed whole leaves out, in each folder the report names, a build's root or a project's, what tools write
+        there, build, .gradle, .kotlin, .idea, .cxx, .git and .vs, unless the report names that folder too, and Finder's
+        .DS_Store anywhere, and the .NET build's own folders and the work folder. Oahu's build folder wins over a
+        project's own, so a Gradle run of the .NET build writes its projects' build folders in the work folder; build
+        here is the folder Gradle run by Android Studio or the command line writes, which no build reads as a source,
+        and a folder that a project sets itself and escapes Oahu's costs a Gradle run, not a stale AAR. Only these names,
+        at those folders, are left out: a source package named build deeper in a project stays an input.
+
+        The report is text that anything can have written, and is usable only when all of it is: the header
+        oahu-gradle-report 1, the user-home line, then one or more builds, each a build line and its project lines, each
+        line of tab-separated fields of no tab, line break or NUL, as the init script writes them, a line break at the end
+        of each line and no white space before one; every path fully qualified and already in its full form, so with no
+        . or .. part; no build line twice and no project line twice in the main build; and no folder hashed whole that is
+        or holds the main build's root, but the main build's root project, whose folder is that root. A report that is
+        missing, cannot be read, has another header or version, or a line of any other form, is not usable, and nothing
+        of it is used. The user-home line is read past. The report names the main build's root as Gradle has it, with
+        links followed, which can differ from the .NET build's root, as on macOS /var is /private/var: each reported path
+        in that root, compared ignoring letter case, is taken as the same path in the .NET build's root, so the .NET
+        build's own folders are left out of it as they are spelled. A path outside it is used as it is. A report from
+        another run is no risk to the AAR: the stamp holds the capture made under the report that the run wrote, and
+        another report that names other files gives another capture, which reruns Gradle.
+
+        The stamp holds the settings, the capture of the run's inputs and the hash of the AAR and the POM it handed back.
         A stamp that differs from them is deleted, which reruns Gradle, so a file that changed after the run, or an
         output that another build replaced, is never taken as current.
     -->
-    <Target Name="_OahuGradleInputs" DependsOnTargets="_OahuGradleSettings;_OahuGradleLocalProperties"
-            Condition="'$(TargetPlatformIdentifier)' == 'android' and '$(OahuKotlin)' != 'false' and '@(OahuGradleModule)' != ''">
+    <Target Name="_OahuGradleCapture" DependsOnTargets="_OahuGradleSettings;_OahuGradleLocalProperties"
+            Condition="'$(TargetPlatformIdentifier)' == 'android' and '$(OahuKotlin)' != 'false' and '@(OahuGradleModule)' != ''"
+            Returns="@(_OahuGradleCapturedLine)">
         <PropertyGroup>
             <!--
                 The .NET build's own folders, BaseIntermediateOutputPath, BaseOutputPath, IntermediateOutputPath and
                 OutputPath, wherever a project moves them, and the work folder, left out of the module's files and of
-                each other build's, but not of the root's gradle folder and buildSrc: no Gradle build reads them, and
-                what the .NET build writes there, as the work folder, with the list of inputs, the stamp, the AAR and
-                POM the build holds and each Gradle project's build folder, changes on every build, so as an input it
-                would rerun Gradle each time. A moved base folder is left out whole, every configuration's and framework's
-                folder in it; an IntermediateOutputPath or OutputPath of one configuration or framework is left out
-                only for the build of that one. None may hide the module's files, as OAHU262 in _OahuGradleSettings
+                each other folder hashed whole, but not of the root's gradle folder and buildSrc: no Gradle build reads
+                them, and what the .NET build writes there, as the work folder, with the list of inputs, the stamp, the
+                AAR and POM the build holds and each Gradle project's build folder, changes on every build, so as an input
+                it would rerun Gradle each time. A moved base folder is left out whole, every configuration's and
+                framework's folder in it; an IntermediateOutputPath or OutputPath of one configuration or framework is left
+                out only for the build of that one. None may hide the module's files, as OAHU262 in _OahuGradleSettings
                 checks; the gradle folder and buildSrc keep every file, so that none can hide theirs.
             -->
             <_OahuGradleProjectExcludes>@(_OahuGradleOwnFolder->'%(Folder)**');$(_OahuGradleWork)**</_OahuGradleProjectExcludes>
             <_OahuGradleModuleExcludes>$(_OahuGradleModuleFolder)build/**;$(_OahuGradleModuleFolder).gradle/**;$(_OahuGradleModuleFolder).kotlin/**;$(_OahuGradleModuleFolder).idea/**;$(_OahuGradleModuleFolder).cxx/**;$(_OahuGradleModuleFolder)**/.DS_Store;$(_OahuGradleModuleFolder).git/**;$(_OahuGradleModuleFolder).vs/**</_OahuGradleModuleExcludes>
             <_OahuGradleModuleExcludes>$(_OahuGradleModuleExcludes);$(_OahuGradleProjectExcludes)</_OahuGradleModuleExcludes>
+            <_OahuGradleReportRead>false</_OahuGradleReportRead>
+            <_OahuGradleReportUsable>false</_OahuGradleReportUsable>
         </PropertyGroup>
+
         <!--
-            Each other build under the root is a folder with a settings script, and each project a folder with a build or
-            settings script. The search skips every folder under the root whose name starts with a dot, as .git and
-            .gradle, what the project leaves out of its default items, as its bin and obj, and the .NET build's own
-            folders, wherever they are: the root may be the project's folder or above it, and the SDK's dot-folder glob
-            reaches only the project's folder. The globs go through properties, since an Include does not search the
-            paths a transform writes.
+            The report, read whole for its form and line by line for its items: ReadLinesFromFile reads each line as it
+            is, a line's white space at its ends aside, which the form refuses. A report that cannot be read is a warning
+            and no report.
         -->
-        <ItemGroup>
-            <_OahuGradleScript Include="$(_OahuGradleRoot)**/settings.gradle.kts;$(_OahuGradleRoot)**/settings.gradle;$(_OahuGradleRoot)**/build.gradle.kts;$(_OahuGradleRoot)**/build.gradle" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder);$(_OahuGradleRoot)**/.*/**;$(_OahuGradleProjectExcludes)" />
-            <_OahuGradleNestedBuild Include="@(_OahuGradleScript)" Exclude="$(_OahuGradleRoot)settings.gradle.kts;$(_OahuGradleRoot)settings.gradle" Condition="'%(Filename)' == 'settings' or '%(Filename)' == 'settings.gradle'" />
-        </ItemGroup>
-        <PropertyGroup>
-            <_OahuGradleNestedFiles>@(_OahuGradleNestedBuild->'%(RootDir)%(Directory)**/*')</_OahuGradleNestedFiles>
-            <_OahuGradleNestedExcludes>@(_OahuGradleScript->'%(RootDir)%(Directory)build/**;%(RootDir)%(Directory).gradle/**;%(RootDir)%(Directory).kotlin/**;%(RootDir)%(Directory).idea/**;%(RootDir)%(Directory).cxx/**;%(RootDir)%(Directory)**/.DS_Store;%(RootDir)%(Directory).git/**;%(RootDir)%(Directory).vs/**')</_OahuGradleNestedExcludes>
+        <ReadLinesFromFile File="$(_OahuGradleReport)" Condition="$([System.IO.File]::Exists('$(_OahuGradleReport)'))" ContinueOnError="WarnAndContinue">
+            <Output TaskParameter="Lines" ItemName="_OahuGradleReportLine" />
+        </ReadLinesFromFile>
+        <PropertyGroup Condition="$([System.IO.File]::Exists('$(_OahuGradleReport)')) and '$(MSBuildLastTaskResult)' == 'true'">
+            <_OahuGradleReportRead>true</_OahuGradleReportRead>
+            <_OahuGradleReportText>$([System.IO.File]::ReadAllText('$(_OahuGradleReport)'))</_OahuGradleReportText>
+            <_OahuGradleReportField>[^\t\n\r\x00]+</_OahuGradleReportField>
+            <_OahuGradleReportUsable>$([System.Text.RegularExpressions.Regex]::IsMatch('$(_OahuGradleReportText)', '\Aoahu-gradle-report\t1\nuser-home\t$(_OahuGradleReportField)\n(build\t$(_OahuGradleReportField)\n(project\t(tasks|no-tasks)\t$(_OahuGradleReportField)\t$(_OahuGradleReportField)\n)*)+\z'))</_OahuGradleReportUsable>
+            <_OahuGradleReportUsable Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(_OahuGradleReportText)', '\s\n'))">false</_OahuGradleReportUsable>
+            <!-- The main build's lines, the first build and its projects, each between line breaks. -->
+            <_OahuGradleReportMain Condition="'$(_OahuGradleReportUsable)' == 'true'">&#10;$([System.Text.RegularExpressions.Regex]::Replace('$(_OahuGradleReportText)', '\A[^\n]*\n[^\n]*\n(build\t[^\n]*\n(?:project\t[^\n]*\n)*)[\s\S]*\z', '$1'))</_OahuGradleReportMain>
+            <_OahuGradleReportText></_OahuGradleReportText>
         </PropertyGroup>
+        <ItemGroup Condition="'$(_OahuGradleReportUsable)' == 'true'">
+            <_OahuGradleReportLine Remove="@(_OahuGradleReportLine)" Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('%(Identity)', '^(build|project)\t'))" />
+            <_OahuGradleReportLine Kind="$([System.Text.RegularExpressions.Regex]::Replace('%(Identity)', '^(build|project)\t[\s\S]*$', '$1'))"
+                                   Mark="$([System.Text.RegularExpressions.Regex]::Replace('%(Identity)', '^(?:build\t[\s\S]*|project\t([^\t]*)\t[\s\S]*)$', '$1'))"
+                                   Path="$([System.Text.RegularExpressions.Regex]::Replace('%(Identity)', '^(?:build|project\t[^\t]*)\t([^\t]*)[\s\S]*$', '$1'))"
+                                   Script="$([System.Text.RegularExpressions.Regex]::Replace('%(Identity)', '^(?:build\t[\s\S]*|project\t[^\t]*\t[^\t]*\t([^\t]*))$', '$1'))"
+                                   Main="$(_OahuGradleReportMain.Contains('&#10;%(Identity)&#10;'))" />
+            <!-- A path that is not fully qualified, or not in its full form, makes the report unusable below. -->
+            <_OahuGradleReportLine PathAsIs="$([System.IO.Path]::TrimEndingDirectorySeparator('%(Path)'))"
+                                   PathInFull="$([System.IO.Path]::TrimEndingDirectorySeparator($([System.IO.Path]::GetFullPath('%(Path)'))))"
+                                   ScriptInFull="%(Script)" />
+            <_OahuGradleReportLine ScriptInFull="$([System.IO.Path]::GetFullPath('%(Script)'))" Condition="'%(Kind)' == 'project'" />
+            <_OahuGradleReportLine Good="false" />
+            <_OahuGradleReportLine Good="true" Condition="$([System.IO.Path]::IsPathFullyQualified('%(Path)')) and '%(PathInFull)' == '%(PathAsIs)'" />
+            <_OahuGradleReportLine Good="false" Condition="'%(Kind)' == 'project' and !($([System.IO.Path]::IsPathFullyQualified('%(Script)')) and '%(ScriptInFull)' == '%(Script)')" />
+        </ItemGroup>
+        <PropertyGroup Condition="'$(_OahuGradleReportUsable)' == 'true'">
+            <_OahuGradleReportUsable Condition="'@(_OahuGradleReportLine->WithMetadataValue('Good', 'false'))' != ''">false</_OahuGradleReportUsable>
+        </PropertyGroup>
+        <ItemGroup Condition="'$(_OahuGradleReportUsable)' == 'true'">
+            <_OahuGradleReportBuild Include="@(_OahuGradleReportLine->WithMetadataValue('Kind', 'build')->'%(Identity)')" />
+            <_OahuGradleReportMainProject Include="@(_OahuGradleReportLine->WithMetadataValue('Kind', 'project')->WithMetadataValue('Main', 'true')->'%(Identity)')" />
+        </ItemGroup>
+        <PropertyGroup Condition="'$(_OahuGradleReportUsable)' == 'true'">
+            <_OahuGradleReportUsable Condition="'@(_OahuGradleReportBuild->Count())' != '@(_OahuGradleReportBuild->DistinctWithCase()->Count())'">false</_OahuGradleReportUsable>
+            <_OahuGradleReportUsable Condition="'@(_OahuGradleReportMainProject->Count())' != '@(_OahuGradleReportMainProject->DistinctWithCase()->Count())'">false</_OahuGradleReportUsable>
+            <!-- The main build's root as reported, and as the .NET build has it. -->
+            <_OahuGradleReportRoot>@(_OahuGradleReportLine->WithMetadataValue('Kind', 'build')->WithMetadataValue('Main', 'true')->'%(Path)')</_OahuGradleReportRoot>
+            <_OahuGradleReportRoot>$([MSBuild]::NormalizeDirectory('$(_OahuGradleReportRoot)'))</_OahuGradleReportRoot>
+        </PropertyGroup>
+        <ItemGroup Condition="'$(_OahuGradleReportUsable)' == 'true'">
+            <_OahuGradleReportLine Folder="$([MSBuild]::NormalizeDirectory('%(Path)'))" File="%(Script)" />
+            <_OahuGradleReportLine Folder="$(_OahuGradleRoot)$([System.String]::Copy('%(Folder)').Substring($(_OahuGradleReportRoot.Length)))"
+                                   Condition="$([System.String]::Copy('%(Folder)').StartsWith('$(_OahuGradleReportRoot)', StringComparison.OrdinalIgnoreCase))" />
+            <_OahuGradleReportLine File="$(_OahuGradleRoot)$([System.String]::Copy('%(File)').Substring($(_OahuGradleReportRoot.Length)))"
+                                   Condition="'%(Kind)' == 'project' and $([System.String]::Copy('%(File)').StartsWith('$(_OahuGradleReportRoot)', StringComparison.OrdinalIgnoreCase))" />
+            <!--
+                What is hashed whole: the main build's projects with tasks, and every other build's root and projects.
+                Whether a folder is or holds the root is the same test as the mapping's, its path a start of the root's.
+            -->
+            <_OahuGradleWholeMain Include="@(_OahuGradleReportLine->WithMetadataValue('Main', 'true')->WithMetadataValue('Mark', 'tasks')->'%(Folder)')" />
+            <_OahuGradleWholeOther Include="@(_OahuGradleReportLine->WithMetadataValue('Main', 'false')->'%(Folder)')" />
+            <_OahuGradleWholeAbove Include="@(_OahuGradleWholeMain)" Condition="$(_OahuGradleRoot.StartsWith('%(Identity)', StringComparison.OrdinalIgnoreCase)) and !$(_OahuGradleRoot.Equals('%(Identity)', StringComparison.OrdinalIgnoreCase))" />
+            <_OahuGradleWholeAbove Include="@(_OahuGradleWholeOther)" Condition="$(_OahuGradleRoot.StartsWith('%(Identity)', StringComparison.OrdinalIgnoreCase))" />
+            <_OahuGradleWhole Include="@(_OahuGradleWholeMain);@(_OahuGradleWholeOther)" />
+        </ItemGroup>
+        <PropertyGroup Condition="'$(_OahuGradleReportUsable)' == 'true'">
+            <_OahuGradleReportUsable Condition="'@(_OahuGradleWholeAbove)' != ''">false</_OahuGradleReportUsable>
+        </PropertyGroup>
+        <ItemGroup Condition="'$(_OahuGradleReportUsable)' == 'true'">
+            <_OahuGradleReportFolder Include="@(_OahuGradleReportLine->'%(Folder)')" />
+            <_OahuGradleMade Include="@(_OahuGradleReportFolder->'%(Identity)build/');@(_OahuGradleReportFolder->'%(Identity).gradle/');@(_OahuGradleReportFolder->'%(Identity).kotlin/');@(_OahuGradleReportFolder->'%(Identity).idea/');@(_OahuGradleReportFolder->'%(Identity).cxx/');@(_OahuGradleReportFolder->'%(Identity).git/');@(_OahuGradleReportFolder->'%(Identity).vs/')" />
+            <_OahuGradleMade Remove="@(_OahuGradleReportFolder)" />
+            <_OahuGradleScriptOnly Include="@(_OahuGradleReportLine->WithMetadataValue('Main', 'true')->WithMetadataValue('Mark', 'no-tasks')->'%(File)')" />
+            <_OahuGradleScriptOnly Remove="@(_OahuGradleScriptOnly)" Condition="!$([System.IO.File]::Exists('%(FullPath)'))" />
+            <!-- The folders whose folder names are listed: each build's root, and the folder that holds each other project. -->
+            <_OahuGradleBuildFolder Include="@(_OahuGradleReportLine->WithMetadataValue('Kind', 'build')->'%(Folder)')" />
+            <_OahuGradleListedProject Include="@(_OahuGradleReportLine->WithMetadataValue('Kind', 'project')->'%(Folder)')" />
+            <_OahuGradleListedProject Remove="@(_OahuGradleBuildFolder)" />
+            <_OahuGradleListedProject Parent="$([System.IO.Path]::GetDirectoryName($([System.IO.Path]::TrimEndingDirectorySeparator('%(Identity)'))))" />
+            <_OahuGradleListed Include="@(_OahuGradleBuildFolder)" />
+            <_OahuGradleListed Include="@(_OahuGradleListedProject->'%(Parent)')" Condition="'%(_OahuGradleListedProject.Parent)' != ''" />
+            <_OahuGradleListed Folder="$([MSBuild]::NormalizeDirectory('%(Identity)'))" />
+            <_OahuGradleListedFolder Include="@(_OahuGradleListed->'%(Folder)'->DistinctWithCase())" />
+            <_OahuGradleSubfolder Include="$([System.IO.Directory]::GetDirectories('%(_OahuGradleListedFolder.Identity)'))" Scope="%(_OahuGradleListedFolder.Identity)"
+                                  Condition="$([System.IO.Directory]::Exists('%(_OahuGradleListedFolder.Identity)'))" />
+            <_OahuGradleSubfolder Remove="@(_OahuGradleSubfolder)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(Filename)%(Extension)', '^(bin|obj|build|\..*)$'))" />
+            <_OahuGradleSubfolder Folder="$([MSBuild]::NormalizeDirectory('%(Identity)'))" />
+            <_OahuGradleSubfolderNamed Include="@(_OahuGradleSubfolder->'%(Folder)')" />
+            <_OahuGradleSubfolderNamed Remove="@(_OahuGradleOwnFolder->'%(Folder)');$(_OahuGradleWork)" />
+        </ItemGroup>
+        <PropertyGroup Condition="'$(_OahuGradleReportUsable)' == 'true'">
+            <!-- The globs go through properties, since an Include does not search the paths a transform writes. -->
+            <_OahuGradleWholeFiles>@(_OahuGradleWhole->'%(Identity)**/*')</_OahuGradleWholeFiles>
+            <_OahuGradleWholeExcludes>@(_OahuGradleMade->'%(Identity)**');@(_OahuGradleWhole->'%(Identity)**/.DS_Store');$(_OahuGradleProjectExcludes)</_OahuGradleWholeExcludes>
+        </PropertyGroup>
+
         <ItemGroup>
             <_OahuGradleInput Include="$(_OahuGradleModuleFolder)**/*" Exclude="$(_OahuGradleModuleExcludes)" />
             <_OahuGradleInput Include="$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OahuKotlinGeneratedFolder)'))**/*" />
@@ -217,21 +336,53 @@
             <_OahuGradleInput Include="$(_OahuGradleRoot)gradlew" Condition="Exists('$(_OahuGradleRoot)gradlew')" />
             <_OahuGradleInput Include="$(_OahuGradleRoot)gradlew.bat" Condition="Exists('$(_OahuGradleRoot)gradlew.bat')" />
             <_OahuGradleInput Include="$(_OahuGradleRoot)buildSrc/**/*" Exclude="$(_OahuGradleRoot)buildSrc/build/**;$(_OahuGradleRoot)buildSrc/.gradle/**;$(_OahuGradleRoot)buildSrc/.kotlin/**" />
-            <_OahuGradleInput Include="$(_OahuGradleNestedFiles)" Exclude="$(_OahuGradleNestedExcludes);$(_OahuGradleProjectExcludes)" />
             <_OahuGradleInput Include="@(OahuGradleInput)" />
             <_OahuGradleInput Include="$(MSBuildThisFileFullPath);$(_OahuGradleInit)" />
+            <_OahuGradleInput Include="$(_OahuGradleWholeFiles)" Exclude="$(_OahuGradleWholeExcludes)" Condition="'$(_OahuGradleWholeFiles)' != ''" />
+            <_OahuGradleInput Include="@(_OahuGradleScriptOnly)" />
         </ItemGroup>
-        <!-- Distinct by case too: on a case-sensitive file system Foo.kt and FOO.kt are two inputs. -->
-        <GetFileHash Files="@(_OahuGradleInput->DistinctWithCase())">
+        <!--
+            Distinct by case too: on a case-sensitive file system Foo.kt and FOO.kt are two inputs. A file that cannot be
+            hashed, as one deleted since it was found, leaves the capture incomplete, which reruns Gradle.
+        -->
+        <GetFileHash Files="@(_OahuGradleInput->DistinctWithCase())" ContinueOnError="WarnAndContinue">
             <Output TaskParameter="Items" ItemName="_OahuGradleInputHash" />
         </GetFileHash>
+        <PropertyGroup>
+            <_OahuGradleCaptureState>incomplete</_OahuGradleCaptureState>
+            <_OahuGradleCaptureState Condition="'$(_OahuGradleReportUsable)' == 'true' and '$(MSBuildLastTaskResult)' == 'true'">complete</_OahuGradleCaptureState>
+        </PropertyGroup>
+        <!--
+            Each line has a scope, within which the check after a run compares: a file's is its own path, and a listed
+            folder's its path, which its line listed| holds, so that a folder listed with no folder in it has a line too,
+            and each line of a folder in it, folder|.
+        -->
         <ItemGroup>
-            <_OahuGradleCaptured Include="variant|$(_OahuGradleVariant)" />
-            <_OahuGradleCaptured Include="module|$(_OahuGradleModulePath) $(_OahuGradleArtifact)" />
-            <_OahuGradleCaptured Include="runtime|$(OahuAndroidVersion) $(_OahuGradleRepository)" />
-            <_OahuGradleCaptured Include="java|$(_OahuGradleJava)" />
-            <_OahuGradleCaptured Include="android|$(_OahuGradleAndroidSdk)" />
-            <_OahuGradleCaptured Include="@(_OahuGradleInputHash->'%(FullPath)|%(FileHash)')" />
+            <_OahuGradleInputHash Kind="file" Scope="%(FullPath)" />
+            <_OahuGradleListedFolder Kind="listed" Scope="%(Identity)" />
+            <_OahuGradleSubfolderNamed Kind="folder" />
+            <_OahuGradleCapturedLine Include="capture|$(_OahuGradleCaptureState)" Kind="state" Scope="capture" />
+            <_OahuGradleCapturedLine Include="@(_OahuGradleInputHash->'%(FullPath)|%(FileHash)')" />
+            <_OahuGradleCapturedLine Include="@(_OahuGradleListedFolder->'listed|%(Identity)')" />
+            <_OahuGradleCapturedLine Include="@(_OahuGradleSubfolderNamed->'folder|%(Identity)')" />
+            <_OahuGradleCapturedLine Line="%(Identity)" />
+        </ItemGroup>
+    </Target>
+
+    <!--
+        The list of inputs, the settings first: the variant, the module's path and coordinates, the runtime's version and
+        repository, the JDK and the Android SDK; then the capture. The stamp is deleted when it differs.
+    -->
+    <Target Name="_OahuGradleInputs" DependsOnTargets="_OahuGradleSettings;_OahuGradleLocalProperties;_OahuGradleCapture"
+            Condition="'$(TargetPlatformIdentifier)' == 'android' and '$(OahuKotlin)' != 'false' and '@(OahuGradleModule)' != ''">
+        <ItemGroup>
+            <_OahuGradleSetting Include="variant|$(_OahuGradleVariant)" />
+            <_OahuGradleSetting Include="module|$(_OahuGradleModulePath) $(_OahuGradleArtifact)" />
+            <_OahuGradleSetting Include="runtime|$(OahuAndroidVersion) $(_OahuGradleRepository)" />
+            <_OahuGradleSetting Include="java|$(_OahuGradleJava)" />
+            <_OahuGradleSetting Include="android|$(_OahuGradleAndroidSdk)" />
+            <_OahuGradleCaptured Include="@(_OahuGradleSetting)" />
+            <_OahuGradleCaptured Include="@(_OahuGradleCapturedLine->'%(Line)')" />
             <_OahuGradleHeld Include="$(_OahuGradleAar)" Condition="Exists('$(_OahuGradleAar)')" StampName="module.aar" />
             <_OahuGradleHeld Include="$(_OahuGradlePom)" Condition="Exists('$(_OahuGradlePom)')" StampName="module.pom" />
         </ItemGroup>
@@ -258,9 +409,20 @@
         The Gradle run, when an input changed. Every path and value reaches the shell as an environment variable, as
         AdamE.Oahu.Build.targets says, and each argument with an = is quoted for cmd, which splits one there; the Kotlin
         daemon's folder is a Gradle property, and the project cache, Gradle's .gradle at the root, is in the work folder
-        too. The stamp is deleted first and written last, and the AAR and POM
-        are handed back into a staging folder and moved into place only after Gradle succeeded: a failed or interrupted
-        run leaves no stamp, and the next build runs Gradle again.
+        too. The stamp and the report are deleted first, and the stamp written last, and the AAR and POM are handed back
+        into a staging folder and moved into place only after Gradle succeeded: a failed or interrupted run leaves no
+        stamp and no report, and the next build runs Gradle again. So a report read after the run is the run's own.
+
+        After a run that succeeded, the inputs are captured again, by the rule of _OahuGradleCapture, under the report the
+        run wrote, and that capture is the stamp's: so the build after a run that reported a build for the first time, as
+        the second after a clone or a clean, runs no Gradle. The capture runs in a build of this project of its own, as
+        a target runs once in a build. No stamp is written, and the next build runs Gradle again, when that capture is not
+        complete, as with no usable report, or when an input may have changed while Gradle ran: a line of a scope that
+        both captures have differs, as a file known before the run that the run's report still names and whose content
+        changed, or a folder added to or removed from a folder listed before; a file known before the run is gone; or a
+        file that the run reported for the first time was written since two seconds before the run started, which a file
+        system that keeps write times to the second or two, as HFS+ and FAT, still sees. A folder listed for the first
+        time is taken as the run left it.
 
         When Gradle fails, each Kotlin error of its log, e: file:///…/File.kt:line:column message, at its file's path,
         and each error of the init script, oahu-error: message, is the build's error, once, and then OAHU228 names the
@@ -284,9 +446,12 @@
             <_OahuGradleShow>cat "$OAHU_GRADLE_ERRORS"</_OahuGradleShow>
             <_OahuGradleShow Condition="$([MSBuild]::IsOSPlatform('Windows'))">type "%OAHU_GRADLE_ERRORS%"</_OahuGradleShow>
         </PropertyGroup>
-        <Delete Files="$(_OahuGradleStamp);$(_OahuGradleErrors)" />
+        <Delete Files="$(_OahuGradleStamp);$(_OahuGradleErrors);$(_OahuGradleReport)" />
         <RemoveDir Directories="$(_OahuGradleStaged)" />
         <Message Importance="high" Text="$(MSBuildProjectName): Gradle builds $(_OahuGradleModulePath), $(_OahuGradleVariant), in $(_OahuGradleRoot)" />
+        <PropertyGroup>
+            <_OahuGradleSince>$([MSBuild]::Subtract($([System.DateTime]::UtcNow.Ticks), 20000000))</_OahuGradleSince>
+        </PropertyGroup>
         <Exec Command="$(_OahuGradleExec)" EnvironmentVariables="$(_OahuGradleEnvironment)" WorkingDirectory="$(_OahuGradleRoot)"
               IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true" EchoOff="true">
             <Output TaskParameter="ExitCode" PropertyName="_OahuGradleExitCode" />
@@ -338,6 +503,40 @@
                Text="Gradle could not build the module $(_OahuGradleModulePath) of $(_OahuGradleRoot) into its AAR.$(_OahuGradleWrong) Its log is $(_OahuGradleLog)." />
         <Error Code="OAHU228" Condition="!Exists('$(_OahuGradleStaged)module.aar') or !Exists('$(_OahuGradleStaged)module.pom')"
                Text="Gradle built the module $(_OahuGradleModulePath) and handed back no module.aar and module.pom in $(_OahuGradleStaged). Its log is $(_OahuGradleLog)." />
+        <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="_OahuGradleCapture" Properties="_OahuGradleRecapture=true">
+            <Output TaskParameter="TargetOutputs" ItemName="_OahuGradleRecaptured" />
+        </MSBuild>
+        <ItemGroup>
+            <_OahuGradleBefore Include="@(_OahuGradleCapturedLine)" Condition="'%(_OahuGradleCapturedLine.Kind)' != 'state'" />
+            <_OahuGradleAfter Include="@(_OahuGradleRecaptured)" Condition="'%(_OahuGradleRecaptured.Kind)' != 'state'" />
+            <!-- The lines after the run whose scope the capture before it had not, and the lines before it whose scope the capture after it has not. -->
+            <_OahuGradleAfterNew Include="@(_OahuGradleAfter)" />
+            <_OahuGradleAfterNew Remove="@(_OahuGradleBefore)" MatchOnMetadata="Scope" MatchOnMetadataOptions="CaseSensitive" />
+            <_OahuGradleBeforeGone Include="@(_OahuGradleBefore)" />
+            <_OahuGradleBeforeGone Remove="@(_OahuGradleAfter)" MatchOnMetadata="Scope" MatchOnMetadataOptions="CaseSensitive" />
+            <!-- A line of a scope both have that the other has not. -->
+            <_OahuGradleDrift Include="@(_OahuGradleAfter)" />
+            <_OahuGradleDrift Remove="@(_OahuGradleAfterNew)" MatchOnMetadata="Scope" MatchOnMetadataOptions="CaseSensitive" />
+            <_OahuGradleDrift Remove="@(_OahuGradleBefore)" MatchOnMetadata="Line" MatchOnMetadataOptions="CaseSensitive" />
+            <_OahuGradleDriftBefore Include="@(_OahuGradleBefore)" />
+            <_OahuGradleDriftBefore Remove="@(_OahuGradleBeforeGone)" MatchOnMetadata="Scope" MatchOnMetadataOptions="CaseSensitive" />
+            <_OahuGradleDriftBefore Remove="@(_OahuGradleAfter)" MatchOnMetadata="Line" MatchOnMetadataOptions="CaseSensitive" />
+            <_OahuGradleDrift Include="@(_OahuGradleDriftBefore)" />
+            <!-- A file known before the run that is gone, and a file reported for the first time that was written since the run started. -->
+            <_OahuGradleDrift Include="@(_OahuGradleBeforeGone)" Condition="'%(_OahuGradleBeforeGone.Kind)' == 'file' and !$([System.IO.File]::Exists('%(_OahuGradleBeforeGone.Scope)'))" />
+            <_OahuGradleDrift Include="@(_OahuGradleAfterNew)" Condition="'%(_OahuGradleAfterNew.Kind)' == 'file' and $([System.IO.File]::GetLastWriteTimeUtc('%(_OahuGradleAfterNew.Scope)').Ticks.CompareTo($([System.Int64]::Parse('$(_OahuGradleSince)')))) &gt;= 0" />
+            <_OahuGradleBuiltInput Include="@(_OahuGradleSetting)" />
+            <_OahuGradleBuiltInput Include="@(_OahuGradleRecaptured->'%(Line)')" />
+        </ItemGroup>
+        <PropertyGroup>
+            <_OahuGradleStampable>false</_OahuGradleStampable>
+            <_OahuGradleStampable Condition="'@(_OahuGradleDrift)' == '' and '@(_OahuGradleRecaptured->WithMetadataValue('Line', 'capture|complete'))' != ''">true</_OahuGradleStampable>
+        </PropertyGroup>
+        <Message Importance="high" Condition="'@(_OahuGradleRecaptured->WithMetadataValue('Line', 'capture|complete'))' == ''"
+                 Text="$(MSBuildProjectName): Gradle left no usable report of what took part in the run, $(_OahuGradleReport), so the next build runs Gradle again." />
+        <Message Importance="high" Condition="'@(_OahuGradleDrift)' != ''"
+                 Text="$(MSBuildProjectName): An input of Gradle may have changed while it ran, so the next build runs Gradle again: @(_OahuGradleDrift->'%(Line)', ', ')" />
+        <WriteLinesToFile File="$(_OahuGradleInputList)" Lines="@(_OahuGradleBuiltInput)" Overwrite="true" WriteOnlyWhenDifferent="true" />
         <ItemGroup>
             <_OahuGradleProduced Include="$(_OahuGradleStaged)module.aar" StampName="module.aar" />
             <_OahuGradleProduced Include="$(_OahuGradleStaged)module.pom" StampName="module.pom" />
@@ -349,10 +548,10 @@
         <RemoveDir Directories="$(_OahuGradleStaged)" />
         <Touch Files="$(_OahuGradleAar);$(_OahuGradlePom)" />
         <ItemGroup>
-            <_OahuGradleBuilt Include="@(_OahuGradleCaptured)" />
+            <_OahuGradleBuilt Include="@(_OahuGradleBuiltInput)" />
             <_OahuGradleBuilt Include="@(_OahuGradleProducedHash->'%(StampName)|%(FileHash)')" />
         </ItemGroup>
-        <WriteLinesToFile File="$(_OahuGradleStamp)" Lines="@(_OahuGradleBuilt)" Overwrite="true" />
+        <WriteLinesToFile File="$(_OahuGradleStamp)" Lines="@(_OahuGradleBuilt)" Overwrite="true" Condition="'$(_OahuGradleStampable)' == 'true'" />
     </Target>
 
     <!--

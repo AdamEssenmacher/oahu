@@ -5,8 +5,11 @@ namespace AdamE.Oahu.Build.Integration.Tests;
 /// <summary>
 /// A Gradle build that stands in for the app's: a settings script, and a wrapper for each system that runs no Gradle.
 /// Each run of the wrapper adds what it was given to <see cref="Runs"/>: its arguments, the folder it ran in, and the
-/// environment variables the targets set. Then it hands back the AAR and POM as the init script's task does, into the
-/// work folder's <c>staged</c> folder. A <c>stub-mode</c> file changes what it does: <c>fail</c> prints
+/// environment variables the targets set. It makes each change that <c>stub-edit</c> lists, as one made while Gradle
+/// runs: <c>append</c>, <c>delete</c> or <c>mkdir</c> and a path. Then it hands back the AAR and POM as the init script's task does, into the work folder's
+/// <c>staged</c> folder, and writes the report of the run, <c>report/current.txt</c>, as the init script's task does:
+/// a copy of <c>stub-report</c>, which by default names the build at the root alone, and which <see cref="Report"/>
+/// replaces, or none when it holds <c>none</c>. A <c>stub-mode</c> file changes what it does: <c>fail</c> prints
 /// <c>stub-output.txt</c> and exits with 1, and <c>nothing</c> exits with 0 and hands back nothing. Those files, the
 /// record and what it hands back are in a folder of the stub's own, outside the root and the app's project folder: no
 /// input of the build, and no file whose AAR the Android SDK would add to the app.
@@ -31,8 +34,21 @@ internal sealed class GradleStub
             cat "$here/stub-output.txt" 2>/dev/null
             exit 1
         fi
+        if [ -f "$here/stub-edit" ]; then
+            while IFS= read -r line; do
+                path=${line#* }
+                case ${line%% *} in
+                    append) printf 'edited while Gradle ran\n' >> "$path" ;;
+                    delete) rm -f "$path" ;;
+                    mkdir) mkdir -p "$path" ;;
+                esac
+            done < "$here/stub-edit"
+        fi
         [ "$mode" = nothing ] && exit 0
-        mkdir -p "$OAHU_GRADLE_WORK/staged" && cp "$here/stub.aar" "$OAHU_GRADLE_WORK/staged/module.aar" && cp "$here/stub.pom" "$OAHU_GRADLE_WORK/staged/module.pom"
+        mkdir -p "$OAHU_GRADLE_WORK/staged" && cp "$here/stub.aar" "$OAHU_GRADLE_WORK/staged/module.aar" && cp "$here/stub.pom" "$OAHU_GRADLE_WORK/staged/module.pom" || exit 2
+        if [ "$(cat "$here/stub-report")" != none ]; then
+            mkdir -p "$OAHU_GRADLE_WORK/report" && cp "$here/stub-report" "$OAHU_GRADLE_WORK/report/current.txt"
+        fi
         """;
 
     // The cmd wrapper. Delayed expansion prints a value with & or ' as it is, and set prints each variable so; the
@@ -60,10 +76,20 @@ internal sealed class GradleStub
             if exist "%here%stub-output.txt" type "%here%stub-output.txt"
             exit /b 1
         )
+        if exist "%here%stub-edit" for /f "usebackq tokens=1,* delims= " %%a in ("%here%stub-edit") do (
+            if "%%a"=="append" >>"%%b" echo edited while Gradle ran
+            if "%%a"=="delete" del /f /q "%%b" 2>nul
+            if "%%a"=="mkdir" mkdir "%%b" 2>nul
+        )
         if "!mode!"=="nothing" exit /b 0
         mkdir "!OAHU_GRADLE_WORK!staged" 2>nul
         copy /y "%here%stub.aar" "!OAHU_GRADLE_WORK!staged\module.aar" >nul || exit /b 2
         copy /y "%here%stub.pom" "!OAHU_GRADLE_WORK!staged\module.pom" >nul || exit /b 2
+        set "report="
+        set /p report=<"%here%stub-report"
+        if "!report!"=="none" exit /b 0
+        mkdir "!OAHU_GRADLE_WORK!report" 2>nul
+        copy /y /b "%here%stub-report" "!OAHU_GRADLE_WORK!report\current.txt" >nul || exit /b 2
         exit /b 0
         """;
 
@@ -84,6 +110,44 @@ internal sealed class GradleStub
         File.WriteAllText(Path.Combine(root, "gradlew.bat"), Batch.Replace("DATA", relative.Replace('/', '\\'), StringComparison.Ordinal).ReplaceLineEndings("\r\n") + "\r\n");
         File.WriteAllText(Path.Combine(Data, "stub.pom"), Pom);
         WriteAar(Path.Combine(Data, "stub.aar"), "com.example.screens");
+        Root = root;
+        Report();
+    }
+
+    /// <summary>The build's root, as Gradle reports it: with no separator at its end.</summary>
+    private string Root { get; }
+
+    /// <summary>
+    /// The report each later run writes, as the init script writes it: its lines after the header and the user home, each
+    /// a line's tab-separated fields; by default the build at the root alone. <c>none</c> alone writes no report.
+    /// </summary>
+    internal void Report(params string[][] lines)
+    {
+        var path = Path.Combine(Data, "stub-report");
+        if (lines is [["none"]])
+        {
+            File.WriteAllText(path, "none");
+            return;
+        }
+
+        string[][] all = [["oahu-gradle-report", "1"], ["user-home", "stub"], .. lines.Length == 0 ? new[] { new[] { "build", Root } } : lines];
+        File.WriteAllText(path, string.Concat(all.Select(line => string.Join('\t', line) + "\n")));
+    }
+
+    /// <summary>The report each later run writes, as text, written as it is.</summary>
+    internal void ReportText(string text) => File.WriteAllText(Path.Combine(Data, "stub-report"), text);
+
+    /// <summary>
+    /// Makes each later run make the changes given while it runs, each <c>append</c>, <c>delete</c> or <c>mkdir</c>, a
+    /// space and a path; or, with none, none.
+    /// </summary>
+    internal void EditWhileRunning(params string[] changes)
+    {
+        var path = Path.Combine(Data, "stub-edit");
+        if (changes.Length == 0)
+            File.Delete(path);
+        else
+            File.WriteAllText(path, string.Concat(changes.Select(change => change + "\n")));
     }
 
     // The stub's own files.
