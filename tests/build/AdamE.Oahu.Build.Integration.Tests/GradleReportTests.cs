@@ -77,8 +77,10 @@ public sealed class GradleReportTests : IClassFixture<GradleReportTests.RealGrad
 
     private static string Lines(params string[] lines) => string.Join("\n", lines) + "\n";
 
-    /// <summary>Runs Gradle on the module's compile task, which also compiles the sibling it depends on.</summary>
-    private (int ExitCode, string Output) Gradle(bool configurationCache = false) =>
+    /// <summary>
+    /// Runs Gradle on a task, by default the module's compile task, which also compiles the sibling it depends on.
+    /// </summary>
+    private (int ExitCode, string Output) Gradle(bool configurationCache = false, string task = ":module:compileJava") =>
         _gradle.Run(Root, new Dictionary<string, string>
         {
             ["OAHU_GRADLE_ROOT"] = Root,
@@ -91,12 +93,12 @@ public sealed class GradleReportTests : IClassFixture<GradleReportTests.RealGrad
         [
             "--offline", "--console=plain", "--init-script", AppBuild.Beside("BuildTargets", "oahu-gradle.init.gradle.kts"),
             "--project-cache-dir", InWork("project-cache"), .. configurationCache ? new[] { "--configuration-cache" } : [],
-            ":module:compileJava",
+            task,
         ]);
 
-    private string Succeeded(bool configurationCache = false)
+    private string Succeeded(bool configurationCache = false, string task = ":module:compileJava")
     {
-        var (exitCode, output) = Gradle(configurationCache);
+        var (exitCode, output) = Gradle(configurationCache, task);
         Assert.True(exitCode == 0, output);
         return output;
     }
@@ -190,9 +192,9 @@ public sealed class GradleReportTests : IClassFixture<GradleReportTests.RealGrad
         Assert.Contains(Project("no-tasks", InRoot("other"), "build.gradle.kts", InRoot("other/out")) + "\n", ReportText());
     }
 
-    // A hit runs no script of the build, the init script's included: the report it leaves is the one the storing run
-    // wrote, which an old write time shows was not written again. A settings script that changed is a miss, whose report
-    // has the build it now includes.
+    // A hit runs no script of the build, the init script's included, but runs the report's task with the text its entry
+    // stored: the same text, so the task is up to date and leaves the file, which an old write time shows was not written
+    // again. A settings script that changed is a miss, whose report has the build it now includes.
     [Fact]
     public void With_the_configuration_cache_a_hit_leaves_the_report_and_a_miss_writes_it_again()
     {
@@ -248,6 +250,94 @@ public sealed class GradleReportTests : IClassFixture<GradleReportTests.RealGrad
         Assert.Contains("The script fails.", output, StringComparison.Ordinal);
         Assert.Equal(last, File.ReadAllBytes(Report));
         Assert.Equal(old, File.GetLastWriteTimeUtc(Report));
+    }
+
+    // The task that writes the report is the main build's root project's, and is no task of it for the report.
+    [Fact]
+    public void The_root_project_has_no_tasks_when_only_the_modules_task_was_asked_for()
+    {
+        Write("settings.gradle.kts", """include("module", "sibling", "other")""" + "\n");
+
+        Assert.Contains("> Task :oahuReport", Succeeded(), StringComparison.Ordinal);
+
+        Assert.Contains(Project("no-tasks", Root, "build.gradle", InWork("build/root")) + "\n", ReportText());
+    }
+
+    // Gradle keeps two entries for one key: the settings include lib, then not, then again, which reuses the first entry and
+    // runs no script. Its task writes the report of the run that stored it, with lib, and not the last run's.
+    [Fact]
+    public void With_two_entries_per_key_a_hit_writes_the_report_its_entry_stored()
+    {
+        Write("gradle.properties", "org.gradle.configuration-cache.entries-per-key=2\n");
+        Write("lib/settings.gradle.kts", "rootProject.name = \"lib\"\n");
+        var withLib = """includeBuild("lib")""" + "\n" + """include("module", "sibling", "other")""" + "\n";
+        var lib = $"build\t{InRoot("lib")}\n";
+
+        Write("settings.gradle.kts", withLib);
+        Succeeded(configurationCache: true);
+        Assert.Contains(lib, ReportText());
+        Write("settings.gradle.kts", """include("module", "sibling", "other")""" + "\n");
+        Succeeded(configurationCache: true);
+        Assert.DoesNotContain(lib, ReportText());
+        Write("settings.gradle.kts", withLib);
+
+        Assert.Contains("Configuration cache entry reused.", Succeeded(configurationCache: true), StringComparison.Ordinal);
+        Assert.Contains(lib, ReportText());
+    }
+
+    // Two tasks asked for are two keys of one cache folder, with one entry each: each hit writes its own entry's marks.
+    [Fact]
+    public void A_hit_writes_the_marks_of_its_own_entry_and_not_of_the_last_run()
+    {
+        Write("settings.gradle.kts", """include("module", "sibling", "other")""" + "\n");
+        var module = Project("tasks", InRoot("module"), "build.gradle.kts", InWork("build/projects/module")) + "\n";
+        var other = Project("tasks", InRoot("other"), "build.gradle.kts", InWork("build/projects/other")) + "\n";
+        Succeeded(configurationCache: true);
+        Succeeded(configurationCache: true, task: ":other:compileJava");
+
+        Assert.Contains("Configuration cache entry reused.", Succeeded(configurationCache: true), StringComparison.Ordinal);
+        Assert.Contains(module, ReportText());
+        Assert.DoesNotContain(other, ReportText());
+
+        Assert.Contains("Configuration cache entry reused.", Succeeded(configurationCache: true, task: ":other:compileJava"), StringComparison.Ordinal);
+        Assert.Contains(other, ReportText());
+        Assert.DoesNotContain(module, ReportText());
+    }
+
+    // A project's build folder set from a variable that is not set has no value, which the run does not need: it succeeds,
+    // and the last report, which no longer says what took part, is gone.
+    [Fact]
+    public void A_build_folder_with_no_value_leaves_no_report_and_the_build_succeeds()
+    {
+        Write("settings.gradle.kts", """include("module", "sibling", "other")""" + "\n");
+        Succeeded();
+        Assert.True(File.Exists(Report));
+
+        Write("other/build.gradle.kts",
+            """layout.buildDirectory.set(layout.projectDirectory.dir(providers.environmentVariable("OAHU_TEST_NOT_SET")))""" + "\n");
+        Succeeded();
+
+        Assert.False(File.Exists(Report));
+    }
+
+    // The report's task runs after the tasks asked for, and not once one of them failed: the last report stays. With
+    // --parallel the order is Gradle's choice, so that case is not pinned.
+    [Fact]
+    public void A_run_whose_task_fails_after_configuring_leaves_the_last_report()
+    {
+        Write("settings.gradle.kts", """include("module", "sibling", "other")""" + "\n");
+        Succeeded();
+        var last = File.ReadAllBytes(Report);
+
+        Write("settings.gradle.kts", """include("module", "sibling", "other", "extra")""" + "\n");
+        Write("extra/build.gradle.kts", "\n");
+        Write("module/src/main/java/Broken.java", "class Broken { int x = ; }\n");
+        var (exitCode, output) = Gradle();
+
+        Assert.True(exitCode != 0, output);
+        Assert.Contains("Task :module:compileJava FAILED", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("> Task :oahuReport", output, StringComparison.Ordinal);
+        Assert.Equal(last, File.ReadAllBytes(Report));
     }
 
     // A tab in a project's folder would split its line into more fields than it has: no report is better than a misread.
