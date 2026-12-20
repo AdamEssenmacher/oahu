@@ -41,31 +41,37 @@ def keep(tree):
 
 
 # On the API 36 emulator Android's "System UI isn't responding" dialog can cover the app from before the first check,
-# and it stays until a button is pressed even after System UI answers again (#1004). Every read passes it, so each
-# check's first read gets past it and so does one that finds it later. Wait is pressed rather than Close app: Wait only
-# dismisses the dialog, while Close app kills System UI, whose restart redraws the bars and insets on a runner that is
-# already slow. If System UI is still stuck, Android shows the dialog again and the next read presses again, up to
-# system_ui_waits times in one check; after that the check fails with its own message. A press that has not yet taken
-# the dialog away is not repeated for system_ui_settle seconds, so a second tap cannot land on the app behind it.
+# and it stays until a button is pressed even after System UI answers again (#1004). Every uiautomator read passes it,
+# so each check's first read gets past it and so does one that finds it later. Wait is pressed rather than Close app:
+# Wait only dismisses the dialog, while Close app kills System UI, whose restart redraws the bars and insets on a runner
+# that is already slow. If System UI is still stuck, Android shows the dialog again and a later read presses again, up
+# to system_ui_waits times in one check; after that the check fails with its own message.
+#
+# The rule between presses: after a press, Wait is not pressed again until system_ui_settle seconds have passed,
+# however the reads in between end (no tree, an empty tree, the dialog with Wait not yet pressable, an exception, or
+# a caller's retry), so a second tap cannot land on the app as the dialog leaves. Only a read that shows a screen
+# without the dialog clears the time of the last press. Both the time and the count belong to the module, so a check,
+# which is its own process, starts with neither.
 system_ui_title = "System UI isn't responding"
 system_ui_waits = 3
 system_ui_settle = 5
 system_ui_pressed = 0
+system_ui_pressed_at = None
 
 
 def system_ui_wait(root):
     # Only Android's own dialog for System UI: the title, Close app and Wait by resource id, all of package android.
-    # Any other dialog, the app's own included, is left alone and reads as it did before.
+    # Returns its Wait button, pressable or not, or None when the tree is not that dialog. Any other dialog, the app's
+    # own included, is left alone and reads as it did before.
     ids = {node.get("resource-id"): node for node in root.iter("node") if node.get("package") == "android"}
-    title, wait = ids.get("android:id/alertTitle"), ids.get("android:id/aerr_wait")
-    if (title is not None and title.get("text") == system_ui_title and "android:id/aerr_close" in ids
-            and wait is not None and wait.get("clickable") == "true"):
-        return wait
+    title = ids.get("android:id/alertTitle")
+    if title is not None and title.get("text") == system_ui_title and "android:id/aerr_close" in ids:
+        return ids.get("android:id/aerr_wait")
     return None
 
 
 def press_wait(wait):
-    global system_ui_pressed
+    global system_ui_pressed, system_ui_pressed_at
     if system_ui_pressed >= system_ui_waits:
         sys.exit(f"Android's {system_ui_title!r} dialog still covers the app after Wait was pressed "
                  f"{system_ui_pressed} times in this check")
@@ -73,19 +79,27 @@ def press_wait(wait):
     # One line each time, in the check's output and the job's log, so a run shows how often it happened.
     print(f"Pressed Wait on Android's {system_ui_title!r} dialog "
           f"({system_ui_pressed} of at most {system_ui_waits} in this check)", file=sys.stderr, flush=True)
+    system_ui_pressed_at = time.monotonic()
     tap_node(wait)
 
 
 def read_window():
-    root = read_tree()
-    pressed_at = None
-    while root is not None and (wait := system_ui_wait(root)) is not None:
-        if pressed_at is None or time.monotonic() - pressed_at >= system_ui_settle:
-            press_wait(wait)
-            pressed_at = time.monotonic()
-        time.sleep(0.5)
+    global system_ui_pressed_at
+    while True:
         root = read_tree()
-    return [] if root is None else [node for node in root.iter("node") if node.get("package") == package]
+        if root is None or next(root.iter("node"), None) is None:
+            # Nothing was seen, so the dialog may still be leaving: the time of the last press stands.
+            return []
+        wait = system_ui_wait(root)
+        if wait is None:
+            system_ui_pressed_at = None
+            return [node for node in root.iter("node") if node.get("package") == package]
+        if wait.get("clickable") != "true":
+            # The dialog is up but its Wait cannot be pressed yet: like a read that saw nothing.
+            return []
+        if system_ui_pressed_at is None or time.monotonic() - system_ui_pressed_at >= system_ui_settle:
+            press_wait(wait)
+        time.sleep(0.5)
 
 
 def read_tree():

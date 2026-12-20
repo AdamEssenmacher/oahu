@@ -11,7 +11,8 @@ from pathlib import Path
 here = Path(__file__).resolve().parent
 
 # Answers one read with the next tree of FAKE_TREES, 1.xml, 2.xml and so on, and repeats the last tree after them.
-# Records each input in FAKE_INPUTS and its read count in FAKE_READS.
+# A file that holds only FAIL makes that read fail as adb does. Records each input in FAKE_INPUTS and its read count in
+# FAKE_READS.
 fake_adb = r"""#!/usr/bin/env bash
 shift 2
 case "$*" in
@@ -19,7 +20,9 @@ case "$*" in
         read=$(( $(cat "$FAKE_READS" 2>/dev/null || echo 0) + 1 ))
         echo "$read" > "$FAKE_READS"
         count=$(ls "$FAKE_TREES" | wc -l)
-        cat "$FAKE_TREES/$(( read < count ? read : count )).xml"
+        file="$FAKE_TREES/$(( read < count ? read : count )).xml"
+        if [[ $(cat "$file") == FAIL ]]; then echo 'error: closed' >&2; exit 1; fi
+        cat "$file"
         echo 'UI hierchary dumped to: /dev/tty' ;;
     shell\ input\ *) call="$*"; echo "${call#shell input }" >> "$FAKE_INPUTS" ;;
     *) echo "Unexpected adb call: $*" >&2; exit 64 ;;
@@ -29,6 +32,11 @@ esac
 
 def node(attributes, *children):
     return f"<node {attributes}>{''.join(children)}</node>" if children else f"<node {attributes} />"
+
+
+# Reads that end without showing a screen, as the reviewers saw them between two looks at the dialog.
+empty = "<hierarchy></hierarchy>"
+unanswered = "ERROR: could not get idle state."
 
 
 def dialog(title="System UI isn't responding", package="android", wait_id="android:id/aerr_wait",
@@ -72,11 +80,11 @@ class SystemDialogTests(unittest.TestCase):
                    PYTHONDONTWRITEBYTECODE="1")
         for name in ("REFERENCE_LAST_SCREEN", "OAHU_API28_READER"):
             env.pop(name, None)
-        # Each look at the clock moves it a second and sleeping takes no time, so waits end after a few reads.
+        # The clock moves only when the script sleeps, so time passes only between reads, as on the device.
         script = (f"import sys; sys.path.insert(0, {str(here)!r}); import emulator\n"
-                  "import itertools\n"
-                  "emulator.time.monotonic = itertools.count().__next__\n"
-                  "emulator.time.sleep = id\n"
+                  "clock = [0.0]\n"
+                  "emulator.time.monotonic = lambda: clock[0]\n"
+                  "emulator.time.sleep = lambda seconds: clock.__setitem__(0, clock[0] + seconds)\n"
                   f"from emulator import read_window, wait_for\n{steps}")
         run = subprocess.run([sys.executable, "-c", script, "emulator-5554"], env=env, text=True,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
@@ -125,6 +133,27 @@ class SystemDialogTests(unittest.TestCase):
         self.assertEqual(reads, 1)
         self.assertIn("3", run.stdout)
         self.assertNotIn("Pressed Wait", run.stdout)
+
+    def test_reads_that_show_no_screen_keep_the_time_of_the_last_press(self):
+        # The reviewers' sequences: the dialog, a read that ends without a screen, the dialog again and then the app.
+        # The one press stands while the dialog leaves; only once the guard has run out is Wait pressed again.
+        cases = {
+            "an empty tree": [empty],
+            "a read without a tree": [unanswered],
+            "the dialog with Wait not yet pressable": [dialog(clickable="false")],
+            "a failed read the check retries": ["FAIL"],
+        }
+        steps = 'try:\n    read_window()\nexcept Exception:\n    pass\nwait_for("Explore")\nprint("found")'
+        for name, between in cases.items():
+            for still_up, presses in ((3, 1), (12, 2)):
+                with self.subTest(name, dialog_reads=still_up):
+                    for kept in (self.reads, self.inputs, *self.trees.iterdir()):
+                        kept.unlink(missing_ok=True)
+                    trees = [dialog(), *between, *[dialog()] * still_up, app("Explore")]
+                    run, inputs, _ = self.run_steps(steps, *trees)
+                    self.assertEqual(run.returncode, 0, run.stdout)
+                    self.assertEqual(inputs, ["tap 540 1365"] * presses, run.stdout)
+                    self.assertIn("found", run.stdout)
 
     def test_other_dialogs_are_left_alone(self):
         cases = {
