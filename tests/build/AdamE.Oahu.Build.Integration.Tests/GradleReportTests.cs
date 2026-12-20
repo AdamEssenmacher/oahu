@@ -447,23 +447,27 @@ public sealed class GradleReportTests : IClassFixture<GradleReportTests.RealGrad
             if (Launcher is null)
                 return;
             Run(UserHome, [], ["--stop"]);
-            // A daemon that was told to stop can still write into the home for a moment, as the folder is deleted.
-            for (var attempt = 1; ; attempt++)
+            // A daemon that was told to stop can still write into the home for a moment, as it takes itself out of the
+            // daemon registry: the folder is deleted until it stays gone. It is the system's temporary one, so after ten
+            // seconds what is left stays.
+            for (var attempt = 0; attempt < 20; attempt++)
             {
                 try
                 {
                     Directory.Delete(UserHome, recursive: true);
-                    return;
                 }
-                catch (IOException) when (attempt < 20)
+                catch (DirectoryNotFoundException)
                 {
-                    Thread.Sleep(TimeSpan.FromMilliseconds(500));
+                    // Gone already.
                 }
                 catch (IOException)
                 {
-                    // The folder is the system's temporary one.
-                    return;
+                    // A file the daemon still writes.
                 }
+
+                Thread.Sleep(TimeSpan.FromMilliseconds(500));
+                if (!Directory.Exists(UserHome))
+                    return;
             }
         }
     }
