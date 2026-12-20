@@ -100,7 +100,7 @@ Oahu separates two kinds of problem.
 - **A failure** is yours: a contract method or an edit threw, or a method's `Task` failed. Oahu reports it to the host's `OahuHostOptions.OnFailure` and the app continues.
 - **A fault** is a broken rule of the seam, such as a source changed off the UI thread or bytes that do not decode. A fault is never swallowed. It ends the app where it happens.
 
-Most contract mistakes never get that far. Oahu's analyzer reports them in the editor and the build, as diagnostics named `OAHU` and a number.
+Most contract mistakes never get that far. Oahu's analyzer reports them in the editor and the build, as diagnostics named `OAHU` and a number. [Diagnostics](diagnostics.md) lists every one.
 
 [Faults](loop.md#faults) describes what counts as one and how the process ends.
 
