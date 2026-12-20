@@ -88,14 +88,15 @@ def refocus(screen, adb, index, deadline, history):
         time.sleep(0.3)
 
 
-def type_over_hour(screen, adb, hour):
-    """Type a two-digit hour over a time input's focused hour, which the caller has waited for, and return once the
-    screen shows it.
+def type_over_hour(screen, adb, hour, *, before):
+    """Type a two-digit hour over a time input's focused hour, which the caller has waited for to hold `before`, and
+    return once the screen shows the new hour.
 
     Two digits move focus from the hour to the minutes, so the field typed into is not read again, as type_text would.
     The keyboard can still drop the first key on a newly focused field, which leaves one digit in the hour and focus
-    with it. Only when two reads in a row show that is the hour selected and typed again. Once focus has left the hour,
-    nothing more is sent.
+    with it, or drop every key and leave the hour as it was. Only when two reads in a row show one digit in the focused
+    field, or the focused field still holds `before` when the attempt's time is up, is the hour selected and typed
+    again. Once focus has left the hour, nothing more is sent.
     """
     keys = escape(hour)
     history = []
@@ -113,6 +114,8 @@ def type_over_hour(screen, adb, hour):
             if held is not None and len(held) == 1 and held == previous:
                 break
             if time.monotonic() >= deadline:
+                if held == before:
+                    break
                 found = "no focused text field" if held is None else f"a focused field holding {held!r}"
                 history.append(f"Attempt {attempt} left {found}.")
                 raise failure(f"Expected the screen to show the hour {hour!r}.", history)

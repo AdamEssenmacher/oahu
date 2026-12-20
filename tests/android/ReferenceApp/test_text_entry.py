@@ -330,7 +330,7 @@ class HourTests(unittest.TestCase):
     def hour(self, device):
         output = io.StringIO()
         with patch("text_entry.time.monotonic", device.now), redirect_stdout(output):
-            type_over_hour(device.screen, device.adb, "11")
+            type_over_hour(device.screen, device.adb, "11", before="09")
         return output.getvalue().splitlines()
 
     def test_an_hour_that_arrives_and_moves_focus_on_is_typed_once(self, _):
@@ -349,6 +349,13 @@ class HourTests(unittest.TestCase):
         device = Device([(("09", True), ("15", False)), (("1", True), ("15", False)), (("11", False), ("15", True))])
         self.assertEqual(self.hour(device), [])
         self.assertEqual(device.inputs(), [self.select, ("text", "11")])
+
+    def test_an_hour_left_as_it_was_through_the_wait_is_typed_again(self, _):
+        # Every key of the first attempt is lost, so the focused hour still shows 09 when its 45 seconds are over.
+        device = Device([*[on("09") + off("15")] * 45, off("11") + on("15")])
+        self.assertEqual(self.hour(device), ["Attempt 1 left the focused hour at '09' after typing '11'. "
+                                             "Typing '11' again, attempt 2 of 3."])
+        self.assertEqual(device.inputs(), [self.select, ("text", "11"), self.select, ("text", "11")])
 
     def test_focus_on_the_minutes_sends_nothing_more_and_fails_at_the_deadline(self, _):
         # Focus has left the hour, so the focused field holds two digits that are not the hour typed.

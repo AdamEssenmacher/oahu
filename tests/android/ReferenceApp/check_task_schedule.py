@@ -119,7 +119,7 @@ print("PASS start time crossed midnight and all three values survived reopening"
 choose("Daily reminder")
 tap("Keyboard")
 wait_for_hour("09", typing=True)
-type_over_hour(screen, adb, "11")
+type_over_hour(screen, adb, "11", before="09")
 tap("Clock")
 wait_for_hour("11", typing=False)
 tap("Cancel")
