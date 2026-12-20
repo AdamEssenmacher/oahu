@@ -70,6 +70,98 @@ if (gradle.parent == null) {
     }
 }
 
+// The report of what took part in this run, report/current.txt in the work folder, for the .NET build to hash as its
+// inputs. It is UTF-8 lines of tab-separated fields, which MSBuild's ReadLinesFromFile reads with no task of Oahu's,
+// with paths absolute and as Gradle gives them:
+//   oahu-gradle-report  1                    the format's version
+//   user-home  <folder>                      the Gradle user home, whose gradle.properties and init.d take part
+//   build  <folder>                          the root of each build the script ran in: the main build, an included build,
+//                                            a plugin build, used or not, and buildSrc, each once
+//   project  <mark>  <folder>  <script>      each project whose script ran, after its build's line: tasks when it had
+//                                            tasks in its build's task graph and no-tasks when not, and its build script,
+//                                            which need not exist
+// A project's build folder is not in it. A script may set that folder to a value that has none, or that fails to compute,
+// so reading it could fail a run that does not need it; and a folder of a project's own, where it is not the one in the
+// work folder, holds what tools write, which costs at most a Gradle run that was not needed once the folder's files are
+// hashed with the project's, never a stale AAR.
+// Each build runs this script as an instance of its own, and keeps its part of the report in a map of the main build's.
+// A task of the main build, oahuReport, which this script adds to the tasks the run was asked for, writes the whole
+// report in one rename over the last one, so a reader sees all of one or the other. Its text is the task's input, which
+// a configuration cache entry stores: a run that reuses an entry runs no script, but runs the task, which writes the
+// report of the run that stored that entry, whichever entry of the cache folder it is. A run that fails before the task
+// leaves the last report. The parts stay in memory, and not in files of the work folder: a file that the configuration
+// reads is an input of the configuration cache, and a part written anew each run would make every run miss it.
+//
+// The report reads of a project only what no script can set: its path, its folder and its build script, which the
+// settings fix, whether its script ran, and its build's task graph. It decides nothing about which projects took part
+// until Gradle computes the task's input: each build's part is a function that reads all of that then, after the
+// configuration ended, which Gradle guarantees: when the configuration cache stores the entry, once the task graph is
+// calculated, or as the task runs. So a project that configure on demand evaluates only as the task graph is built is
+// reported. The hooks keep only what the function cannot reach by itself: the build's settings and its root project,
+// which Gradle hands to them. That every build's task graph is ready by the time the input is computed, so that its marks
+// are in, is only observed; a build that scheduled no task has an empty graph.
+val reportParts: java.util.concurrent.ConcurrentHashMap<String, java.util.function.Supplier<String?>> = run {
+    val extra = generateSequence(gradle) { it.parent }.last().extensions.extraProperties
+    if (gradle.parent == null) extra.set("oahuReportParts", java.util.concurrent.ConcurrentHashMap<String, java.util.function.Supplier<String?>>())
+    // The map's and the function's classes are the JDK's, which every build's class loader shares, where a class of this
+    // script is not.
+    @Suppress("UNCHECKED_CAST")
+    extra.get("oahuReportParts") as java.util.concurrent.ConcurrentHashMap<String, java.util.function.Supplier<String?>>
+}
+// A plugin build that nothing uses only evaluates its settings, and loads no project: its settings script took part all
+// the same.
+var reportRootProject: Project? = null
+
+fun isField(text: String) = text.none { it == '\t' || it == '\n' || it == '\r' }
+
+// A build's part, or null when it cannot be reported, as a path with a tab or a line break cannot be a field. The run then
+// leaves no report, rather than one the .NET build would misread, and succeeds as it would without the report.
+gradle.settingsEvaluated {
+    val settings = this
+    reportParts[gradle.buildPath] = java.util.function.Supplier {
+        val projects = reportRootProject?.allprojects.orEmpty().filter { it.state.executed }.sortedBy { it.path }
+        // A task's project, from its path, as :sub:compileJava, and not from Task.project, which is not for the
+        // execution, when the input is computed without the configuration cache. The report's own task does not count
+        // as a task of the main build's root project.
+        val projectsWithTasks = gradle.taskGraph.allTasks.map { it.path }.filterNot { gradle.parent == null && it == ":oahuReport" }
+            .map { it.substringBeforeLast(':').ifEmpty { ":" } }.toSet()
+        val fields = listOf(listOf("build", settings.rootDir.path)) + projects.map {
+            listOf("project", if (it.path in projectsWithTasks) "tasks" else "no-tasks", it.projectDir.path, it.buildFile.path)
+        }
+        if (fields.flatten().all(::isField)) fields.joinToString("") { it.joinToString("\t", postfix = "\n") } else null
+    }
+}
+gradle.projectsLoaded { reportRootProject = rootProject }
+
+if (gradle.parent == null) {
+    gradle.startParameter.setTaskNames(gradle.startParameter.taskNames + ":oahuReport")
+    val home = gradle.gradleUserHomeDir.path
+    gradle.rootProject {
+        val folder = File(oahuWork, "report")
+        // Empty when the run cannot be reported. The main build's part comes first, as its build path, ":", sorts first.
+        val text = providers.provider {
+            val parts = reportParts.toSortedMap().values.map { it.get() }
+            if (null in parts || !isField(home)) "" else "oahu-gradle-report\t1\nuser-home\t$home\n" + parts.joinToString("")
+        }
+        tasks.register("oahuReport") {
+            inputs.property("report", text)
+            outputs.file(File(folder, "current.txt"))
+            doLast {
+                val current = folder.toPath().resolve("current.txt")
+                val report = text.get()
+                if (report.isEmpty()) {
+                    java.nio.file.Files.deleteIfExists(current)
+                } else {
+                    val next = folder.toPath().resolve("next.txt")
+                    java.nio.file.Files.createDirectories(folder.toPath())
+                    java.nio.file.Files.write(next, report.toByteArray(Charsets.UTF_8))
+                    java.nio.file.Files.move(next, current, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+                }
+            }
+        }
+    }
+}
+
 // The Android plugin adds the variant's tasks and configurations after the module's script ran, so the task finds them
 // when it is configured, as the task graph is built, and not when it is registered.
 fun registerHandBack(project: Project) {
