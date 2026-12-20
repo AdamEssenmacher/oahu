@@ -40,7 +40,55 @@ def keep(tree):
             pass
 
 
+# On the API 36 emulator Android's "System UI isn't responding" dialog can cover the app from before the first check,
+# and it stays until a button is pressed even after System UI answers again (#1004). Every read passes it, so each
+# check's first read gets past it and so does one that finds it later. Wait is pressed rather than Close app: Wait only
+# dismisses the dialog, while Close app kills System UI, whose restart redraws the bars and insets on a runner that is
+# already slow. If System UI is still stuck, Android shows the dialog again and the next read presses again, up to
+# system_ui_waits times in one check; after that the check fails with its own message. A press that has not yet taken
+# the dialog away is not repeated for system_ui_settle seconds, so a second tap cannot land on the app behind it.
+system_ui_title = "System UI isn't responding"
+system_ui_waits = 3
+system_ui_settle = 5
+system_ui_pressed = 0
+
+
+def system_ui_wait(root):
+    # Only Android's own dialog for System UI: the title, Close app and Wait by resource id, all of package android.
+    # Any other dialog, the app's own included, is left alone and reads as it did before.
+    ids = {node.get("resource-id"): node for node in root.iter("node") if node.get("package") == "android"}
+    title, wait = ids.get("android:id/alertTitle"), ids.get("android:id/aerr_wait")
+    if (title is not None and title.get("text") == system_ui_title and "android:id/aerr_close" in ids
+            and wait is not None and wait.get("clickable") == "true"):
+        return wait
+    return None
+
+
+def press_wait(wait):
+    global system_ui_pressed
+    if system_ui_pressed >= system_ui_waits:
+        sys.exit(f"Android's {system_ui_title!r} dialog still covers the app after Wait was pressed "
+                 f"{system_ui_pressed} times in this check")
+    system_ui_pressed += 1
+    # One line each time, in the check's output and the job's log, so a run shows how often it happened.
+    print(f"Pressed Wait on Android's {system_ui_title!r} dialog "
+          f"({system_ui_pressed} of at most {system_ui_waits} in this check)", file=sys.stderr, flush=True)
+    tap_node(wait)
+
+
 def read_window():
+    root = read_tree()
+    pressed_at = None
+    while root is not None and (wait := system_ui_wait(root)) is not None:
+        if pressed_at is None or time.monotonic() - pressed_at >= system_ui_settle:
+            press_wait(wait)
+            pressed_at = time.monotonic()
+        time.sleep(0.5)
+        root = read_tree()
+    return [] if root is None else [node for node in root.iter("node") if node.get("package") == package]
+
+
+def read_tree():
     if os.environ.get("OAHU_API28_READER") == "1":
         reply = adb("shell", "am", "instrument", "-w", "com.adamessenmacher.testreader/.Snapshot")
         start = reply.find("<hierarchy")
@@ -49,15 +97,14 @@ def read_window():
         tree = reply[start:]
         if tree.startswith("<hierarchy />"):
             keep("<hierarchy />")
-            return []
+            return None
     else:
         tree = adb("exec-out", "uiautomator", "dump", "/dev/tty")
     if "</hierarchy>" not in tree:
-        return []
+        return None
     tree = tree.split("</hierarchy>")[0] + "</hierarchy>"
     keep(tree)
-    root = ET.fromstring(tree)
-    return [node for node in root.iter("node") if node.get("package") == package]
+    return ET.fromstring(tree)
 
 
 def wait_for(label):
