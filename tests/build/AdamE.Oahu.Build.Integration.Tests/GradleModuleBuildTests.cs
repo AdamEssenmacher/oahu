@@ -540,18 +540,25 @@ public sealed class GradleModuleBuildTests : IDisposable
         Assert.Empty(_gradle.Runs);
     }
 
-    // The root's gradle folder and buildSrc are hashed whole too, so an output folder that is one of them is an error.
+    // The root's gradle folder and buildSrc are inputs whole, a .NET folder in them too: an output folder in one of
+    // them, or one that is one of them, is not refused and hides none of its files, so an edit there reruns Gradle.
+    // A .NET folder can hold either without holding the module only by being that folder.
     [Theory]
-    [InlineData("gradle", "the Gradle build's gradle folder")]
-    [InlineData("buildSrc", "the Gradle build's buildSrc")]
-    public void An_output_folder_that_is_the_roots_gradle_folder_or_buildSrc_is_an_error(string folder, string named)
+    [InlineData("Android/buildSrc/src/main/kotlin/", "buildSrc/src/main/kotlin/Plugin.kt")]
+    [InlineData("Android/gradle/wrapper/", "gradle/wrapper/gradle-wrapper.properties")]
+    [InlineData("Android/buildSrc/", "buildSrc/build.gradle.kts")]
+    [InlineData("Android/gradle/", "gradle/libs.versions.toml")]
+    public void An_output_folder_in_or_at_the_roots_gradle_folder_or_buildSrc_hides_none_of_its_files(string folder, string file)
     {
-        var run = Refused($"-p:OutputPath=Android/{folder}/");
+        var path = Path.Combine(Android, file);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, "one");
+        Build($"-p:OutputPath={folder}").Succeeded();
 
-        Assert.Contains(
-            $"error OAHU262: The OutputPath {Android}{S}{folder}{S} is or holds {named} {Android}{S}{folder}{S}, compared ignoring letter case: ",
-            run.Output, StringComparison.Ordinal);
-        Assert.Empty(_gradle.Runs);
+        File.WriteAllText(path, "two");
+        Build($"-p:OutputPath={folder}").Succeeded();
+
+        Assert.Equal(2, _gradle.Runs.Count);
     }
 
     // A folder of the .NET build's own that is, holds or is in the module's src or libs folder: inside the module a

@@ -57,10 +57,10 @@
         <Error Code="OAHU221" Condition="'$(SupportedOSPlatformVersion)' == '' or $([MSBuild]::VersionLessThan('$(SupportedOSPlatformVersion)', '28'))"
                Text="The app supports Android $(SupportedOSPlatformVersion), and the Oahu runtime needs API level 28 or later. Set SupportedOSPlatformVersion to 28 or later." />
         <!--
-            The .NET build's own folders, which are no inputs of the Gradle run, as _OahuGradleInputs says. One that is
-            or holds a folder the run hashes whole, the module's, the root's gradle folder or buildSrc, would hide its
-            files, and the build would keep an AAR built from older ones: that is OAHU262. The root holds the module, so
-            a folder that holds the root holds the module too. A .NET folder inside the module but outside its src and
+            The .NET build's own folders, which are no inputs of the module's files, as _OahuGradleInputs says. One that
+            is or holds the module's folder would hide its files, and the build would keep an AAR built from older ones:
+            that is OAHU262. The root holds the module, so a folder that holds the root holds the module too. The root's
+            gradle folder and buildSrc are inputs whole, .NET folders in them too, so none is checked. A .NET folder inside the module but outside its src and
             libs is allowed, as a moved obj or bin in a module that is the project's folder. Of the module's src and libs
             any overlap is OAHU262: one that is, holds or is in either, as src/main/, which holds src/main/kotlin; so is
             one in the generated or previews folder where, as by default, that folder is in src, though in the
@@ -83,8 +83,6 @@
             <_OahuGradleWholeFolder Include="$(_OahuGradleModuleFolder)" Name="the Gradle module" Relation="is or holds" />
             <_OahuGradleWholeFolder Include="$([MSBuild]::NormalizeDirectory('$(_OahuGradleModuleFolder)', 'src'))" Name="the Gradle module's src folder" Relation="is, holds or is in" />
             <_OahuGradleWholeFolder Include="$([MSBuild]::NormalizeDirectory('$(_OahuGradleModuleFolder)', 'libs'))" Name="the Gradle module's libs folder" Relation="is, holds or is in" />
-            <_OahuGradleWholeFolder Include="$([MSBuild]::NormalizeDirectory('$(_OahuGradleRoot)', 'gradle'))" Name="the Gradle build's gradle folder" Relation="is or holds" />
-            <_OahuGradleWholeFolder Include="$([MSBuild]::NormalizeDirectory('$(_OahuGradleRoot)', 'buildSrc'))" Name="the Gradle build's buildSrc" Relation="is or holds" />
             <!--
                 Each pair, the module's first. A pair is apart when the .NET folder does not hide the other, and, for
                 src and libs, when the other does not hide the .NET folder either; the pairs left are the error's.
@@ -160,8 +158,8 @@
         - the generated folder and the previews folder, also when they are outside the module's folder or in one of the
           .NET build's own folders;
         - the root's Gradle scripts and properties, oahu.local.properties among them, its gradle folder, which holds the
-          wrapper's files and version catalogs, buildSrc but for what its build writes, and the wrapper's scripts, but
-          for the .NET build's own folders;
+          wrapper's files and version catalogs, buildSrc but for what its build writes, and the wrapper's scripts, each
+          whole, a .NET build's folder in them too, so what the .NET build writes there reruns Gradle;
         - every file of each other build under the root, a folder with a settings script of its own, as an included
           build such as build-logic, but for the .NET build's own folders and the work folder, and for what tools
           write in each of its projects: its build, .gradle, .kotlin, .idea, .cxx, .git and .vs outside
@@ -181,13 +179,14 @@
         <PropertyGroup>
             <!--
                 The .NET build's own folders, BaseIntermediateOutputPath, BaseOutputPath, IntermediateOutputPath and
-                OutputPath, wherever a project moves them, and the work folder, left out of the module's files, of the
-                root's gradle folder and buildSrc, and of each other build's: no Gradle build reads them, and what the
-                .NET build writes there, as the work folder, with the list of inputs, the stamp, the AAR and POM the
-                build holds and each Gradle project's build folder, changes on every build, so as an input it would
-                rerun Gradle each time. A moved base folder is left out whole, every configuration's and framework's
+                OutputPath, wherever a project moves them, and the work folder, left out of the module's files and of
+                each other build's, but not of the root's gradle folder and buildSrc: no Gradle build reads them, and
+                what the .NET build writes there, as the work folder, with the list of inputs, the stamp, the AAR and
+                POM the build holds and each Gradle project's build folder, changes on every build, so as an input it
+                would rerun Gradle each time. A moved base folder is left out whole, every configuration's and framework's
                 folder in it; an IntermediateOutputPath or OutputPath of one configuration or framework is left out
-                only for the build of that one. None may hide those files, as OAHU262 in _OahuGradleSettings checks.
+                only for the build of that one. None may hide the module's files, as OAHU262 in _OahuGradleSettings
+                checks; the gradle folder and buildSrc keep every file, so that none can hide theirs.
             -->
             <_OahuGradleProjectExcludes>@(_OahuGradleOwnFolder->'%(Folder)**');$(_OahuGradleWork)**</_OahuGradleProjectExcludes>
             <_OahuGradleModuleExcludes>$(_OahuGradleModuleFolder)build/**;$(_OahuGradleModuleFolder).gradle/**;$(_OahuGradleModuleFolder).kotlin/**;$(_OahuGradleModuleFolder).idea/**;$(_OahuGradleModuleFolder).cxx/**;$(_OahuGradleModuleFolder)**/.DS_Store;$(_OahuGradleModuleFolder).git/**;$(_OahuGradleModuleFolder).vs/**</_OahuGradleModuleExcludes>
@@ -213,12 +212,11 @@
             <_OahuGradleInput Include="$(_OahuGradleModuleFolder)**/*" Exclude="$(_OahuGradleModuleExcludes)" />
             <_OahuGradleInput Include="$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OahuKotlinGeneratedFolder)'))**/*" />
             <_OahuGradleInput Include="$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OahuKotlinPreviewsFolder)'))**/*" />
-            <_OahuGradleInput Include="$(_OahuGradleRoot)*.gradle.kts;$(_OahuGradleRoot)*.gradle;$(_OahuGradleRoot)*.properties" />
-            <_OahuGradleInput Include="$(_OahuGradleRoot)gradle/**/*" Exclude="$(_OahuGradleProjectExcludes)" />
+            <_OahuGradleInput Include="$(_OahuGradleRoot)*.gradle.kts;$(_OahuGradleRoot)*.gradle;$(_OahuGradleRoot)*.properties;$(_OahuGradleRoot)gradle/**/*" />
             <!-- Each wrapper script that the build has: a build for one system may lack the other's. -->
             <_OahuGradleInput Include="$(_OahuGradleRoot)gradlew" Condition="Exists('$(_OahuGradleRoot)gradlew')" />
             <_OahuGradleInput Include="$(_OahuGradleRoot)gradlew.bat" Condition="Exists('$(_OahuGradleRoot)gradlew.bat')" />
-            <_OahuGradleInput Include="$(_OahuGradleRoot)buildSrc/**/*" Exclude="$(_OahuGradleRoot)buildSrc/build/**;$(_OahuGradleRoot)buildSrc/.gradle/**;$(_OahuGradleRoot)buildSrc/.kotlin/**;$(_OahuGradleProjectExcludes)" />
+            <_OahuGradleInput Include="$(_OahuGradleRoot)buildSrc/**/*" Exclude="$(_OahuGradleRoot)buildSrc/build/**;$(_OahuGradleRoot)buildSrc/.gradle/**;$(_OahuGradleRoot)buildSrc/.kotlin/**" />
             <_OahuGradleInput Include="$(_OahuGradleNestedFiles)" Exclude="$(_OahuGradleNestedExcludes);$(_OahuGradleProjectExcludes)" />
             <_OahuGradleInput Include="@(OahuGradleInput)" />
             <_OahuGradleInput Include="$(MSBuildThisFileFullPath);$(_OahuGradleInit)" />
