@@ -179,6 +179,29 @@ public sealed class GradleBuildFolderTests : IClassFixture<GradleBuildFolderTest
         Assert.Single(Said(output, ":other"));
     }
 
+    // A hook that the project's script registers, as the Android plugin registers its own when it is applied, runs after
+    // the init script's, and reads the work folder's even when it reads it eagerly: what Gradle's projectsEvaluated, which
+    // runs after every project's hooks, would be too late for.
+    [Fact]
+    public void A_hook_that_the_script_registers_reads_the_work_folder()
+    {
+        Other("""
+            afterEvaluate {
+                val mark = layout.buildDirectory.get().file("mark.txt").asFile
+                tasks.register("mark") {
+                    outputs.file(mark)
+                    doLast { mark.writeText("hook") }
+                }
+            }
+            layout.buildDirectory.set(file("out"))
+            """);
+
+        var output = Succeeded(":other:mark");
+
+        Assert.True(File.Exists(InWork("build/projects/other/mark.txt")), output);
+        Assert.False(Directory.Exists(InRoot("other/out")));
+    }
+
     // A folder the project sets in its own afterEvaluate, a hook after the init script's, wins: the documented escape.
     // The folder was the work folder's when the init script's hook ran, so no line names the project.
     [Fact]
@@ -281,17 +304,22 @@ public sealed class GradleBuildFolderTests : IClassFixture<GradleBuildFolderTest
         File.WriteAllText(Path.Combine(android, "gradlew"), _gradle.Wrapper(record));
         Directory.CreateDirectory(Path.Combine(module, "aar"));
         File.WriteAllText(Path.Combine(module, "aar", "AndroidManifest.xml"), """<manifest package="com.example.screens" />""");
+        // As the Android plugin does, the stand-in reads the folder in an afterEvaluate hook that it registers as it is
+        // applied, before the line that sets the folder: so the work folder's must be set again before that hook.
         File.WriteAllText(Path.Combine(module, "build.gradle.kts"), """
             buildscript { dependencies { classpath(files("../fake-android")) } }
             apply(plugin = "com.android.library")
-            layout.buildDirectory.set(file("out"))
             configurations.create("debugRuntimeClasspath")
             tasks.register("compileDebugKotlin")
-            tasks.register<Zip>("bundleDebugAar") {
-                from("aar")
-                archiveFileName.set("Screens-debug.aar")
-                destinationDirectory.set(layout.buildDirectory.dir("outputs/aar"))
+            afterEvaluate {
+                val aar = layout.buildDirectory.get().dir("outputs/aar")
+                tasks.register<Zip>("bundleDebugAar") {
+                    from("aar")
+                    archiveFileName.set("Screens-debug.aar")
+                    destinationDirectory.set(aar)
+                }
             }
+            layout.buildDirectory.set(file("out"))
             """);
         app.Build("-t:Restore").Succeeded();
         var work = Path.Combine(app.Root, "App", "obj", "Debug", AppBuild.Framework, "oahu", "gradle");
