@@ -77,11 +77,13 @@ if (gradle.parent == null) {
 //   user-home  <folder>                      the Gradle user home, whose gradle.properties and init.d take part
 //   build  <folder>                          the root of each build the script ran in: the main build, an included build,
 //                                            a plugin build, used or not, and buildSrc, each once
-//   project  <mark>  <folder>  <script>  <build folder>
-//                                            each project whose script ran, after its build's line: tasks when it had
-//                                            tasks in its build's task graph and no-tasks when not, its build script,
-//                                            which need not exist, and the build folder it uses, read after the scripts
-//                                            ran, so a script's own wins over the work folder's
+//   project  <mark>  <folder>  <script>      each project whose script ran, after its build's line: tasks when it had
+//                                            tasks in its build's task graph and no-tasks when not, and its build script,
+//                                            which need not exist
+// A project's build folder is not in it. A script may set that folder to a value that has none, or that fails to compute,
+// so reading it could fail a run that does not need it; and a folder of a project's own, where it is not the one in the
+// work folder, holds what tools write, which costs at most a Gradle run that was not needed once the folder's files are
+// hashed with the project's, never a stale AAR.
 // Each build runs this script as an instance of its own, and keeps its part of the report in a map of the main build's.
 // A task of the main build, oahuReport, which this script adds to the tasks the run was asked for, writes the whole
 // report in one rename over the last one, so a reader sees all of one or the other. Its text is the task's input, which
@@ -90,15 +92,14 @@ if (gradle.parent == null) {
 // leaves the last report. The parts stay in memory, and not in files of the work folder: a file that the configuration
 // reads is an input of the configuration cache, and a part written anew each run would make every run miss it.
 //
-// The script reads nothing of a project's that the project may still set, and decides nothing about which projects took
-// part, until Gradle computes the task's input: each build's part is a function that reads then which projects it has,
-// which of them ran their script, each one's folder, build script and build folder, and which had tasks in the build's
-// task graph, which is empty in a build that scheduled none. That is after the configuration
-// ended, which Gradle guarantees: when the configuration cache stores the entry, once the task graph is calculated, or as
-// the task runs. So a project that sets its build folder in a hook of its own, or finalizes it on the first read, and one
-// that configure on demand evaluates only as the task graph is built, are reported as they end. The hooks keep only what
-// the function cannot reach by itself: the build's settings and its root project, which Gradle hands to them. That every
-// build's task graph is ready by the time the input is computed, so that its marks are in, is only observed.
+// The report reads of a project only what no script can set: its path, its folder and its build script, which the
+// settings fix, whether its script ran, and its build's task graph. It decides nothing about which projects took part
+// until Gradle computes the task's input: each build's part is a function that reads all of that then, after the
+// configuration ended, which Gradle guarantees: when the configuration cache stores the entry, once the task graph is
+// calculated, or as the task runs. So a project that configure on demand evaluates only as the task graph is built is
+// reported. The hooks keep only what the function cannot reach by itself: the build's settings and its root project,
+// which Gradle hands to them. That every build's task graph is ready by the time the input is computed, so that its marks
+// are in, is only observed; a build that scheduled no task has an empty graph.
 val reportParts: java.util.concurrent.ConcurrentHashMap<String, java.util.function.Supplier<String?>> = run {
     val extra = generateSequence(gradle) { it.parent }.last().extensions.extraProperties
     if (gradle.parent == null) extra.set("oahuReportParts", java.util.concurrent.ConcurrentHashMap<String, java.util.function.Supplier<String?>>())
@@ -111,10 +112,9 @@ val reportParts: java.util.concurrent.ConcurrentHashMap<String, java.util.functi
 // the same.
 var reportRootProject: Project? = null
 
-fun isField(text: String?) = text != null && text.none { it == '\t' || it == '\n' || it == '\r' }
+fun isField(text: String) = text.none { it == '\t' || it == '\n' || it == '\r' }
 
-// A build's part, or null when it cannot be reported: a project whose build folder has no value, as one set from an
-// environment variable that is not set, or a path with a tab or a line break, which cannot be a field. The run then
+// A build's part, or null when it cannot be reported, as a path with a tab or a line break cannot be a field. The run then
 // leaves no report, rather than one the .NET build would misread, and succeeds as it would without the report.
 gradle.settingsEvaluated {
     val settings = this
@@ -126,8 +126,7 @@ gradle.settingsEvaluated {
         val projectsWithTasks = gradle.taskGraph.allTasks.map { it.path }.filterNot { gradle.parent == null && it == ":oahuReport" }
             .map { it.substringBeforeLast(':').ifEmpty { ":" } }.toSet()
         val fields = listOf(listOf("build", settings.rootDir.path)) + projects.map {
-            listOf("project", if (it.path in projectsWithTasks) "tasks" else "no-tasks", it.projectDir.path, it.buildFile.path,
-                it.layout.buildDirectory.orNull?.asFile?.path)
+            listOf("project", if (it.path in projectsWithTasks) "tasks" else "no-tasks", it.projectDir.path, it.buildFile.path)
         }
         if (fields.flatten().all(::isField)) fields.joinToString("") { it.joinToString("\t", postfix = "\n") } else null
     }

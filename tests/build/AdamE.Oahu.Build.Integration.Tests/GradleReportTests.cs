@@ -69,8 +69,8 @@ public sealed class GradleReportTests : IClassFixture<GradleReportTests.RealGrad
 
     private string Header => $"oahu-gradle-report\t1\nuser-home\t{_gradle.UserHome}";
 
-    private static string Project(string mark, string folder, string script, string buildFolder) =>
-        $"project\t{mark}\t{folder}\t{Path.Combine(folder, script)}\t{buildFolder}";
+    private static string Project(string mark, string folder, string script) =>
+        $"project\t{mark}\t{folder}\t{Path.Combine(folder, script)}";
 
     // The report's text with \n between lines, as the init script writes it on every system.
     private string ReportText() => File.ReadAllText(Report);
@@ -80,7 +80,7 @@ public sealed class GradleReportTests : IClassFixture<GradleReportTests.RealGrad
     /// <summary>
     /// Runs Gradle on a task, by default the module's compile task, which also compiles the sibling it depends on.
     /// </summary>
-    private (int ExitCode, string Output) Gradle(bool configurationCache = false, string task = ":module:compileJava") =>
+    private (int ExitCode, string Output) Gradle(bool configurationCache = false, string task = ":module:compileJava", string[]? arguments = null) =>
         _gradle.Run(Root, new Dictionary<string, string>
         {
             ["OAHU_GRADLE_ROOT"] = Root,
@@ -93,12 +93,12 @@ public sealed class GradleReportTests : IClassFixture<GradleReportTests.RealGrad
         [
             "--offline", "--console=plain", "--init-script", AppBuild.Beside("BuildTargets", "oahu-gradle.init.gradle.kts"),
             "--project-cache-dir", InWork("project-cache"), .. configurationCache ? new[] { "--configuration-cache" } : [],
-            task,
+            .. arguments ?? [], task,
         ]);
 
-    private string Succeeded(bool configurationCache = false, string task = ":module:compileJava")
+    private string Succeeded(bool configurationCache = false, string task = ":module:compileJava", string[]? arguments = null)
     {
-        var (exitCode, output) = Gradle(configurationCache, task);
+        var (exitCode, output) = Gradle(configurationCache, task, arguments);
         Assert.True(exitCode == 0, output);
         return output;
     }
@@ -116,19 +116,18 @@ public sealed class GradleReportTests : IClassFixture<GradleReportTests.RealGrad
             Lines(
                 Header,
                 $"build\t{Root}",
-                Project("no-tasks", Root, "build.gradle", InWork("build/root")),
-                Project("tasks", InRoot("module"), "build.gradle.kts", InWork("build/projects/module")),
-                Project("no-tasks", InRoot("other"), "build.gradle.kts", InWork("build/projects/other")),
-                Project("tasks", InRoot("sibling"), "build.gradle.kts", InWork("build/projects/sibling"))),
+                Project("no-tasks", Root, "build.gradle"),
+                Project("tasks", InRoot("module"), "build.gradle.kts"),
+                Project("no-tasks", InRoot("other"), "build.gradle.kts"),
+                Project("tasks", InRoot("sibling"), "build.gradle.kts")),
             ReportText());
         Assert.False(File.Exists(Path.Combine(Work, "report", "next.txt")));
     }
 
-    // A project may set its build folder until its own hooks ran, as at projectsEvaluated, and may finalize it on its first
-    // read: the report reads it only after every hook of the configuration, and so neither freezes it early nor misses
-    // the folder the project ends with.
+    // The report holds no build folder, and reads none: a project that sets its own in a hook of its own, and finalizes it
+    // on the first read, builds as it would without the report, which has its line.
     [Fact]
-    public void A_build_folder_that_a_project_sets_in_its_own_late_hook_is_reported_and_not_frozen_early()
+    public void A_project_that_sets_its_build_folder_in_its_own_late_hook_builds_and_is_reported()
     {
         Write("settings.gradle.kts", """include("module", "sibling", "other")""" + "\n");
         Write("other/build.gradle.kts", """
@@ -138,7 +137,7 @@ public sealed class GradleReportTests : IClassFixture<GradleReportTests.RealGrad
 
         Succeeded();
 
-        Assert.Contains(Project("no-tasks", InRoot("other"), "build.gradle.kts", InRoot("other/out")) + "\n", ReportText());
+        Assert.Contains(Project("no-tasks", InRoot("other"), "build.gradle.kts") + "\n", ReportText());
     }
 
     // Configure on demand evaluates only the projects the tasks asked for need, some only as the task graph is built, as
@@ -163,10 +162,10 @@ public sealed class GradleReportTests : IClassFixture<GradleReportTests.RealGrad
             Lines(
                 Header,
                 $"build\t{Root}",
-                Project("no-tasks", Root, "build.gradle", InWork("build/root")),
-                Project("tasks", InRoot("module"), "build.gradle.kts", InWork("build/projects/module")),
-                Project("tasks", InRoot("other"), "build.gradle.kts", InWork("build/projects/other")),
-                Project("tasks", InRoot("sibling"), "build.gradle.kts", InWork("build/projects/sibling"))),
+                Project("no-tasks", Root, "build.gradle"),
+                Project("tasks", InRoot("module"), "build.gradle.kts"),
+                Project("tasks", InRoot("other"), "build.gradle.kts"),
+                Project("tasks", InRoot("sibling"), "build.gradle.kts")),
             ReportText());
     }
 
@@ -211,31 +210,19 @@ public sealed class GradleReportTests : IClassFixture<GradleReportTests.RealGrad
             Lines(
                 Header,
                 $"build\t{Root}",
-                Project("no-tasks", Root, "build.gradle", InWork("build/root")),
-                Project("tasks", InRoot("module"), "build.gradle.kts", InWork("build/projects/module")),
-                Project("no-tasks", InRoot("other"), "build.gradle.kts", InWork("build/projects/other")),
-                Project("tasks", InRoot("sibling"), "build.gradle.kts", InWork("build/projects/sibling")),
+                Project("no-tasks", Root, "build.gradle"),
+                Project("tasks", InRoot("module"), "build.gradle.kts"),
+                Project("no-tasks", InRoot("other"), "build.gradle.kts"),
+                Project("tasks", InRoot("sibling"), "build.gradle.kts"),
                 $"build\t{InRoot("buildSrc")}",
-                Project("tasks", InRoot("buildSrc"), "build.gradle.kts", InWork("build/projects/buildSrc")),
+                Project("tasks", InRoot("buildSrc"), "build.gradle.kts"),
                 $"build\t{InRoot("lib")}",
-                Project("no-tasks", InRoot("lib"), "build.gradle", InWork("build/projects/lib")),
-                Project("tasks", InRoot("lib/core"), "build.gradle.kts", InWork("build/projects/lib/core")),
+                Project("no-tasks", InRoot("lib"), "build.gradle"),
+                Project("tasks", InRoot("lib/core"), "build.gradle.kts"),
                 $"build\t{InRoot("plugins")}",
-                Project("tasks", InRoot("plugins"), "build.gradle.kts", InWork("build/projects/plugins")),
+                Project("tasks", InRoot("plugins"), "build.gradle.kts"),
                 $"build\t{InRoot("unused")}"),
             ReportText());
-    }
-
-    // The script runs after the init script moved its build folder into the work folder, and its own folder wins.
-    [Fact]
-    public void A_project_that_sets_its_own_build_folder_is_reported_with_that_folder()
-    {
-        Write("settings.gradle.kts", """include("module", "sibling", "other")""" + "\n");
-        Write("other/build.gradle.kts", "plugins { `java-library` }\nlayout.buildDirectory.set(file(\"out\"))\n");
-
-        Succeeded();
-
-        Assert.Contains(Project("no-tasks", InRoot("other"), "build.gradle.kts", InRoot("other/out")) + "\n", ReportText());
     }
 
     // A hit runs no script of the build, the init script's included, but runs the report's task with the text its entry
@@ -259,7 +246,7 @@ public sealed class GradleReportTests : IClassFixture<GradleReportTests.RealGrad
 
         Write("settings.gradle.kts", """includeBuild("lib")""" + "\n" + """include("module", "sibling", "other")""" + "\n");
         Assert.Contains("Configuration cache entry stored.", Succeeded(configurationCache: true), StringComparison.Ordinal);
-        Assert.Contains($"build\t{InRoot("lib")}\n" + Project("no-tasks", InRoot("lib"), "build.gradle", InWork("build/projects/lib")) + "\n", ReportText());
+        Assert.Contains($"build\t{InRoot("lib")}\n" + Project("no-tasks", InRoot("lib"), "build.gradle") + "\n", ReportText());
     }
 
     // The settings script lists the root's folders, which the configuration cache takes as an input: a new folder is a
@@ -276,7 +263,7 @@ public sealed class GradleReportTests : IClassFixture<GradleReportTests.RealGrad
         Write("extra/build.gradle.kts", "plugins { `java-library` }\n");
         Succeeded(configurationCache: true);
 
-        Assert.Contains(Project("no-tasks", InRoot("extra"), "build.gradle.kts", InWork("build/projects/extra")) + "\n", ReportText());
+        Assert.Contains(Project("no-tasks", InRoot("extra"), "build.gradle.kts") + "\n", ReportText());
     }
 
     // The report is written once the task graph is ready, which a failed configuration never reaches.
@@ -306,7 +293,7 @@ public sealed class GradleReportTests : IClassFixture<GradleReportTests.RealGrad
 
         Assert.Contains("> Task :oahuReport", Succeeded(), StringComparison.Ordinal);
 
-        Assert.Contains(Project("no-tasks", Root, "build.gradle", InWork("build/root")) + "\n", ReportText());
+        Assert.Contains(Project("no-tasks", Root, "build.gradle") + "\n", ReportText());
     }
 
     // Gradle keeps two entries for one key: the settings include lib, then not, then again, which reuses the first entry and
@@ -336,8 +323,8 @@ public sealed class GradleReportTests : IClassFixture<GradleReportTests.RealGrad
     public void A_hit_writes_the_marks_of_its_own_entry_and_not_of_the_last_run()
     {
         Write("settings.gradle.kts", """include("module", "sibling", "other")""" + "\n");
-        var module = Project("tasks", InRoot("module"), "build.gradle.kts", InWork("build/projects/module")) + "\n";
-        var other = Project("tasks", InRoot("other"), "build.gradle.kts", InWork("build/projects/other")) + "\n";
+        var module = Project("tasks", InRoot("module"), "build.gradle.kts") + "\n";
+        var other = Project("tasks", InRoot("other"), "build.gradle.kts") + "\n";
         Succeeded(configurationCache: true);
         Succeeded(configurationCache: true, task: ":other:compileJava");
 
@@ -350,20 +337,45 @@ public sealed class GradleReportTests : IClassFixture<GradleReportTests.RealGrad
         Assert.DoesNotContain(module, ReportText());
     }
 
-    // A project's build folder set from a variable that is not set has no value, which the run does not need: it succeeds,
-    // and the last report, which no longer says what took part, is gone.
+    // A project's build folder set from a variable that is not set has no value, and one whose value fails to compute
+    // throws on a read: the run needs neither, and the report reads neither, so each run succeeds and writes its own
+    // report, which the extra project it now includes shows.
     [Fact]
-    public void A_build_folder_with_no_value_leaves_no_report_and_the_build_succeeds()
+    public void A_build_folder_with_no_value_neither_fails_the_run_nor_stops_the_report()
     {
         Write("settings.gradle.kts", """include("module", "sibling", "other")""" + "\n");
         Succeeded();
-        Assert.True(File.Exists(Report));
 
+        Write("settings.gradle.kts", """include("module", "sibling", "other", "extra")""" + "\n");
+        Write("extra/build.gradle.kts", "\n");
         Write("other/build.gradle.kts",
             """layout.buildDirectory.set(layout.projectDirectory.dir(providers.environmentVariable("OAHU_TEST_NOT_SET")))""" + "\n");
         Succeeded();
 
-        Assert.False(File.Exists(Report));
+        Assert.Contains(Project("no-tasks", InRoot("extra"), "build.gradle.kts") + "\n", ReportText());
+        Assert.Contains(Project("no-tasks", InRoot("other"), "build.gradle.kts") + "\n", ReportText());
+    }
+
+    // The same for a build folder whose value throws when computed: the Gradle property it reads is given to the first run
+    // only.
+    [Fact]
+    public void A_build_folder_whose_value_throws_neither_fails_the_run_nor_stops_the_report()
+    {
+        Write("settings.gradle.kts", """include("module", "sibling", "other")""" + "\n");
+        Write("other/build.gradle.kts", """
+            layout.buildDirectory.set(providers.provider {
+                layout.projectDirectory.dir(providers.gradleProperty("otherOutput").get())
+            })
+            """);
+        Succeeded(arguments: ["-PotherOutput=out"]);
+        Assert.Contains(Project("no-tasks", InRoot("other"), "build.gradle.kts") + "\n", ReportText());
+
+        Write("settings.gradle.kts", """include("module", "sibling", "other", "extra")""" + "\n");
+        Write("extra/build.gradle.kts", "\n");
+        Succeeded();
+
+        Assert.Contains(Project("no-tasks", InRoot("extra"), "build.gradle.kts") + "\n", ReportText());
+        Assert.Contains(Project("no-tasks", InRoot("other"), "build.gradle.kts") + "\n", ReportText());
     }
 
     // The report's task runs after the tasks asked for, and not once one of them failed: the last report stays. With
