@@ -179,7 +179,7 @@ internal sealed class AppBuild : IDisposable
         }
     }
 
-    private static string Real(string path)
+    internal static string Real(string path)
     {
         var root = Path.GetPathRoot(path)!;
         var real = root;

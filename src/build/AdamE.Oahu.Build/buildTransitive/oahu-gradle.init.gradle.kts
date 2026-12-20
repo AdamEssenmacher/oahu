@@ -70,6 +70,74 @@ if (gradle.parent == null) {
     }
 }
 
+// The report of what took part in this run, report/current.txt in the work folder, for the .NET build to hash as its
+// inputs. It is UTF-8 lines of tab-separated fields, which MSBuild's ReadLinesFromFile reads with no task of Oahu's,
+// with paths absolute and as Gradle gives them:
+//   oahu-gradle-report  1                    the format's version
+//   user-home  <folder>                      the Gradle user home, whose gradle.properties and init.d take part
+//   build  <folder>                          the root of each build the script ran in: the main build, an included build,
+//                                            a plugin build, used or not, and buildSrc, each once
+//   project  <mark>  <folder>  <script>  <build folder>
+//                                            each project whose script ran, after its build's line: tasks when it had
+//                                            tasks in its build's task graph and no-tasks when not, its build script,
+//                                            which need not exist, and the build folder it uses, read after the scripts
+//                                            ran, so a script's own wins over the work folder's
+// Each build runs this script as an instance of its own, and keeps its part of the report in a map of the main build's,
+// which writes the whole report once its own task graph, the last one, is ready: in one rename over the last report, so a
+// reader sees all of one or the other. A run that fails before then leaves the last report, and one that reuses the
+// configuration cache runs no script and leaves it too, as what took part did not change. The parts stay in memory, and
+// not in files of the work folder: a file that the configuration reads is an input of the configuration cache, and a
+// part written anew each run would make every run miss it.
+val reportParts: java.util.concurrent.ConcurrentHashMap<String, String> = run {
+    val extra = generateSequence(gradle) { it.parent }.last().extensions.extraProperties
+    if (gradle.parent == null) extra.set("oahuReportParts", java.util.concurrent.ConcurrentHashMap<String, String>())
+    // The map's own class is the JDK's, which every build's class loader shares, where a class of this script is not.
+    @Suppress("UNCHECKED_CAST")
+    extra.get("oahuReportParts") as java.util.concurrent.ConcurrentHashMap<String, String>
+}
+// A path with a tab or a line break cannot be a field: such a build's part says so, and the run then leaves no report,
+// rather than one the .NET build would misread.
+val unreportable = "unreportable\n"
+var reportRoot = ""
+val projectsWithTasks = mutableSetOf<String>()
+
+fun stageReport(projects: Iterable<Project>) {
+    val fields = mutableListOf(listOf("build", reportRoot))
+    projects.filter { it.state.executed }.sortedBy { it.path }.mapTo(fields) {
+        listOf("project", if (it.path in projectsWithTasks) "tasks" else "no-tasks", it.projectDir.path, it.buildFile.path,
+            it.layout.buildDirectory.get().asFile.path)
+    }
+    reportParts[gradle.buildPath] =
+        if (fields.flatten().any { field -> field.any { it == '\t' || it == '\n' || it == '\r' } }) unreportable
+        else fields.joinToString("") { it.joinToString("\t", postfix = "\n") }
+}
+
+// A plugin build that nothing uses only evaluates its settings, and its settings script took part all the same.
+gradle.settingsEvaluated {
+    reportRoot = rootDir.path
+    stageReport(emptyList())
+}
+gradle.projectsEvaluated { stageReport(rootProject.allprojects) }
+gradle.taskGraph.whenReady {
+    allTasks.mapTo(projectsWithTasks) { it.project.path }
+    stageReport(gradle.rootProject.allprojects)
+    if (gradle.parent == null) {
+        val folder = File(oahuWork, "report").toPath()
+        val current = folder.resolve("current.txt")
+        val home = gradle.gradleUserHomeDir.path
+        if (unreportable in reportParts.values || home.any { it == '\t' || it == '\n' || it == '\r' }) {
+            java.nio.file.Files.deleteIfExists(current)
+        } else {
+            // The main build's part first, as its build path, ":", sorts first.
+            val report = "oahu-gradle-report\t1\nuser-home\t$home\n" + reportParts.toSortedMap().values.joinToString("")
+            val next = folder.resolve("next.txt")
+            java.nio.file.Files.createDirectories(folder)
+            java.nio.file.Files.write(next, report.toByteArray(Charsets.UTF_8))
+            java.nio.file.Files.move(next, current, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        }
+    }
+}
+
 // The Android plugin adds the variant's tasks and configurations after the module's script ran, so the task finds them
 // when it is configured, as the task graph is built, and not when it is registered.
 fun registerHandBack(project: Project) {
