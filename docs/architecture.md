@@ -2,6 +2,8 @@
 
 > **Status:** this page describes Oahu's design. The [roadmap](roadmap.md) records which parts of it are on `main` and which are still to come. No package is published yet, and a type's name may change before the first preview.
 
+New to Oahu? [How Oahu fits together](concepts.md) gives the model on one short page.
+
 ## The central idea
 
 Oahu keeps an app's view models in C# and writes each screen in the platform's own UI toolkit: SwiftUI on iOS, Jetpack Compose on Android. The two sides meet at a **contract**, and everything between them is generated.

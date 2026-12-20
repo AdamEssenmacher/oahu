@@ -46,7 +46,7 @@ The contract defines a **seam** between your C# view model and the native screen
 
 [![The C# view model connects to the native screen through a generated exporter, a fixed interface, and a generated Swift or Kotlin model. State, events, and lists flow to the screen. Edits and method calls flow back to C#.](https://raw.githubusercontent.com/AdamEssenmacher/oahu/44f4e34b7b61c792b5878537b9a68aff84efc7b5/docs/images/seam.png)](https://raw.githubusercontent.com/AdamEssenmacher/oahu/44f4e34b7b61c792b5878537b9a68aff84efc7b5/docs/images/seam.png)
 
-State, events, and lists travel to the screen. Edits and method calls travel back to C#. Across the seam, Oahu encodes contract values as bytes using a shared [wire format](https://github.com/AdamEssenmacher/oahu/blob/main/docs/wire-format.md). A small, fixed interface carries those messages between .NET and native code in the same app process. Neither your view model nor your screen handles the bytes.
+State, events, and lists travel to the screen. Edits and method calls travel back to C#. Across the seam, Oahu encodes contract values as bytes using a shared [wire format](https://github.com/AdamEssenmacher/oahu/blob/main/docs/wire-format.md). A small, fixed interface carries those messages between .NET and native code in the same app process. Neither your view model nor your screen handles the bytes. [How Oahu fits together](https://github.com/AdamEssenmacher/oahu/blob/main/docs/concepts.md) explains each piece.
 
 ## Keep screens in sync with C#
 
