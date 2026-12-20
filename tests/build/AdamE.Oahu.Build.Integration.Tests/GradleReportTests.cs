@@ -141,6 +141,35 @@ public sealed class GradleReportTests : IClassFixture<GradleReportTests.RealGrad
         Assert.Contains(Project("no-tasks", InRoot("other"), "build.gradle.kts", InRoot("other/out")) + "\n", ReportText());
     }
 
+    // Configure on demand evaluates only the projects the tasks asked for need, some only as the task graph is built, as
+    // :other here, which the module's task depends on by its path: each is reported, and a project whose script never ran
+    // is not.
+    [Fact]
+    public void With_configure_on_demand_each_project_that_was_evaluated_is_reported_and_no_other()
+    {
+        Write("gradle.properties", "org.gradle.configureondemand=true\n");
+        Write("settings.gradle.kts", """include("module", "sibling", "other", "extra")""" + "\n");
+        Write("module/build.gradle.kts", """
+            buildscript { dependencies { classpath(files("../fake-android")) } }
+            apply(plugin = "com.android.library")
+            dependencies { "implementation"(project(":sibling")) }
+            tasks.named("compileJava") { dependsOn(":other:jar") }
+            """);
+        Write("extra/build.gradle.kts", "plugins { `java-library` }\n");
+
+        Succeeded();
+
+        Assert.Equal(
+            Lines(
+                Header,
+                $"build\t{Root}",
+                Project("no-tasks", Root, "build.gradle", InWork("build/root")),
+                Project("tasks", InRoot("module"), "build.gradle.kts", InWork("build/projects/module")),
+                Project("tasks", InRoot("other"), "build.gradle.kts", InWork("build/projects/other")),
+                Project("tasks", InRoot("sibling"), "build.gradle.kts", InWork("build/projects/sibling"))),
+            ReportText());
+    }
+
     // An included build whose project the module depends on, a plugin build whose settings plugin the settings apply, one
     // that nothing uses, which only evaluates its settings, and buildSrc: each is a build of its own, after the main one.
     [Fact]

@@ -90,13 +90,15 @@ if (gradle.parent == null) {
 // leaves the last report. The parts stay in memory, and not in files of the work folder: a file that the configuration
 // reads is an input of the configuration cache, and a part written anew each run would make every run miss it.
 //
-// The script reads nothing of a project's that the project may still set. The hooks below only note which projects
-// there are and which had tasks; each part is a function that reads the build folders, which a project may set, and
-// finalize on the first read, until its own last hook, only when Gradle computes the task's input. That is after the
-// configuration ended, which Gradle guarantees: when the configuration cache stores the entry, once the task graph is
-// calculated, or as the task runs. That every build's task graph is ready by then, so that its marks are in, is only
-// observed. A project's folder and build script are fixed once the settings ran, and a project's state says whether its
-// script ran once the projects were evaluated, so the hooks may read those.
+// The script reads nothing of a project's that the project may still set, and decides nothing about which projects took
+// part, until Gradle computes the task's input: each build's part is a function that reads then which projects it has,
+// which of them ran their script, each one's folder, build script and build folder, and which had tasks in the build's
+// task graph, which is empty in a build that scheduled none. That is after the configuration
+// ended, which Gradle guarantees: when the configuration cache stores the entry, once the task graph is calculated, or as
+// the task runs. So a project that sets its build folder in a hook of its own, or finalizes it on the first read, and one
+// that configure on demand evaluates only as the task graph is built, are reported as they end. The hooks keep only what
+// the function cannot reach by itself: the build's settings and its root project, which Gradle hands to them. That every
+// build's task graph is ready by the time the input is computed, so that its marks are in, is only observed.
 val reportParts: java.util.concurrent.ConcurrentHashMap<String, java.util.function.Supplier<String?>> = run {
     val extra = generateSequence(gradle) { it.parent }.last().extensions.extraProperties
     if (gradle.parent == null) extra.set("oahuReportParts", java.util.concurrent.ConcurrentHashMap<String, java.util.function.Supplier<String?>>())
@@ -105,36 +107,32 @@ val reportParts: java.util.concurrent.ConcurrentHashMap<String, java.util.functi
     @Suppress("UNCHECKED_CAST")
     extra.get("oahuReportParts") as java.util.concurrent.ConcurrentHashMap<String, java.util.function.Supplier<String?>>
 }
-var reportRoot = ""
-val projectsWithTasks = mutableSetOf<String>()
+// A plugin build that nothing uses only evaluates its settings, and loads no project: its settings script took part all
+// the same.
+var reportRootProject: Project? = null
 
 fun isField(text: String?) = text != null && text.none { it == '\t' || it == '\n' || it == '\r' }
 
 // A build's part, or null when it cannot be reported: a project whose build folder has no value, as one set from an
 // environment variable that is not set, or a path with a tab or a line break, which cannot be a field. The run then
 // leaves no report, rather than one the .NET build would misread, and succeeds as it would without the report.
-fun stageReport(projects: List<Project>) {
-    val root = reportRoot
-    val rows = projects.filter { it.state.executed }.sortedBy { it.path }
-        .map { Triple(it.path, listOf("project", it.projectDir.path, it.buildFile.path), it.layout.buildDirectory) }
+gradle.settingsEvaluated {
+    val settings = this
     reportParts[gradle.buildPath] = java.util.function.Supplier {
-        val fields = listOf(listOf("build", root)) + rows.map { (path, project, buildFolder) ->
-            listOf(project[0], if (path in projectsWithTasks) "tasks" else "no-tasks", project[1], project[2], buildFolder.orNull?.asFile?.path)
+        val projects = reportRootProject?.allprojects.orEmpty().filter { it.state.executed }.sortedBy { it.path }
+        // A task's project, from its path, as :sub:compileJava, and not from Task.project, which is not for the
+        // execution, when the input is computed without the configuration cache. The report's own task does not count
+        // as a task of the main build's root project.
+        val projectsWithTasks = gradle.taskGraph.allTasks.map { it.path }.filterNot { gradle.parent == null && it == ":oahuReport" }
+            .map { it.substringBeforeLast(':').ifEmpty { ":" } }.toSet()
+        val fields = listOf(listOf("build", settings.rootDir.path)) + projects.map {
+            listOf("project", if (it.path in projectsWithTasks) "tasks" else "no-tasks", it.projectDir.path, it.buildFile.path,
+                it.layout.buildDirectory.orNull?.asFile?.path)
         }
         if (fields.flatten().all(::isField)) fields.joinToString("") { it.joinToString("\t", postfix = "\n") } else null
     }
 }
-
-// A plugin build that nothing uses only evaluates its settings, and its settings script took part all the same.
-gradle.settingsEvaluated {
-    reportRoot = rootDir.path
-    stageReport(emptyList())
-}
-gradle.projectsEvaluated { stageReport(rootProject.allprojects.toList()) }
-gradle.taskGraph.whenReady {
-    // The report's own task does not count as a task of the main build's root project.
-    allTasks.filterNot { gradle.parent == null && it.path == ":oahuReport" }.mapTo(projectsWithTasks) { it.project.path }
-}
+gradle.projectsLoaded { reportRootProject = rootProject }
 
 if (gradle.parent == null) {
     gradle.startParameter.setTaskNames(gradle.startParameter.taskNames + ":oahuReport")
