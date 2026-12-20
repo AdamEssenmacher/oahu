@@ -31,13 +31,14 @@ def node(attributes, *children):
     return f"<node {attributes}>{''.join(children)}</node>" if children else f"<node {attributes} />"
 
 
-def dialog(title="System UI isn't responding", package="android", wait_id="android:id/aerr_wait"):
+def dialog(title="System UI isn't responding", package="android", wait_id="android:id/aerr_wait",
+           close_id="android:id/aerr_close", clickable="true"):
     # The dialog as uiautomator dumped it in the failed API 36 runs: only the dialog's window, all of package android.
     title_node = node(f'package="{package}" resource-id="android:id/alertTitle" text="{title}" '
                       'bounds="[133,1066][947,1137]"')
-    close = node(f'package="{package}" resource-id="android:id/aerr_close" text="Close app" clickable="true" '
+    close = node(f'package="{package}" resource-id="{close_id}" text="Close app" clickable="true" '
                  'bounds="[70,1176][1010,1302]"')
-    wait = node(f'package="{package}" resource-id="{wait_id}" text="Wait" clickable="true" '
+    wait = node(f'package="{package}" resource-id="{wait_id}" text="Wait" clickable="{clickable}" '
                 'bounds="[70,1302][1010,1428]"')
     panel = node(f'package="{package}" resource-id="android:id/parentPanel" bounds="[70,1019][1010,1449]"',
                  title_node, close, wait)
@@ -130,6 +131,8 @@ class SystemDialogTests(unittest.TestCase):
             "another process's dialog": dialog(title="Reference App isn't responding"),
             "the same ids in the app's package": dialog(package="com.adamessenmacher.referenceapp"),
             "a dialog without Wait": dialog(wait_id="android:id/aerr_report"),
+            "a dialog without Close app": dialog(close_id="android:id/aerr_report"),
+            "a Wait that cannot be pressed": dialog(clickable="false"),
         }
         for name, tree in cases.items():
             with self.subTest(name):
