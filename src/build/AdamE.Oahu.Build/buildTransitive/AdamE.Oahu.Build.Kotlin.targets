@@ -60,29 +60,47 @@
             The .NET build's own folders, which are no inputs of the Gradle run, as _OahuGradleInputs says. One that is
             or holds a folder the run hashes whole, the module's, the root's gradle folder or buildSrc, would hide its
             files, and the build would keep an AAR built from older ones: that is OAHU262. The root holds the module, so
-            a folder that holds the root holds the module too. Whether one holds another is MSBuild's own match of the
-            same glob that leaves it out, folder/** with the folder's trailing separator, so AndroidOut/ does not hold
-            Android/Screens/, and letter case is ignored as there, on every system: on Linux, where android/ and
-            Android/ are two folders, android/** still hides Android/Screens/, so that is OAHU262 too. Not
-            checked are another build under the root, which in one of these folders is no input, as one in bin or obj
-            is not, and the generated and previews folders, which are inputs wherever they are.
+            a folder that holds the root holds the module too. A .NET folder inside the module but outside its src and
+            libs is allowed, as a moved obj or bin in a module that is the project's folder. Of the module's src and libs
+            any overlap is OAHU262: one that is, holds or is in either, as src/main/, which holds src/main/kotlin; so is
+            one in the generated or previews folder where, as by default, that folder is in src, though in the
+            generated folder the generator refuses it first, as OAHU204. Whether one holds another is MSBuild's own
+            match of the same glob that leaves it out, folder/** with the folder's trailing separator, so AndroidOut/
+            does not hold Android/Screens/; whether one is in src or libs is the same match turned round, the .NET
+            folder against src/** or libs/**. Letter case is ignored as there, on every
+            system: on Linux, where android/ and Android/ are two folders, android/** still hides Android/Screens/, so
+            that is OAHU262 too, and the message says the paths were compared ignoring it. Not checked are another
+            build under the root, which in one of these folders is no input, as one in bin or obj is not; the generated
+            and previews folders, which are inputs wherever they are; and any other folder of the module that a .NET
+            folder inside it is or holds, as a source folder of the module's own outside src, which is left out with it
+            and is not reported: a .NET folder inside the module must hold nothing Gradle reads.
         -->
         <ItemGroup>
             <_OahuGradleOwnFolder Include="BaseIntermediateOutputPath" Folder="$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)'))" Condition="'$(BaseIntermediateOutputPath)' != ''" />
             <_OahuGradleOwnFolder Include="BaseOutputPath" Folder="$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseOutputPath)'))" Condition="'$(BaseOutputPath)' != ''" />
             <_OahuGradleOwnFolder Include="IntermediateOutputPath" Folder="$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)'))" Condition="'$(IntermediateOutputPath)' != ''" />
             <_OahuGradleOwnFolder Include="OutputPath" Folder="$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OutputPath)'))" Condition="'$(OutputPath)' != ''" />
-            <_OahuGradleWholeFolder Include="$(_OahuGradleModuleFolder)" Name="the Gradle module" />
-            <_OahuGradleWholeFolder Include="$([MSBuild]::NormalizeDirectory('$(_OahuGradleRoot)', 'gradle'))" Name="the Gradle build's gradle folder" />
-            <_OahuGradleWholeFolder Include="$([MSBuild]::NormalizeDirectory('$(_OahuGradleRoot)', 'buildSrc'))" Name="the Gradle build's buildSrc" />
-            <!-- Each pair, the module's first, and the pairs whose folder the .NET build's does not hide. -->
-            <_OahuGradleOverlap Include="@(_OahuGradleOwnFolder)" Held="%(_OahuGradleWholeFolder.Identity)" Name="%(_OahuGradleWholeFolder.Name)" />
-            <_OahuGradleApart Include="%(_OahuGradleOverlap.Held)" Exclude="%(_OahuGradleOverlap.Folder)**" Held="%(_OahuGradleOverlap.Held)" Property="%(_OahuGradleOverlap.Identity)" />
+            <_OahuGradleWholeFolder Include="$(_OahuGradleModuleFolder)" Name="the Gradle module" Relation="is or holds" />
+            <_OahuGradleWholeFolder Include="$([MSBuild]::NormalizeDirectory('$(_OahuGradleModuleFolder)', 'src'))" Name="the Gradle module's src folder" Relation="is, holds or is in" />
+            <_OahuGradleWholeFolder Include="$([MSBuild]::NormalizeDirectory('$(_OahuGradleModuleFolder)', 'libs'))" Name="the Gradle module's libs folder" Relation="is, holds or is in" />
+            <_OahuGradleWholeFolder Include="$([MSBuild]::NormalizeDirectory('$(_OahuGradleRoot)', 'gradle'))" Name="the Gradle build's gradle folder" Relation="is or holds" />
+            <_OahuGradleWholeFolder Include="$([MSBuild]::NormalizeDirectory('$(_OahuGradleRoot)', 'buildSrc'))" Name="the Gradle build's buildSrc" Relation="is or holds" />
+            <!--
+                Each pair, the module's first. A pair is apart when the .NET folder does not hide the other, and, for
+                src and libs, when the other does not hide the .NET folder either; the pairs left are the error's.
+            -->
+            <_OahuGradleOverlap Include="@(_OahuGradleOwnFolder)" Held="%(_OahuGradleWholeFolder.Identity)" Name="%(_OahuGradleWholeFolder.Name)" Relation="%(_OahuGradleWholeFolder.Relation)" />
             <_OahuGradleOverlap Property="%(Identity)" />
+            <_OahuGradleApart Include="%(_OahuGradleOverlap.Held)" Exclude="%(_OahuGradleOverlap.Folder)**" Held="%(_OahuGradleOverlap.Held)" Property="%(_OahuGradleOverlap.Identity)" />
+            <_OahuGradleOutside Include="%(_OahuGradleOverlap.Folder)" Exclude="%(_OahuGradleOverlap.Held)**" Held="%(_OahuGradleOverlap.Held)" Property="%(_OahuGradleOverlap.Identity)" Condition="'%(_OahuGradleOverlap.Relation)' == 'is, holds or is in'" />
+            <_OahuGradleOutside Include="%(_OahuGradleOverlap.Folder)" Held="%(_OahuGradleOverlap.Held)" Property="%(_OahuGradleOverlap.Identity)" Condition="'%(_OahuGradleOverlap.Relation)' != 'is, holds or is in'" />
+            <_OahuGradleInside Include="@(_OahuGradleOverlap)" />
+            <_OahuGradleInside Remove="@(_OahuGradleOutside)" MatchOnMetadata="Held;Property" MatchOnMetadataOptions="CaseSensitive" />
             <_OahuGradleOverlap Remove="@(_OahuGradleApart)" MatchOnMetadata="Held;Property" MatchOnMetadataOptions="CaseSensitive" />
+            <_OahuGradleOverlap Include="@(_OahuGradleInside)" />
         </ItemGroup>
         <Error Code="OAHU262" Condition="'@(_OahuGradleOverlap)' != ''"
-               Text="The %(_OahuGradleOverlap.Identity) %(_OahuGradleOverlap.Folder) is or holds %(_OahuGradleOverlap.Name) %(_OahuGradleOverlap.Held): the .NET build's own folders are no inputs of the Gradle build, so a change there would not rebuild the module's AAR. Move one of the two folders." />
+               Text="The %(_OahuGradleOverlap.Identity) %(_OahuGradleOverlap.Folder) %(_OahuGradleOverlap.Relation) %(_OahuGradleOverlap.Name) %(_OahuGradleOverlap.Held), compared ignoring letter case: the .NET build's own folders are no inputs of the Gradle build, so a change there would not rebuild the module's AAR. Move one of the two folders." />
         <PropertyGroup>
             <!-- The module's Gradle path: its folder's from the root, :features:screens for features/screens, or ModulePath. -->
             <_OahuGradleModulePath>@(OahuGradleModule->'%(ModulePath)')</_OahuGradleModulePath>

@@ -163,8 +163,9 @@ internal static class NativeRules
     /// <summary>
     /// The Gradle build's own: one of the .NET build's own folders, <c>BaseIntermediateOutputPath</c>,
     /// <c>BaseOutputPath</c>, <c>IntermediateOutputPath</c> or <c>OutputPath</c>, is or holds a folder that the Gradle
-    /// run hashes whole, the module's or the root's <c>gradle</c> or <c>buildSrc</c>. Those folders are no inputs of the
-    /// run, so a change to the module there would not rebuild its AAR.
+    /// run hashes whole, the module's or the root's <c>gradle</c> or <c>buildSrc</c>, or is, holds or is in the module's
+    /// <c>src</c> or <c>libs</c>. Those folders are no inputs of the run, so a change to the module there would not
+    /// rebuild its AAR.
     /// </summary>
     internal const string DotnetFolderHoldsGradleInputs = "OAHU262";
 }

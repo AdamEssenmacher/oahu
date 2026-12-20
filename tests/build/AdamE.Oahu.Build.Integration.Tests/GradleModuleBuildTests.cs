@@ -535,7 +535,7 @@ public sealed class GradleModuleBuildTests : IDisposable
 
         var path = Path.GetFullPath(Path.Combine(_app.Root, "App", folder)).TrimEnd(S) + S;
         Assert.Contains(
-            $"error OAHU262: The {name} {path} is or holds the Gradle module {Module}{S}: the .NET build's own folders are no inputs of the Gradle build, so a change there would not rebuild the module's AAR. Move one of the two folders.",
+            $"error OAHU262: The {name} {path} is or holds the Gradle module {Module}{S}, compared ignoring letter case: the .NET build's own folders are no inputs of the Gradle build, so a change there would not rebuild the module's AAR. Move one of the two folders.",
             run.Output, StringComparison.Ordinal);
         Assert.Empty(_gradle.Runs);
     }
@@ -549,9 +549,56 @@ public sealed class GradleModuleBuildTests : IDisposable
         var run = Refused($"-p:OutputPath=Android/{folder}/");
 
         Assert.Contains(
-            $"error OAHU262: The OutputPath {Android}{S}{folder}{S} is or holds {named} {Android}{S}{folder}{S}: ",
+            $"error OAHU262: The OutputPath {Android}{S}{folder}{S} is or holds {named} {Android}{S}{folder}{S}, compared ignoring letter case: ",
             run.Output, StringComparison.Ordinal);
         Assert.Empty(_gradle.Runs);
+    }
+
+    // A folder of the .NET build's own that is, holds or is in the module's src or libs folder: inside the module a
+    // .NET folder is allowed, but these two hold what Gradle reads, and src/main/ would hide src/main/kotlin though it
+    // neither is nor holds src. One in the previews folder, which is in src by default, is in src too. (One in the
+    // generated folder there is refused first by the generator, as OAHU204, as the .NET build has written to it.)
+    [Theory]
+    [InlineData("BaseIntermediateOutputPath", "Android/Screens/src/", "src")]
+    [InlineData("BaseOutputPath", "Android/Screens/src/", "src")]
+    [InlineData("IntermediateOutputPath", "Android/Screens/src/", "src")]
+    [InlineData("OutputPath", "Android/Screens/src/", "src")]
+    [InlineData("OutputPath", "Android/Screens/src/main/", "src")]
+    [InlineData("IntermediateOutputPath", "Android/Screens/src/debug/kotlin/generated/obj/", "src")]
+    [InlineData("OutputPath", "Android/Screens/libs/", "libs")]
+    [InlineData("OutputPath", "Android/Screens/libs/x/", "libs")]
+    public void A_dotnet_folder_that_is_holds_or_is_in_the_modules_src_or_libs_is_an_error(string name, string value, string folder)
+    {
+        _app.MSBuild("-t:Restore", $"-p:{name}={value}").Succeeded();
+
+        var run = Refused($"-p:{name}={value}");
+
+        var path = Path.GetFullPath(Path.Combine(_app.Root, "App", value)).TrimEnd(S) + S;
+        Assert.Contains(
+            $"error OAHU262: The {name} {path} is, holds or is in the Gradle module's {folder} folder {Module}{S}{folder}{S}, compared ignoring letter case: the .NET build's own folders are no inputs of the Gradle build, so a change there would not rebuild the module's AAR. Move one of the two folders.",
+            run.Output, StringComparison.Ordinal);
+        Assert.Empty(_gradle.Runs);
+    }
+
+    // A .NET folder inside the module but outside its src and libs is allowed, and is no input: what the .NET build
+    // writes there reruns no Gradle, and a source of the module, or a library of its libs, still does.
+    [Theory]
+    [InlineData("out/App.dll", false)]
+    [InlineData("src/main/kotlin/Screen.kt", true)]
+    [InlineData("libs/vendor.jar", true)]
+    public void A_dotnet_folder_inside_the_module_outside_src_and_libs_is_no_input_and_the_modules_files_still_are(string file, bool reruns)
+    {
+        var path = Path.Combine(Module, file);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, "one");
+        Build("-p:OutputPath=Android/Screens/out/").Succeeded();
+        Build("-p:OutputPath=Android/Screens/out/").Succeeded();
+        Assert.Single(_gradle.Runs);
+
+        File.WriteAllText(path, "two");
+        Build("-p:OutputPath=Android/Screens/out/").Succeeded();
+
+        Assert.Equal(reruns ? 2 : 1, _gradle.Runs.Count);
     }
 
     // A folder that differs from the module's parent only in letter case holds the module as MSBuild matches the glob
@@ -563,7 +610,7 @@ public sealed class GradleModuleBuildTests : IDisposable
     {
         var run = Refused("-p:OutputPath=android/");
 
-        Assert.Contains($"error OAHU262: The OutputPath {Path.Combine(_app.Root, "App", "android")}{S} is or holds the Gradle module {Module}{S}: ", run.Output, StringComparison.Ordinal);
+        Assert.Contains($"error OAHU262: The OutputPath {Path.Combine(_app.Root, "App", "android")}{S} is or holds the Gradle module {Module}{S}, compared ignoring letter case: ", run.Output, StringComparison.Ordinal);
         Assert.Empty(_gradle.Runs);
     }
 
@@ -632,10 +679,13 @@ public sealed class GradleModuleBuildTests : IDisposable
         Assert.Equal(2, gradle.Runs.Count);
     }
 
+    // The generated Kotlin in its default folder, in the module's src, which no .NET folder overlaps: the build
+    // builds, and the folder is an input.
     [Fact]
     public void A_changed_contract_reruns_Gradle_as_the_generated_Kotlin_changed()
     {
         Build().Succeeded();
+        Assert.NotEmpty(Directory.EnumerateFiles(Path.Combine(Module, "src", "main", "kotlin", "generated"), "*.kt", SearchOption.AllDirectories));
         _app.WriteContract(AppBuild.Counter.Replace("void Increment();", "void Increment();\n    void Reset();", StringComparison.Ordinal));
 
         Build().Succeeded();
