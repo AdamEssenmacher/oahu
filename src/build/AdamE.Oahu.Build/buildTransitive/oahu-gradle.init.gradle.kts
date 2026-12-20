@@ -8,7 +8,8 @@
 //   OAHU_GRADLE_ARTIFACT  group:artifact:version, the module's coordinates in its POM
 //
 // Each project of the build, and of buildSrc and included builds, builds in a folder of the work folder named after its
-// own folder, so the build folders Android Studio uses are untouched, and two .NET builds never write one folder.
+// own folder, so the build folders Android Studio uses are untouched, and two .NET builds never write one folder; a
+// folder a project's script sets itself does not win over it, as the block that sets it says.
 // The task oahuHandBack, on the module, which must have the variant and compile Kotlin, builds the variant's AAR and
 // writes it, and a POM of the module's direct runtime dependencies at the versions Gradle resolved, as
 // staged/module.aar and staged/module.pom in the work folder. A line that starts with "oahu-error: " is a build error of
@@ -33,6 +34,19 @@ fun realPath(folder: File): String = try { folder.toPath().toRealPath().toString
 val oahuVariant = setting("OAHU_GRADLE_VARIANT")
 val oahuArtifact = setting("OAHU_GRADLE_ARTIFACT").split(':')
 
+// Oahu's folder wins over one a project sets itself. The project's script runs after this block, and a script that sets
+// layout.buildDirectory would win, so the block also sets the work folder's again in an afterEvaluate hook, which it
+// registers before the script runs: the first of the project's hooks once its script ran, before the Android plugin's
+// and the script's own, which use the folder. Gradle's projectsEvaluated is too late, as the Android plugin has used the
+// folder by then. The hook reads nothing of the folder, only sets it: a read can finalize a property the project marked
+// finalizeValueOnRead(), and fails on one whose value is missing or fails to compute. What the script names through the
+// folder lazily, as layout.buildDirectory.dir("x"), follows it into the work folder. What still escapes:
+//   a value the script read eagerly, as layout.buildDirectory.get(), which keeps the script's folder;
+//   a folder set in a later hook, as the project's own afterEvaluate, which wins;
+//   a property that can no longer change, after disallowChanges() or a read of one marked finalizeValueOnRead(), whose
+//   folder stays where the script left it: Gradle's set throws IllegalStateException, the run goes on as it would without
+//   the hook, and one line in Gradle's output names the project and the work folder.
+// Tried with the Android Gradle plugin 9.5.2 on Gradle 9.9.2 only.
 gradle.allprojects {
     val folder = projectDir.canonicalFile
     val relative = folder.relativeToOrNull(oahuRoot)?.invariantSeparatorsPath?.takeUnless { it.startsWith("..") }
@@ -41,7 +55,20 @@ gradle.allprojects {
         "" -> "root"
         else -> "projects/$relative"
     }
-    layout.buildDirectory.set(File(oahuWork, "build/$name"))
+    val oahuFolder = File(oahuWork, "build/$name")
+    layout.buildDirectory.set(oahuFolder)
+    // A script that failed to evaluate fails the run whatever its folder.
+    afterEvaluate {
+        if (state.failure == null) {
+            try {
+                layout.buildDirectory.set(oahuFolder)
+            } catch (e: IllegalStateException) {
+                logger.lifecycle(
+                    "oahu: The build folder of the Gradle project $buildTreePath can no longer be changed, so the .NET build " +
+                        "builds it where the project's script left it, and not in $oahuFolder unless that is the same folder.")
+            }
+        }
+    }
 }
 
 // The main build alone: buildSrc and included builds run this script too, as builds of their own.
