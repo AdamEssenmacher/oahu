@@ -8,7 +8,8 @@
 //   OAHU_GRADLE_ARTIFACT  group:artifact:version, the module's coordinates in its POM
 //
 // Each project of the build, and of buildSrc and included builds, builds in a folder of the work folder named after its
-// own folder, so the build folders Android Studio uses are untouched, and two .NET builds never write one folder.
+// own folder, so the build folders Android Studio uses are untouched, and two .NET builds never write one folder; a
+// folder a project's script sets itself does not win over it, as the block that sets it says.
 // The task oahuHandBack, on the module, which must have the variant and compile Kotlin, builds the variant's AAR and
 // writes it, and a POM of the module's direct runtime dependencies at the versions Gradle resolved, as
 // staged/module.aar and staged/module.pom in the work folder. A line that starts with "oahu-error: " is a build error of
@@ -33,6 +34,18 @@ fun realPath(folder: File): String = try { folder.toPath().toRealPath().toString
 val oahuVariant = setting("OAHU_GRADLE_VARIANT")
 val oahuArtifact = setting("OAHU_GRADLE_ARTIFACT").split(':')
 
+// Oahu's folder wins over one a project sets itself. The project's script runs after this block, and a script that sets
+// layout.buildDirectory would win, so the block also sets the work folder's again in an afterEvaluate hook, which it
+// registers before the script runs: the first of the project's hooks once its script ran, before the Android plugin's
+// and the script's own, which use the folder. Gradle's projectsEvaluated is too late, as the Android plugin has used the
+// folder by then. What the script names through the folder lazily, as layout.buildDirectory.dir("x"), follows it into
+// the work folder. What still escapes:
+//   a value the script read eagerly, as layout.buildDirectory.get(), which keeps the script's folder;
+//   a folder set in a later hook, as the project's own afterEvaluate, which wins;
+//   a property that can no longer change, after disallowChanges() or a read of one marked finalizeValueOnRead(), whose
+//   folder stays, and the run goes on as it would without the hook.
+// Each project whose folder is not the work folder's at that point is named once in Gradle's output, with both folders.
+// Tried with the Android Gradle plugin 9.5.2 on Gradle 9.9.2 only.
 gradle.allprojects {
     val folder = projectDir.canonicalFile
     val relative = folder.relativeToOrNull(oahuRoot)?.invariantSeparatorsPath?.takeUnless { it.startsWith("..") }
@@ -41,7 +54,45 @@ gradle.allprojects {
         "" -> "root"
         else -> "projects/$relative"
     }
-    layout.buildDirectory.set(File(oahuWork, "build/$name"))
+    val oahuFolder = File(oahuWork, "build/$name")
+    layout.buildDirectory.set(oahuFolder)
+    // A script that failed to evaluate fails the run whatever its folder.
+    afterEvaluate { if (state.failure == null) settleBuildFolder(this, oahuFolder) }
+}
+
+// The folder a project's build folder has now, read from a copy of the property's value, which Gradle's own
+// shallowCopy() gives and which is no public API, so that the read neither finalizes a property the project marked
+// finalizeValueOnRead() nor fails on one with no value: its folder, or null in it when it has none; or null when this
+// Gradle has no such copy or the value cannot be computed, and the hook then sets the folder without a word.
+class ChosenFolder(val folder: File?)
+fun chosenFolder(project: Project): ChosenFolder? = try {
+    val property = project.layout.buildDirectory
+    val copy = property.javaClass.getMethod("shallowCopy").invoke(property) as Provider<*>
+    ChosenFolder((copy.orNull as Directory?)?.asFile)
+} catch (e: Exception) {
+    null
+}
+
+// Sets the project's build folder to Oahu's again, and says so when the project had set another. A property that can no
+// longer change keeps its folder: the run goes on, and the line says so.
+fun settleBuildFolder(project: Project, oahuFolder: File) {
+    val wanted = oahuFolder.absoluteFile.normalize()
+    val chosen = chosenFolder(project)
+    if (chosen != null && chosen.folder?.absoluteFile?.normalize() == wanted) return
+    val named = chosen?.let { it.folder?.path ?: "no folder" }
+    val path = project.buildTreePath
+    try {
+        project.layout.buildDirectory.set(oahuFolder)
+        if (named != null) {
+            project.logger.lifecycle(
+                "oahu: The Gradle project $path set its build folder to $named; the .NET build builds it in $wanted. " +
+                    "A value its script read from the folder before then is still the old one.")
+        }
+    } catch (e: IllegalStateException) {
+        project.logger.lifecycle(
+            "oahu: The Gradle project $path set its build folder to ${named ?: "a folder of its own"} and can no longer " +
+                "change it, so the .NET build builds it there and not in $wanted.")
+    }
 }
 
 // The main build alone: buildSrc and included builds run this script too, as builds of their own.
