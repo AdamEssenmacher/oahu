@@ -55,7 +55,7 @@ The first part of this page says how to add and write previews. The [reference](
 
 ## Write a fixture
 
-A fixture drives the real view model, so its preview shows a state the app can reach. It is a public static method marked `[OahuPreview]`, in a `net11.0` library that references `AdamE.Oahu.Testing`. It returns a view model typed as its contract interface, or a [fixed model](#set-values-by-hand) of it.
+A fixture drives the real view model, so its preview shows a state the app can reach. It is a public static method marked `[OahuPreview]`, in a `net11.0` library that references `AdamE.Oahu.Testing`. Neither the method nor the type that declares it is generic. It returns a view model typed as its contract interface, or a [fixed model](#set-values-by-hand) of it.
 
 - **ID.** The attribute's argument is the preview's ID. Without one, the ID is the contract's [native name](contract-model.md#native-names), a dot and the method's name, such as `TasksViewModel.Seeded`. IDs are unique in an assembly, compared ordinally. The native code generator compares the IDs of an app's Swift preview catalogs as Swift compares strings, by canonical equivalence. It refuses two that are one Swift string, such as `"\u00E9"` and `"e\u0301"`. With invariant globalization that comparison is ordinal only. Kotlin's catalogs compare IDs ordinally.
 - **Title.** `Title` is what a gallery shows. Without one, it is the method's name with each underscore as a space, so `Nothing_yet` is `Nothing yet`.
@@ -183,9 +183,10 @@ The capture runs in a process of its own, with the preview project's dependencie
 
 A build captures again only in one of these cases:
 
-- A file in the preview project's output folder is newer than the capture. So a change to a library the fixtures use or to a data file copied there is seen, as is a new version of the build package's runner.
-- A file of that folder is removed or replaced by an older one.
-- The preview project's assembly is at another path, as when the reference changes to another project of the same assembly name.
+- **A file of the preview project's output folder is newer than the capture.** So a change to a library the fixtures use, or to a data file copied there, is seen.
+- **A file of that folder is added, removed or replaced by an older one.** The build records each file's path and modification time, so a file added with a time older than the capture is seen too.
+- **The preview project's assembly is at another path,** as when the reference changes to another project of the same assembly name.
+- **The build package's runner, or the runtime settings file beside it, is newer than the capture.** So a new version of the runner is seen.
 
 ### Builds without captures
 
