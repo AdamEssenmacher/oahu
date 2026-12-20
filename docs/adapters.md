@@ -10,11 +10,11 @@ To run an adapter before you write one, see [How do I reuse an existing view mod
 | --- | --- | --- |
 | A property that raises `PropertyChanged` | `OahuState.FromProperty` | [Adapt a view model](#adapt-a-view-model) |
 | A property the screen edits | `OahuEditable.FromProperty` | [Adapt a view model](#adapt-a-view-model) |
-| A command | `OahuState.FromCanExecute` for whether it can run, and a contract method that calls `Execute` | [Adapt a view model](#adapt-a-view-model) |
+| A command that takes no parameter | `OahuState.FromCanExecute` for whether it can run, and a contract method that calls `Execute` | [Adapt a view model](#adapt-a-view-model) |
 | An `ObservableCollection<T>` | `OahuKeyedList.FromCollection(collection, row)` | [Adapt a view model](#adapt-a-view-model) |
 | A collection property replaced whole | `OahuKeyedList.FromCollection(owner, propertyName, read, row)` | [Adapt a view model](#adapt-a-view-model) |
 | A store that tells of each change in its own way | `KeyedListSource<T>.FromConnection` | [Follow a store of your own](#follow-a-store-of-your-own) |
-| A collection whose items hold their values in Oahu's states | `OahuKeyedList.FromCollection(collection, row)` with a `row` that returns a state | [Build rows from models that hold Oahu's states](#build-rows-from-models-that-hold-oahus-states) |
+| An `ObservableCollection<T>` whose items hold their values in Oahu's states | `OahuKeyedList.FromCollection(collection, row)` with a `row` that returns a state | [Build rows from models that hold Oahu's states](#build-rows-from-models-that-hold-oahus-states) |
 | An Rx or DynamicData view model | No adapter of Oahu's: `OahuState.FromNotification` and `KeyedListSource<T>.FromConnection` are what one is built on | [Rx and DynamicData](#rx-and-dynamicdata) |
 
 ## Adapt a view model
