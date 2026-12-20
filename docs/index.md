@@ -29,6 +29,7 @@ The counter isolates the connection between a native control and C# state. Build
 - [The loop](loop.md): delivery turns, when they run and in what order, faults, and one loop per thread.
 - [Wire format](wire-format.md): the bytes that carry values between C# and native code.
 - [The contract model](contract-model.md): a contract as the generators read it, its native name and numbering, its canonical signature and the contract hash.
+- [Diagnostics](diagnostics.md): every `OAHU` ID, what it reports, and the section that explains it.
 
 ## Project
 
