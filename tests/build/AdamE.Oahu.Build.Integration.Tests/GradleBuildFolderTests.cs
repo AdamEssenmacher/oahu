@@ -242,6 +242,46 @@ public sealed class GradleBuildFolderTests : IClassFixture<GradleBuildFolderTest
         Assert.False(Directory.Exists(InRoot("other/out")));
     }
 
+    // A folder taken from another property, which finalizes on its first read and which the project changes in its own
+    // afterEvaluate: the init script reads neither, so the change still succeeds, and the work folder wins.
+    [Fact]
+    public void A_folder_from_another_property_that_finalizes_on_read_is_not_read()
+    {
+        Other("""
+            val dest = objects.directoryProperty()
+            dest.set(file("out"))
+            dest.finalizeValueOnRead()
+            layout.buildDirectory.set(dest)
+            afterEvaluate { dest.set(file("elsewhere")) }
+            """);
+
+        var output = Succeeded(":other:jar");
+
+        Assert.True(File.Exists(InWork("build/projects/other/libs/other.jar")), output);
+        Assert.False(Directory.Exists(InRoot("other/out")));
+        Assert.False(Directory.Exists(InRoot("other/elsewhere")));
+    }
+
+    // The root gives the module a property of its own that holds the module's work folder; a project evaluated later
+    // changes that property. The init script set the module's folder to the work folder itself, not to the property, so
+    // the change does not move it.
+    [Fact]
+    public void A_shared_property_that_holds_the_work_folder_and_changes_later_does_not_move_the_folder()
+    {
+        Write("build.gradle.kts", """
+            val shared = objects.directoryProperty()
+            shared.set(File(System.getenv("OAHU_GRADLE_WORK"), "build/projects/module"))
+            project(":module") { layout.buildDirectory.set(shared) }
+            extra["shared"] = shared
+            """);
+        Other("""(rootProject.extra["shared"] as DirectoryProperty).set(file("elsewhere"))""");
+
+        var output = Succeeded(":module:jar");
+
+        Assert.True(File.Exists(InWork("build/projects/module/libs/module.jar")), output);
+        Assert.False(Directory.Exists(InRoot("other/elsewhere")));
+    }
+
     // A property that can no longer change keeps the project's folder: the run goes on as without the init script's hook,
     // and one line names the project and the work folder.
     [Theory]
