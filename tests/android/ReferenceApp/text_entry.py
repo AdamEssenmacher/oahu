@@ -88,13 +88,49 @@ def refocus(screen, adb, index, deadline, history):
         time.sleep(0.3)
 
 
+def type_over_hour(screen, adb, hour):
+    """Type a two-digit hour over a time input's focused hour, which the caller has waited for, and return once the
+    screen shows it.
+
+    Two digits move focus from the hour to the minutes, so the field typed into is not read again, as type_text would.
+    The keyboard can still drop the first key on a newly focused field, which leaves one digit in the hour and focus
+    with it. Only when two reads in a row show that is the hour selected and typed again. Once focus has left the hour,
+    nothing more is sent.
+    """
+    keys = escape(hour)
+    history = []
+    for attempt in range(1, attempts + 1):
+        adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
+        adb("shell", "input", "text", keys)
+        deadline = time.monotonic() + wait
+        previous = object()
+        while True:
+            nodes = screen()
+            # As wait_for reads it: once focus moves on, the hour need not be the text field it was.
+            if any(node.get("text") == hour for node in nodes):
+                return
+            held = next((node.get("text", "") for node in fields(nodes) if node.get("focused") == "true"), None)
+            if held is not None and len(held) == 1 and held == previous:
+                break
+            if time.monotonic() >= deadline:
+                found = "no focused text field" if held is None else f"a focused field holding {held!r}"
+                history.append(f"Attempt {attempt} left {found}.")
+                raise failure(f"Expected the screen to show the hour {hour!r}.", history)
+            previous = held
+            time.sleep(0.3)
+        history.append(f"Attempt {attempt} left the focused hour at {held!r} after typing {hour!r}.")
+        if attempt < attempts:
+            print(f"{history[-1]} Typing {hour!r} again, attempt {attempt + 1} of {attempts}.")
+    raise failure(f"Expected the screen to show the hour {hour!r}.", history)
+
+
 def type_text(screen, adb, text, *, prefix="", commit=None):
     """Type text into the focused text field, which the caller has tapped, and return once the field holds it.
 
     Not for text that the app changes or refuses, such as to uppercase: what the field holds is then what a check
     tests, and typing again would hide a wrong result. Nor for a field that moves focus on by itself, such as a time
     input's hour once it holds two digits: on API 36 the field read after typing "11" over the hour then held the
-    minutes, and each retry deleted from the wrong field.
+    minutes, and each retry deleted from the wrong field. type_over_hour is for that field.
 
     prefix     what the field holds before typing and keeps. The text goes at its end, and only what follows it is
                ever deleted.

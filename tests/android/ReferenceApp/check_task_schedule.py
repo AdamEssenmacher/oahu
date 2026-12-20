@@ -3,6 +3,7 @@
 import time
 
 from emulator import adb, launch, reveal, screen, settled, tap, tap_node, wait_for
+from text_entry import type_over_hour
 
 
 def control(description):
@@ -118,11 +119,7 @@ print("PASS start time crossed midnight and all three values survived reopening"
 choose("Daily reminder")
 tap("Keyboard")
 wait_for_hour("09", typing=True)
-# The keys go once, not through text_entry: two digits move focus from the hour to the minutes, so a check of the
-# field typed into would read the minutes and retype into them. The dial shows the hour that was kept.
-adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
-adb("shell", "input", "text", "11")
-wait_for("11")
+type_over_hour(screen, adb, "11")
 tap("Clock")
 wait_for_hour("11", typing=False)
 tap("Cancel")

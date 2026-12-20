@@ -7,7 +7,7 @@ from contextlib import redirect_stdout
 from unittest.mock import patch
 from xml.etree.ElementTree import Element, SubElement
 
-from text_entry import type_text, wait_for_focus
+from text_entry import type_over_hour, type_text, wait_for_focus
 
 
 def on(text):
@@ -319,6 +319,53 @@ class TypingTests(unittest.TestCase):
         self.assertEqual(device.inputs(), [("keyevent", "KEYCODE_MOVE_END"), ("text", "%sdraft"), ("keyevent", "ENTER"),
                                            *retype, ("tap", "540", "360"), *retype])
         self.assertEqual(len(output), 2)
+
+
+
+@patch("text_entry.time.sleep")
+class HourTests(unittest.TestCase):
+    # The hour and minute fields of a time input, as the schedule check's dialog shows them while typing.
+    select = ("keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
+
+    def hour(self, device):
+        output = io.StringIO()
+        with patch("text_entry.time.monotonic", device.now), redirect_stdout(output):
+            type_over_hour(device.screen, device.adb, "11")
+        return output.getvalue().splitlines()
+
+    def test_an_hour_that_arrives_and_moves_focus_on_is_typed_once(self, _):
+        device = Device([(("1", True), ("15", False)), (("11", False), ("15", True))])
+        self.assertEqual(self.hour(device), [])
+        self.assertEqual(device.inputs(), [self.select, ("text", "11")])
+
+    def test_a_lost_first_key_that_leaves_the_hour_focused_is_typed_again(self, _):
+        device = Device([(("1", True), ("15", False)), (("1", True), ("15", False)), (("11", False), ("15", True))])
+        self.assertEqual(self.hour(device), ["Attempt 1 left the focused hour at '1' after typing '11'. "
+                                             "Typing '11' again, attempt 2 of 3."])
+        self.assertEqual(device.inputs(), [self.select, ("text", "11"), self.select, ("text", "11")])
+
+    def test_one_digit_read_once_is_not_typed_again(self, _):
+        # The second key can arrive a read later.
+        device = Device([(("09", True), ("15", False)), (("1", True), ("15", False)), (("11", False), ("15", True))])
+        self.assertEqual(self.hour(device), [])
+        self.assertEqual(device.inputs(), [self.select, ("text", "11")])
+
+    def test_focus_on_the_minutes_sends_nothing_more_and_fails_at_the_deadline(self, _):
+        # Focus has left the hour, so the focused field holds two digits that are not the hour typed.
+        device = Device(itertools.repeat(off("09") + on("15")))
+        with self.assertRaises(AssertionError) as error:
+            self.hour(device)
+        self.assertEqual(str(error.exception), "Expected the screen to show the hour '11'. "
+                         "Attempt 1 left a focused field holding '15'.")
+        self.assertEqual(device.inputs(), [self.select, ("text", "11")])
+
+    def test_an_hour_left_at_one_digit_every_time_fails_after_three_attempts(self, _):
+        device = Device(itertools.repeat(on("1") + off("15")))
+        with self.assertRaises(AssertionError) as error:
+            self.hour(device)
+        self.assertEqual(str(error.exception), "Expected the screen to show the hour '11'. " + " ".join(
+            f"Attempt {n} left the focused hour at '1' after typing '11'." for n in (1, 2, 3)))
+        self.assertEqual(device.inputs(), [self.select, ("text", "11")] * 3)
 
 
 if __name__ == "__main__":
