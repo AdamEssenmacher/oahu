@@ -163,15 +163,6 @@ class TypingTests(unittest.TestCase):
         self.assertEqual(device.inputs(), [("keyevent", "KEYCODE_MOVE_END"), ("text", "%sdraft")])
         self.assertEqual(output.getvalue(), "")
 
-    def test_select_all_types_over_the_value_and_reads_that_field_after_focus_moves(self, _):
-        # The hour and minute fields of a time input. A retry clears the hour and types it again.
-        device = Device([(("09", True), ("15", False)), (("1", True), ("15", False)), (("1", True), ("15", False)),
-                         (("1", True), ("15", False)), (("", True), ("15", False)), (("", True), ("15", False)),
-                         (("11", False), ("15", True)), (("11", False), ("15", True))])
-        enter(device, "11", replacing="09")
-        self.assertEqual(device.inputs(), [("keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A"), ("text", "11"),
-                                           ("keyevent", "KEYCODE_MOVE_END", "DEL"), ("text", "11")])
-
     def test_a_field_after_another_text_field_is_read_at_its_own_place(self, _):
         # The focused field follows a title that holds other text throughout. A retry reads and clears that field.
         title = ("Check the proof", False)

@@ -88,24 +88,21 @@ def refocus(screen, adb, index, deadline, history):
         time.sleep(0.3)
 
 
-def type_text(screen, adb, text, *, prefix="", replacing=None, commit=None):
+def type_text(screen, adb, text, *, prefix="", commit=None):
     """Type text into the focused text field, which the caller has tapped, and return once the field holds it.
 
     Not for text that the app changes or refuses, such as to uppercase: what the field holds is then what a check
-    tests, and typing again would hide a wrong result. A field that limits its input, such as a time field's hour,
-    suits it when the app keeps the text as typed.
+    tests, and typing again would hide a wrong result. Nor for a field that moves focus on by itself, such as a time
+    input's hour once it holds two digits: on API 36 the field read after typing "11" over the hour then held the
+    minutes, and each retry deleted from the wrong field.
 
     prefix     what the field holds before typing and keeps. The text goes at its end, and only what follows it is
                ever deleted.
-    replacing  instead, what the field holds before typing, selected and typed over. The select-all key needs
-               `input keycombination`, which API 28 lacks.
     commit     a key that commits the text, such as ENTER. It is sent once the field holds the text, and the field is
                checked again after it.
     """
     keys = escape(text)
     expected = prefix + text
-    if replacing is not None and prefix:
-        raise ValueError("Expected a prefix or text to replace, not both")
     history = []
 
     def record(attempt, held, stage):
@@ -120,11 +117,9 @@ def type_text(screen, adb, text, *, prefix="", replacing=None, commit=None):
         if attempt < attempts:
             print(f"{history[-1]} Typing {text!r} again, attempt {attempt + 1} of {attempts}.")
 
-    before = prefix if replacing is None else replacing
+    before = prefix
     index = focused_field(screen, before, time.monotonic() + wait)
-    if replacing is not None:
-        adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
-    elif prefix:
+    if prefix:
         adb("shell", "input", "keyevent", "KEYCODE_MOVE_END")
     # Each attempt's time starts once the field has focus, so a slow focus leaves the attempt its own.
     deadline = time.monotonic() + wait
