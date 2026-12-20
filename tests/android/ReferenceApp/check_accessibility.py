@@ -3,6 +3,7 @@
 import re
 
 from emulator import adb, button, check_selected, launch, screen, tap, tap_node, wait_for
+from search_delivery import wait_for_title_focus
 
 
 def bounds(node):
@@ -51,6 +52,10 @@ def check():
     if [label for label in labels if button(nodes, label).get("checked") == "true"] != ["Uppercase"]:
         raise AssertionError("Expected exactly one checked policy")
     tap("Title")
+    # As "abc\n" does in the iOS check, Enter saves while the field may still be settling "abc" to "ABC". So the keys go
+    # once with no read between them and are never typed again: a title that settles wrong is saved wrong and fails.
+    # Only focus is waited for first, as the editing check does.
+    wait_for_title_focus(screen)
     adb("shell", "input", "text", "abc")
     adb("shell", "input", "keyevent", "ENTER")
     wait_for("Saved: ABC")

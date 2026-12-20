@@ -4,6 +4,7 @@ import re
 import time
 
 from emulator import adb, button, launch, screen, tap, tap_node, wait_for
+from text_entry import type_text
 
 
 def back():
@@ -29,8 +30,7 @@ tap("Projects")
 tap("Field guide")
 tap("New task")
 tap_node(title_field())
-adb("shell", "input", "text", "Check%sthe%sproof")
-wait_for("Check the proof")
+type_text(screen, adb, "Check the proof")
 width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
 _, top, _, bottom = map(int, re.findall(r"\d+", wait_for("New task").get("bounds")))
 x = str(width // 2)

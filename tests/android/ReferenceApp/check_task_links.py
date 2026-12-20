@@ -1,6 +1,7 @@
 """Exercise the registered task URL handler on cold launch and in the running activity."""
 
 from emulator import adb, open_task_link, package, screen, tap, tap_node, wait_for
+from text_entry import type_text
 
 proof = "studio-proof"
 garden = "home-seedlings"
@@ -28,9 +29,7 @@ print("PASS cold link, invalid URLs ignored, repeated warm link preserved state 
 open_task_link(proof)
 tap("Rename in place")
 tap("Check the proof")
-adb("shell", "input", "keyevent", "KEYCODE_MOVE_END")
-adb("shell", "input", "text", "%srevised")
-wait_for("Check the proof revised")
+type_text(screen, adb, " revised", prefix="Check the proof")
 open_task_link(garden)
 tap("Keep editing")
 wait_for("Check the proof revised")
@@ -52,7 +51,7 @@ wait_for("Undo Delete")
 tap("New task")
 wait_for("Add")
 tap_node(next(n for n in screen() if n.get("class") == "android.widget.EditText"))
-adb("shell", "input", "text", "Check%sthe%sproof")
+type_text(screen, adb, "Check the proof")
 tap("Add")
 wait_for("Field guide")
 open_task_link(proof)

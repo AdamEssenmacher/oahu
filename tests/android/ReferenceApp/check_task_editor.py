@@ -3,6 +3,7 @@
 import re
 
 from emulator import adb, button, launch, screen, tap, tap_node, wait_for
+from text_entry import type_text, wait_for_focus
 
 
 def event(*args):
@@ -73,9 +74,7 @@ print("PASS clean Back, dirty Back and outside tap")
 
 tap("Fail next save")
 tap("Check the proof")
-event("keyevent", "KEYCODE_MOVE_END")
-event("text", "%srevised")
-wait_for("Check the proof revised")
+type_text(screen, adb, " revised", prefix="Check the proof")
 tap("Save")
 wait_for("Save failed. Your draft is here.")
 wait_for("Saved: Check the proof · 60 min")
@@ -95,6 +94,8 @@ print("PASS failed save retained both fields, retry updated the list and reopene
 tap("Edit task")
 editor(75)
 tap("Check the proof revised")
+# A key sent while the keyboard starts on a newly focused field can be lost, so the keys that empty it wait for focus.
+wait_for_focus(screen, "Check the proof revised")
 event("keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
 event("keyevent", "DEL")
 event("keyevent", "ENTER")

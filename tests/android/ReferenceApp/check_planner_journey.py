@@ -4,6 +4,7 @@ import re
 import time
 
 from emulator import adb, check_selected, launch, package, screen, tap, tap_node, wait_for
+from text_entry import type_text
 
 
 def expect(*labels, absent=()):
@@ -29,10 +30,9 @@ def event(*args):
     adb("shell", "input", *args)
 
 
-def append_title(nodes, suffix):
+def append_title(nodes, title, suffix):
     tap_node(next(n for n in nodes if n.get("class") == "android.widget.EditText"))
-    event("keyevent", "KEYCODE_MOVE_END")
-    event("text", suffix.replace(" ", "%s"))
+    type_text(screen, adb, suffix, prefix=title)
 
 
 def process():
@@ -49,7 +49,7 @@ renamed = draft + " today"
 tap("Projects")
 tap("Field guide")
 tap("New task")
-append_title(expect("Add", "Cancel"), title)
+append_title(expect("Add", "Cancel"), "", title)
 tap("Add")
 wait_for("Field guide")
 tap(title)
@@ -70,8 +70,7 @@ if bounds(named(expanded, "Drag handle"))[1] >= top:
     raise AssertionError("The task sheet did not expand")
 tap_node(named(expanded, "Increase minutes"))
 tap("Fail next save")
-append_title(expect("Minutes: 90"), " outside")
-wait_for(draft)
+append_title(expect("Minutes: 90"), title, " outside")
 tap("Save")
 expect("Save failed. Your draft is here.", "Saved: Night walk · 75 min", draft, "Minutes: 90", "Retry")
 tap("Retry")
@@ -87,8 +86,7 @@ tap("Schedule")
 wait_for("01:30 → 04:00 · 90 min")
 event("keyevent", "BACK")
 tap("Rename in place")
-append_title(expect("Save title", draft), " today")
-wait_for(renamed)
+append_title(expect("Save title", draft), draft, " today")
 tap("Save title")
 expect(renamed, "Remove from Favorites", absent=("Save title",))
 tap("Projects")

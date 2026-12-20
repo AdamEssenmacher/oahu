@@ -3,6 +3,7 @@
 import time
 
 from emulator import adb, launch, reveal, screen, settled, tap, tap_node, wait_for
+from text_entry import type_text
 
 
 def control(description):
@@ -118,9 +119,7 @@ print("PASS start time crossed midnight and all three values survived reopening"
 choose("Daily reminder")
 tap("Keyboard")
 wait_for_hour("09", typing=True)
-adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
-adb("shell", "input", "text", "11")
-wait_for("11")
+type_text(screen, adb, "11", replacing="09")
 tap("Clock")
 wait_for_hour("11", typing=False)
 tap("Cancel")

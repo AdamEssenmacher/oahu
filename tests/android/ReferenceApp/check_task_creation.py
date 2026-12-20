@@ -4,6 +4,7 @@ import re
 
 from emulator import adb, button, launch, screen, tap, tap_node, wait_for
 from swipes import bounds, dismiss_task, swipe_when_ready
+from text_entry import type_text
 
 
 def field(nodes):
@@ -14,7 +15,7 @@ def type_title(title):
     nodes = screen()
     button(nodes, "Add", enabled=False)
     tap_node(field(nodes))
-    adb("shell", "input", "text", title.replace(" ", "%s"))
+    type_text(screen, adb, title)
 
 
 def check_draft(text):
@@ -62,7 +63,7 @@ wait_for("Print copies")
 print("PASS filter cancellation, apply, empty state and reset")
 
 tap_node(field(screen()))
-adb("shell", "input", "text", "COPIES")
+type_text(screen, adb, "COPIES")
 tap("Edit")
 nodes = screen()
 if any(n.get("content-desc", "").startswith("Move ") or n.get("text") == "Check the proof" for n in nodes):
