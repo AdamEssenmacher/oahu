@@ -69,6 +69,48 @@ public sealed class StampReaderTests : IDisposable
         Assert.Equal(built.Path(reference), read.Path);
     }
 
+    // An assembly is read whatever its size. .NET's reader takes the metadata in one of two ways: by a seek and a read
+    // where it is 16 KiB or less, and by a memory map where it is more. The seek lands past the 4 KiB the stream first
+    // reads once the code before the metadata is that long, as a package's assembly usually is. A handle that loses
+    // seeks reads such an assembly wrongly, which CI's Android build found of one left open without waiting.
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(1500, 0)]
+    [InlineData(0, 600)]
+    [InlineData(1500, 600)]
+    public void An_assembly_is_read_whatever_the_size_of_its_code_and_of_its_metadata(int statements, int fields)
+    {
+        var filler = $$"""
+            namespace App;
+
+            public static class Filler
+            {
+            {{string.Concat(Enumerable.Range(0, fields).Select(index => $"    public static int AFieldWithANameLongEnoughToFillTheStringHeap{index};\n"))}}
+                public static int Sum(int number)
+                {
+                    var total = 0;
+            {{string.Concat(Enumerable.Range(0, statements).Select(index => $"        total += number * {index};\n"))}}
+                    return total;
+                }
+            }
+            """;
+        var built = Build("App.Contracts", [Screen, filler]);
+        using (var image = new PEReader(new MemoryStream(built.Image)))
+        {
+            var (start, size) = (image.PEHeaders.MetadataStartOffset, image.PEHeaders.MetadataSize);
+            if (statements > 0)
+                Assert.True(start > 4096, $"The metadata starts at {start}.");
+            Assert.True(fields > 0 ? size > 16 * 1024 : size <= 16 * 1024, $"The metadata is {size} bytes.");
+        }
+
+        var read = StampReader.Read(built.Path(reference: false));
+
+        Assert.Empty(read.Diagnostics);
+        var contract = Assert.Single(read.Contracts);
+        Assert.Equal(("App.IScreenViewModel", built.Signature("App.ScreenViewModelExporter")), (contract.FullName, contract.Signature));
+        Assert.NotNull(read.Mvid);
+    }
+
     // Each vector's contract, compiled together as the generated-code tests compile them: the signature read is the
     // vector's, which the analyzer's tests hold its model to, and the generator's constant, and reads as the vector does.
     [Theory]
@@ -432,12 +474,15 @@ public sealed class StampReaderTests : IDisposable
 
     // What is not an assembly as a compiler writes one: each is unreadable, with no exception and with no more memory
     // than the file's size asks for. A pipe, a file of 2 GiB and portable PDB metadata each say which they are, and a
-    // file a byte shorter is read as any other.
+    // file a byte shorter is read as any other. A pipe that nothing writes to is one as well, and is not waited for.
+    // On Linux and macOS, where the reader opens the file with the system's own open, a file that is missing, a folder
+    // and a file held with no reading shared each say so in the reader's words; on Windows .NET says why.
     public static TheoryData<string> Hostile =>
     [
         "empty", "truncated in the headers", "truncated in the metadata", "not a PE file", "a native image",
         "a PE with no metadata", "a huge signature length", "a huge blob length", "a module", "missing",
-        "a pipe", "2 GiB long", "a byte short of 2 GiB", "portable PDB metadata",
+        "a pipe", "a pipe with no writer", "2 GiB long", "a byte short of 2 GiB", "portable PDB metadata",
+        "a folder", "held with no reading shared",
     ];
 
     [Theory]
@@ -448,7 +493,9 @@ public sealed class StampReaderTests : IDisposable
         var image = File.ReadAllBytes(built.Path(reference: false));
         var path = Path.Combine(_directory.FullName, "hostile.dll");
         string? reason = null;
-        Task? writer = null;
+        // What the test holds open while the file is read.
+        FileStream? held = null;
+        var unix = OperatingSystem.IsLinux() || OperatingSystem.IsMacOS();
         switch (what)
         {
             case "empty":
@@ -480,7 +527,12 @@ public sealed class StampReaderTests : IDisposable
                 break;
             case "a pipe":
                 Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no mkfifo.");
-                writer = await Fifo(path, image);
+                held = await FifoWithWriter(path);
+                reason = "it is a pipe, or another stream that cannot seek.";
+                break;
+            case "a pipe with no writer":
+                Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no mkfifo.");
+                await MakeFifo(path);
                 reason = "it is a pipe, or another stream that cannot seek.";
                 break;
             case "2 GiB long":
@@ -499,15 +551,38 @@ public sealed class StampReaderTests : IDisposable
                 File.WriteAllBytes(path, PortablePdbImage());
                 reason = "it is portable PDB debug metadata, not an assembly.";
                 break;
+            case "missing":
+                reason = unix ? "No such file or directory." : null;
+                break;
+            case "a folder":
+                Directory.CreateDirectory(path);
+                reason = unix ? "it is a folder." : null;
+                break;
+            case "held with no reading shared":
+                // On Linux and macOS the test holds the file by .NET's lock, which the process's setting can turn off.
+                Assert.SkipWhen(unix && LockingIsOff(), "File locking is off in this process, so nothing holds the file.");
+                File.WriteAllBytes(path, image);
+                held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+                reason = unix ? "another process holds it with no reading shared." : null;
+                break;
         }
 
-        var allocated = GC.GetAllocatedBytesForCurrentThread();
-        var read = StampReader.Read(path);
-        allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
-        // The writer's open returns only once a reader's has, so a read that never opens the FIFO fails here rather
-        // than hangs.
-        if (writer is not null)
-            await writer.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        // The read has a thread of its own and a time limit, so that one that never returns, as .NET's open of a FIFO
+        // with no writer does not, fails the test rather than hangs it.
+        AssemblyStamps read;
+        long allocated;
+        using (held)
+        {
+            (read, allocated) = await Task.Run(
+                    () =>
+                    {
+                        var before = GC.GetAllocatedBytesForCurrentThread();
+                        var stamps = StampReader.Read(path);
+                        return (stamps, GC.GetAllocatedBytesForCurrentThread() - before);
+                    },
+                    CancellationToken.None)
+                .WaitAsync(Limit, TestContext.Current.CancellationToken);
+        }
 
         Assert.Empty(read.Contracts);
         var diagnostic = Assert.Single(read.Diagnostics);
@@ -524,31 +599,86 @@ public sealed class StampReaderTests : IDisposable
         Assert.True(allocated < 1024 * 1024 + 4L * image.Length, $"Reading allocated {allocated} bytes.");
     }
 
-    // Makes a FIFO at the path and writes the image into it from another thread, as `cat App.dll > fifo` does. Each
-    // end's open returns once the other end is open. Once this returns the test opens the FIFO, so the writer runs
-    // even if the test is cancelled.
-    private static async Task<Task> Fifo(string path, byte[] image)
+    // .NET's setting that turns its file locks off turns the reader's off as well: a file held with no reading shared
+    // is then read, as .NET's own open reads it. The switch is the process's, so it is set back; nothing else in these
+    // tests reads it, as .NET itself read it once, when the process opened its first file. The test needs a process
+    // where locking is on and the switch is the one to say so: the environment variable, where it says yes or no,
+    // says so over the switch.
+    [Fact]
+    public void A_file_held_with_no_reading_shared_is_read_once_file_locking_is_off()
     {
-        using (var mkfifo = System.Diagnostics.Process.Start("mkfifo", [path]))
-        {
-            await mkfifo.WaitForExitAsync(TestContext.Current.CancellationToken);
-            Assert.Equal(0, mkfifo.ExitCode);
-        }
+        Assert.SkipUnless(
+            OperatingSystem.IsLinux() || OperatingSystem.IsMacOS(), "Only Linux and macOS share a file by a lock that can be turned off.");
+        Assert.SkipWhen(LockingIsOff(), "File locking is off in this process, so nothing holds the file.");
+        var variable = Environment.GetEnvironmentVariable(LockingVariable);
+        Assert.SkipWhen(
+            UnixFile.LockingDisabled(variable, true) == UnixFile.LockingDisabled(variable, false),
+            $"{LockingVariable} says whether files are locked in this process, whatever the switch says.");
+        var path = Build("App.Contracts", [Screen]).Path(reference: false);
+        using var held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+        Assert.Null(StampReader.Read(path).Mvid);
 
-        return Task.Run(
-            () =>
-            {
-                try
-                {
-                    using var pipe = new FileStream(path, FileMode.Open, FileAccess.Write);
-                    pipe.Write(image);
-                }
-                catch (IOException)
-                {
-                    // The reader closed its end first.
-                }
-            },
-            CancellationToken.None);
+        AppContext.SetSwitch(LockingSwitch, true);
+        try
+        {
+            var read = StampReader.Read(path);
+
+            Assert.Empty(read.Diagnostics);
+            Assert.NotNull(read.Mvid);
+        }
+        finally
+        {
+            AppContext.SetSwitch(LockingSwitch, false);
+        }
+    }
+
+    // .NET's setting that turns its file locks off, by its two names.
+    private const string LockingVariable = "DOTNET_SYSTEM_IO_DISABLEFILELOCKING";
+    private const string LockingSwitch = "System.IO.DisableFileLocking";
+
+    // Whether the setting is on in this process, by either name. A test's own hold on a file is then no lock.
+    private static bool LockingIsOff() =>
+        UnixFile.LockingDisabled(
+            Environment.GetEnvironmentVariable(LockingVariable),
+            AppContext.TryGetSwitch(LockingSwitch, out var off) ? off : null);
+
+    // The setting is read as .NET reads it: the environment variable where it says yes or no, in any letter case, and
+    // otherwise the switch, which is off when it is not set.
+    [Theory]
+    [InlineData(null, null, false)]
+    [InlineData(null, true, true)]
+    [InlineData(null, false, false)]
+    [InlineData("1", false, true)]
+    [InlineData("TRUE", null, true)]
+    [InlineData("0", true, false)]
+    [InlineData("False", true, false)]
+    [InlineData("yes", true, true)]
+    [InlineData("", null, false)]
+    public void Whether_file_locking_is_off_is_the_variables_to_say_before_the_switchs(string? variable, bool? @switch, bool off) =>
+        Assert.Equal(off, UnixFile.LockingDisabled(variable, @switch));
+
+    // How long a read or an open may take before the test fails.
+    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(30);
+
+    // Makes a FIFO at the path and opens it for writing, as `cat App.dll > fifo` has it open once a reader has come.
+    // Each end's open returns once the other end is open, so a reader is opened beside the writer and closed once
+    // both are open. That leaves the FIFO with its writer alone, whenever the read under test opens it.
+    private static async Task<FileStream> FifoWithWriter(string path)
+    {
+        await MakeFifo(path);
+        var reader = Task.Run(() => new FileStream(path, FileMode.Open, FileAccess.Read), CancellationToken.None);
+        var writer = Task.Run(() => new FileStream(path, FileMode.Open, FileAccess.Write), CancellationToken.None);
+        var open = await writer.WaitAsync(Limit, TestContext.Current.CancellationToken);
+        (await reader.WaitAsync(Limit, TestContext.Current.CancellationToken)).Dispose();
+        return open;
+    }
+
+    // Makes a FIFO at the path, which nothing has open.
+    private static async Task MakeFifo(string path)
+    {
+        using var mkfifo = System.Diagnostics.Process.Start("mkfifo", [path]);
+        await mkfifo.WaitForExitAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(0, mkfifo.ExitCode);
     }
 
     // A path that is none, or that names no file the system can open, is the assembly's diagnostic, with the path as
