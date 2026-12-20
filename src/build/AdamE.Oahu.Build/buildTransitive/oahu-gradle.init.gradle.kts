@@ -38,13 +38,14 @@ val oahuArtifact = setting("OAHU_GRADLE_ARTIFACT").split(':')
 // layout.buildDirectory would win, so the block also sets the work folder's again in an afterEvaluate hook, which it
 // registers before the script runs: the first of the project's hooks once its script ran, before the Android plugin's
 // and the script's own, which use the folder. Gradle's projectsEvaluated is too late, as the Android plugin has used the
-// folder by then. What the script names through the folder lazily, as layout.buildDirectory.dir("x"), follows it into
-// the work folder. What still escapes:
+// folder by then. The hook reads nothing of the folder, only sets it: a read can finalize a property the project marked
+// finalizeValueOnRead(), and fails on one whose value is missing or fails to compute. What the script names through the
+// folder lazily, as layout.buildDirectory.dir("x"), follows it into the work folder. What still escapes:
 //   a value the script read eagerly, as layout.buildDirectory.get(), which keeps the script's folder;
 //   a folder set in a later hook, as the project's own afterEvaluate, which wins;
 //   a property that can no longer change, after disallowChanges() or a read of one marked finalizeValueOnRead(), whose
-//   folder stays, and the run goes on as it would without the hook.
-// Each project whose folder is not the work folder's at that point is named once in Gradle's output, with both folders.
+//   folder stays where the script left it: Gradle's set throws IllegalStateException, the run goes on as it would without
+//   the hook, and one line in Gradle's output names the project and the work folder.
 // Tried with the Android Gradle plugin 9.5.2 on Gradle 9.9.2 only.
 gradle.allprojects {
     val folder = projectDir.canonicalFile
@@ -57,41 +58,16 @@ gradle.allprojects {
     val oahuFolder = File(oahuWork, "build/$name")
     layout.buildDirectory.set(oahuFolder)
     // A script that failed to evaluate fails the run whatever its folder.
-    afterEvaluate { if (state.failure == null) settleBuildFolder(this, oahuFolder) }
-}
-
-// The folder a project's build folder has now, read from a copy of the property's value, which Gradle's own
-// shallowCopy() gives and which is no public API, so that the read neither finalizes a property the project marked
-// finalizeValueOnRead() nor fails on one with no value: its folder, or null in it when it has none; or null when this
-// Gradle has no such copy or the value cannot be computed, and the hook then sets the folder without a word.
-class ChosenFolder(val folder: File?)
-fun chosenFolder(project: Project): ChosenFolder? = try {
-    val property = project.layout.buildDirectory
-    val copy = property.javaClass.getMethod("shallowCopy").invoke(property) as Provider<*>
-    ChosenFolder((copy.orNull as Directory?)?.asFile)
-} catch (e: Exception) {
-    null
-}
-
-// Sets the project's build folder to Oahu's again, and says so when the project had set another. A property that can no
-// longer change keeps its folder: the run goes on, and the line says so.
-fun settleBuildFolder(project: Project, oahuFolder: File) {
-    val wanted = oahuFolder.absoluteFile.normalize()
-    val chosen = chosenFolder(project)
-    if (chosen != null && chosen.folder?.absoluteFile?.normalize() == wanted) return
-    val named = chosen?.let { it.folder?.path ?: "no folder" }
-    val path = project.buildTreePath
-    try {
-        project.layout.buildDirectory.set(oahuFolder)
-        if (named != null) {
-            project.logger.lifecycle(
-                "oahu: The Gradle project $path set its build folder to $named; the .NET build builds it in $wanted. " +
-                    "A value its script read from the folder before then is still the old one.")
+    afterEvaluate {
+        if (state.failure == null) {
+            try {
+                layout.buildDirectory.set(oahuFolder)
+            } catch (e: IllegalStateException) {
+                logger.lifecycle(
+                    "oahu: The build folder of the Gradle project $buildTreePath can no longer be changed, so the .NET build " +
+                        "builds it where the project's script left it, and not in $oahuFolder unless that is the same folder.")
+            }
         }
-    } catch (e: IllegalStateException) {
-        project.logger.lifecycle(
-            "oahu: The Gradle project $path set its build folder to ${named ?: "a folder of its own"} and can no longer " +
-                "change it, so the .NET build builds it there and not in $wanted.")
     }
 }
 

@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Text.RegularExpressions;
 using Xunit;
 
 namespace AdamE.Oahu.Build.Integration.Tests;
@@ -89,22 +88,14 @@ public sealed class GradleBuildFolderTests : IClassFixture<GradleBuildFolderTest
         return output;
     }
 
-    // The lines of the init script's that name a project, which each start so.
-    private static string[] Said(string output, string project) =>
-        [.. output.ReplaceLineEndings("\n").Split('\n').Where(line => line.StartsWith($"oahu: The Gradle project {project} ", StringComparison.Ordinal))];
-
-    private string Moved(string project, string chosen, string work) =>
-        $"oahu: The Gradle project {project} set its build folder to {chosen}; the .NET build builds it in {work}. " +
-        "A value its script read from the folder before then is still the old one.";
-
-    private string Kept(string project, string chosen, string work) =>
-        $"oahu: The Gradle project {project} set its build folder to {chosen} and can no longer change it, so the .NET build " +
-        $"builds it there and not in {work}.";
+    // The lines the init script writes to Gradle's output, which each start so.
+    private static string[] Said(string output) =>
+        [.. output.ReplaceLineEndings("\n").Split('\n').Where(line => line.StartsWith("oahu: ", StringComparison.Ordinal))];
 
     // The script sets the folder after the init script did, and the init script sets its own again once the script ran:
-    // the jar is in the work folder, nothing is in the project's, and the project is named once with both folders.
+    // the jar is in the work folder, nothing is in the project's, and the init script says nothing, as it reads nothing.
     [Fact]
-    public void A_folder_that_a_projects_script_sets_gives_way_to_the_work_folders_and_is_named_once()
+    public void A_folder_that_a_projects_script_sets_gives_way_to_the_work_folders()
     {
         Other("""layout.buildDirectory.set(file("out"))""");
 
@@ -112,8 +103,29 @@ public sealed class GradleBuildFolderTests : IClassFixture<GradleBuildFolderTest
 
         Assert.True(File.Exists(InWork("build/projects/other/libs/other.jar")), output);
         Assert.False(Directory.Exists(InRoot("other/out")));
-        Assert.Equal([Moved(":other", InRoot("other/out"), InWork("build/projects/other"))], Said(output, ":other"));
-        Assert.Empty(Said(output, ":module"));
+        Assert.Empty(Said(output));
+    }
+
+    // A project that sets no folder gets the same folder set again in the hook, which changes nothing a build shows: no
+    // line, no deprecation with every warning shown, and a configuration cache entry that is stored and then reused.
+    [Fact]
+    public void Setting_the_same_folder_again_changes_nothing_a_build_shows()
+    {
+        Other("");
+        string[] arguments = ["--configuration-cache", "--warning-mode", "all", ":other:jar", ":module:jar"];
+
+        var stored = Succeeded(arguments);
+        var reused = Succeeded(arguments);
+
+        Assert.Contains("Configuration cache entry stored.", stored, StringComparison.Ordinal);
+        Assert.Contains("Configuration cache entry reused.", reused, StringComparison.Ordinal);
+        foreach (var output in new[] { stored, reused })
+        {
+            Assert.DoesNotContain("deprecat", output, StringComparison.OrdinalIgnoreCase);
+            Assert.Empty(Said(output));
+        }
+
+        Assert.True(File.Exists(InWork("build/projects/other/libs/other.jar")), stored);
     }
 
     // A root script that sets every project's folder, its own included, runs before each project's own script: the work
@@ -135,8 +147,6 @@ public sealed class GradleBuildFolderTests : IClassFixture<GradleBuildFolderTest
         Assert.False(Directory.Exists(InRoot("out")));
         Assert.False(Directory.Exists(InRoot("other/out")));
         Assert.False(Directory.Exists(InRoot("module/out")));
-        Assert.Equal([Moved(":", InRoot("out"), InWork("build/root"))], Said(output, ":"));
-        Assert.Equal([Moved(":other", InRoot("other/out"), InWork("build/projects/other"))], Said(output, ":other"));
     }
 
     // An output the script names through the folder lazily is resolved after the folder was set again, and follows it.
@@ -158,8 +168,7 @@ public sealed class GradleBuildFolderTests : IClassFixture<GradleBuildFolderTest
         Assert.False(Directory.Exists(InRoot("other/out")));
     }
 
-    // A value the script read before the folder was set again is the script's folder still: the documented escape, which
-    // the line in Gradle's output explains.
+    // A value the script read before the folder was set again is the script's folder still: the documented escape.
     [Fact]
     public void An_eager_read_of_the_folder_keeps_the_scripts_folder()
     {
@@ -176,7 +185,6 @@ public sealed class GradleBuildFolderTests : IClassFixture<GradleBuildFolderTest
 
         Assert.True(File.Exists(InRoot("other/out/mark.txt")), output);
         Assert.True(File.Exists(InWork("build/projects/other/libs/other.jar")), output);
-        Assert.Single(Said(output, ":other"));
     }
 
     // A hook that the project's script registers, as the Android plugin registers its own when it is applied, runs after
@@ -203,7 +211,6 @@ public sealed class GradleBuildFolderTests : IClassFixture<GradleBuildFolderTest
     }
 
     // A folder the project sets in its own afterEvaluate, a hook after the init script's, wins: the documented escape.
-    // The folder was the work folder's when the init script's hook ran, so no line names the project.
     [Fact]
     public void A_folder_set_in_the_projects_own_afterEvaluate_wins()
     {
@@ -213,20 +220,19 @@ public sealed class GradleBuildFolderTests : IClassFixture<GradleBuildFolderTest
 
         Assert.True(File.Exists(InRoot("other/out/libs/other.jar")), output);
         Assert.False(Directory.Exists(InWork("build/projects/other")));
-        Assert.Empty(Said(output, ":other"));
     }
 
-    // Reading the folder to name it neither finalizes a property marked to finalize on its first read, which the init
-    // script then sets, nor fails on a folder with no value, which it replaces.
+    // The init script reads nothing of the folder, so a property marked to finalize on its first read is still not final
+    // when it sets it, and a folder with no value is replaced: either moves, and the run succeeds.
     [Theory]
     [InlineData("""
         layout.buildDirectory.finalizeValueOnRead()
         layout.buildDirectory.set(file("out"))
-        """, "other/out")]
+        """)]
     [InlineData("""
         layout.buildDirectory.set(providers.environmentVariable("OAHU_TEST_NOT_SET").map { layout.projectDirectory.dir(it) })
-        """, null)]
-    public void The_folder_is_read_without_finalizing_it_or_failing_on_no_value(string lines, string? chosen)
+        """)]
+    public void A_folder_marked_to_finalize_on_read_or_with_no_value_moves(string lines)
     {
         Other(lines);
 
@@ -234,11 +240,10 @@ public sealed class GradleBuildFolderTests : IClassFixture<GradleBuildFolderTest
 
         Assert.True(File.Exists(InWork("build/projects/other/libs/other.jar")), output);
         Assert.False(Directory.Exists(InRoot("other/out")));
-        Assert.Equal([Moved(":other", chosen is null ? "no folder" : InRoot(chosen), InWork("build/projects/other"))], Said(output, ":other"));
     }
 
     // A property that can no longer change keeps the project's folder: the run goes on as without the init script's hook,
-    // and the line says why the project builds there.
+    // and one line names the project and the work folder.
     [Theory]
     [InlineData("""
         layout.buildDirectory.set(file("out"))
@@ -257,11 +262,16 @@ public sealed class GradleBuildFolderTests : IClassFixture<GradleBuildFolderTest
 
         Assert.True(File.Exists(InRoot("other/out/libs/other.jar")), output);
         Assert.False(Directory.Exists(InWork("build/projects/other")));
-        Assert.Equal([Kept(":other", InRoot("other/out"), InWork("build/projects/other"))], Said(output, ":other"));
+        Assert.Equal(
+            [
+                "oahu: The build folder of the Gradle project :other can no longer be changed, so the .NET build builds it where " +
+                    $"the project's script left it, and not in {InWork("build/projects/other")} unless that is the same folder.",
+            ],
+            Said(output));
     }
 
     // buildSrc and an included build run the init script as builds of their own, and their projects' folders are the
-    // work folder's as the main build's are, named by their path in the build tree.
+    // work folder's as the main build's are.
     [Fact]
     public void The_projects_of_buildSrc_and_an_included_build_build_in_the_work_folder_too()
     {
@@ -277,8 +287,6 @@ public sealed class GradleBuildFolderTests : IClassFixture<GradleBuildFolderTest
         Assert.True(File.Exists(InWork("build/projects/lib/core/libs/core.jar")), output);
         Assert.False(Directory.Exists(InRoot("buildSrc/out")));
         Assert.False(Directory.Exists(InRoot("lib/core/out")));
-        Assert.Equal([Moved(":buildSrc", InRoot("buildSrc/out"), InWork("build/projects/buildSrc"))], Said(output, ":buildSrc"));
-        Assert.Equal([Moved(":lib:core", InRoot("lib/core/out"), InWork("build/projects/lib/core"))], Said(output, ":lib:core"));
     }
 
     // A .NET build of an app whose module sets its build folder inside its own folder, which is an input of the Gradle
@@ -336,7 +344,6 @@ public sealed class GradleBuildFolderTests : IClassFixture<GradleBuildFolderTest
         Assert.True(File.Exists(Path.Combine(work, "build", "projects", "Screens", "outputs", "aar", "Screens-debug.aar")));
         Assert.True(File.Exists(Path.Combine(work, "module.aar")));
         Assert.False(Directory.Exists(Path.Combine(module, "out")));
-        Assert.Matches(new Regex(@"^oahu: The Gradle project :Screens set its build folder to .*out; ", RegexOptions.Multiline), File.ReadAllText(log));
 
         Build().Succeeded();
         Assert.Equal(1, Runs());
