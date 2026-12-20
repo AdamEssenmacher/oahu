@@ -85,36 +85,44 @@ if (gradle.parent == null) {
 // Each build runs this script as an instance of its own, and keeps its part of the report in a map of the main build's.
 // A task of the main build, oahuReport, which this script adds to the tasks the run was asked for, writes the whole
 // report in one rename over the last one, so a reader sees all of one or the other. Its text is the task's input, which
-// Gradle computes once every build's task graph is ready, and which a configuration cache entry stores: a run that
-// reuses an entry runs no script, but runs the task, which writes the report of the run that stored that entry, whichever
-// entry of the cache folder it is. A run that fails before the task leaves the last report. The parts stay in memory, and
-// not in files of the work folder: a file that the configuration reads is an input of the configuration cache, and a
-// part written anew each run would make every run miss it.
-val reportParts: java.util.concurrent.ConcurrentHashMap<String, String> = run {
+// a configuration cache entry stores: a run that reuses an entry runs no script, but runs the task, which writes the
+// report of the run that stored that entry, whichever entry of the cache folder it is. A run that fails before the task
+// leaves the last report. The parts stay in memory, and not in files of the work folder: a file that the configuration
+// reads is an input of the configuration cache, and a part written anew each run would make every run miss it.
+//
+// The script reads nothing of a project's that the project may still set. The hooks below only note which projects
+// there are and which had tasks; each part is a function that reads the build folders, which a project may set, and
+// finalize on the first read, until its own last hook, only when Gradle computes the task's input. That is after the
+// configuration ended, which Gradle guarantees: when the configuration cache stores the entry, once the task graph is
+// calculated, or as the task runs. That every build's task graph is ready by then, so that its marks are in, is only
+// observed. A project's folder and build script are fixed once the settings ran, and a project's state says whether its
+// script ran once the projects were evaluated, so the hooks may read those.
+val reportParts: java.util.concurrent.ConcurrentHashMap<String, java.util.function.Supplier<String?>> = run {
     val extra = generateSequence(gradle) { it.parent }.last().extensions.extraProperties
-    if (gradle.parent == null) extra.set("oahuReportParts", java.util.concurrent.ConcurrentHashMap<String, String>())
-    // The map's own class is the JDK's, which every build's class loader shares, where a class of this script is not.
+    if (gradle.parent == null) extra.set("oahuReportParts", java.util.concurrent.ConcurrentHashMap<String, java.util.function.Supplier<String?>>())
+    // The map's and the function's classes are the JDK's, which every build's class loader shares, where a class of this
+    // script is not.
     @Suppress("UNCHECKED_CAST")
-    extra.get("oahuReportParts") as java.util.concurrent.ConcurrentHashMap<String, String>
+    extra.get("oahuReportParts") as java.util.concurrent.ConcurrentHashMap<String, java.util.function.Supplier<String?>>
 }
-// A project whose build folder has no value, as one set from an environment variable that is not set, and a path with a
-// tab or a line break, which cannot be a field, make the build's part say so: the run then leaves no report, rather than
-// one the .NET build would misread, and succeeds as it would without the report.
-val unreportable = "unreportable\n"
 var reportRoot = ""
 val projectsWithTasks = mutableSetOf<String>()
 
 fun isField(text: String?) = text != null && text.none { it == '\t' || it == '\n' || it == '\r' }
 
-fun stageReport(projects: Iterable<Project>) {
-    val fields = mutableListOf<List<String?>>(listOf("build", reportRoot))
-    projects.filter { it.state.executed }.sortedBy { it.path }.mapTo(fields) {
-        listOf("project", if (it.path in projectsWithTasks) "tasks" else "no-tasks", it.projectDir.path, it.buildFile.path,
-            it.layout.buildDirectory.orNull?.asFile?.path)
+// A build's part, or null when it cannot be reported: a project whose build folder has no value, as one set from an
+// environment variable that is not set, or a path with a tab or a line break, which cannot be a field. The run then
+// leaves no report, rather than one the .NET build would misread, and succeeds as it would without the report.
+fun stageReport(projects: List<Project>) {
+    val root = reportRoot
+    val rows = projects.filter { it.state.executed }.sortedBy { it.path }
+        .map { Triple(it.path, listOf("project", it.projectDir.path, it.buildFile.path), it.layout.buildDirectory) }
+    reportParts[gradle.buildPath] = java.util.function.Supplier {
+        val fields = listOf(listOf("build", root)) + rows.map { (path, project, buildFolder) ->
+            listOf(project[0], if (path in projectsWithTasks) "tasks" else "no-tasks", project[1], project[2], buildFolder.orNull?.asFile?.path)
+        }
+        if (fields.flatten().all(::isField)) fields.joinToString("") { it.joinToString("\t", postfix = "\n") } else null
     }
-    reportParts[gradle.buildPath] =
-        if (fields.flatten().all(::isField)) fields.joinToString("") { it.joinToString("\t", postfix = "\n") }
-        else unreportable
 }
 
 // A plugin build that nothing uses only evaluates its settings, and its settings script took part all the same.
@@ -122,11 +130,10 @@ gradle.settingsEvaluated {
     reportRoot = rootDir.path
     stageReport(emptyList())
 }
-gradle.projectsEvaluated { stageReport(rootProject.allprojects) }
+gradle.projectsEvaluated { stageReport(rootProject.allprojects.toList()) }
 gradle.taskGraph.whenReady {
     // The report's own task does not count as a task of the main build's root project.
     allTasks.filterNot { gradle.parent == null && it.path == ":oahuReport" }.mapTo(projectsWithTasks) { it.project.path }
-    stageReport(gradle.rootProject.allprojects)
 }
 
 if (gradle.parent == null) {
@@ -136,8 +143,8 @@ if (gradle.parent == null) {
         val folder = File(oahuWork, "report")
         // Empty when the run cannot be reported. The main build's part comes first, as its build path, ":", sorts first.
         val text = providers.provider {
-            if (unreportable in reportParts.values || !isField(home)) ""
-            else "oahu-gradle-report\t1\nuser-home\t$home\n" + reportParts.toSortedMap().values.joinToString("")
+            val parts = reportParts.toSortedMap().values.map { it.get() }
+            if (null in parts || !isField(home)) "" else "oahu-gradle-report\t1\nuser-home\t$home\n" + parts.joinToString("")
         }
         tasks.register("oahuReport") {
             inputs.property("report", text)

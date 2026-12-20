@@ -124,6 +124,23 @@ public sealed class GradleReportTests : IClassFixture<GradleReportTests.RealGrad
         Assert.False(File.Exists(Path.Combine(Work, "report", "next.txt")));
     }
 
+    // A project may set its build folder until its own hooks ran, as at projectsEvaluated, and may finalize it on its first
+    // read: the report reads it only after every hook of the configuration, and so neither freezes it early nor misses
+    // the folder the project ends with.
+    [Fact]
+    public void A_build_folder_that_a_project_sets_in_its_own_late_hook_is_reported_and_not_frozen_early()
+    {
+        Write("settings.gradle.kts", """include("module", "sibling", "other")""" + "\n");
+        Write("other/build.gradle.kts", """
+            layout.buildDirectory.finalizeValueOnRead()
+            gradle.projectsEvaluated { layout.buildDirectory.set(file("out")) }
+            """);
+
+        Succeeded();
+
+        Assert.Contains(Project("no-tasks", InRoot("other"), "build.gradle.kts", InRoot("other/out")) + "\n", ReportText());
+    }
+
     // An included build whose project the module depends on, a plugin build whose settings plugin the settings apply, one
     // that nothing uses, which only evaluates its settings, and buildSrc: each is a build of its own, after the main one.
     [Fact]
