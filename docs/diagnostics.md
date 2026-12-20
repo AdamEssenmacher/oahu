@@ -94,7 +94,7 @@ The native code generator reads the contracts that the app's assemblies register
 
 | ID | What it reports | Explained in |
 | --- | --- | --- |
-| `OAHU200` | **Warning.** An assembly registers no contract, or none of the referenced assemblies does, so there is no native code to generate. | [The native code generator](architecture.md#the-native-code-generator) |
+| `OAHU200` | **Warning.** An assembly the run was given registers no contract, so there is no native code to generate from it; the run still generates from its other assemblies. Or the run was given only references, and none of them registers a contract, so there is nothing to generate at all. | [The native code generator](architecture.md#the-native-code-generator) |
 | `OAHU201` | A contract's registration has no signature: its assembly was built with a version of AdamE.Oahu that does not record one. Rebuild the assembly with the build tool's version of AdamE.Oahu. | Only here |
 | `OAHU202` | A contract's signature is of a version this build tool does not read. Rebuild the assembly with the build tool's version of AdamE.Oahu. | Only here |
 | `OAHU203` | An assembly, or the signature it records for a contract, cannot be read. | [In an app's build](architecture.md#in-an-apps-build) |
@@ -116,8 +116,8 @@ The build targets of `AdamE.Oahu.Build` report these, as [In an app's build](arc
 
 | ID | What it reports | Explained in |
 | --- | --- | --- |
-| `OAHU215` | The generator reported errors, which stops the build before the compiler; or it exited with no error of its own, as when the host cannot run it; or it, or the preview runner, is not where the targets look for it. | [In an app's build](architecture.md#in-an-apps-build) |
-| `OAHU216` | An `OahuNativeLanguage` item has no `Folder` or no `Name`; the app declares more than one `OahuSwiftPackage`, or one that is not a folder with a `Package.swift`; or it declares more than one `OahuGradleModule`, one without its `Package`, or one that is not a folder with a `build.gradle.kts` or a `build.gradle`. | [In an app's build](architecture.md#in-an-apps-build) |
+| `OAHU215` | The generator reported errors, which stops the build before the compiler, or stops `OahuCheckNative`; or it exited with no error of its own, as when the host cannot run it; or it, or the preview runner, is not where the targets look for it. | [In an app's build](architecture.md#in-an-apps-build) |
+| `OAHU216` | An `OahuNativeLanguage` item has no `Folder` or no `Name`, or the `kotlin` one has no `PreviewsFolder` though the app has preview captures; the app declares more than one `OahuSwiftPackage`, or one that is not a folder with a `Package.swift`; or it declares more than one `OahuGradleModule`, one without its `Package`, or one that is not a folder with a `build.gradle.kts` or a `build.gradle`. | [In an app's build](architecture.md#in-an-apps-build) |
 | `OAHU217` | `OahuCheckNative` found generated files that a build would change. | [In an app's build](architecture.md#in-an-apps-build) |
 | `OAHU218` | The project declares a Swift package and is not built for one runtime identifier. | [In an app's build](architecture.md#in-an-apps-build) |
 | `OAHU219` | **Warning.** The build is not on macOS, so it builds no Swift. | [In an app's build](architecture.md#in-an-apps-build) |
@@ -148,7 +148,7 @@ Either language's emitter can report these as it plans its output. Each message 
 
 | ID | What it reports | Explained in |
 | --- | --- | --- |
-| `OAHU260` | The previews could not be captured: a fixture failed; the preview project is not built, or has no dependencies file; two preview projects build an assembly of one name; or the capture wrote nothing, or was ended after `OahuPreviewTimeout`. | [When a fixture fails](previews.md#when-a-fixture-fails), [In an app's build](architecture.md#in-an-apps-build) |
+| `OAHU260` | The previews could not be captured: a fixture failed; the preview project is not built, or has no dependencies file; two preview projects build an assembly of one name; or the capture exited with no error of its own, wrote nothing, or was ended after `OahuPreviewTimeout`. | [When a fixture fails](previews.md#when-a-fixture-fails), [In an app's build](architecture.md#in-an-apps-build) |
 | `OAHU261` | A preview project is referenced without `ReferenceOutputAssembly="false"`. The message gives the line to write. | [Add a preview](previews.md#add-a-preview), [In an app's build](architecture.md#in-an-apps-build) |
 | `OAHU262` | A folder of the .NET build is the Gradle module's folder or holds it, or is, holds or is in the module's `src` or `libs`. The folders are compared ignoring letter case. Move one of the two. | [The Gradle module's build](architecture.md#the-gradle-modules-build) |
 
