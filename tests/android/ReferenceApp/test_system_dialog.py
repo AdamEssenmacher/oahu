@@ -108,11 +108,14 @@ class SystemDialogTests(unittest.TestCase):
             env.pop(name, None)
         if tap_fails:
             env["FAKE_TAP_FAILS"] = "1"
-        # The clock moves only when the script sleeps, so time passes only between reads, as on the device.
-        script = (f"import sys; sys.path.insert(0, {str(here)!r}); import emulator\n"
+        # The clock moves only when the script sleeps, so time passes only between reads, as on the device. It is a
+        # clock of emulator's own and not the time module with its functions replaced: subprocess sleeps through
+        # that module while it waits for adb to exit, which on a slow machine moved the clock and pressed Wait early.
+        script = (f"import sys, types; sys.path.insert(0, {str(here)!r}); import emulator\n"
                   "clock = [0.0]\n"
-                  "emulator.time.monotonic = lambda: clock[0]\n"
-                  "emulator.time.sleep = lambda seconds: clock.__setitem__(0, clock[0] + seconds)\n"
+                  "emulator.time = types.SimpleNamespace(\n"
+                  "    monotonic=lambda: clock[0],\n"
+                  "    sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds))\n"
                   f"{prelude}from emulator import read_window, wait_for\n{steps}")
         run = subprocess.run([sys.executable, "-c", script, "emulator-5554"], env=env, text=True,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
