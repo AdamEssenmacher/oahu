@@ -57,13 +57,16 @@
 
     <!--
         The frameworks that would go into the app, checked before they are copied, on every build that copies:
-        - OAHU263: a framework of Oahu's Swift build, of a project of another version of this package than the app's
-          build has, or a runtime framework that has no version from an app extension, whose AdamE.Oahu.Build is older
-          than these targets. The app's own runtime frameworks with no version are its own, as an app that adds them
-          itself with NativeReference items and builds no Swift package: they are not checked. Each is named once, as
-          the SDK lists an extension's frameworks twice.
-          The app's Frameworks folder holds one framework of a name, so an app and an extension of two versions would
-          run one version's runtime.
+        - OAHU263: for each of Oahu's runtime frameworks, OahuRuntime and OahuSwiftUI, by name, every source of it that
+          would be copied into the app's Frameworks folder, the app itself and each app extension it embeds. One source
+          is not checked, with a version or without: an app that adds the frameworks itself with NativeReference items
+          builds. Two or more must each have a version, the one the Swift build of AdamE.Oahu.Build gives its native
+          references, and all the same one: the folder holds one framework of a name, so the last one copied would be
+          the runtime of all of them. Anything else is OAHU263: versions that differ, one source with a version and one
+          without, or two without from two folders. A source is a framework's file and its version: the SDK lists an
+          extension's frameworks twice, and one file of one version from the app and an extension is one source.
+          A source with no version is named by its folder, as the app's or an app extension's: the SDK's
+          _FrameworksFromAppExtensions lists the extensions' frameworks.
         - OAHU264: two projects' Swift packages of one module, by its name in any letter case, as the folder of the
           app's frameworks ignores case: the SDK copies both into one folder, and the last one's files replace the
           other's.
@@ -72,11 +75,27 @@
             BeforeTargets="_CopyDirectoriesToBundle"
             Condition="'$(IsAppExtension)' != 'true'">
         <ItemGroup>
-            <_OahuOtherVersionFramework Include="@(_DirectoriesToPublish->'%(Filename) of %(OahuProject) at AdamE.Oahu.iOS %(OahuVersion)')"
-                                        Condition="'%(_DirectoriesToPublish.OahuSwiftFramework)' != '' and '%(_DirectoriesToPublish.OahuVersion)' != '$(_OahuIosVersion)'" />
-            <!-- The SDK's own list of the frameworks of the app's extensions, which it adds to _DirectoriesToPublish. -->
-            <_OahuOtherVersionFramework Include="@(_FrameworksFromAppExtensions->'%(Filename) with no version, of an app extension with an older AdamE.Oahu.Build')"
-                                        Condition="'%(_FrameworksFromAppExtensions.OahuSwiftFramework)' == '' and ('%(_FrameworksFromAppExtensions.Filename)' == 'OahuRuntime' or '%(_FrameworksFromAppExtensions.Filename)' == 'OahuSwiftUI')" />
+            <_OahuRuntimeSource Include="@(_DirectoriesToPublish)"
+                                Condition="'%(_DirectoriesToPublish.OahuSwiftFramework)' != '' and ('%(_DirectoriesToPublish.Filename)' == 'OahuRuntime' or '%(_DirectoriesToPublish.Filename)' == 'OahuSwiftUI')">
+                <OahuVersionKey>version %(_DirectoriesToPublish.OahuVersion)</OahuVersionKey>
+                <OahuSourceName>%(_DirectoriesToPublish.OahuProject) at AdamE.Oahu.iOS %(_DirectoriesToPublish.OahuVersion)</OahuSourceName>
+            </_OahuRuntimeSource>
+            <_OahuRuntimeSource Include="@(_FrameworksFromAppExtensions)"
+                                Condition="'%(_FrameworksFromAppExtensions.OahuSwiftFramework)' == '' and ('%(_FrameworksFromAppExtensions.Filename)' == 'OahuRuntime' or '%(_FrameworksFromAppExtensions.Filename)' == 'OahuSwiftUI')">
+                <OahuVersionKey>none</OahuVersionKey>
+                <OahuSourceName>an app extension's, with no version, from %(_FrameworksFromAppExtensions.SourceDirectory)</OahuSourceName>
+            </_OahuRuntimeSource>
+            <_OahuRuntimeSource Include="@(_DirectoriesToPublish)" Exclude="@(_FrameworksFromAppExtensions)"
+                                Condition="'%(_DirectoriesToPublish.OahuSwiftFramework)' == '' and ('%(_DirectoriesToPublish.Filename)' == 'OahuRuntime' or '%(_DirectoriesToPublish.Filename)' == 'OahuSwiftUI')">
+                <OahuVersionKey>none</OahuVersionKey>
+                <OahuSourceName>$(MSBuildProjectName)'s, with no version, from %(_DirectoriesToPublish.SourceDirectory)</OahuSourceName>
+            </_OahuRuntimeSource>
+            <_OahuRuntimeSource Update="@(_OahuRuntimeSource)">
+                <OahuSourceKey>%(Identity) %(OahuVersionKey)</OahuSourceKey>
+            </_OahuRuntimeSource>
+            <!-- Each runtime framework of more than one source whose versions are not one version. -->
+            <_OahuRuntimeClash Include="@(_OahuRuntimeSource)"
+                               Condition="'%(_OahuRuntimeSource.Filename)' != '' and @(_OahuRuntimeSource->'%(OahuSourceKey)'->Distinct()->Count()) &gt; 1 and (@(_OahuRuntimeSource->'%(OahuVersionKey)'->Distinct()->Count()) &gt; 1 or '@(_OahuRuntimeSource->AnyHaveMetadataValue('OahuVersionKey', 'none'))' == 'true')" />
             <_OahuSwiftModuleFramework Include="@(_DirectoriesToPublish)"
                                        Condition="'%(_DirectoriesToPublish.OahuSwiftFramework)' == 'module'">
                 <OahuModuleKey>$([System.String]::Copy('%(_DirectoriesToPublish.Filename)').ToLowerInvariant())</OahuModuleKey>
@@ -88,12 +107,13 @@
             <_OahuSharedModuleFramework Include="@(_OahuSwiftModuleFramework)"
                                         Condition="'%(_OahuSwiftModuleFramework.OahuModuleKey)' != '' and @(_OahuSwiftModuleFramework->'%(SourceDirectory)'->Distinct()->Count()) &gt; 1" />
         </ItemGroup>
-        <Error Code="OAHU263" Condition="'@(_OahuOtherVersionFramework)' != ''"
-               Text="The app's Frameworks folder would hold Oahu's Swift frameworks of another version than the app's AdamE.Oahu.iOS $(_OahuIosVersion): @(_OahuOtherVersionFramework->Distinct(), ', '); and it holds one framework of each name. Reference AdamE.Oahu.iOS and AdamE.Oahu.Build at one version in the app and in each app extension it embeds." />
+        <Error Code="OAHU263" Condition="'%(_OahuRuntimeClash.Filename)' != ''"
+               Text="The app's Frameworks folder would hold one %(_OahuRuntimeClash.Filename).framework of sources that are not of one version: @(_OahuRuntimeClash->'%(OahuSourceName)'->Distinct(), '; '). Reference AdamE.Oahu.iOS and AdamE.Oahu.Build at one version in the app and in each app extension it embeds, and let the packages supply Oahu's runtime frameworks in all of them, or add them by hand with NativeReference in none of them." />
         <Error Code="OAHU264" Condition="'%(_OahuSharedModuleFramework.OahuModuleKey)' != ''"
                Text="The Swift packages of @(_OahuSharedModuleFramework->'%(OahuProject)'->Distinct(), ' and ') have one module name, @(_OahuSharedModuleFramework->'%(Filename)'->Distinct(), ' and '), and the app's Frameworks folder holds one framework of that name, ignoring letter case: the last one copied would replace the other's files. Give each package a module of its own, with its folder's name or OahuSwiftModule." />
         <ItemGroup>
-            <_OahuOtherVersionFramework Remove="@(_OahuOtherVersionFramework)" />
+            <_OahuRuntimeSource Remove="@(_OahuRuntimeSource)" />
+            <_OahuRuntimeClash Remove="@(_OahuRuntimeClash)" />
             <_OahuSwiftModuleFramework Remove="@(_OahuSwiftModuleFramework)" />
             <_OahuSharedModuleFramework Remove="@(_OahuSharedModuleFramework)" />
         </ItemGroup>

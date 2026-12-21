@@ -59,7 +59,7 @@ public sealed class SwiftAppExtensionFrameworkTests : IDisposable
                   {metadata}
                 </_DirectoriesToPublish>
                 <_DirectoriesToPublishInfoPlist Include="{AppBuild.Escaped(Path.Combine(framework.Folder, "Info.plist"))}" />
-                {(framework.Project == "App" ? "" : $"<_FrameworksFromAppExtensions Include=\"{AppBuild.Escaped(Path.Combine(framework.Folder, name))}\">{metadata}</_FrameworksFromAppExtensions>")}
+                {(framework.Project == "App" ? "" : $"<_FrameworksFromAppExtensions Include=\"{AppBuild.Escaped(Path.Combine(framework.Folder, name))}\"><SourceDirectory>{AppBuild.Escaped(framework.Folder)}/</SourceDirectory>{metadata}</_FrameworksFromAppExtensions>")}
                 """;
         }));
         File.WriteAllText(StandIn, $"""
@@ -124,47 +124,75 @@ public sealed class SwiftAppExtensionFrameworkTests : IDisposable
         Assert.True(File.Exists(Note("OahuRuntime")));
     }
 
-    // An extension's frameworks of another version than the app's build, or with no version, as an extension's of a
-    // package that marks none: OAHU263 names each, and nothing is copied.
+    // OAHU263, each row of its rule for one runtime framework's sources: a project, the folder of its framework, and its
+    // version, none when empty. One source is not checked, with a version or without, and one file of one version
+    // listed twice, as the SDK lists an extension's, is one source. Two or more must all have one version: otherwise
+    // OAHU263 names the framework and each source, and nothing is copied. The app's build is of AdamE.Oahu.iOS 1.0,
+    // which is not compared.
     [Theory]
-    [InlineData("0.9")]
-    [InlineData(null)]
-    public void An_extensions_frameworks_of_another_version_are_OAHU263(string? version)
+    [InlineData(false, "App a ")]
+    [InlineData(false, "Share b 0.9")]
+    [InlineData(false, "App a 1.0", "Share b 1.0")]
+    [InlineData(true, "App a 1.0", "Share b 0.9")]
+    [InlineData(true, "App a ", "Share b 1.0")]
+    [InlineData(true, "App a 1.0", "Share b ")]
+    [InlineData(true, "App a ", "Share b ")]
+    [InlineData(false, "Share b 0.9", "Share b 0.9")]
+    [InlineData(false, "Share b ", "Share b ")]
+    public void A_runtime_framework_of_sources_of_more_than_one_version_is_OAHU263(bool refused, params string[] sources)
     {
-        var runtime = Framework("runtime", "OahuRuntime");
-        var old = Framework("runtime-old", "OahuRuntime");
-        WriteStandIn(
-            (Framework("App", "Screens"), "module", "App", "1.0"), (runtime, "runtime", "App", "1.0"),
-            (Framework("Share", "ShareScreens"), version is null ? null : "module", "Share", version),
-            (old, version is null ? null : "runtime", "Share", version));
+        var parsed = sources.Select(source => source.Split(' ')).Select(parts => (
+            Folder: Framework(parts[1], "OahuRuntime"), Project: parts[0], Version: parts[2].Length == 0 ? null : parts[2])).ToArray();
+        WriteStandIn([
+            (Framework("App", "Screens"), "module", "App", "1.0"),
+            .. parsed.Select(source => (source.Folder, source.Version is null ? null : "runtime", source.Project, source.Version)),
+        ]);
 
         var run = Copy();
 
+        if (!refused)
+        {
+            run.Succeeded();
+            Assert.DoesNotContain("OAHU26", run.Output, StringComparison.Ordinal);
+            Assert.True(File.Exists(Note("OahuRuntime")));
+            return;
+        }
+
         Assert.NotEqual(0, run.ExitCode);
         Assert.Single(Regex.Matches(run.Output, "error OAHU263: "));
+        var message = run.Output.Split('\n').Single(line => line.Contains("error OAHU263: ", StringComparison.Ordinal));
+        Assert.Contains("error OAHU263: The app's Frameworks folder would hold one OahuRuntime.framework of sources that are not of one version: ", message, StringComparison.Ordinal);
+        foreach (var source in parsed)
+        {
+            Assert.Contains(
+                source.Version is not null
+                    ? $"{source.Project} at AdamE.Oahu.iOS {source.Version}"
+                    : $"{(source.Project == "App" ? "App's" : "an app extension's")}, with no version, from {source.Folder}/",
+                message, StringComparison.Ordinal);
+        }
         Assert.Contains(
-            "error OAHU263: The app's Frameworks folder would hold Oahu's Swift frameworks of another version than the app's AdamE.Oahu.iOS 1.0: "
-            + (version is null
-                ? "OahuRuntime with no version, of an app extension with an older AdamE.Oahu.Build;"
-                : "ShareScreens of Share at AdamE.Oahu.iOS 0.9, OahuRuntime of Share at AdamE.Oahu.iOS 0.9;")
-            + " and it holds one framework of each name. Reference AdamE.Oahu.iOS and AdamE.Oahu.Build at one version in the app and in each app extension it embeds.",
-            run.Output, StringComparison.Ordinal);
+            ". Reference AdamE.Oahu.iOS and AdamE.Oahu.Build at one version in the app and in each app extension it embeds, and let the packages supply Oahu's runtime frameworks in all of them, or add them by hand with NativeReference in none of them.",
+            message, StringComparison.Ordinal);
         Assert.False(Directory.Exists(Path.Combine(App, "Frameworks")));
     }
 
-    // An app that adds the runtime's frameworks itself, with NativeReference items, and builds no Swift package, as the
-    // iOS host's smoke app does: they have no metadata and are the app's own, so they are no OAHU263, and are copied
-    // and kept as they are.
+    // Each runtime framework is checked by its name: OahuRuntime of one version and OahuSwiftUI of another, each of one
+    // source, are no error; OahuRuntime of two sources of one version beside OahuSwiftUI of two that differ is OAHU263
+    // for OahuSwiftUI alone.
     [Fact]
-    public void An_apps_own_runtime_frameworks_with_no_metadata_are_no_error()
+    public void Each_runtime_framework_is_checked_by_its_name()
     {
-        WriteStandIn((Framework("App", "OahuRuntime"), null, "App", null), (Framework("App", "OahuSwiftUI"), null, "App", null));
+        WriteStandIn(
+            (Framework("a", "OahuRuntime"), "runtime", "App", "1.0"), (Framework("b", "OahuSwiftUI"), "runtime", "Share", "0.9"));
+        Copy().Succeeded();
 
-        var run = Copy().Succeeded();
-
-        Assert.DoesNotContain("OAHU26", run.Output, StringComparison.Ordinal);
-        Assert.True(File.Exists(Note("OahuRuntime")));
-        Assert.True(File.Exists(Note("OahuSwiftUI")));
+        WriteStandIn(
+            (Framework("a", "OahuRuntime"), "runtime", "App", "1.0"), (Framework("b", "OahuRuntime"), "runtime", "Share", "1.0"),
+            (Framework("a", "OahuSwiftUI"), "runtime", "App", "1.0"), (Framework("b", "OahuSwiftUI"), null, "Share", null));
+        var run = Copy();
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Single(Regex.Matches(run.Output, "error OAHU263: "));
+        Assert.Contains("error OAHU263: The app's Frameworks folder would hold one OahuSwiftUI.framework of sources", run.Output, StringComparison.Ordinal);
     }
 
     // Two packages of one module, in any letter case: OAHU264 names the projects and the module, as the first spells it,
