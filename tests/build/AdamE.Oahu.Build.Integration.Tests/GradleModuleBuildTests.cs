@@ -29,7 +29,6 @@ public sealed class GradleModuleBuildTests : IDisposable
                 """,
             appItems: """
                 <OahuGradleModule Include="$(Module)" Package="$(Package)" />
-                <OahuGradleInput Include="Shared/**" />
                 """);
         Directory.CreateDirectory(Module);
         File.WriteAllText(Path.Combine(Module, "build.gradle.kts"), "plugins { }\n");
@@ -297,28 +296,6 @@ public sealed class GradleModuleBuildTests : IDisposable
             Items(["AndroidLibrary"], "-p:Module=Screens"));
     }
 
-    // Foo.kt and FOO.kt are two files where the file system tells case, and each is an input of its own.
-    [Fact]
-    public void Inputs_whose_paths_differ_only_by_case_are_each_an_input()
-    {
-        var source = Path.Combine(Module, "src");
-        Directory.CreateDirectory(source);
-        File.WriteAllText(Path.Combine(source, "Foo.kt"), "lower");
-        File.WriteAllText(Path.Combine(source, "FOO.kt"), "upper");
-        Assert.SkipUnless(
-            File.ReadAllText(Path.Combine(source, "Foo.kt")) == "lower",
-            "This file system does not tell Foo.kt from FOO.kt, so the two are one file.");
-
-        Build().Succeeded();
-        File.WriteAllText(Path.Combine(source, "FOO.kt"), "upper, edited");
-        Build().Succeeded();
-
-        var inputs = File.ReadAllLines($"{Work()}inputs.txt");
-        Assert.Contains(inputs, line => line.StartsWith(Path.Combine(source, "Foo.kt") + "|", StringComparison.Ordinal));
-        Assert.Contains(inputs, line => line.StartsWith(Path.Combine(source, "FOO.kt") + "|", StringComparison.Ordinal));
-        Assert.Equal(2, _gradle.Runs.Count);
-    }
-
     // The Gradle build is there whatever OahuKotlin says, and the SDK would bind its wrapper's jar.
     [Fact]
     public void With_Kotlin_off_the_Gradle_builds_items_are_still_not_the_apps_and_no_Gradle_runs()
@@ -367,214 +344,36 @@ public sealed class GradleModuleBuildTests : IDisposable
         Assert.Equal("", _gradle.Last("ANDROID_HOME"));
     }
 
+    // Each build runs Gradle, and Gradle decides what is up to date. A run that hands back an AAR and POM with the
+    // contents of those in the work folder leaves both, and their times, as they were, so the Android build's steps
+    // after them stay up to date.
     [Fact]
-    public void A_build_with_nothing_changed_runs_no_Gradle_and_still_adds_the_AAR()
+    public void Each_build_runs_Gradle_and_a_run_that_hands_back_the_same_files_leaves_them_alone()
     {
         Build().Succeeded();
-        File.SetLastWriteTimeUtc(Path.Combine(Module, "build.gradle.kts"), DateTime.UtcNow.AddMinutes(1));
+        var earlier = DateTime.UtcNow.AddHours(-1);
+        File.SetLastWriteTimeUtc($"{Work()}module.aar", earlier);
+        File.SetLastWriteTimeUtc($"{Work()}module.pom", earlier);
 
         Assert.Single(Libraries());
-        Assert.Single(_gradle.Runs);
-    }
-
-    // A module that is the project's folder holds the project's bin and obj, and the work folder, with the list of inputs
-    // and the stamp, in obj or, with an IntermediateOutputPath outside it, beside it: none is an input, so builds with
-    // nothing else changed run Gradle once. So is an OutputPath or IntermediateOutputPath moved into the module, where
-    // the .NET build writes its assemblies and APK (#995). A source of the module is still an input with either moved.
-    [Theory]
-    [InlineData("bin/a", false)]
-    [InlineData("tmpobj/oahu/gradle/a", false, "-p:IntermediateOutputPath=tmpobj/")]
-    [InlineData("tmpobj/App.dll", false, "-p:IntermediateOutputPath=tmpobj/")]
-    [InlineData("src/main/kotlin/Screen.kt", true, "-p:IntermediateOutputPath=tmpobj/")]
-    [InlineData("out/App.dll", false, "-p:OutputPath=out/")]
-    [InlineData("out/com.example.app-Signed.apk", false, "-p:OutputPath=out/")]
-    [InlineData("src/main/kotlin/Screen.kt", true, "-p:OutputPath=out/")]
-    public void A_module_that_is_the_projects_folder_reruns_Gradle_only_for_a_change_outside_its_bin_obj_and_work_folder(string file, bool reruns, params string[] properties)
-    {
-        var gradle = new GradleStub(Path.Combine(_app.Root, "App"), Path.Combine(_app.Root, "gradle-stub-app"));
-        File.WriteAllText(Path.Combine(_app.Root, "App", "build.gradle.kts"), "plugins { }\n");
-        Build(["-p:Module=.", .. properties]).Succeeded();
-        var path = Path.Combine(_app.Root, "App", file);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, "one");
-        Build(["-p:Module=.", .. properties]).Succeeded();
-        Build(["-p:Module=.", .. properties]).Succeeded();
-
-        Assert.Equal(":", gradle.Last("OAHU_GRADLE_MODULE"));
-        Assert.Equal(WorkOf(properties), gradle.Last("OAHU_GRADLE_WORK"));
-        Assert.Equal(reruns ? 2 : 1, gradle.Runs.Count);
-    }
-
-    // Each a change of one kind of input, by content, which reruns Gradle; and files that tools write, which do not.
-    // build-logic is a build of its own in the root, as pluginManagement { includeBuild("build-logic") } includes, and
-    // its project convention has a package named build. With groovy, the root's settings script and build-logic's
-    // scripts are Groovy's.
-    [Theory]
-    [InlineData("Screens/build.gradle.kts", true)]
-    [InlineData("Screens/src/main/kotlin/Screen.kt", true)]
-    [InlineData("gradle.properties", true)]
-    [InlineData("gradle/libs.versions.toml", true)]
-    [InlineData("buildSrc/build.gradle.kts", true)]
-    [InlineData("build-logic/convention/src/main/kotlin/Plugin.kt", true)]
-    [InlineData("build-logic/convention/src/main/kotlin/build/Plugin.kt", true)]
-    [InlineData("../Shared/input.txt", true)]
-    [InlineData("Screens/build/outputs/a.aar", false)]
-    [InlineData("Screens/.gradle/a", false)]
-    [InlineData("Screens/.kotlin/a", false)]
-    [InlineData("Screens/.idea/a.xml", false)]
-    [InlineData("buildSrc/build/a", false)]
-    [InlineData("build-logic/convention/build/a", false)]
-    [InlineData("build-logic/.gradle/a", false)]
-    [InlineData("build-logic/.kotlin/a", false)]
-    [InlineData("build-logic/.DS_Store", false)]
-    [InlineData("build-logic/convention/src/main/kotlin/.DS_Store", false)]
-    [InlineData("build-logic/.git/HEAD", false)]
-    [InlineData("build/a", false)]
-    [InlineData("Other/b.kt", false)]
-    [InlineData("build-logic/convention/src/main/kotlin/Plugin.kt", true, true)]
-    [InlineData("build-logic/convention/build/a", false, true)]
-    [InlineData("Other/b.kt", false, true)]
-    public void A_changed_input_reruns_Gradle_and_a_tools_file_does_not(string file, bool reruns, bool groovy = false)
-    {
-        var script = groovy ? ".gradle" : ".gradle.kts";
-        if (groovy)
-            File.Move(Path.Combine(Android, "settings.gradle.kts"), Path.Combine(Android, "settings.gradle"));
-        Directory.CreateDirectory(Path.Combine(Android, "build-logic", "convention"));
-        File.WriteAllText(Path.Combine(Android, "build-logic", $"settings{script}"), "include(\"convention\")\n");
-        File.WriteAllText(Path.Combine(Android, "build-logic", "convention", $"build{script}"), groovy ? "plugins { id 'groovy-gradle-plugin' }\n" : "plugins { `kotlin-dsl` }\n");
-        var path = Path.GetFullPath(Path.Combine(Android, file));
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, "one");
-        Build().Succeeded();
-
-        File.WriteAllText(path, "two");
-        Build().Succeeded();
-
-        Assert.Equal(reruns ? 2 : 1, _gradle.Runs.Count);
-    }
-
-    // The Gradle root above the project's folder, as a repository's, where the SDK's default excludes reach only the
-    // project's folder: a build under the root, as build-logic, is an input, but the search for other builds still
-    // skips a folder under the root whose name starts with a dot, the project's obj, and an output folder moved out of
-    // bin, so a build in one is no input.
-    [Theory]
-    [InlineData("build-logic", true)]
-    [InlineData(".cache/build-logic", false)]
-    [InlineData("App/obj/build-logic", false)]
-    [InlineData("App/out/build-logic", false, "-p:OutputPath=out/")]
-    public void With_the_root_above_the_projects_folder_a_build_under_it_is_an_input_and_one_in_a_folder_the_search_skips_is_not(string folder, bool reruns, params string[] properties)
-    {
-        File.Delete(Path.Combine(Android, "settings.gradle.kts"));
-        var gradle = new GradleStub(_app.Root, Path.Combine(_app.Root, "gradle-stub-root"));
-        var build = Path.Combine(_app.Root, folder);
-        Directory.CreateDirectory(build);
-        File.WriteAllText(Path.Combine(build, "settings.gradle.kts"), "");
-        File.WriteAllText(Path.Combine(build, "Plugin.kt"), "one");
-        Build(properties).Succeeded();
-
-        File.WriteAllText(Path.Combine(build, "Plugin.kt"), "two");
-        Build(properties).Succeeded();
-
-        Assert.Equal(_app.Root + S, gradle.Last("OAHU_GRADLE_ROOT"));
-        Assert.Equal(reruns ? 2 : 1, gradle.Runs.Count);
-    }
-
-    // The Gradle root above the project's folder, with the module beside it, and a settings script in the project's
-    // folder, which makes that folder another build under the root: the project's obj and bin, and the work folder, in
-    // obj or, with an IntermediateOutputPath outside it, beside it, where Gradle writes too, are no inputs of that build,
-    // so builds with nothing changed run Gradle once, and a change of another file of the build reruns it.
-    [Theory]
-    [InlineData("App/src/main/kotlin/Plugin.kt", true)]
-    [InlineData("App/obj/a", false)]
-    [InlineData("App/bin/a", false)]
-    [InlineData("App/src/main/kotlin/Plugin.kt", true, "-p:IntermediateOutputPath=tmpobj/")]
-    [InlineData("App/tmpobj/oahu/gradle/build/Screens/a", false, "-p:IntermediateOutputPath=tmpobj/")]
-    [InlineData("App/tmpobj/App.dll", false, "-p:IntermediateOutputPath=tmpobj/")]
-    [InlineData("App/out/App.dll", false, "-p:OutputPath=out/")]
-    [InlineData("App/src/main/kotlin/Plugin.kt", true, "-p:OutputPath=out/")]
-    public void With_the_projects_folder_a_build_under_the_root_Gradle_reruns_only_for_a_change_outside_its_bin_obj_and_work_folder(string file, bool reruns, params string[] properties)
-    {
-        File.Delete(Path.Combine(Android, "settings.gradle.kts"));
-        var gradle = new GradleStub(_app.Root, Path.Combine(_app.Root, "gradle-stub-root"));
-        Directory.CreateDirectory(Path.Combine(_app.Root, "Screens"));
-        File.WriteAllText(Path.Combine(_app.Root, "Screens", "build.gradle.kts"), "plugins { }\n");
-        File.WriteAllText(Path.Combine(_app.Root, "App", "settings.gradle.kts"), "");
-        var path = Path.Combine(_app.Root, file);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, "one");
-        Build(["-p:Module=../Screens", .. properties]).Succeeded();
-        Build(["-p:Module=../Screens", .. properties]).Succeeded();
-        Build(["-p:Module=../Screens", .. properties]).Succeeded();
-        Assert.Single(gradle.Runs);
-
-        File.WriteAllText(path, "two");
-        Build(["-p:Module=../Screens", .. properties]).Succeeded();
-
-        Assert.Equal(_app.Root + S, gradle.Last("OAHU_GRADLE_ROOT"));
-        Assert.Equal(":Screens", gradle.Last("OAHU_GRADLE_MODULE"));
-        Assert.Equal(WorkOf(properties), gradle.Last("OAHU_GRADLE_WORK"));
-        Assert.Equal(reruns ? 2 : 1, gradle.Runs.Count);
-    }
-
-    // A folder of the .NET build's own that is or holds the module, as the Gradle build's folder: it is no input, so
-    // leaving it out would leave out the module's sources too, and the build would keep an AAR built from older ones
-    // (#996). So the build stops before Gradle, and names the property and both folders. A base folder moved there is
-    // restored there first, as a project that sets one in Directory.Build.props is.
-    [Theory]
-    [InlineData("BaseIntermediateOutputPath", "Android/", "Android")]
-    [InlineData("BaseOutputPath", "Android/", "Android")]
-    [InlineData("IntermediateOutputPath", "Android/", "Android")]
-    [InlineData("OutputPath", "Android/", "Android")]
-    [InlineData("OutputPath", "Android/Screens/", "Android/Screens")]
-    [InlineData("OutputPath", "./", "")]
-    public void A_dotnet_folder_that_is_or_holds_the_module_is_an_error(string name, string value, string folder)
-    {
-        _app.MSBuild("-t:Restore", $"-p:{name}={value}").Succeeded();
-
-        var run = Refused($"-p:{name}={value}");
-
-        var path = Path.GetFullPath(Path.Combine(_app.Root, "App", folder)).TrimEnd(S) + S;
-        Assert.Contains(
-            $"error OAHU262: The {name} {path} is or holds the Gradle module {Module}{S}, compared ignoring letter case: the .NET build's own folders are no inputs of the Gradle build, so a change there would not rebuild the module's AAR. Move one of the two folders.",
-            run.Output, StringComparison.Ordinal);
-        Assert.Empty(_gradle.Runs);
-    }
-
-    // The root's gradle folder and buildSrc are inputs whole, a .NET folder in them too: an output folder in one of
-    // them, or one that is one of them, is not refused and hides none of its files, so an edit there reruns Gradle.
-    // A .NET folder can hold either without holding the module only by being that folder.
-    [Theory]
-    [InlineData("Android/buildSrc/src/main/kotlin/", "buildSrc/src/main/kotlin/Plugin.kt")]
-    [InlineData("Android/gradle/wrapper/", "gradle/wrapper/gradle-wrapper.properties")]
-    [InlineData("Android/buildSrc/", "buildSrc/build.gradle.kts")]
-    [InlineData("Android/gradle/", "gradle/libs.versions.toml")]
-    public void An_output_folder_in_or_at_the_roots_gradle_folder_or_buildSrc_hides_none_of_its_files(string folder, string file)
-    {
-        var path = Path.Combine(Android, file);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, "one");
-        Build($"-p:OutputPath={folder}").Succeeded();
-
-        File.WriteAllText(path, "two");
-        Build($"-p:OutputPath={folder}").Succeeded();
 
         Assert.Equal(2, _gradle.Runs.Count);
+        Assert.Equal(earlier, File.GetLastWriteTimeUtc($"{Work()}module.aar"));
+        Assert.Equal(earlier, File.GetLastWriteTimeUtc($"{Work()}module.pom"));
+        Assert.False(Directory.Exists($"{Work()}staged"));
     }
 
-    // A folder of the .NET build's own that is, holds or is in the module's src or libs folder: inside the module a
-    // .NET folder is allowed, but these two hold what Gradle reads, and src/main/ would hide src/main/kotlin though it
-    // neither is nor holds src. One in the previews folder, which is in src by default, is in src too. (One in the
-    // generated folder there is refused first by the generator, as OAHU204, as the .NET build has written to it.)
+    // A folder of the .NET build's own that is the module's src folder or is inside it, at any depth, is OAHU262: Gradle
+    // would build what the .NET build writes there into the AAR, as a resource or an asset. The build stops before
+    // Gradle, and names the property and both folders. The folders are compared ignoring letter case.
     [Theory]
-    [InlineData("BaseIntermediateOutputPath", "Android/Screens/src/", "src")]
-    [InlineData("BaseOutputPath", "Android/Screens/src/", "src")]
-    [InlineData("IntermediateOutputPath", "Android/Screens/src/", "src")]
-    [InlineData("OutputPath", "Android/Screens/src/", "src")]
-    [InlineData("OutputPath", "Android/Screens/src/main/", "src")]
-    [InlineData("IntermediateOutputPath", "Android/Screens/src/debug/kotlin/generated/obj/", "src")]
-    [InlineData("OutputPath", "Android/Screens/libs/", "libs")]
-    [InlineData("OutputPath", "Android/Screens/libs/x/", "libs")]
-    public void A_dotnet_folder_that_is_holds_or_is_in_the_modules_src_or_libs_is_an_error(string name, string value, string folder)
+    [InlineData("OutputPath", "Android/Screens/src/")]
+    [InlineData("OutputPath", "Android/Screens/src/main/resources/bin/")]
+    [InlineData("IntermediateOutputPath", "Android/Screens/src/main/assets/obj/")]
+    [InlineData("BaseOutputPath", "Android/Screens/src/debug/res/raw/deep/")]
+    [InlineData("BaseIntermediateOutputPath", "Android/Screens/src/main/resources/obj/")]
+    [InlineData("OutputPath", "Android/Screens/SRC/main/resources/")]
+    public void A_dotnet_folder_that_is_or_is_in_the_modules_src_is_an_error(string name, string value)
     {
         _app.MSBuild("-t:Restore", $"-p:{name}={value}").Succeeded();
 
@@ -582,132 +381,35 @@ public sealed class GradleModuleBuildTests : IDisposable
 
         var path = Path.GetFullPath(Path.Combine(_app.Root, "App", value)).TrimEnd(S) + S;
         Assert.Contains(
-            $"error OAHU262: The {name} {path} is, holds or is in the Gradle module's {folder} folder {Module}{S}{folder}{S}, compared ignoring letter case: the .NET build's own folders are no inputs of the Gradle build, so a change there would not rebuild the module's AAR. Move one of the two folders.",
+            $"error OAHU262: The {name} {path} is or is in the Gradle module's src folder {Module}{S}src{S}, compared ignoring letter case: Gradle would build the .NET build's files there into the module's AAR as its sources, resources or assets. Move the folder out of src.",
             run.Output, StringComparison.Ordinal);
         Assert.Empty(_gradle.Runs);
     }
 
-    // A .NET folder inside the module but outside its src and libs is allowed, and is no input: what the .NET build
-    // writes there reruns no Gradle, and a source of the module, or a library of its libs, still does.
+    // One direction only: a .NET folder that holds the module or its src, or is elsewhere in the module or the Gradle
+    // build, builds, as does one whose name only starts with src.
     [Theory]
-    [InlineData("out/App.dll", false)]
-    [InlineData("src/main/kotlin/Screen.kt", true)]
-    [InlineData("libs/vendor.jar", true)]
-    public void A_dotnet_folder_inside_the_module_outside_src_and_libs_is_no_input_and_the_modules_files_still_are(string file, bool reruns)
+    [InlineData("OutputPath", "Android/")]
+    [InlineData("OutputPath", "Android/Screens/")]
+    [InlineData("OutputPath", "Android/Screens/out/")]
+    [InlineData("OutputPath", "Android/Screens/libs/")]
+    [InlineData("OutputPath", "Android/Screens/srcx/")]
+    [InlineData("IntermediateOutputPath", "Android/other/")]
+    public void A_dotnet_folder_that_holds_the_module_or_its_src_or_is_elsewhere_in_it_builds(string name, string value)
     {
-        var path = Path.Combine(Module, file);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, "one");
-        Build("-p:OutputPath=Android/Screens/out/").Succeeded();
-        Build("-p:OutputPath=Android/Screens/out/").Succeeded();
+        Build($"-p:{name}={value}").Succeeded();
+
         Assert.Single(_gradle.Runs);
-
-        File.WriteAllText(path, "two");
-        Build("-p:OutputPath=Android/Screens/out/").Succeeded();
-
-        Assert.Equal(reruns ? 2 : 1, _gradle.Runs.Count);
-    }
-
-    // A folder that differs from the module's parent only in letter case holds the module as MSBuild matches the glob
-    // that leaves it out, which ignores case on every system. On a file system that tells case apart, as Linux's,
-    // android/ and Android/ are two folders, and the build refuses them all the same, as android/** would hide the
-    // module's files.
-    [Fact]
-    public void A_folder_that_differs_from_one_that_holds_the_module_only_by_case_is_an_error()
-    {
-        var run = Refused("-p:OutputPath=android/");
-
-        Assert.Contains($"error OAHU262: The OutputPath {Path.Combine(_app.Root, "App", "android")}{S} is or holds the Gradle module {Module}{S}, compared ignoring letter case: ", run.Output, StringComparison.Ordinal);
-        Assert.Empty(_gradle.Runs);
-    }
-
-    // A folder beside the module's parent whose name starts with that folder's name, or is the start of it, holds no
-    // part of the module: paths are compared with their trailing separator. It is no input, and a source of the
-    // module still is.
-    [Theory]
-    [InlineData("-p:OutputPath=AndroidOut/")]
-    [InlineData("-p:IntermediateOutputPath=Andro/")]
-    public void A_folder_beside_the_modules_parent_whose_name_shares_its_start_does_not_hold_the_module(string property)
-    {
-        var path = Path.Combine(Module, "src", "main", "kotlin", "Screen.kt");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, "one");
-        Build(property).Succeeded();
-        Build(property).Succeeded();
-        Assert.Single(_gradle.Runs);
-
-        File.WriteAllText(path, "two");
-        Build(property).Succeeded();
-
-        Assert.Equal(2, _gradle.Runs.Count);
-    }
-
-    // A base intermediate folder moved into the module is left out whole, every configuration's folder in it, so
-    // builds that alternate Debug and Release run Gradle once each (#993). An IntermediateOutputPath of each
-    // configuration's own there, as the project sets it with $(Configuration), is left out only for that
-    // configuration's build, so each build hashes the other's work folder, which its last run changed, and reruns
-    // Gradle.
-    [Theory]
-    [InlineData(true, 2)]
-    [InlineData(false, 4)]
-    public void Builds_that_alternate_two_configurations_with_a_moved_intermediate_folder(bool moveBase, int runs)
-    {
-        var gradle = new GradleStub(Path.Combine(_app.Root, "App"), Path.Combine(_app.Root, "gradle-stub-app"));
-        File.WriteAllText(Path.Combine(_app.Root, "App", "build.gradle.kts"), "plugins { }\n");
-        string[] Properties(string configuration) => moveBase
-            ? ["-p:Module=.", $"-p:Configuration={configuration}", "-p:BaseIntermediateOutputPath=tmpobj/"]
-            : ["-p:Module=.", $"-p:Configuration={configuration}", "-p:ObjOfEachConfiguration=true"];
-        if (moveBase)
-            _app.MSBuild("-t:Restore", "-p:BaseIntermediateOutputPath=tmpobj/").Succeeded();
-
-        foreach (var configuration in new[] { "Debug", "Release", "Debug", "Release" })
-            Build(Properties(configuration)).Succeeded();
-
-        Assert.Equal(Path.Combine(_app.Root, "App", "tmpobj", "Release", AppBuild.Framework, "oahu", "gradle") + S, gradle.Last("OAHU_GRADLE_WORK"));
-        Assert.Equal(runs, gradle.Runs.Count);
-    }
-
-    // The generated Kotlin in a folder of the moved intermediate folder, in a module that is the project's folder: the
-    // folder is left out of the module's files, and is still an input of its own, so a changed contract reruns Gradle.
-    [Fact]
-    public void Generated_Kotlin_in_a_moved_intermediate_folder_is_still_an_input()
-    {
-        string[] properties = ["-p:Module=.", "-p:IntermediateOutputPath=tmpobj/", "-p:OahuKotlinGeneratedFolder=tmpobj/kotlin"];
-        var gradle = new GradleStub(Path.Combine(_app.Root, "App"), Path.Combine(_app.Root, "gradle-stub-app"));
-        File.WriteAllText(Path.Combine(_app.Root, "App", "build.gradle.kts"), "plugins { }\n");
-        Build(properties).Succeeded();
-        Build(properties).Succeeded();
-        Assert.Single(gradle.Runs);
-        Assert.NotEmpty(Directory.EnumerateFiles(Path.Combine(_app.Root, "App", "tmpobj", "kotlin"), "*.kt", SearchOption.AllDirectories));
-
-        _app.WriteContract(AppBuild.Counter.Replace("void Increment();", "void Increment();\n    void Reset();", StringComparison.Ordinal));
-        Build(properties).Succeeded();
-
-        Assert.Equal(2, gradle.Runs.Count);
-    }
-
-    // The generated Kotlin in its default folder, in the module's src, which no .NET folder overlaps: the build
-    // builds, and the folder is an input.
-    [Fact]
-    public void A_changed_contract_reruns_Gradle_as_the_generated_Kotlin_changed()
-    {
-        Build().Succeeded();
-        Assert.NotEmpty(Directory.EnumerateFiles(Path.Combine(Module, "src", "main", "kotlin", "generated"), "*.kt", SearchOption.AllDirectories));
-        _app.WriteContract(AppBuild.Counter.Replace("void Increment();", "void Increment();\n    void Reset();", StringComparison.Ordinal));
-
-        Build().Succeeded();
-
-        Assert.Equal(2, _gradle.Runs.Count);
+        Assert.True(File.Exists(Path.Combine(WorkOf([$"-p:{name}={value}"]), "module.aar")));
     }
 
     [Fact]
-    public void A_new_runtime_version_reruns_Gradle_and_is_written_for_the_settings_script()
+    public void A_new_runtime_version_is_written_for_the_settings_script()
     {
         Build().Succeeded();
 
         Build("-p:OahuAndroidVersion=1.2.4").Succeeded();
 
-        Assert.Equal(2, _gradle.Runs.Count);
         Assert.Contains("oahu.version=1.2.4", File.ReadAllLines(Path.Combine(Android, "oahu.local.properties")));
     }
 
@@ -732,7 +434,7 @@ public sealed class GradleModuleBuildTests : IDisposable
     }
 
     [Fact]
-    public void A_failed_run_leaves_nothing_a_later_build_takes_as_current()
+    public void A_failed_run_fails_the_build_and_the_next_build_runs_Gradle_again()
     {
         Build().Succeeded();
         File.WriteAllText(Path.Combine(Module, "build.gradle.kts"), "plugins { id(\"x\") }\n");
@@ -747,10 +449,9 @@ public sealed class GradleModuleBuildTests : IDisposable
         Assert.Equal(3, _gradle.Runs.Count);
     }
 
-    // The stamp holds the hash of what the run handed back, so an AAR that something else wrote since, newer than every
-    // input, is not taken as the module's.
+    // An AAR that something else wrote since the last run differs from the one the next run hands back, which replaces it.
     [Fact]
-    public void An_AAR_replaced_after_the_run_reruns_Gradle()
+    public void An_AAR_replaced_after_the_run_is_replaced_by_the_next_run()
     {
         Build().Succeeded();
         File.WriteAllText($"{Work()}module.aar", "another build's");
@@ -836,7 +537,7 @@ public sealed class GradleModuleBuildTests : IDisposable
         var run = Refused();
 
         Assert.Contains($"error OAHU228: Gradle built the module :Screens and handed back no module.aar and module.pom in {Work()}staged{S}.", run.Output, StringComparison.Ordinal);
-        Assert.False(File.Exists($"{Work()}built.txt"));
+        Assert.False(File.Exists($"{Work()}module.aar"));
     }
 
     // The generator's error stops the build before Gradle, and the AAR an earlier build made stays.
@@ -867,7 +568,7 @@ public sealed class GradleModuleBuildTests : IDisposable
     {
         Build().Succeeded();
 
-        Build("-t:Clean").Succeeded();
+        _app.MSBuild("-t:Clean", "-p:TargetPlatformIdentifier=android", "-clp:NoSummary").Succeeded();
 
         Assert.False(Directory.Exists(Work()));
         Build().Succeeded();
@@ -947,17 +648,19 @@ public sealed class GradleModuleBuildTests : IDisposable
         Assert.Contains($"error OAHU226: The Gradle build {Android}{S} has no Gradle wrapper, {wrapper}: Oahu builds the module with the build's own wrapper, and downloads no Gradle itself.", run.Output, StringComparison.Ordinal);
     }
 
-    // A relative repository is from the project's folder, as every path of the project is, in the check, in the
-    // settings script's properties and in the stamp, whatever folder the build runs in: the tests run it from the root.
+    // A relative repository is from the project's folder, as every path of the project is, in the check and in the
+    // settings script's properties, whatever folder the build runs in: the tests run it from the root. The same folder
+    // given by its full path leaves the properties as they were.
     [Fact]
     public void A_relative_repository_is_from_the_projects_folder()
     {
         Build("-p:OahuAndroidMavenRepository=../maven repo").Succeeded();
 
         Assert.Contains($"oahu.repository={(Repository + S).Replace("\\", "\\\\", StringComparison.Ordinal)}", File.ReadAllLines(Path.Combine(Android, "oahu.local.properties")));
-        Assert.Contains($"runtime|1.2.3 {Repository}{S}", File.ReadAllLines($"{Work()}inputs.txt"));
+        var written = File.GetLastWriteTimeUtc(Path.Combine(Android, "oahu.local.properties"));
+        Thread.Sleep(50);
         Build().Succeeded();
-        Assert.Single(_gradle.Runs);
+        Assert.Equal(written, File.GetLastWriteTimeUtc(Path.Combine(Android, "oahu.local.properties")));
 
         var run = Refused("-p:OahuAndroidMavenRepository=../no repo");
         Assert.Contains($"error OAHU227: AdamE.Oahu.Android's Maven repository {Path.Combine(_app.Root, "no repo")}{S} does not exist.", run.Output, StringComparison.Ordinal);

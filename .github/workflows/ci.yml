@@ -340,17 +340,17 @@ jobs:
       - name: Build Android apps with the build targets and a stand-in Gradle build
         if: ${{ !cancelled() && steps.workload.outcome == 'success' }}
         run: JAVA_HOME="$JAVA_HOME_21_X64" JavaSdkDirectory="$JAVA_HOME_21_X64" dotnet test tests/build/AdamE.Oahu.Build.Integration.Tests -c Release -- --filter-class AdamE.Oahu.Build.Integration.Tests.AndroidBuildTests --fail-skips on
-      # The init script's report of what took part in a Gradle run, from real Gradle runs of plain Gradle builds. The tests
-      # take Gradle 9.9.2 from this job's Gradle home, where the wrapper puts it if no step before did, and skip on a
-      # machine without it, so here a skip fails the step.
-      - name: Check the Gradle run's report with real Gradle
+      # The init script's build folders, and a Gradle run on every build that Gradle keeps up to date, from real Gradle
+      # runs of plain Gradle builds. The tests take Gradle 9.9.2 from this job's Gradle home, where the wrapper puts it if
+      # no step before did, and skip on a machine without it, so here a skip fails the step.
+      - name: Check the Gradle runs with real Gradle
         if: ${{ !cancelled() }}
         run: |
           JAVA_HOME="$JAVA_HOME_21_X64" src/android/gradlew -p src/android --no-daemon --version
-          JAVA_HOME="$JAVA_HOME_21_X64" dotnet test tests/build/AdamE.Oahu.Build.Integration.Tests -c Release -- --filter-class AdamE.Oahu.Build.Integration.Tests.GradleReportTests --fail-skips on
+          JAVA_HOME="$JAVA_HOME_21_X64" dotnet test tests/build/AdamE.Oahu.Build.Integration.Tests -c Release -- --filter-class AdamE.Oahu.Build.Integration.Tests.GradleBuildFolderTests --filter-class AdamE.Oahu.Build.Integration.Tests.GradleUpToDateTests --fail-skips on
 
       # An app with its own Gradle module, built from the packages packed above with real Gradle: a cold build whose
-      # APK holds the module's screen, the generated model and the preview catalog, a build that runs no Gradle, a changed screen, a renamed
+      # APK holds the module's screen, the generated model and the preview catalog, a build with nothing changed whose Gradle tasks are up to date, a changed screen, a renamed
       # contract, a generation error that runs no Gradle, a Kotlin error at its file, line and column, a Release build,
       # a module that compiles no Kotlin, a module with product flavors, and Clean then a build. It builds and edits a copy of the app, and ends
       # with the copy as it is checked in.
