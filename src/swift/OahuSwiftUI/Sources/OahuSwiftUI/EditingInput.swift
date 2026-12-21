@@ -11,7 +11,25 @@ import UIKit
 /// field's end and the new one's begin does not matter. It is the answer while it still exists and is the first
 /// responder; otherwise there is none. So the answer is the first responder whenever the first responder is a text
 /// input that reported its begin, which a `UITextField` (a `.searchable` field included) and a `UITextView` do each
-/// time they become the first responder. A text input of another kind reports nothing, and is never the answer.
+/// time they become the first responder.
+///
+/// Where that differs from asking UIKit for the first responder:
+/// - A text input that is neither a `UITextField` nor a `UITextView`, such as a custom `UITextInput`, reports
+///   nothing and is never the answer, so `OahuSettled` never takes it as its field and holds by its timer alone, as
+///   on macOS. Asking UIKit found it.
+/// - The begin comes late. As a field takes focus, SwiftUI sets the binding with the field's text once or twice before
+///   UIKit posts the field's begin, 1 to 27 ms later, in the same main-queue turn (measured on iOS 17.5, 18.6 and 27.2
+///   for `TextField`, `TextField(axis: .vertical)` and `.searchable`, focused by a tap or by code, and a `TextField`
+///   also focused as its screen appears). At those sets the answer is none, where asking UIKit gave the field. Those
+///   sets change no text, so the field reports no change in that turn and the view takes nothing either way; it takes
+///   its field at the next set, the first key. The one sequence measured to differ: code that changes the field's text
+///   in the focus turn before the begin reaches this tracker, such as an observer of the begin registered before the
+///   first `OahuSettled` view (the text-editing harness's `-insertOnFocus`). Asking UIKit took the field at that
+///   change; here the view takes it at the next set, and until then a hold that change starts ends by its timer alone:
+///   it does not wait for marked text, nor keep the caret where the settled value is written. With the field's answer
+///   shown as expected on all three versions in that harness, this was accepted.
+/// - With several windows or scenes, asking UIKit gave the first responder it sends actions to; this gives the input
+///   that began editing last. The two were not compared.
 ///
 /// The type knows no UIKit, so `swift test` can drive the rule; `EditingInput.shared` feeds it UIKit's notifications.
 @MainActor

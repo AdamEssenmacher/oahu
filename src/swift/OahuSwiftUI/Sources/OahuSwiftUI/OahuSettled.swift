@@ -123,17 +123,21 @@ import SwiftUI
 /// changes by itself at another time does the same; and a view with no field observes nothing.
 ///
 /// Which field is this view's. A binding does not know its field, but when SwiftUI sets the binding because the user
-/// changed the text, the field being edited is UIKit's first responder at that moment, and UIKit reports the change:
-/// a text field or view posts its text-did-change notification after SwiftUI's sets for that edit and before the
-/// next main-queue turn, for typing and for marked text alike (measured on iOS 17.5, 18.6 and 27.2, for `TextField`,
-/// `TextField(axis: .vertical)` and `.searchable`). A text put by code posts none. So at each set the first
-/// responder, if its whole text is the text set, becomes a candidate, and becomes the view's field, held weakly, when
-/// it posts that notification in the same turn; otherwise it is dropped at the next turn. It is asked nothing before
-/// then, and the notification comes in the same call as the edit, before any read or check. From then on the view
-/// asks its field, while it is still the first responder, whether it has marked text and what text it shows. A field
-/// elsewhere on the screen, in the same list, the navigation bar, a sheet or another screen, is not this view's
-/// unless its own edit made a set of this view's binding; the one exception is a set of this view's binding by code,
-/// of the very text that field's edit gave it, during the call that reports that edit.
+/// changed the text, the field being edited is UIKit's first responder at that moment, and UIKit reports the change: a
+/// text field or view posts its text-did-change notification after SwiftUI's sets for that edit and before the next
+/// main-queue turn, for typing and for marked text alike (measured on iOS 17.5, 18.6 and 27.2, for `TextField`,
+/// `TextField(axis: .vertical)` and `.searchable`). A text put by code posts none. The view finds the first responder
+/// without asking the application, which an app extension cannot reach: it is the text field or text view that last
+/// posted UIKit's begin-editing notification and has not ended editing, while that is still the first responder. A text
+/// input of another kind posts no such notification and is never found. UIKit posts a field's begin after the sets
+/// SwiftUI makes as it takes focus, so those find none (see `EditingInput`). So at each set the first responder, if its
+/// whole text is the text set, becomes a candidate, and becomes the view's field, held weakly, when it posts its
+/// text-did-change notification in the same turn; otherwise it is dropped at the next turn. It is asked nothing before
+/// then, and the notification comes in the same call as the edit, before any read or check. From then on the view asks
+/// its field, while it is still the first responder, whether it has marked text and what text it shows. A field
+/// elsewhere on the screen, in the same list, the navigation bar, a sheet or another screen, is not this view's unless
+/// its own edit made a set of this view's binding; the one exception is a set of this view's binding by code, of the
+/// very text that field's edit gave it, during the call that reports that edit.
 /// - A set by code, such as a clear button in the wrapped content or `onSubmit`, writing through this view's
 ///   binding: no input reported a change, so the view takes no field, even when the focused input holds the same
 ///   text, and holds by its timer alone, as on macOS. Nothing is needed from the app: such a set is proposed like

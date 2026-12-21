@@ -32,7 +32,7 @@ import UIKit
 /// prompt for the app's own pasteboard (iOS 17.5 and 27.2). `Leave on key`, shown in the default form alone, the one
 /// whose subtitle field has a focus binding, moves the focus to that field one main-queue turn after the next edit
 /// UIKit makes, sooner than a test can: a tap of the subtitle right after `typeText` came about 350 ms after the key
-/// (iOS 27.2).
+/// (iOS 27.2). With `-focusOnAppear` the default form focuses the subtitle field as it appears.
 struct NoteScreen: View {
     @Bindable var model: Note
     let native: NativeNote?
@@ -126,6 +126,7 @@ struct NoteScreen: View {
                 controls
             }
             .buttonStyle(.borderless)
+            .onAppear { if form.contains("-focusOnAppear") { subtitleFocused = true } }
         }
     }
 

@@ -1,5 +1,6 @@
 import OahuSwiftUI
 import SwiftUI
+import UIKit
 
 /// The text-editing harness: one screen with a SwiftUI `TextField` bound to an editable title, mounted through the
 /// SwiftUI library as a .NET host would mount it, over a stand-in exporter. TextEditingUITests types into it with the
@@ -9,7 +10,9 @@ import SwiftUI
 /// field a multi-line one (`axis: .vertical`); `-secure` and `-editor` make it a `SecureField` or a `TextEditor`;
 /// `-native` binds the title and the subtitle to a native model that answers the same way, with no Oahu runtime under
 /// it (see `NativeNote`); `-rows` shows a list with a text field in each row in place of that screen (see
-/// `AnswersScreen`).
+/// `AnswersScreen`); `-insertOnFocus` types "x" into each text field or text view as it begins editing, from an
+/// observer of UIKit's begin-editing notifications that the app registers before any `OahuSettled` view is made;
+/// `-focusOnAppear` focuses the subtitle as the default form appears (see `NoteScreen`).
 @main
 struct TextEditingApp: App {
     @State private var mount = Mount(arguments: ProcessInfo.processInfo.arguments)
@@ -34,8 +37,22 @@ final class Mount {
         // Recording starts before the screen shows, so no edit goes unrecorded.
         _ = KeyLog.shared
         _ = Trace.shared
+        if arguments.contains("-insertOnFocus") { Self.insertOnFocus() }
         screen = arguments.contains("-rows") ? Self.rows(answer) : Self.note(answer, arguments)
         id = OahuMounts.register(screen)
+    }
+
+    /// Inserts "x" into each text input as it begins editing, in the same main-queue turn as the focus, as an app's
+    /// own observer that edits a field on focus would. Registered here, it runs before the observer of the SwiftUI
+    /// library, which starts with the first `OahuSettled` view: the one order in which the library sees the field's
+    /// edit before it knows the field began editing (see `EditingInput`).
+    private static func insertOnFocus() {
+        for name in [UITextField.textDidBeginEditingNotification, UITextView.textDidBeginEditingNotification] {
+            _ = NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { notification in
+                nonisolated(unsafe) let input = notification.object as? UIKeyInput
+                MainActor.assumeIsolated { input?.insertText("x") }
+            }
+        }
     }
 
     // The screen's content keeps its exporter.

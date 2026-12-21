@@ -284,7 +284,8 @@ final class SettledText {
     /// from a button or a value SwiftUI gives the field, reports none. So the focused input whose text is `typed`
     /// becomes a candidate, is taken as the field when it reports a change in this turn, and is dropped at the next.
     /// Until then it is not asked about anything: the report comes in the same call as the edit, before any read or
-    /// check runs.
+    /// check runs. At the sets SwiftUI makes as a field takes focus there is no focused input yet, as UIKit reports
+    /// the field's begin after them, so the field is taken at its next set (see `EditingInput`).
     private func watchForTheTextChange(of typed: String) {
         guard let input = focusedInput(), input.text == typed else { return }
         if let identity = input.identity {

@@ -1119,4 +1119,52 @@ final class TextEditingUITests: XCTestCase {
         _ = XCTWaiter.wait(for: [shown], timeout: 15)
         XCTAssertEqual(element.value as? String, value, "rows \(rowsRead().rows)", file: file, line: line)
     }
+
+    // MARK: Focus
+
+    /// A wrapped field focused as its screen appears, before any key: the library's tracker of the field being
+    /// edited starts with the first `OahuSettled` view, before its field exists, so it sees the field begin, and an
+    /// answer that differs shows while editing.
+    func testAFieldFocusedAsTheScreenAppearsShowsAnUppercasedAnswer() {
+        launch("uppercase", ["-focusOnAppear"])
+        let subtitle = app.textFields["subtitle"]
+        let focused = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: subtitle)
+        XCTAssertEqual(XCTWaiter.wait(for: [focused], timeout: 15), .completed)
+        type("ab", into: subtitle)
+        waitFor(subtitle, toShow: "AB")
+    }
+
+    /// Each field kind, left and focused again while it holds text: it begins editing again, and the next key's
+    /// answer shows while editing.
+    func testAFieldFocusedAgainWithTextShowsAnUppercasedAnswerInEachKind() {
+        for kind in [[], ["-vertical"], ["-search"]] {
+            launch("uppercase", kind)
+            let element = kind.contains("-search") ? app.searchFields.firstMatch : field
+            focus(element)
+            type("ab", into: element)
+            waitFor(element, toShow: "AB")
+            app.buttons["done"].tap()
+            focus(element)
+            app.buttons["caret2"].tap()
+            type("c", into: element)
+            waitFor(element, toShow: "ABC")
+        }
+    }
+
+    /// Each field kind, with an observer the app registered first typing "x" as the field begins editing: the
+    /// library sees that edit before the field's begin, so the view takes its field at the next key instead, and
+    /// the answers to both keys show.
+    func testAKeyTypedByCodeAsTheFieldTakesFocusShowsItsAnswerInEachKind() {
+        for kind in [[], ["-vertical"], ["-search"]] {
+            launch("uppercase", kind + ["-insertOnFocus"])
+            let element = kind.contains("-search") ? app.searchFields.firstMatch : field
+            focus(element)
+            waitFor(element, toShow: "X")
+            element.typeText("y")
+            waitFor(element, toShow: "XY")
+            XCTAssertTrue(state().hasPrefix("field=XY caret=2 marked=false"), app.staticTexts["state"].label)
+        }
+    }
 }
+
