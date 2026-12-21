@@ -6,8 +6,8 @@ namespace AdamE.Oahu.Build.Integration.Tests;
 /// The removal of the app's copy of the Swift package's framework before the SDK copies the framework in, by
 /// AdamE.Oahu.iOS's targets, with a stand-in for the SDK's <c>_CopyDirectoriesToBundle</c> and the target that sets its
 /// items: as the SDK's, it copies with no deletion, and writes a stamp for each framework and destination after the copy.
-/// Its item has the metadata the Swift build gives the package's native reference, which the SDK keeps. So it runs on any
-/// system.
+/// Its item has the metadata the Swift build gives the package's native reference, which the SDK keeps. The removal, which
+/// a build runs only on macOS, is asked for, so it runs on any system.
 /// </summary>
 public sealed class SwiftEmbeddedFrameworkTests : IDisposable
 {
@@ -71,7 +71,7 @@ public sealed class SwiftEmbeddedFrameworkTests : IDisposable
     // The copy into the app at the folder given, as a build of it runs it, after the Swift build added its framework.
     private BuildRun Copy(string app) => _app.MSBuild(
         "-t:_CopyDirectoriesToBundle", "-v:n",
-        $"-p:_OahuSwiftFramework={XCFramework}", $"-p:AppBundleDir={Path.Combine(_app.Root, app)}",
+        "-p:_OahuRemoveSwiftFrameworksHere=true", $"-p:_OahuSwiftFramework={XCFramework}", $"-p:AppBundleDir={Path.Combine(_app.Root, app)}",
         $"-p:CustomAfterMicrosoftCommonTargets={StandIn}").Succeeded();
 
     // A build to A, a resource removed by an archive, a build to B with the same intermediate folder, then a build to A

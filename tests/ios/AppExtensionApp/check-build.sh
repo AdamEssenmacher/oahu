@@ -160,8 +160,13 @@ removed
 embedded
 [[ -f $framework/ShareScreens_ShareScreens.bundle/kept.txt && ! -e $framework/ShareScreens_ShareScreens.bundle/note.txt ]] ||
     fail "After note.txt was removed, the app's copy of ShareScreens.framework still holds it, or does not hold kept.txt."
-! grep -qF 'note.txt' "$framework/_CodeSignature/CodeResources" ||
-    fail "After note.txt was removed, the signature of the app's copy of ShareScreens.framework still lists it."
+signature=$framework/_CodeSignature/CodeResources
+[[ -f $signature && -r $signature ]] || fail "The app's copy of ShareScreens.framework has no readable signature, $signature."
+grep -qF 'kept.txt' "$signature" || fail "The signature of the app's copy of ShareScreens.framework does not list kept.txt."
+# grep's status 1 alone says the file was read and does not hold the name; 2 is an error reading it.
+listed=0
+grep -qF 'note.txt' "$signature" || listed=$?
+(( listed == 1 )) || fail "After note.txt was removed, the signature of the app's copy of ShareScreens.framework lists it, or grep could not read it ($listed)."
 sync_sources
 
 step "4. The extension's reference to AdamE.Oahu.iOS with PrivateAssets=\"all\"" private

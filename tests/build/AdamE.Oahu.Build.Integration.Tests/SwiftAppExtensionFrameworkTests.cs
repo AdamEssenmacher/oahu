@@ -40,6 +40,7 @@ public sealed class SwiftAppExtensionFrameworkTests : IDisposable
     private string Note(string name) => Path.Combine(App, "Frameworks", $"{name}.framework", $"{name}_{name}.bundle", "note.txt");
 
     // The stand-in, with an item for each framework: its folder, and the metadata of the native reference, none when null.
+    // A framework of any project but App is an extension's, which the SDK also lists in _FrameworksFromAppExtensions.
     private void WriteStandIn(params (string Folder, string? Kind, string? Project, string? Version)[] frameworks)
     {
         var items = string.Concat(frameworks.Select(framework =>
@@ -58,6 +59,7 @@ public sealed class SwiftAppExtensionFrameworkTests : IDisposable
                   {metadata}
                 </_DirectoriesToPublish>
                 <_DirectoriesToPublishInfoPlist Include="{AppBuild.Escaped(Path.Combine(framework.Folder, "Info.plist"))}" />
+                {(framework.Project == "App" ? "" : $"<_FrameworksFromAppExtensions Include=\"{AppBuild.Escaped(Path.Combine(framework.Folder, name))}\">{metadata}</_FrameworksFromAppExtensions>")}
                 """;
         }));
         File.WriteAllText(StandIn, $"""
@@ -87,9 +89,9 @@ public sealed class SwiftAppExtensionFrameworkTests : IDisposable
             """);
     }
 
-    // The copy into the app, in a build of AdamE.Oahu.iOS 1.0.
+    // The copy into the app, in a build of AdamE.Oahu.iOS 1.0, with the removal, which a build runs only on macOS, asked for.
     private BuildRun Copy() => _app.MSBuild(
-        "-t:_CopyDirectoriesToBundle", "-v:n", "-clp:NoSummary", "-p:_OahuIosVersion=1.0",
+        "-t:_CopyDirectoriesToBundle", "-v:n", "-clp:NoSummary", "-p:_OahuIosVersion=1.0", "-p:_OahuRemoveSwiftFrameworksHere=true",
         $"-p:AppBundleDir={App}", $"-p:CustomAfterMicrosoftCommonTargets={StandIn}");
 
     // The neighbour of each check: the app's package and an extension's, of another module, both of the app's version,
@@ -143,11 +145,26 @@ public sealed class SwiftAppExtensionFrameworkTests : IDisposable
         Assert.Contains(
             "error OAHU263: The app's Frameworks folder would hold Oahu's Swift frameworks of another version than the app's AdamE.Oahu.iOS 1.0: "
             + (version is null
-                ? "OahuRuntime with no version, of an older AdamE.Oahu.Build;"
+                ? "OahuRuntime with no version, of an app extension with an older AdamE.Oahu.Build;"
                 : "ShareScreens of Share at AdamE.Oahu.iOS 0.9, OahuRuntime of Share at AdamE.Oahu.iOS 0.9;")
             + " and it holds one framework of each name. Reference AdamE.Oahu.iOS and AdamE.Oahu.Build at one version in the app and in each app extension it embeds.",
             run.Output, StringComparison.Ordinal);
         Assert.False(Directory.Exists(Path.Combine(App, "Frameworks")));
+    }
+
+    // An app that adds the runtime's frameworks itself, with NativeReference items, and builds no Swift package, as the
+    // iOS host's smoke app does: they have no metadata and are the app's own, so they are no OAHU263, and are copied
+    // and kept as they are.
+    [Fact]
+    public void An_apps_own_runtime_frameworks_with_no_metadata_are_no_error()
+    {
+        WriteStandIn((Framework("App", "OahuRuntime"), null, "App", null), (Framework("App", "OahuSwiftUI"), null, "App", null));
+
+        var run = Copy().Succeeded();
+
+        Assert.DoesNotContain("OAHU26", run.Output, StringComparison.Ordinal);
+        Assert.True(File.Exists(Note("OahuRuntime")));
+        Assert.True(File.Exists(Note("OahuSwiftUI")));
     }
 
     // Two packages of one module, in any letter case: OAHU264 names the projects and the module, as the first spells it,
@@ -180,9 +197,9 @@ public sealed class SwiftAppExtensionFrameworkTests : IDisposable
         Assert.True(File.Exists(Note("ShareScreens")));
     }
 
-    // The extension's own build: its reference to AdamE.Oahu.iOS keeps the package's buildTransitive files from the app
-    // with all or buildtransitive among its PrivateAssets, in any case and spacing, and is OAHU265. Any other value, or
-    // none, lets them through.
+    // The build of an extension with a Swift package: its reference to AdamE.Oahu.iOS keeps the package's buildTransitive
+    // files from the app with all or buildtransitive among its PrivateAssets, in any case and spacing, and is OAHU265.
+    // Any other value, or none, lets them through.
     [Theory]
     [InlineData("all", true)]
     [InlineData("All", true)]
@@ -195,7 +212,7 @@ public sealed class SwiftAppExtensionFrameworkTests : IDisposable
 
         var run = _app.MSBuild(
             "-t:_OahuCheckExtensionReference", "-p:TargetPlatformIdentifier=ios", "-p:IsAppExtension=true", "-p:IosReference=true",
-            $"-p:IosPrivateAssets={privateAssets.Replace(";", "%3B", StringComparison.Ordinal)}", "-clp:NoSummary");
+            "-p:SwiftPackage=true", $"-p:IosPrivateAssets={privateAssets.Replace(";", "%3B", StringComparison.Ordinal)}", "-clp:NoSummary");
 
         if (!refused)
         {
@@ -210,6 +227,20 @@ public sealed class SwiftAppExtensionFrameworkTests : IDisposable
             run.Output, StringComparison.Ordinal);
     }
 
+    // An extension that builds no Swift package, with none declared or with OahuSwift false, has no Swift framework for
+    // the app to clean, so its private reference is no error.
+    [Theory]
+    [InlineData("-p:SwiftPackage=false")]
+    [InlineData("-p:OahuSwift=false")]
+    public void An_extension_that_builds_no_Swift_package_may_reference_the_package_privately(string setting)
+    {
+        _app.Build("-t:Restore").Succeeded();
+
+        _app.MSBuild(
+            "-t:_OahuCheckExtensionReference", "-p:TargetPlatformIdentifier=ios", "-p:IsAppExtension=true", "-p:IosReference=true",
+            "-p:SwiftPackage=true", setting, "-p:IosPrivateAssets=all").Succeeded();
+    }
+
     // The same reference in an app, which is embedded by none: no error.
     [Fact]
     public void An_apps_private_reference_to_the_package_is_no_error()
@@ -217,7 +248,7 @@ public sealed class SwiftAppExtensionFrameworkTests : IDisposable
         _app.Build("-t:Restore").Succeeded();
 
         _app.MSBuild(
-            "-t:_OahuCheckExtensionReference", "-p:TargetPlatformIdentifier=ios", "-p:IosReference=true",
+            "-t:_OahuCheckExtensionReference", "-p:TargetPlatformIdentifier=ios", "-p:IosReference=true", "-p:SwiftPackage=true",
             "-p:IosPrivateAssets=all").Succeeded();
     }
 
