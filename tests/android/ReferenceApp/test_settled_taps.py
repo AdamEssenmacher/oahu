@@ -76,9 +76,9 @@ class SettledTapTests(unittest.TestCase):
         script = f"import sys; sys.path.insert(0, {str(here)!r}); import emulator\n"
         if clock:
             # Each look at the clock moves it a second, so the 45 s wait ends after a few dozen reads.
-            script += ("import itertools\n"
-                       "emulator.time.monotonic = itertools.count().__next__\n"
-                       "emulator.time.sleep = id\n")
+            # A clock of emulator's own: subprocess sleeps through the time module while it waits for adb to exit.
+            script += ("import itertools, types\n"
+                       "emulator.time = types.SimpleNamespace(monotonic=itertools.count().__next__, sleep=id)\n")
         script += f"from emulator import reveal, settled, tap_node\n{steps}"
         run = subprocess.run([sys.executable, "-c", script, "emulator-5554"], env=env, text=True,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
