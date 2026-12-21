@@ -18,26 +18,34 @@ export BASE
 BASE=$(git rev-parse HEAD)
 git remote add origin "file://$fixture"
 
+# It exits by itself: before bash 4.1, which macOS has, set -e does not act on a failed [[.
+selects() {
+    local actual
+    actual=$(bash "$here/mac-test-solution.sh" "$1")
+    [[ $actual == "solution=$2" ]] || { echo "Unexpected $actual, not $2, for $(git log -1 --format=%s)" >&2; exit 1; }
+}
+
 # Use a real diff, including a path Git would quote and a rename across the boundary.
 touch $'tests/ios/new\nfile'
 git add .
 git commit -qm platform
-[[ $(bash "$here/mac-test-solution.sh" "$BASE") == solution=MacPullRequest.slnx ]]
-[[ $(grep -c '\.Tests.csproj' MacPullRequest.slnx) -eq $(($(grep -c '\.Tests.csproj' Oahu.slnx) - 2)) ]]
+selects "$BASE" MacPullRequest.slnx
+[[ $(grep -c '\.Tests.csproj' MacPullRequest.slnx) -eq $(($(grep -c '\.Tests.csproj' Oahu.slnx) - 2)) ]] ||
+    { echo 'MacPullRequest.slnx does not leave out two test projects.' >&2; exit 1; }
 if grep -Eq 'Build\.Integration\.Tests|Analyzers\.Tests' MacPullRequest.slnx; then exit 1; fi
 echo changed > docs/contracts.md
 git commit -qam contracts
-[[ $(bash "$here/mac-test-solution.sh" HEAD^1) == solution=Oahu.slnx ]]
+selects HEAD^1 Oahu.slnx
 # Of src/ios, the build integration tests read the targets alone.
 echo changed | tee "$ios/buildTransitive/AdamE.Oahu.iOS.props" > "$ios/Host.cs"
 git commit -qam ios
-[[ $(bash "$here/mac-test-solution.sh" HEAD^1) == solution=MacPullRequest.slnx ]]
+selects HEAD^1 MacPullRequest.slnx
 echo changed > "$ios/buildTransitive/AdamE.Oahu.iOS.targets"
 git commit -qam targets
-[[ $(bash "$here/mac-test-solution.sh" HEAD^1) == solution=Oahu.slnx ]]
+selects HEAD^1 Oahu.slnx
 git mv src/build/input tests/ios/input
 git commit -qm moved
-[[ $(bash "$here/mac-test-solution.sh" HEAD^1) == solution=Oahu.slnx ]]
+selects HEAD^1 Oahu.slnx
 
 cat > gh <<'FAKE'
 #!/usr/bin/env bash
