@@ -65,6 +65,12 @@
             ignores letter case on every system, so srcx/ is not in src/, and on Linux SRC/ is. Links are not followed,
             as MSBuild has no function that resolves them: a .NET folder that reaches src through a link is not seen.
             Not covered either: a module whose source sets point at a folder outside src.
+            The folders checked are BaseIntermediateOutputPath, BaseOutputPath, IntermediateOutputPath, OutputPath and
+            OutDir, each as evaluation left it: OutDir is OutputPath unless set. Two that are one folder, as OutDir and
+            OutputPath by default, give one message that names both. A folder the SDK or the Android workload derives
+            from these by default, such as PublishDir or the Android intermediate folders, is in one of them; one set
+            to a folder of its own, such as PublishDir, PackageOutputPath or CompilerGeneratedFilesOutputPath, is not
+            checked.
         -->
         <PropertyGroup>
             <_OahuGradleSource>$([MSBuild]::NormalizeDirectory('$(_OahuGradleModuleFolder)', 'src'))</_OahuGradleSource>
@@ -74,13 +80,14 @@
             <_OahuGradleOwnFolder Include="BaseOutputPath" Folder="$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseOutputPath)'))" Condition="'$(BaseOutputPath)' != ''" />
             <_OahuGradleOwnFolder Include="IntermediateOutputPath" Folder="$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)'))" Condition="'$(IntermediateOutputPath)' != ''" />
             <_OahuGradleOwnFolder Include="OutputPath" Folder="$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OutputPath)'))" Condition="'$(OutputPath)' != ''" />
+            <_OahuGradleOwnFolder Include="OutDir" Folder="$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OutDir)'))" Condition="'$(OutDir)' != ''" />
             <!-- A folder the glob leaves: its own path as an Include, which the Exclude matches, as an item's would not be. -->
             <_OahuGradleOutsideSource Include="%(_OahuGradleOwnFolder.Folder)" Exclude="$(_OahuGradleSource)**" Folder="%(_OahuGradleOwnFolder.Folder)" />
             <_OahuGradleInSource Include="@(_OahuGradleOwnFolder)" />
             <_OahuGradleInSource Remove="@(_OahuGradleOutsideSource)" MatchOnMetadata="Folder" MatchOnMetadataOptions="CaseSensitive" />
         </ItemGroup>
         <Error Code="OAHU262" Condition="'@(_OahuGradleInSource)' != ''"
-               Text="The %(_OahuGradleInSource.Identity) %(_OahuGradleInSource.Folder) is or is in the Gradle module's src folder $(_OahuGradleSource), compared ignoring letter case: Gradle would build the .NET build's files there into the module's AAR as its sources, resources or assets. Move the folder out of src." />
+               Text="The @(_OahuGradleInSource->'%(Identity)', ' and ') %(_OahuGradleInSource.Folder) is or is in the Gradle module's src folder $(_OahuGradleSource), compared ignoring letter case: Gradle would build the .NET build's files there into the module's AAR as its sources, resources or assets. Move the folder out of src." />
         <PropertyGroup>
             <!-- The module's Gradle path: its folder's from the root, :features:screens for features/screens, or ModulePath. -->
             <_OahuGradleModulePath>@(OahuGradleModule->'%(ModulePath)')</_OahuGradleModulePath>
