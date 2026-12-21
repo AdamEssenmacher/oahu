@@ -64,7 +64,8 @@ final class SettledText {
     /// Whether a check is due.
     var checking: Bool { phase != .idle }
 
-    /// The text input that has focus now, if any: on iOS, UIKit's first responder; nil on macOS.
+    /// The text input that has focus now, if any: on iOS, the text field or text view being edited, while it is
+    /// UIKit's first responder (see `EditingInput`); nil on macOS.
     @ObservationIgnored var focusedInput: @MainActor () -> (any SettledInput)?
     /// The view's field: the input whose own text change made the last such set. It is forgotten when it loses focus
     /// or is freed, and at reset; the next set from it takes it again.
@@ -109,7 +110,9 @@ final class SettledText {
 
     init() {
         #if canImport(UIKit)
-        focusedInput = { FirstResponder.input() }
+        // Read here so that the tracker observes before the field this view wraps exists.
+        let editing = EditingInput.shared
+        focusedInput = { (editing.current as? UIResponder & UITextInput).map(UIKitInput.init) }
         #else
         focusedInput = { nil }
         #endif
@@ -475,7 +478,7 @@ protocol SettledInput: AnyObject {
 #if canImport(UIKit)
 /// A UIKit text input, held weakly.
 @MainActor
-private final class UIKitInput: SettledInput {
+final class UIKitInput: SettledInput {
     private weak var input: (UIResponder & UITextInput)?
 
     init(_ input: UIResponder & UITextInput) {
@@ -546,25 +549,6 @@ private final class UIKitInput: SettledInput {
             observations = []
         }
         return { observations.forEach { $0.invalidate() } }
-    }
-}
-
-/// Finds the first responder without taking the focus from it.
-@MainActor
-private enum FirstResponder {
-    static weak var found: UIResponder?
-
-    /// The first responder, when it is a text input.
-    static func input() -> (any SettledInput)? {
-        found = nil
-        UIApplication.shared.sendAction(#selector(UIResponder.oahuSettledReportFocus), to: nil, from: nil, for: nil)
-        return (found as? UIResponder & UITextInput).map(UIKitInput.init)
-    }
-}
-
-extension UIResponder {
-    @objc fileprivate func oahuSettledReportFocus() {
-        MainActor.assumeIsolated { FirstResponder.found = self }
     }
 }
 #endif

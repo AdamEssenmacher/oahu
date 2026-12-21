@@ -1,0 +1,121 @@
+@testable import OahuSwiftUI
+import Testing
+
+#if os(iOS)
+import UIKit
+#endif
+
+/// The rule `EditingInput` follows, with inputs whose focus the test sets, and on iOS with UIKit's own text fields
+/// and text views posting their notifications.
+@MainActor
+struct EditingInputTests {
+    final class Input {
+        var isFocused = true
+    }
+
+    private func tracker() -> EditingInput {
+        EditingInput { ($0 as? Input)?.isFocused ?? false }
+    }
+
+    @Test func nothingIsEditedBeforeABegin() {
+        #expect(tracker().current == nil)
+    }
+
+    @Test func theInputThatBeganIsTheAnswerWhileFocused() {
+        let tracker = tracker()
+        let input = Input()
+        tracker.began(input)
+        #expect(tracker.current === input)
+        input.isFocused = false
+        #expect(tracker.current == nil)
+    }
+
+    @Test func anEndOfTheInputClearsIt() {
+        let tracker = tracker()
+        let input = Input()
+        tracker.began(input)
+        tracker.ended(input)
+        #expect(tracker.current == nil)
+    }
+
+    @Test func theLastBeginWinsAndAnEndOfAnotherInputLeavesIt() {
+        let tracker = tracker()
+        let first = Input()
+        let second = Input()
+        tracker.began(first)
+        tracker.began(second)
+        #expect(tracker.current === second)
+        tracker.ended(first)
+        #expect(tracker.current === second)
+    }
+
+    @Test func aFreedInputIsNotTheAnswer() {
+        let tracker = tracker()
+        var input: Input? = Input()
+        tracker.began(input!)
+        input = nil
+        #expect(tracker.current == nil)
+    }
+
+    #if os(iOS)
+    /// A window with a text field and a text view, either of which the test focuses.
+    private func window() -> (UIWindow, UITextField, UITextView) {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        let root = UIViewController()
+        let field = UITextField(frame: CGRect(x: 0, y: 0, width: 200, height: 40))
+        let view = UITextView(frame: CGRect(x: 0, y: 60, width: 200, height: 80))
+        root.view.addSubview(field)
+        root.view.addSubview(view)
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        return (window, field, view)
+    }
+
+    @Test func uikitFieldsAndViewsAreTrackedThroughTheirNotifications() {
+        let (window, field, view) = window()
+        defer {
+            window.endEditing(true)
+            window.isHidden = true
+        }
+        let shared = EditingInput.shared
+        #expect(field.becomeFirstResponder())
+        #expect(shared.current === field)
+        #expect(view.becomeFirstResponder())
+        #expect(shared.current === view)
+        #expect(field.becomeFirstResponder())
+        #expect(shared.current === field)
+        #expect(field.resignFirstResponder())
+        #expect(shared.current == nil)
+        #expect(view.becomeFirstResponder())
+        #expect(shared.current === view)
+        #expect(view.resignFirstResponder())
+        #expect(shared.current == nil)
+    }
+
+    @Test func settledTextFindsTheFieldBeingEdited() {
+        let (window, field, _) = window()
+        defer {
+            window.endEditing(true)
+            window.isHidden = true
+        }
+        let settled = SettledText()
+        #expect(settled.focusedInput() == nil)
+        #expect(field.becomeFirstResponder())
+        #expect(settled.focusedInput()?.identity == ObjectIdentifier(field))
+    }
+
+    @Test func aSearchFieldIsTracked() {
+        let (window, _, _) = window()
+        defer {
+            window.endEditing(true)
+            window.isHidden = true
+        }
+        let search = UISearchTextField(frame: CGRect(x: 0, y: 160, width: 200, height: 40))
+        window.rootViewController?.view.addSubview(search)
+        #expect(search.becomeFirstResponder())
+        #expect(EditingInput.shared.current === search)
+        #expect(search.resignFirstResponder())
+        #expect(EditingInput.shared.current == nil)
+    }
+    #endif
+}
