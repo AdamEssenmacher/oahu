@@ -112,10 +112,13 @@ struct EditingInputTests {
         }
         let search = UISearchTextField(frame: CGRect(x: 0, y: 160, width: 200, height: 40))
         window.rootViewController?.view.addSubview(search)
+        // The tracker observes from its first read, as `SettledText` makes it before its field exists: read after
+        // the focus, it missed the begin whenever this test ran before the others that read it.
+        let shared = EditingInput.shared
         #expect(search.becomeFirstResponder())
-        #expect(EditingInput.shared.current === search)
+        #expect(shared.current === search)
         #expect(search.resignFirstResponder())
-        #expect(EditingInput.shared.current == nil)
+        #expect(shared.current == nil)
     }
     #endif
 }
