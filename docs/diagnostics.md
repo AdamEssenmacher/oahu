@@ -150,7 +150,7 @@ Either language's emitter can report these as it plans its output. Each message 
 | --- | --- | --- |
 | `OAHU260` | The previews could not be captured: a fixture failed; the preview project is not built, or has no dependencies file; two preview projects build an assembly of one name; or the capture exited with no error of its own, wrote nothing, or was ended after `OahuPreviewTimeout`. | [When a fixture fails](previews.md#when-a-fixture-fails), [In an app's build](architecture.md#in-an-apps-build) |
 | `OAHU261` | A preview project is referenced without `ReferenceOutputAssembly="false"`. The message gives the line to write. | [Add a preview](previews.md#add-a-preview), [In an app's build](architecture.md#in-an-apps-build) |
-| `OAHU262` | A folder of the .NET build is the Gradle module's `src` folder or is inside it, so Gradle would build the .NET build's files into the module's AAR. The folders are compared ignoring letter case. Move the folder out of `src`. A module whose source sets point outside `src` is not checked. | [The Gradle module's build](architecture.md#the-gradle-modules-build) |
+| `OAHU262` | A folder of the .NET build, `BaseIntermediateOutputPath`, `BaseOutputPath`, `IntermediateOutputPath`, `OutputPath` or `OutDir`, is the Gradle module's `src` folder or is inside it, so Gradle would build the .NET build's files into the module's AAR. The folders are compared ignoring letter case; two properties that are one folder give one message. Move the folder out of `src`. A module whose source sets point outside `src`, and a folder set apart from these five, such as `PublishDir`, are not checked. | [The Gradle module's build](architecture.md#the-gradle-modules-build) |
 
 ## Swift names: `OAHU300` to `OAHU304`
 

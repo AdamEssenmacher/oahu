@@ -365,15 +365,17 @@ public sealed class GradleModuleBuildTests : IDisposable
 
     // A folder of the .NET build's own that is the module's src folder or is inside it, at any depth, is OAHU262: Gradle
     // would build what the .NET build writes there into the AAR, as a resource or an asset. The build stops before
-    // Gradle, and names the property and both folders. The folders are compared ignoring letter case.
+    // Gradle, and names the properties and both folders: OutDir is OutputPath unless set, so an OutputPath names both.
+    // The folders are compared ignoring letter case.
     [Theory]
-    [InlineData("OutputPath", "Android/Screens/src/")]
-    [InlineData("OutputPath", "Android/Screens/src/main/resources/bin/")]
-    [InlineData("IntermediateOutputPath", "Android/Screens/src/main/assets/obj/")]
-    [InlineData("BaseOutputPath", "Android/Screens/src/debug/res/raw/deep/")]
-    [InlineData("BaseIntermediateOutputPath", "Android/Screens/src/main/resources/obj/")]
-    [InlineData("OutputPath", "Android/Screens/SRC/main/resources/")]
-    public void A_dotnet_folder_that_is_or_is_in_the_modules_src_is_an_error(string name, string value)
+    [InlineData("OutputPath", "Android/Screens/src/", "OutputPath and OutDir")]
+    [InlineData("OutputPath", "Android/Screens/src/main/resources/bin/", "OutputPath and OutDir")]
+    [InlineData("IntermediateOutputPath", "Android/Screens/src/main/assets/obj/", "IntermediateOutputPath")]
+    [InlineData("BaseOutputPath", "Android/Screens/src/debug/res/raw/deep/", "BaseOutputPath")]
+    [InlineData("BaseIntermediateOutputPath", "Android/Screens/src/main/resources/obj/", "BaseIntermediateOutputPath")]
+    [InlineData("OutputPath", "Android/Screens/SRC/main/resources/", "OutputPath and OutDir")]
+    [InlineData("OutDir", "Android/Screens/src/main/resources/bin/", "OutDir")]
+    public void A_dotnet_folder_that_is_or_is_in_the_modules_src_is_an_error(string name, string value, string named)
     {
         _app.MSBuild("-t:Restore", $"-p:{name}={value}").Succeeded();
 
@@ -381,8 +383,22 @@ public sealed class GradleModuleBuildTests : IDisposable
 
         var path = Path.GetFullPath(Path.Combine(_app.Root, "App", value)).TrimEnd(S) + S;
         Assert.Contains(
-            $"error OAHU262: The {name} {path} is or is in the Gradle module's src folder {Module}{S}src{S}, compared ignoring letter case: Gradle would build the .NET build's files there into the module's AAR as its sources, resources or assets. Move the folder out of src.",
+            $"error OAHU262: The {named} {path} is or is in the Gradle module's src folder {Module}{S}src{S}, compared ignoring letter case: Gradle would build the .NET build's files there into the module's AAR as its sources, resources or assets. Move the folder out of src.",
             run.Output, StringComparison.Ordinal);
+        Assert.Empty(_gradle.Runs);
+    }
+
+    // OutDir is OutputPath unless set: one folder of two properties is one message, which names both.
+    [Fact]
+    public void An_OutputPath_in_the_modules_src_with_OutDir_unset_is_one_error()
+    {
+        const string value = "-p:OutputPath=Android/Screens/src/main/resources/bin/";
+        _app.MSBuild("-t:Restore", value).Succeeded();
+
+        var run = Refused(value);
+
+        Assert.Single(Regex.Matches(run.Output, "error OAHU262: "));
+        Assert.Contains("error OAHU262: The OutputPath and OutDir ", run.Output, StringComparison.Ordinal);
         Assert.Empty(_gradle.Runs);
     }
 
@@ -395,6 +411,7 @@ public sealed class GradleModuleBuildTests : IDisposable
     [InlineData("OutputPath", "Android/Screens/libs/")]
     [InlineData("OutputPath", "Android/Screens/srcx/")]
     [InlineData("IntermediateOutputPath", "Android/other/")]
+    [InlineData("OutDir", "Android/Screens/out/")]
     public void A_dotnet_folder_that_holds_the_module_or_its_src_or_is_elsewhere_in_it_builds(string name, string value)
     {
         Build($"-p:{name}={value}").Succeeded();
