@@ -9,6 +9,7 @@ namespace AdamE.Oahu.Build.Integration.Tests;
 /// whose module bundles, in its stand-in AAR, a sibling project's jar, the jars of an included build inside the root and
 /// of one outside it, and a file that a class of <c>buildSrc</c> writes. Each edit of one of them changes the AAR; an edit
 /// of a build that the app's build does not include changes nothing, and every task but the hand-back is up to date.
+/// And why a .NET build's folder in the module's <c>src</c> is refused: Gradle builds what is there into the module.
 /// </summary>
 /// <remarks>
 /// Gradle 9.9.2 from the Gradle user home's wrapper distributions, run <c>--offline --no-daemon</c> in a Gradle user home
@@ -162,5 +163,58 @@ public sealed class GradleUpToDateTests : IClassFixture<GradleBuildFolderTests.R
             Assert.True(changed != hash, $"The AAR did not change after an edit of {path}.");
             hash = changed;
         }
+    }
+
+    // A .NET output folder in the module's resources: Gradle, run without the .NET build's check, packages what the .NET
+    // build wrote there into the module's jar; the .NET build refuses the folder as OAHU262 and runs no Gradle.
+    [Fact]
+    public void A_dotnet_folder_in_the_modules_resources_would_be_packaged_and_the_build_stops_before_Gradle()
+    {
+        using var app = new AppBuild(
+            folder: "oahu-gradle-resources-",
+            appItems: """<OahuGradleModule Include="Android/Screens" Package="com.example.screens" />""");
+        var android = Path.Combine(app.Root, "App", "Android");
+        var module = Path.Combine(android, "Screens");
+        var record = Path.Combine(app.Root, "gradle-runs.txt");
+        var repository = Path.Combine(app.Root, "maven repo");
+        Directory.CreateDirectory(repository);
+        Write(Path.Combine(android, "fake-android", "META-INF", "gradle-plugins", "com.android.library.properties"),
+            "implementation-class=org.gradle.api.plugins.JavaLibraryPlugin\n");
+        Write(Path.Combine(android, "settings.gradle.kts"), "include(\":Screens\")\n");
+        Write(Path.Combine(android, "gradlew"), _gradle.Wrapper(record));
+        Write(Path.Combine(module, "build.gradle.kts"), """
+            buildscript { dependencies { classpath(files("../fake-android")) } }
+            apply(plugin = "com.android.library")
+            """);
+        // What an earlier .NET build with OutputPath in the module's resources wrote there.
+        Write(Path.Combine(module, "src", "main", "resources", "bin", "App.dll"), "a .NET assembly");
+        app.Build("-t:Restore").Succeeded();
+        var work = Path.Combine(app.Root, "App", "obj", "Debug", AppBuild.Framework, "oahu", "gradle") + Path.DirectorySeparatorChar;
+
+        var (exitCode, output) = _gradle.Run(android, new Dictionary<string, string>
+        {
+            ["OAHU_GRADLE_ROOT"] = android,
+            ["OAHU_GRADLE_WORK"] = work,
+            ["OAHU_GRADLE_MODULE"] = ":Screens",
+            ["OAHU_GRADLE_MODULE_FOLDER"] = module,
+            ["OAHU_GRADLE_VARIANT"] = "debug",
+            ["OAHU_GRADLE_ARTIFACT"] = "com.example:screens:1.0",
+        },
+        [
+            "--console=plain", "--init-script", AppBuild.Beside("BuildTargets", "oahu-gradle.init.gradle.kts"),
+            "--project-cache-dir", Path.Combine(work, "project-cache"), ":Screens:jar",
+        ]);
+        Assert.True(exitCode == 0, output);
+        using (var jar = System.IO.Compression.ZipFile.OpenRead(Path.Combine(work, "build", "projects", "Screens", "libs", "Screens.jar")))
+            Assert.Contains("bin/App.dll", jar.Entries.Select(entry => entry.FullName));
+
+        var run = app.MSBuild(
+            "-t:OahuBuildGradleModule", "-p:TargetPlatformIdentifier=android", "-p:SupportedOSPlatformVersion=28",
+            $"-p:OahuAndroidMavenRepository={repository}", "-p:OahuAndroidVersion=1.2.3", $"-p:AndroidSdkDirectory={app.Root}",
+            "-p:OutputPath=Android/Screens/src/main/resources/bin/", "-clp:NoSummary");
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Contains("error OAHU262: The OutputPath ", run.Output, StringComparison.Ordinal);
+        Assert.False(File.Exists(record));
     }
 }

@@ -363,15 +363,39 @@ public sealed class GradleModuleBuildTests : IDisposable
         Assert.False(Directory.Exists($"{Work()}staged"));
     }
 
-    // A folder of the .NET build's own that is, holds or is in the module's folder, its src or its libs builds: no
-    // list of inputs leaves it out, so it hides none of the module's files from Gradle.
+    // A folder of the .NET build's own that is the module's src folder or is inside it, at any depth, is OAHU262: Gradle
+    // would build what the .NET build writes there into the AAR, as a resource or an asset. The build stops before
+    // Gradle, and names the property and both folders. The folders are compared ignoring letter case.
+    [Theory]
+    [InlineData("OutputPath", "Android/Screens/src/")]
+    [InlineData("OutputPath", "Android/Screens/src/main/resources/bin/")]
+    [InlineData("IntermediateOutputPath", "Android/Screens/src/main/assets/obj/")]
+    [InlineData("BaseOutputPath", "Android/Screens/src/debug/res/raw/deep/")]
+    [InlineData("BaseIntermediateOutputPath", "Android/Screens/src/main/resources/obj/")]
+    [InlineData("OutputPath", "Android/Screens/SRC/main/resources/")]
+    public void A_dotnet_folder_that_is_or_is_in_the_modules_src_is_an_error(string name, string value)
+    {
+        _app.MSBuild("-t:Restore", $"-p:{name}={value}").Succeeded();
+
+        var run = Refused($"-p:{name}={value}");
+
+        var path = Path.GetFullPath(Path.Combine(_app.Root, "App", value)).TrimEnd(S) + S;
+        Assert.Contains(
+            $"error OAHU262: The {name} {path} is or is in the Gradle module's src folder {Module}{S}src{S}, compared ignoring letter case: Gradle would build the .NET build's files there into the module's AAR as its sources, resources or assets. Move the folder out of src.",
+            run.Output, StringComparison.Ordinal);
+        Assert.Empty(_gradle.Runs);
+    }
+
+    // One direction only: a .NET folder that holds the module or its src, or is elsewhere in the module or the Gradle
+    // build, builds, as does one whose name only starts with src.
     [Theory]
     [InlineData("OutputPath", "Android/")]
-    [InlineData("OutputPath", "Android/Screens/src/main/")]
-    [InlineData("IntermediateOutputPath", "Android/Screens/src/")]
-    [InlineData("OutputPath", "Android/Screens/libs/")]
+    [InlineData("OutputPath", "Android/Screens/")]
     [InlineData("OutputPath", "Android/Screens/out/")]
-    public void A_dotnet_folder_that_overlaps_the_module_builds(string name, string value)
+    [InlineData("OutputPath", "Android/Screens/libs/")]
+    [InlineData("OutputPath", "Android/Screens/srcx/")]
+    [InlineData("IntermediateOutputPath", "Android/other/")]
+    public void A_dotnet_folder_that_holds_the_module_or_its_src_or_is_elsewhere_in_it_builds(string name, string value)
     {
         Build($"-p:{name}={value}").Succeeded();
 

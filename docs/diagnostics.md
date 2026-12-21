@@ -13,7 +13,7 @@ Each one is an error, except the four whose rows say **Warning**.
 | [`OAHU200` to `OAHU214`](#the-native-code-generator-oahu200-to-oahu214) | The native code generator | The assemblies it reads and the folders it writes |
 | [`OAHU215` to `OAHU229`](#the-apps-build-oahu215-to-oahu229) | The build targets, and for `OAHU229` the native code generator | The app's project, the Swift package's build, the Gradle module's build, and preview captures |
 | [`OAHU230` to `OAHU234`](#generated-names-and-paths-oahu230-to-oahu234) | The emitter of either language | The names and the file paths of generated code |
-| [`OAHU260`, `OAHU261`](#previews-oahu260-and-oahu261) | The build targets and the preview runner | Preview fixtures and preview projects |
+| [`OAHU260` to `OAHU262`](#previews-and-the-gradle-modules-src-oahu260-to-oahu262) | The build targets and the preview runner | Preview fixtures and preview projects, and the Gradle module's `src` folder |
 | [`OAHU300` to `OAHU304`](#swift-names-oahu300-to-oahu304) | The Swift emitter | Names that Swift cannot take |
 | [`OAHU400` to `OAHU404`](#kotlin-names-and-limits-oahu400-to-oahu404) | The Kotlin emitter | Names and sizes that Kotlin or the JVM cannot take |
 
@@ -144,12 +144,13 @@ Either language's emitter can report these as it plans its output. Each message 
 | `OAHU233` | Two output paths are one on a file system that ignores letter case, or one path is planned twice. | Only here |
 | `OAHU234` | A part of an output path is a name that not every file system the generator writes for takes. The message says which part, and what a name may be. | Only here |
 
-## Previews: `OAHU260` and `OAHU261`
+## Previews and the Gradle module's src: `OAHU260` to `OAHU262`
 
 | ID | What it reports | Explained in |
 | --- | --- | --- |
 | `OAHU260` | The previews could not be captured: a fixture failed; the preview project is not built, or has no dependencies file; two preview projects build an assembly of one name; or the capture exited with no error of its own, wrote nothing, or was ended after `OahuPreviewTimeout`. | [When a fixture fails](previews.md#when-a-fixture-fails), [In an app's build](architecture.md#in-an-apps-build) |
 | `OAHU261` | A preview project is referenced without `ReferenceOutputAssembly="false"`. The message gives the line to write. | [Add a preview](previews.md#add-a-preview), [In an app's build](architecture.md#in-an-apps-build) |
+| `OAHU262` | A folder of the .NET build is the Gradle module's `src` folder or is inside it, so Gradle would build the .NET build's files into the module's AAR. The folders are compared ignoring letter case. Move the folder out of `src`. A module whose source sets point outside `src` is not checked. | [The Gradle module's build](architecture.md#the-gradle-modules-build) |
 
 ## Swift names: `OAHU300` to `OAHU304`
 
