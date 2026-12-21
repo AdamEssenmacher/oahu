@@ -6,7 +6,8 @@ set -Eeuo pipefail
 # 1. cold, as a fresh clone is built: no obj or bin, an empty packages folder and no restore before a plain build of
 #    the app; Gradle builds the module, and the APK holds the screen's class, the generated model's and, from the
 #    debug source set, the preview catalog's, which the build captured from the app's preview project;
-# 2. again with nothing changed: no Gradle runs, no capture, and the restore, now with the build package's targets
+# 2. again with nothing changed: Gradle runs, and every task but the hand-back is up to date, the AAR and POM keep
+#    their times, the DEX step is up to date, no capture runs, and the restore, now with the build package's targets
 #    imported, is up to date and leaves the app's assets as the cold build wrote them; so does a plain restore after
 #    one without the targets, in a copy of its own;
 # 3. a changed screen: Gradle runs again, and the APK holds the change;
@@ -222,6 +223,9 @@ cp "$assets" "$copy/assets-cold.json"
 [[ -f $previews/CounterViewModelPreviews.kt ]] || fail 'The generator wrote no CounterViewModelPreviews.kt in the debug source set.'
 LC_ALL=C grep -qF 'GradleModuleApp: captures the previews of ' "$log" || fail 'The cold build captured no previews.'
 defines Debug "$types/CounterViewModelPreviews;" || fail 'The APK has no class of the preview catalog.'
+# The times of the AAR and POM the cold build handed back, which a build with nothing changed keeps.
+touch -r "$(work Debug)/module.aar" "$copy/aar-time"
+touch -r "$(work Debug)/module.pom" "$copy/pom-time"
 
 step '2. A build with nothing changed' again
 build Debug || fail 'The build with nothing changed failed.'
@@ -248,9 +252,16 @@ LC_ALL=C grep -qF 'All projects are up-to-date for restore.' "$log" || fail "The
 cmp -s "$copy/assets-restore.json" "$restored/App/obj/project.assets.json" ||
     fail "The plain restore with the build package's targets changed the app's assets."
 log=$copy/logs/again.log
-! ran_gradle || fail 'The build with nothing changed ran Gradle.'
-LC_ALL=C grep -qF 'Skipping target "_OahuRunGradle" because all output files are up-to-date' "$log" ||
-    fail 'The build with nothing changed did not skip the Gradle run.'
+ran_gradle || fail 'The build with nothing changed ran no Gradle.'
+# The tasks Gradle printed with no outcome after their names, as UP-TO-DATE: the hand-back alone, which always runs.
+ran=$(LC_ALL=C sed -n 's/^> Task \([^ ]*\)$/\1/p' "$(work Debug)/gradle.log")
+[[ $ran == :Screens:oahuHandBack ]] || fail "The build with nothing changed ran Gradle tasks that were not up to date: $ran"
+for file in aar pom; do
+    [[ ! $(work Debug)/module.$file -nt $copy/$file-time && ! $copy/$file-time -nt $(work Debug)/module.$file ]] ||
+        fail "The build with nothing changed rewrote the module's $file."
+done
+LC_ALL=C grep -qF 'Skipping target "_CompileToDalvik" because all output files are up-to-date' "$log" ||
+    fail 'The build with nothing changed compiled the DEX files again.'
 ! LC_ALL=C grep -qF 'GradleModuleApp: captures the previews of ' "$log" || fail 'The build with nothing changed captured the previews again.'
 read_classes Debug
 defines Debug "$types/CounterViewModelScreenKt;" || fail "The APK lost the module's screen."

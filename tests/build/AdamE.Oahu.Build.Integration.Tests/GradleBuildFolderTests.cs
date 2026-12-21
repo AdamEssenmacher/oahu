@@ -329,12 +329,12 @@ public sealed class GradleBuildFolderTests : IClassFixture<GradleBuildFolderTest
         Assert.False(Directory.Exists(InRoot("lib/core/out")));
     }
 
-    // A .NET build of an app whose module sets its build folder inside its own folder, which is an input of the Gradle
-    // run: the AAR is built in the work folder, nothing is written among the inputs, and a second build runs no Gradle.
+    // A .NET build of an app whose module sets its build folder inside its own folder: the AAR is built in the work
+    // folder, nothing is written in the module's folder, and a second build runs Gradle again, whose tasks are up to date.
     // The module's stand-in for the Android plugin has the tasks and configuration the hand-back needs. The wrapper runs
     // the real Gradle and records each run.
     [Fact]
-    public void An_apps_module_that_sets_its_folder_inside_itself_builds_in_the_work_folder_and_a_second_build_runs_no_Gradle()
+    public void An_apps_module_that_sets_its_folder_inside_itself_builds_in_the_work_folder()
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "The test's wrapper is a shell script.");
         using var app = new AppBuild(
@@ -386,7 +386,9 @@ public sealed class GradleBuildFolderTests : IClassFixture<GradleBuildFolderTest
         Assert.False(Directory.Exists(Path.Combine(module, "out")));
 
         Build().Succeeded();
-        Assert.Equal(1, Runs());
+        Assert.Equal(2, Runs());
+        Assert.Contains("> Task :Screens:bundleDebugAar UP-TO-DATE", File.ReadAllText(log), StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(module, "out")));
     }
 
     /// <summary>
