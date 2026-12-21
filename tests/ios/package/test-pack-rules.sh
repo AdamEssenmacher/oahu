@@ -46,11 +46,15 @@ frameworks() {
     echo "$folder"
 }
 
+# The props the pack writes, which give AdamE.Oahu.iOS's targets the package's version, in an intermediate folder here.
+readonly version_props=$work/obj/buildTransitive/AdamE.Oahu.iOS.Version.props
+
 check() {
     local expected=$1 pattern=$2 what=$3 folder=$4
     shift 4
     local output actual
-    if output=$(dotnet msbuild "$project" -t:PackSwiftRuntime "-p:OahuXCFrameworksFolder=$folder" "$@" -nologo -v:q 2>&1); then
+    rm -f -- "$version_props"
+    if output=$(dotnet msbuild "$project" -t:PackSwiftRuntime "-p:OahuXCFrameworksFolder=$folder" "-p:IntermediateOutputPath=$work/obj/" "$@" -nologo -v:q 2>&1); then
         actual=accepted
     elif grep -qF -- "$pattern" <<< "$output"; then
         actual=refused
@@ -66,17 +70,37 @@ check() {
     fi
 }
 
+# The version an accepted pack gives AdamE.Oahu.iOS's targets: as NuGet names the package, with three numbers and the
+# prerelease label, without build metadata, which NuGet leaves out of the package's identity.
+gives() {
+    local version=$1 what=$2
+    if grep -qxF "<_OahuIosVersion>$version</_OahuIosVersion>" "$version_props" 2>/dev/null; then
+        echo "gives $version: $what"
+    else
+        echo "::error::Expected $what to give the targets the version $version, but its props are: $(cat "$version_props" 2>&1)"
+        status=1
+    fi
+}
+
 whole=$(frameworks whole)
 check accepted '' 'whole frameworks at 1.2.3' "$whole" -p:PackageVersion=1.2.3
+gives 1.2.3 'the package version 1.2.3'
 check accepted '' 'whole frameworks at 1.2.3-preview.1+abc' "$whole" -p:PackageVersion=1.2.3-preview.1+abc
+gives 1.2.3-preview.1 'the package version 1.2.3-preview.1+abc'
 check accepted '' 'whole frameworks at Version 1.2.3+abc' "$whole" -p:Version=1.2.3+abc
+gives 1.2.3 'the Version 1.2.3+abc'
 
 check refused 'OahuXCFrameworksFolder is not set' 'no folder' ''
 
 # A version of fewer than three numbers is the three NuGet makes of it, in the bundles too; a fourth number has no place
 # in a bundle version, and a leading zero NuGet would drop.
-check accepted '' 'frameworks at 1.2.0 for the package version 1.2' "$(frameworks two 1.2.0)" -p:PackageVersion=1.2
+two=$(frameworks two 1.2.0)
+check accepted '' 'frameworks at 1.2.0 for the package version 1.2' "$two" -p:PackageVersion=1.2
+gives 1.2.0 'the package version 1.2'
+check accepted '' 'frameworks at 1.2.0 for the package version 1.2.0' "$two" -p:PackageVersion=1.2.0
+gives 1.2.0 'the package version 1.2.0'
 check accepted '' 'frameworks at 1.0.0 for the package version 1-preview.1' "$(frameworks one 1.0.0)" -p:PackageVersion=1-preview.1
+gives 1.0.0-preview.1 'the package version 1-preview.1'
 check refused "this package's version 1.2 needs 1.2.0" 'frameworks at 1.2 for the package version 1.2' \
     "$(frameworks short 1.2)" -p:PackageVersion=1.2
 check refused 'has no numeric version' 'the package version 1.2.3.4' "$whole" -p:PackageVersion=1.2.3.4

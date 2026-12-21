@@ -178,8 +178,10 @@ def check(package_path):
 
         if VERSION_PROPS not in names:
             errors.append(f"Missing {VERSION_PROPS}.")
-        elif f"<_OahuIosVersion>{version}</_OahuIosVersion>" not in package.read(VERSION_PROPS).decode():
-            errors.append(f"{VERSION_PROPS} does not set _OahuIosVersion to {version!r}.")
+        # The version as NuGet names the package, which the nuspec gives with at least three numbers: AdamE.Oahu.Build
+        # marks the frameworks with it, and AdamE.Oahu.iOS's targets compare the marks.
+        elif f"<_OahuIosVersion>{identity_version}</_OahuIosVersion>" not in package.read(VERSION_PROPS).decode():
+            errors.append(f"{VERSION_PROPS} does not set _OahuIosVersion to {identity_version!r}.")
         if TARGETS not in names:
             errors.append(f"Missing {TARGETS}.")
         elif 'Name="_OahuRemoveEmbeddedSwiftFramework"' not in package.read(TARGETS).decode():

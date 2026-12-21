@@ -65,8 +65,11 @@
           the runtime of all of them. Anything else is OAHU263: versions that differ, one source with a version and one
           without, or two without from two folders. A source is a framework's file and its version: the SDK lists an
           extension's frameworks twice, and one file of one version from the app and an extension is one source.
-          A source with no version is named by its folder, as the app's or an app extension's: the SDK's
-          _FrameworksFromAppExtensions lists the extensions' frameworks.
+          A source has a version when its OahuVersion, which AdamE.Oahu.Build sets to _OahuIosVersion, the version
+          this package's props give, is not empty once trimmed; any other is without one, whatever else it carries.
+          The props give the version as NuGet names the package: three numbers, and the prerelease label, without
+          build metadata, which NuGet leaves out of a package's identity. A source is named by its project, or, with
+          no version, by its folder too: the SDK's _FrameworksFromAppExtensions lists the extensions' frameworks.
         - OAHU264: two projects' Swift packages of one module, by its name in any letter case, as the folder of the
           app's frameworks ignores case: the SDK copies both into one folder, and the last one's files replace the
           other's.
@@ -75,23 +78,30 @@
             BeforeTargets="_CopyDirectoriesToBundle"
             Condition="'$(IsAppExtension)' != 'true'">
         <ItemGroup>
-            <_OahuRuntimeSource Include="@(_DirectoriesToPublish)"
-                                Condition="'%(_DirectoriesToPublish.OahuSwiftFramework)' != '' and ('%(_DirectoriesToPublish.Filename)' == 'OahuRuntime' or '%(_DirectoriesToPublish.Filename)' == 'OahuSwiftUI')">
-                <OahuVersionKey>version %(_DirectoriesToPublish.OahuVersion)</OahuVersionKey>
-                <OahuSourceName>%(_DirectoriesToPublish.OahuProject) at AdamE.Oahu.iOS %(_DirectoriesToPublish.OahuVersion)</OahuSourceName>
-            </_OahuRuntimeSource>
+            <!--
+                Each source by who gives it: an app extension's, as the SDK's list of them has it, or the app's own,
+                the others. One file of the app's and an extension's is the extension's: one file is one framework.
+            -->
             <_OahuRuntimeSource Include="@(_FrameworksFromAppExtensions)"
-                                Condition="'%(_FrameworksFromAppExtensions.OahuSwiftFramework)' == '' and ('%(_FrameworksFromAppExtensions.Filename)' == 'OahuRuntime' or '%(_FrameworksFromAppExtensions.Filename)' == 'OahuSwiftUI')">
-                <OahuVersionKey>none</OahuVersionKey>
-                <OahuSourceName>an app extension's, with no version, from %(_FrameworksFromAppExtensions.SourceDirectory)</OahuSourceName>
+                                Condition="'%(_FrameworksFromAppExtensions.Filename)' == 'OahuRuntime' or '%(_FrameworksFromAppExtensions.Filename)' == 'OahuSwiftUI'">
+                <OahuSourceOf>$([MSBuild]::ValueOrDefault('%(_FrameworksFromAppExtensions.OahuProject)', 'an app extension'))</OahuSourceOf>
             </_OahuRuntimeSource>
             <_OahuRuntimeSource Include="@(_DirectoriesToPublish)" Exclude="@(_FrameworksFromAppExtensions)"
-                                Condition="'%(_DirectoriesToPublish.OahuSwiftFramework)' == '' and ('%(_DirectoriesToPublish.Filename)' == 'OahuRuntime' or '%(_DirectoriesToPublish.Filename)' == 'OahuSwiftUI')">
-                <OahuVersionKey>none</OahuVersionKey>
-                <OahuSourceName>$(MSBuildProjectName)'s, with no version, from %(_DirectoriesToPublish.SourceDirectory)</OahuSourceName>
+                                Condition="'%(_DirectoriesToPublish.Filename)' == 'OahuRuntime' or '%(_DirectoriesToPublish.Filename)' == 'OahuSwiftUI'">
+                <OahuSourceOf>$([MSBuild]::ValueOrDefault('%(_DirectoriesToPublish.OahuProject)', '$(MSBuildProjectName)'))</OahuSourceOf>
+            </_OahuRuntimeSource>
+            <!-- A source has a version when its OahuVersion is not empty once trimmed, whatever else it carries. -->
+            <_OahuRuntimeSource Update="@(_OahuRuntimeSource)">
+                <OahuGivenVersion>$([System.String]::Copy('%(_OahuRuntimeSource.OahuVersion)').Trim())</OahuGivenVersion>
             </_OahuRuntimeSource>
             <_OahuRuntimeSource Update="@(_OahuRuntimeSource)">
-                <OahuSourceKey>%(Identity) %(OahuVersionKey)</OahuSourceKey>
+                <OahuVersionKey Condition="'%(_OahuRuntimeSource.OahuGivenVersion)' != ''">version %(_OahuRuntimeSource.OahuGivenVersion)</OahuVersionKey>
+                <OahuVersionKey Condition="'%(_OahuRuntimeSource.OahuGivenVersion)' == ''">none</OahuVersionKey>
+                <OahuSourceName Condition="'%(_OahuRuntimeSource.OahuGivenVersion)' != ''">%(_OahuRuntimeSource.OahuSourceOf) at AdamE.Oahu.iOS %(_OahuRuntimeSource.OahuGivenVersion)</OahuSourceName>
+                <OahuSourceName Condition="'%(_OahuRuntimeSource.OahuGivenVersion)' == ''">%(_OahuRuntimeSource.OahuSourceOf), with no version, from %(_OahuRuntimeSource.SourceDirectory)</OahuSourceName>
+            </_OahuRuntimeSource>
+            <_OahuRuntimeSource Update="@(_OahuRuntimeSource)">
+                <OahuSourceKey>%(_OahuRuntimeSource.Identity) %(_OahuRuntimeSource.OahuVersionKey)</OahuSourceKey>
             </_OahuRuntimeSource>
             <!-- Each runtime framework of more than one source whose versions are not one version. -->
             <_OahuRuntimeClash Include="@(_OahuRuntimeSource)"

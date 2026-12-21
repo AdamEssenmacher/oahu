@@ -9,9 +9,11 @@
     </PropertyGroup>
 
     <!--
-        The package's version, _OahuIosVersion, which the pack writes beside this file. AdamE.Oahu.Build marks the
-        frameworks it adds with it, and this package's targets compare an app extension's with the app's. A build from
-        the repository, which imports no package, has none.
+        The package's version, _OahuIosVersion, which the pack writes beside this file as NuGet names the package: three
+        numbers and the prerelease label, without build metadata. AdamE.Oahu.Build marks the frameworks it adds with it,
+        and this package's targets compare the marks of the runtime frameworks the app's Frameworks folder would get
+        from more than one source. A build from the repository, which imports no package, has none, and its frameworks
+        have no version.
     -->
     <Import Project="AdamE.Oahu.iOS.Version.props" Condition="Exists('$(MSBuildThisFileDirectory)AdamE.Oahu.iOS.Version.props')" />
 </Project>

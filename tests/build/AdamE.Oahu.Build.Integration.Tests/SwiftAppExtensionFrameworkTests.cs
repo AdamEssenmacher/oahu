@@ -125,27 +125,36 @@ public sealed class SwiftAppExtensionFrameworkTests : IDisposable
     }
 
     // OAHU263, each row of its rule for one runtime framework's sources: a project, the folder of its framework, and its
-    // version, none when empty. One source is not checked, with a version or without, and one file of one version
-    // listed twice, as the SDK lists an extension's, is one source. Two or more must all have one version: otherwise
-    // OAHU263 names the framework and each source, and nothing is copied. The app's build is of AdamE.Oahu.iOS 1.0,
-    // which is not compared.
+    // version: none when empty, with no runtime marker; "marked" for the marker with an empty OahuVersion, and "blank"
+    // for one of spaces, as a build without the package's version props gives. One source is not checked, with a version
+    // or without, and one file of one version listed twice, as the SDK lists an extension's, is one source. Two or more
+    // must all have one version, a version being an OahuVersion that is not empty once trimmed: otherwise OAHU263 names
+    // the framework and each source, and nothing is copied. The app's build is of AdamE.Oahu.iOS 1.0, which is not
+    // compared.
     [Theory]
     [InlineData(false, "App a ")]
     [InlineData(false, "Share b 0.9")]
     [InlineData(false, "App a 1.0", "Share b 1.0")]
+    [InlineData(false, "App a 1.2.0-preview.1", "Share b 1.2.0-preview.1")]
     [InlineData(true, "App a 1.0", "Share b 0.9")]
+    [InlineData(true, "App a 1.2.0", "Share b 1.2.0-preview.1")]
     [InlineData(true, "App a ", "Share b 1.0")]
     [InlineData(true, "App a 1.0", "Share b ")]
     [InlineData(true, "App a ", "Share b ")]
+    [InlineData(true, "App a marked", "Share b marked")]
+    [InlineData(true, "App a 1.0", "Share b blank")]
     [InlineData(false, "Share b 0.9", "Share b 0.9")]
     [InlineData(false, "Share b ", "Share b ")]
+    [InlineData(false, "Share b marked", "Share b marked")]
     public void A_runtime_framework_of_sources_of_more_than_one_version_is_OAHU263(bool refused, params string[] sources)
     {
         var parsed = sources.Select(source => source.Split(' ')).Select(parts => (
-            Folder: Framework(parts[1], "OahuRuntime"), Project: parts[0], Version: parts[2].Length == 0 ? null : parts[2])).ToArray();
+            Folder: Framework(parts[1], "OahuRuntime"), Project: parts[0],
+            Kind: parts[2].Length == 0 ? null : "runtime",
+            Version: parts[2] switch { "" => null, "marked" => "", "blank" => "  ", var version => version })).ToArray();
         WriteStandIn([
             (Framework("App", "Screens"), "module", "App", "1.0"),
-            .. parsed.Select(source => (source.Folder, source.Version is null ? null : "runtime", source.Project, source.Version)),
+            .. parsed.Select(source => (source.Folder, source.Kind, source.Project, source.Version)),
         ]);
 
         var run = Copy();
@@ -164,10 +173,12 @@ public sealed class SwiftAppExtensionFrameworkTests : IDisposable
         Assert.Contains("error OAHU263: The app's Frameworks folder would hold one OahuRuntime.framework of sources that are not of one version: ", message, StringComparison.Ordinal);
         foreach (var source in parsed)
         {
+            // A source without the marker has no project's name; the app's is the app's project's.
+            var name = source.Kind is not null || source.Project == "App" ? source.Project : "an app extension";
             Assert.Contains(
-                source.Version is not null
-                    ? $"{source.Project} at AdamE.Oahu.iOS {source.Version}"
-                    : $"{(source.Project == "App" ? "App's" : "an app extension's")}, with no version, from {source.Folder}/",
+                string.IsNullOrWhiteSpace(source.Version)
+                    ? $"{name}, with no version, from {source.Folder}/"
+                    : $"{name} at AdamE.Oahu.iOS {source.Version}",
                 message, StringComparison.Ordinal);
         }
         Assert.Contains(
