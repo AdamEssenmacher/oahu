@@ -1,6 +1,7 @@
 """Checks the AdamE.Oahu.iOS package: the host's assembly, the Swift runtime's two XCFrameworks with a device and a
-simulator slice each, stamped with the package's version, the Swift sources of both packages without their tests, and
-the props that give AdamE.Oahu.Build's targets the frameworks' folder.
+simulator slice each, stamped with the package's version, the Swift sources of both packages without their tests, the
+props that give AdamE.Oahu.Build's targets the frameworks' folder, and the targets that remove an app's copies of the
+Swift frameworks before the SDK copies them in.
 
 It reads the package alone, so it runs on any system with Python 3. With dotnet on the path it also extracts the
 package and evaluates its props, as an app's build imports them; without dotnet it says it skipped that. A TMPDIR
@@ -21,6 +22,7 @@ from xml.etree import ElementTree
 
 MODULES = ("OahuRuntime", "OahuSwiftUI")
 PROPS = "buildTransitive/AdamE.Oahu.iOS.props"
+TARGETS = "buildTransitive/AdamE.Oahu.iOS.targets"
 # Each XCFramework's libraries: identifier, architectures and platform variant.
 SLICES = {
     "ios-arm64": (("arm64",), None),
@@ -172,6 +174,11 @@ def check(package_path):
                 errors.append(f"{PROPS} does not point at the package's xcframeworks folder.")
             if "Condition=\"'$(OahuSwiftRuntimeFolder)' == ''\"" not in props:
                 errors.append(f"{PROPS} replaces an OahuSwiftRuntimeFolder the app set.")
+
+        if TARGETS not in names:
+            errors.append(f"Missing {TARGETS}.")
+        elif 'Name="_OahuRemoveEmbeddedSwiftFramework"' not in package.read(TARGETS).decode():
+            errors.append(f"{TARGETS} does not remove the app's copies of the Swift frameworks.")
 
         for module in MODULES:
             errors += check_framework(package, names, module, bundle_version)

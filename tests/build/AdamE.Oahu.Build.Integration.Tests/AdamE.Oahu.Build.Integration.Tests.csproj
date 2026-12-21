@@ -12,8 +12,9 @@
 
     <!--
         The tests build throwaway apps with the package's build targets, as an app that references the package does: the
-        targets from beside the test assembly, and the tool, the preview runner, the core and its generator, and the testing
-        package a preview project references, as this build made them.
+        targets from beside the test assembly, with AdamE.Oahu.iOS's, which an iOS app has with them, and the tool, the
+        preview runner, the core and its generator, and the testing package a preview project references, as this build
+        made them.
     -->
     <ItemGroup>
         <ProjectReference Include="../../../src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj" />
@@ -25,6 +26,7 @@
 
     <ItemGroup>
         <None Include="../../../src/build/AdamE.Oahu.Build/buildTransitive/*" Link="BuildTargets/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+        <None Include="../../../src/ios/AdamE.Oahu.iOS/buildTransitive/AdamE.Oahu.iOS.targets" Link="IosTargets/AdamE.Oahu.iOS.targets" CopyToOutputDirectory="PreserveNewest" />
         <None Include="../../../src/core/AdamE.Oahu/buildTransitive/AdamE.Oahu.props" Link="Props/AdamE.Oahu.props" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 

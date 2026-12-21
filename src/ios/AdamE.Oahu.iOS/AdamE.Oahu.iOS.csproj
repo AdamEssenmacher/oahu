@@ -34,7 +34,9 @@
           still finds the runtime's by its relative path. A manifest declares its test target only when its Tests
           folder is there;
         - buildTransitive/AdamE.Oahu.iOS.props, which sets OahuSwiftRuntimeFolder to the xcframeworks folder for
-          AdamE.Oahu.Build's targets.
+          AdamE.Oahu.Build's targets;
+        - buildTransitive/AdamE.Oahu.iOS.targets, which checks the Swift frameworks an app embeds, its app extensions'
+          among them, and removes the app's copies of the Swift packages' frameworks before the SDK copies them in.
     -->
     <Target Name="PackSwiftRuntime">
         <PropertyGroup>
@@ -93,6 +95,7 @@
             <TfmSpecificPackageFile Include="@(_OahuPackRuntimeSource)" PackagePath="swift/OahuRuntime/" />
             <TfmSpecificPackageFile Include="@(_OahuPackSwiftUISource)" PackagePath="swift/OahuSwiftUI/" />
             <TfmSpecificPackageFile Include="buildTransitive/AdamE.Oahu.iOS.props" PackagePath="buildTransitive/AdamE.Oahu.iOS.props" />
+            <TfmSpecificPackageFile Include="buildTransitive/AdamE.Oahu.iOS.targets" PackagePath="buildTransitive/AdamE.Oahu.iOS.targets" />
         </ItemGroup>
     </Target>
 </Project>

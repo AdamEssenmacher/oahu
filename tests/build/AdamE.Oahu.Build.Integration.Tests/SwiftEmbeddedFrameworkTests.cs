@@ -3,10 +3,11 @@ using Xunit;
 namespace AdamE.Oahu.Build.Integration.Tests;
 
 /// <summary>
-/// The removal of the app's copy of the Swift package's framework before the SDK copies the framework in, with a
-/// stand-in for the SDK's <c>_CopyDirectoriesToBundle</c> and the target that sets its items: as the SDK's, it copies with
-/// no deletion, and writes a stamp for each framework and destination after the copy. So it runs on any system, with the
-/// properties the Swift build sets given to it.
+/// The removal of the app's copy of the Swift package's framework before the SDK copies the framework in, by
+/// AdamE.Oahu.iOS's targets, with a stand-in for the SDK's <c>_CopyDirectoriesToBundle</c> and the target that sets its
+/// items: as the SDK's, it copies with no deletion, and writes a stamp for each framework and destination after the copy.
+/// Its item has the metadata the Swift build gives the package's native reference, which the SDK keeps. The removal, which
+/// a build runs only on macOS, is asked for, so it runs on any system.
 /// </summary>
 public sealed class SwiftEmbeddedFrameworkTests : IDisposable
 {
@@ -31,6 +32,8 @@ public sealed class SwiftEmbeddedFrameworkTests : IDisposable
                   <_DirectoriesToPublish Include="$(_StandInFramework)/Screens">
                     <SourceDirectory>$(_StandInFramework)/</SourceDirectory>
                     <TargetDirectory>$(AppBundleDir)/Frameworks/Screens.framework</TargetDirectory>
+                    <OahuSwiftFramework>module</OahuSwiftFramework>
+                    <OahuProject>App</OahuProject>
                     <StampLocation>$(IntermediateOutputPath)copieddirectories/$([MSBuild]::StableStringHash('$(_StandInFramework) $(AppBundleDir)'))</StampLocation>
                   </_DirectoriesToPublish>
                   <_StandInStampToDelete Include="@(_DirectoriesToPublish->'%(StampLocation)')" Condition="!Exists('%(_DirectoriesToPublish.TargetDirectory)')" />
@@ -65,10 +68,10 @@ public sealed class SwiftEmbeddedFrameworkTests : IDisposable
 
     private string Note(string app) => Path.Combine(_app.Root, app, "Frameworks", "Screens.framework", "Screens_Screens.bundle", "note.txt");
 
-    // The copy into the app at the folder given, as a build of it runs it, after the Swift build named its framework.
+    // The copy into the app at the folder given, as a build of it runs it, after the Swift build added its framework.
     private BuildRun Copy(string app) => _app.MSBuild(
-        "-t:_CopyDirectoriesToBundle", "-v:n", "-p:_OahuSwiftBuildHere=true", "-p:OahuSwiftModule=Screens",
-        $"-p:_OahuSwiftFramework={XCFramework}", $"-p:AppBundleDir={Path.Combine(_app.Root, app)}",
+        "-t:_CopyDirectoriesToBundle", "-v:n",
+        "-p:_OahuRemoveSwiftFrameworksHere=true", $"-p:_OahuSwiftFramework={XCFramework}", $"-p:AppBundleDir={Path.Combine(_app.Root, app)}",
         $"-p:CustomAfterMicrosoftCommonTargets={StandIn}").Succeeded();
 
     // A build to A, a resource removed by an archive, a build to B with the same intermediate folder, then a build to A

@@ -109,6 +109,20 @@ public sealed class SwiftBuildSettingsTests : IDisposable
         Assert.Contains("error OAHU220: The OahuSwiftRuntimeFolder ", run.Output, StringComparison.Ordinal);
     }
 
+    // Without AdamE.Oahu.iOS's targets, or with those of an older version, which remove no marked framework: the app's
+    // copy of the package's framework would never be removed. Each other test here has them, as AppBuild imports them.
+    [Fact]
+    public void A_build_without_the_iOS_package_s_removal_is_OAHU263()
+    {
+        var run = Settings("-p:_OahuIosRemovesSwiftFrameworks=", "-clp:NoSummary");
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(run.Output, "error OAHU263: "));
+        Assert.Contains(
+            "error OAHU263: App builds a Swift package without the build targets of AdamE.Oahu.iOS, or with those of a version older than its AdamE.Oahu.Build, so the app's copy of the package's framework would not be removed before the SDK copies it in. Reference AdamE.Oahu.iOS and AdamE.Oahu.Build at one version.",
+            run.Output, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void An_iOS_version_below_17_is_an_error()
     {
