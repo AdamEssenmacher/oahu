@@ -3,9 +3,9 @@
     <!--
         An iOS app with its own Swift package, built by AdamE.Oahu.Build's targets as an app that references the package
         is. It builds one of two ways, which one switch chooses:
-        - By default, from this checkout: the build targets imported from it, the generator this build makes, and the
-          iOS host and the contracts' library as project references. OahuSwiftRuntimeFolder names the runtime's
-          XCFrameworks, as build-xcframeworks.sh writes them.
+        - By default, from this checkout: the build targets and AdamE.Oahu.iOS's imported from it, the generator this
+          build makes, and the iOS host and the contracts' library as project references. OahuSwiftRuntimeFolder names
+          the runtime's XCFrameworks, as build-xcframeworks.sh writes them.
         - With OahuPackageVersion set, from the packed packages of that version, as an app that installs them is built:
           AdamE.Oahu.iOS, which brings AdamE.Oahu and the runtime's XCFrameworks, and AdamE.Oahu.Build, whose targets
           and generator run. Nothing of the checkout is built. The restore must find the packages: check-build.sh gives
@@ -47,6 +47,7 @@
     </ItemGroup>
 
     <Import Project="$(OahuRepository)src/build/AdamE.Oahu.Build/buildTransitive/AdamE.Oahu.Build.targets" Condition="'$(OahuFromPackages)' != 'true'" />
+    <Import Project="$(OahuRepository)src/ios/AdamE.Oahu.iOS/buildTransitive/AdamE.Oahu.iOS.targets" Condition="'$(OahuFromPackages)' != 'true'" />
 
     <!-- The generator, built for the targets to run, as the package holds it built. -->
     <Target Name="BuildNativeTool" BeforeTargets="_OahuNativeArguments" Condition="'$(DesignTimeBuild)' != 'true' and '$(OahuFromPackages)' != 'true'">

@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!--
+        A share extension with its own Swift package, from the packed packages of OahuPackageVersion, as an extension
+        that installs them is built: AdamE.Oahu.iOS, and AdamE.Oahu.Build with PrivateAssets="all", as a build tool is
+        referenced. The SDK hands the extension's frameworks to the build of the app that embeds it. ShareIosPrivateAssets
+        gives the reference to AdamE.Oahu.iOS its PrivateAssets, as check-build.sh does to show OAHU265. UniversalSimulator
+        builds it for both of the simulator's architectures, as the app's project says.
+    -->
+    <PropertyGroup>
+        <TargetFramework>net11.0-ios</TargetFramework>
+        <OutputType>Library</OutputType>
+        <IsAppExtension>true</IsAppExtension>
+        <SupportedOSPlatformVersion>17.0</SupportedOSPlatformVersion>
+        <ApplicationId>com.adamessenmacher.oahu.appextensionapp.share</ApplicationId>
+        <ApplicationVersion>1</ApplicationVersion>
+        <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <RuntimeIdentifiers Condition="'$(UniversalSimulator)' == 'true'">iossimulator-arm64;iossimulator-x64</RuntimeIdentifiers>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageVersion Include="AdamE.Oahu.iOS;AdamE.Oahu.Build" Version="$(OahuPackageVersion)" />
+        <PackageReference Include="AdamE.Oahu.iOS" PrivateAssets="$(ShareIosPrivateAssets)" />
+        <PackageReference Include="AdamE.Oahu.Build" PrivateAssets="all" />
+        <ProjectReference Include="../Contracts/AppExtensionApp.Contracts.csproj" />
+        <OahuSwiftPackage Include="ShareScreens" />
+    </ItemGroup>
+
+</Project>

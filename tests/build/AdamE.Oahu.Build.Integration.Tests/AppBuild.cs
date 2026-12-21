@@ -17,7 +17,8 @@ internal sealed record BuildRun(int ExitCode, string Output)
 
 /// <summary>
 /// A throwaway app in a folder of its own: a library of contracts, and an app that references it and the package's build
-/// targets, as an app that references AdamE.Oahu.Build does. The app generates Swift into <c>Swift/Generated</c>, in the
+/// targets, as an app that references AdamE.Oahu.Build does, with the build targets of AdamE.Oahu.iOS, which an iOS app
+/// has with them. The app generates Swift into <c>Swift/Generated</c>, in the
 /// module that <c>SwiftModule</c> names, and declares a target ordered after <c>OahuGenerateNative</c> by its name, which
 /// stands in for a target that builds the generated files: when it runs, it writes whether they are there.
 /// </summary>
@@ -124,6 +125,7 @@ internal sealed class AppBuild : IDisposable
                 {appItems ?? """<OahuNativeLanguage Include="swift" Folder="Swift/Generated" Name="$(SwiftModule)" />"""}
               </ItemGroup>
               <Import Project="{Escaped(Beside("BuildTargets", "AdamE.Oahu.Build.targets"))}"{inFramework}/>
+              <Import Project="{Escaped(Beside("IosTargets", "AdamE.Oahu.iOS.targets"))}"{inFramework}/>
               <Target Name="AfterGeneration" AfterTargets="OahuGenerateNative" Condition="'$(DesignTimeBuild)' != 'true' and '@(OahuNativeLanguage)' != ''">
                 <WriteLinesToFile File="$(IntermediateOutputPath)after-generation" Lines="$([System.IO.File]::Exists('Swift/Generated/.oahu-generated'))" Overwrite="true" />
               </Target>

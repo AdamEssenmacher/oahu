@@ -7,4 +7,11 @@
     <PropertyGroup>
         <OahuSwiftRuntimeFolder Condition="'$(OahuSwiftRuntimeFolder)' == ''">$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', 'xcframeworks'))</OahuSwiftRuntimeFolder>
     </PropertyGroup>
+
+    <!--
+        The package's version, _OahuIosVersion, which the pack writes beside this file. AdamE.Oahu.Build marks the
+        frameworks it adds with it, and this package's targets compare an app extension's with the app's. A build from
+        the repository, which imports no package, has none.
+    -->
+    <Import Project="AdamE.Oahu.iOS.Version.props" Condition="Exists('$(MSBuildThisFileDirectory)AdamE.Oahu.iOS.Version.props')" />
 </Project>

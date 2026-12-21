@@ -1,0 +1,115 @@
+<Project>
+    <!--
+        The frameworks of Oahu's Swift build, in the build of the app that embeds them. AdamE.Oahu.Build's targets add
+        each as a NativeReference, with metadata that says what it is: OahuSwiftFramework, module for the framework of a
+        project's own Swift package and runtime for the runtime's two; OahuVersion, the version of this package in the
+        project's build; and OahuProject, the project's name. The metadata goes with the framework to the SDK's
+        _DirectoriesToPublish, the frameworks it copies into the app with ditto, in the app's build and in the build of
+        an app that embeds an app extension: an extension embeds no framework, and the SDK hands its frameworks to the
+        containing app's build, which copies them into the app's own Frameworks folder.
+
+        These targets are in this package, and not in AdamE.Oahu.Build, as they must run in that containing app's
+        build, which may reference no Oahu package itself: buildTransitive files flow to it through its project
+        reference to the extension, as the extension's restore lists this package among its dependencies.
+        AdamE.Oahu.Build is a build tool, which an app may reference with PrivateAssets="all".
+
+        AdamE.Oahu.Build and this package go together: the build marks the frameworks, and these targets remove them.
+        Each says it does with a property, and a build that has one without the other, as with one package of an older
+        version, is OAHU263, so the removal runs once and not never.
+    -->
+    <PropertyGroup>
+        <_OahuIosRemovesSwiftFrameworks>true</_OahuIosRemovesSwiftFrameworks>
+    </PropertyGroup>
+
+    <!--
+        A project that builds a Swift package with an AdamE.Oahu.Build that marks no framework, older than these targets,
+        would have its framework copied over the app's last copy: OAHU263. OahuNativeToolPath is set by the build
+        package's props, of every version that builds Swift.
+    -->
+    <Target Name="_OahuCheckBuildPackage"
+            BeforeTargets="PrepareForBuild"
+            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and '@(OahuSwiftPackage)' != '' and '$(OahuNativeToolPath)' != '' and '$(DesignTimeBuild)' != 'true'">
+        <Error Code="OAHU263" Condition="'$(_OahuBuildMarksSwiftFrameworks)' != 'true'"
+               Text="$(MSBuildProjectName) references an AdamE.Oahu.Build older than its AdamE.Oahu.iOS $(_OahuIosVersion), which removes the app's copies of the Swift frameworks that the newer AdamE.Oahu.Build marks. Reference AdamE.Oahu.iOS and AdamE.Oahu.Build at one version." />
+    </Target>
+
+    <!--
+        An app extension's own reference to this package, with PrivateAssets that keep its buildTransitive files from
+        the containing app, as all or buildtransitive do: the app's build would then not have these targets, and would
+        copy the extension's Swift frameworks over its last copies, unchecked. OAHU265.
+    -->
+    <Target Name="_OahuCheckExtensionReference"
+            BeforeTargets="PrepareForBuild"
+            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(IsAppExtension)' == 'true' and '$(DesignTimeBuild)' != 'true'">
+        <ItemGroup>
+            <_OahuPrivateIosReference Include="@(PackageReference)"
+                                      Condition="'%(PackageReference.Identity)' == 'AdamE.Oahu.iOS' and $([System.Text.RegularExpressions.Regex]::IsMatch('%(PackageReference.PrivateAssets)', '(?i)(^|;)\s*(all|buildtransitive)\s*(;|$)'))" />
+        </ItemGroup>
+        <Error Code="OAHU265" Condition="'@(_OahuPrivateIosReference)' != ''"
+               Text="The app extension $(MSBuildProjectName) references AdamE.Oahu.iOS with PrivateAssets=&quot;@(_OahuPrivateIosReference->'%(PrivateAssets)')&quot;, which keeps the package's build targets from the app that embeds it, and that app's build would not remove its copies of the extension's Swift frameworks before it copies them in. Remove PrivateAssets from the reference." />
+        <ItemGroup>
+            <_OahuPrivateIosReference Remove="@(_OahuPrivateIosReference)" />
+        </ItemGroup>
+    </Target>
+
+    <!--
+        The frameworks that would go into the app, checked before they are copied, on every build that copies:
+        - OAHU263: a framework of Oahu's Swift build, of a project of another version of this package than the app's
+          build has, or a runtime framework that has no version, of a project with an AdamE.Oahu.Build older than these
+          targets. Each is named once, as the SDK lists an extension's frameworks twice.
+          The app's Frameworks folder holds one framework of a name, so an app and an extension of two versions would
+          run one version's runtime.
+        - OAHU264: two projects' Swift packages of one module, by its name in any letter case, as the folder of the
+          app's frameworks ignores case: the SDK copies both into one folder, and the last one's files replace the
+          other's.
+    -->
+    <Target Name="_OahuCheckSwiftFrameworks"
+            BeforeTargets="_CopyDirectoriesToBundle"
+            Condition="'$(IsAppExtension)' != 'true'">
+        <ItemGroup>
+            <_OahuOtherVersionFramework Include="@(_DirectoriesToPublish->'%(Filename) of %(OahuProject) at AdamE.Oahu.iOS %(OahuVersion)')"
+                                        Condition="'%(_DirectoriesToPublish.OahuSwiftFramework)' != '' and '%(_DirectoriesToPublish.OahuVersion)' != '$(_OahuIosVersion)'" />
+            <_OahuOtherVersionFramework Include="@(_DirectoriesToPublish->'%(Filename) with no version, of an older AdamE.Oahu.Build')"
+                                        Condition="'%(_DirectoriesToPublish.OahuSwiftFramework)' == '' and ('%(_DirectoriesToPublish.Filename)' == 'OahuRuntime' or '%(_DirectoriesToPublish.Filename)' == 'OahuSwiftUI')" />
+            <_OahuSwiftModuleFramework Include="@(_DirectoriesToPublish)"
+                                       Condition="'%(_DirectoriesToPublish.OahuSwiftFramework)' == 'module'">
+                <OahuModuleKey>$([System.String]::Copy('%(_DirectoriesToPublish.Filename)').ToLowerInvariant())</OahuModuleKey>
+            </_OahuSwiftModuleFramework>
+            <!--
+                Each module of more than one source: the SDK lists each of an extension's frameworks twice, and a
+                nested extension's can reach the app through two extensions.
+            -->
+            <_OahuSharedModuleFramework Include="@(_OahuSwiftModuleFramework)"
+                                        Condition="'%(_OahuSwiftModuleFramework.OahuModuleKey)' != '' and @(_OahuSwiftModuleFramework->'%(SourceDirectory)'->Distinct()->Count()) &gt; 1" />
+        </ItemGroup>
+        <Error Code="OAHU263" Condition="'@(_OahuOtherVersionFramework)' != ''"
+               Text="The app's Frameworks folder would hold Oahu's Swift frameworks of another version than the app's AdamE.Oahu.iOS $(_OahuIosVersion): @(_OahuOtherVersionFramework->Distinct(), ', '); and it holds one framework of each name. Reference AdamE.Oahu.iOS and AdamE.Oahu.Build at one version in the app and in each app extension it embeds." />
+        <Error Code="OAHU264" Condition="'%(_OahuSharedModuleFramework.OahuModuleKey)' != ''"
+               Text="The Swift packages of @(_OahuSharedModuleFramework->'%(OahuProject)'->Distinct(), ' and ') have one module name, @(_OahuSharedModuleFramework->'%(Filename)'->Distinct(), ' and '), and the app's Frameworks folder holds one framework of that name, ignoring letter case: the last one copied would replace the other's files. Give each package a module of its own, with its folder's name or OahuSwiftModule." />
+        <ItemGroup>
+            <_OahuOtherVersionFramework Remove="@(_OahuOtherVersionFramework)" />
+            <_OahuSwiftModuleFramework Remove="@(_OahuSwiftModuleFramework)" />
+            <_OahuSharedModuleFramework Remove="@(_OahuSharedModuleFramework)" />
+        </ItemGroup>
+    </Target>
+
+    <!--
+        The SDK copies each framework into the app with ditto, which adds and replaces files and removes none, so a
+        resource removed from a Swift package would stay in the app's copy of the framework. So the app's copy of each
+        Swift package's framework, the app's own and each app extension's, is removed just before the SDK copies the
+        frameworks in, which then copies it whole, as it does into a new app. The inputs and outputs are those of the
+        SDK's _CopyDirectoriesToBundle, whose items its own dependencies set before this runs: the output is the stamp
+        the SDK writes for each framework and destination after a copy that succeeds. So this runs exactly when the copy
+        does, and a copy that fails leaves both to the next build. An app that embeds an app extension copies on every
+        build, as the SDK reads the extension's frameworks from a file the extension's build writes each time.
+    -->
+    <Target Name="_OahuRemoveEmbeddedSwiftFramework"
+            BeforeTargets="_CopyDirectoriesToBundle"
+            DependsOnTargets="_OahuCheckSwiftFrameworks"
+            Condition="$([MSBuild]::IsOSPlatform('OSX'))"
+            Inputs="@(_DirectoriesToPublish);@(_DirectoriesToPublishInfoPlist);$(_CopyDirectoriesToBundleInputFile)"
+            Outputs="@(_DirectoriesToPublish -> '%(StampLocation)')">
+        <RemoveDir Directories="%(_DirectoriesToPublish.TargetDirectory)"
+                   Condition="'%(_DirectoriesToPublish.OahuSwiftFramework)' == 'module'" />
+    </Target>
+</Project>

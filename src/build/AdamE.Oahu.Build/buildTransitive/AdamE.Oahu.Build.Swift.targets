@@ -20,7 +20,8 @@
         folder, an OahuSwiftInput item, a file of the runtime's XCFrameworks, the Xcode in use, these targets, or a
         setting of the build, which a file in that folder records with the list of the inputs, so that a file added,
         removed or renamed is a change too; _OahuSwiftInputs lists them. Each time, up to date or not, it adds the app's framework
-        and the runtime's two as native references, which the SDK embeds in the app.
+        and the runtime's two as native references, which the SDK embeds in the app. AdamE.Oahu.iOS's targets remove the
+        app's copy of the framework before the SDK copies it in.
 
         An app built for several runtime identifiers, as RuntimeIdentifiers asks, is built by the SDK once for each of
         them, in an intermediate folder of its own, and the SDK merges their apps, joining each framework's binaries into
@@ -76,6 +77,8 @@
         </PropertyGroup>
         <Error Code="OAHU222" Condition="'$(RuntimeIdentifier)' != '' and '$(_OahuSwiftDestination)' == ''"
                Text="The app is built for $(RuntimeIdentifier), and Oahu builds its Swift package for iossimulator-arm64, iossimulator-x64 and ios-arm64." />
+        <Error Code="OAHU263" Condition="'$(_OahuIosRemovesSwiftFrameworks)' != 'true'"
+               Text="$(MSBuildProjectName) builds a Swift package without the build targets of AdamE.Oahu.iOS, or with those of a version older than its AdamE.Oahu.Build, so the app's copy of the package's framework would not be removed before the SDK copies it in. Reference AdamE.Oahu.iOS and AdamE.Oahu.Build at one version." />
         <Warning Code="OAHU219" Condition="!$([MSBuild]::IsOSPlatform('OSX'))"
                  Text="This build is not on macOS, so it builds no Swift: the generated Swift is written, and the app has none of the screens of the Swift package $(_OahuSwiftPackageFolder). Build the app on a Mac to run it." />
         <PropertyGroup>
@@ -204,22 +207,15 @@ let package = Package(
     </Target>
 
     <!--
-        The SDK copies each framework into the app with ditto, which adds and replaces files and removes none, so a
-        resource removed from the package would stay in the app's copy of the framework. So the app's copy is removed
-        just before the SDK copies the framework in, which then copies it whole, as it does into a new app. The inputs
-        and outputs are those of the SDK's _CopyDirectoriesToBundle, whose items its own dependencies set before this
-        runs: the output is the stamp the SDK writes for each framework and destination after a copy that succeeds. So
-        this runs exactly when the copy does, and a copy that fails leaves both to the next build. Each item is a
-        framework's binary, whose name the SDK gives the app's copy, and the package's is the module's.
+        The app's copies of the frameworks are removed before the SDK copies them in, in the targets of AdamE.Oahu.iOS,
+        which runs in the build of an app that embeds an app extension too, as the SDK copies the extension's frameworks
+        there. The native references below are marked for them, and this property says so: a build that has these
+        targets and AdamE.Oahu.iOS's of a version that removes no marked framework, or none, is OAHU263, which
+        _OahuSwiftSettings reports.
     -->
-    <Target Name="_OahuRemoveEmbeddedSwiftFramework"
-            BeforeTargets="_CopyDirectoriesToBundle"
-            Condition="'$(_OahuSwiftBuildHere)' == 'true'"
-            Inputs="@(_DirectoriesToPublish);@(_DirectoriesToPublishInfoPlist);$(_CopyDirectoriesToBundleInputFile)"
-            Outputs="@(_DirectoriesToPublish -> '%(StampLocation)')">
-        <RemoveDir Directories="%(_DirectoriesToPublish.TargetDirectory)"
-                   Condition="'%(_DirectoriesToPublish.Filename)' == '$(OahuSwiftModule)'" />
-    </Target>
+    <PropertyGroup>
+        <_OahuBuildMarksSwiftFrameworks>true</_OahuBuildMarksSwiftFrameworks>
+    </PropertyGroup>
 
     <!--
         In the outer build of an app built for several runtime identifiers, after the builds for each, and after
@@ -256,10 +252,24 @@ let package = Package(
             Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and '@(OahuSwiftPackage)' != '' and '$(DesignTimeBuild)' != 'true'">
         <Error Code="OAHU224" Condition="'$(_OahuNativeReferencesExpanded)' == 'true'"
                Text="OahuBuildSwiftPackage ran after the SDK read the app's native references, so the app would not embed the Swift package. Order no target that depends on it after _ExpandNativeReferences." />
+        <!--
+            Each marked with what it is, the version of AdamE.Oahu.iOS and the project, for AdamE.Oahu.iOS's targets in
+            the build of the app that embeds it, as its build targets say.
+        -->
         <ItemGroup Condition="'$(_OahuSwiftBuildHere)' == 'true'">
-            <NativeReference Include="$(_OahuSwiftFramework);$(_OahuSwiftRuntime)OahuRuntime.xcframework;$(_OahuSwiftRuntime)OahuSwiftUI.xcframework">
+            <NativeReference Include="$(_OahuSwiftFramework)">
                 <Kind>Framework</Kind>
                 <SmartLink>false</SmartLink>
+                <OahuSwiftFramework>module</OahuSwiftFramework>
+                <OahuVersion>$(_OahuIosVersion)</OahuVersion>
+                <OahuProject>$(MSBuildProjectName)</OahuProject>
+            </NativeReference>
+            <NativeReference Include="$(_OahuSwiftRuntime)OahuRuntime.xcframework;$(_OahuSwiftRuntime)OahuSwiftUI.xcframework">
+                <Kind>Framework</Kind>
+                <SmartLink>false</SmartLink>
+                <OahuSwiftFramework>runtime</OahuSwiftFramework>
+                <OahuVersion>$(_OahuIosVersion)</OahuVersion>
+                <OahuProject>$(MSBuildProjectName)</OahuProject>
             </NativeReference>
         </ItemGroup>
     </Target>

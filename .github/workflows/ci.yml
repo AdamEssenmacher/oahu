@@ -596,6 +596,15 @@ jobs:
         if: ${{ !cancelled() && steps.ios-pack.outcome == 'success' }}
         run: bash tests/ios/SwiftPackageApp/check-build.sh "$RUNNER_TEMP/xcframeworks" "$RUNNER_TEMP/swift-package-app" "$RUNNER_TEMP/ios-package"
 
+      # An app that embeds a share extension with its own Swift package, from the packages packed above: the app, which
+      # references no Oahu package, gets AdamE.Oahu.iOS's targets through the extension, embeds the extension's Swift
+      # frameworks, and removes its copy of the extension's package's framework before each copy, so a resource removed
+      # from the package goes from the app. An extension's private reference to the package is OAHU265, and an app's
+      # package of the extension's module OAHU264. It is only built.
+      - name: Check the build of an app with an app extension
+        if: ${{ !cancelled() && steps.ios-pack.outcome == 'success' }}
+        run: bash tests/ios/AppExtensionApp/check-build.sh "$RUNNER_TEMP/ios-package" "$RUNNER_TEMP/app-extension-app"
+
       # Keep the trimmed simulator build and device publish ahead of simulator boot too.
       - name: Publish the packaged consumer
         id: reference-app
