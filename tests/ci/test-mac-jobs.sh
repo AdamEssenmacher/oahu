@@ -9,8 +9,9 @@ cd "$fixture"
 git init -q
 git config user.name Fixture
 git config user.email fixture@example.invalid
-mkdir -p docs src/build tests/ios
-touch docs/contracts.md src/build/input
+ios=src/ios/AdamE.Oahu.iOS
+mkdir -p docs src/build tests/ios "$ios/buildTransitive"
+touch docs/contracts.md src/build/input "$ios/buildTransitive/AdamE.Oahu.iOS.targets" "$ios/buildTransitive/AdamE.Oahu.iOS.props" "$ios/Host.cs"
 git add .
 git commit -qm baseline
 export BASE
@@ -26,6 +27,13 @@ git commit -qm platform
 if grep -Eq 'Build\.Integration\.Tests|Analyzers\.Tests' MacPullRequest.slnx; then exit 1; fi
 echo changed > docs/contracts.md
 git commit -qam contracts
+[[ $(bash "$here/mac-test-solution.sh" HEAD^1) == solution=Oahu.slnx ]]
+# Of src/ios, the build integration tests read the targets alone.
+echo changed | tee "$ios/buildTransitive/AdamE.Oahu.iOS.props" > "$ios/Host.cs"
+git commit -qam ios
+[[ $(bash "$here/mac-test-solution.sh" HEAD^1) == solution=MacPullRequest.slnx ]]
+echo changed > "$ios/buildTransitive/AdamE.Oahu.iOS.targets"
+git commit -qam targets
 [[ $(bash "$here/mac-test-solution.sh" HEAD^1) == solution=Oahu.slnx ]]
 git mv src/build/input tests/ios/input
 git commit -qm moved
