@@ -253,22 +253,20 @@ let package = Package(
         <Error Code="OAHU224" Condition="'$(_OahuNativeReferencesExpanded)' == 'true'"
                Text="OahuBuildSwiftPackage ran after the SDK read the app's native references, so the app would not embed the Swift package. Order no target that depends on it after _ExpandNativeReferences." />
         <!--
-            Each marked with what it is, the version of AdamE.Oahu.iOS and the project, for AdamE.Oahu.iOS's targets in
-            the build of the app that embeds it, as its build targets say.
+            Each marked with what it is and the project, for AdamE.Oahu.iOS's targets in the build of the app that embeds
+            it, as its build targets say.
         -->
         <ItemGroup Condition="'$(_OahuSwiftBuildHere)' == 'true'">
             <NativeReference Include="$(_OahuSwiftFramework)">
                 <Kind>Framework</Kind>
                 <SmartLink>false</SmartLink>
                 <OahuSwiftFramework>module</OahuSwiftFramework>
-                <OahuVersion>$(_OahuIosVersion)</OahuVersion>
                 <OahuProject>$(MSBuildProjectName)</OahuProject>
             </NativeReference>
             <NativeReference Include="$(_OahuSwiftRuntime)OahuRuntime.xcframework;$(_OahuSwiftRuntime)OahuSwiftUI.xcframework">
                 <Kind>Framework</Kind>
                 <SmartLink>false</SmartLink>
                 <OahuSwiftFramework>runtime</OahuSwiftFramework>
-                <OahuVersion>$(_OahuIosVersion)</OahuVersion>
                 <OahuProject>$(MSBuildProjectName)</OahuProject>
             </NativeReference>
         </ItemGroup>

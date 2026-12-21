@@ -1,7 +1,7 @@
 """Checks the AdamE.Oahu.iOS package: the host's assembly, the Swift runtime's two XCFrameworks with a device and a
 simulator slice each, stamped with the package's version, the Swift sources of both packages without their tests, the
-props that give AdamE.Oahu.Build's targets the frameworks' folder, the props of the package's version that they import,
-and the targets that remove an app's copies of the Swift frameworks before the SDK copies them in.
+props that give AdamE.Oahu.Build's targets the frameworks' folder, and the targets that remove an app's copies of the
+Swift frameworks before the SDK copies them in.
 
 It reads the package alone, so it runs on any system with Python 3. With dotnet on the path it also extracts the
 package and evaluates its props, as an app's build imports them; without dotnet it says it skipped that. A TMPDIR
@@ -22,7 +22,6 @@ from xml.etree import ElementTree
 
 MODULES = ("OahuRuntime", "OahuSwiftUI")
 PROPS = "buildTransitive/AdamE.Oahu.iOS.props"
-VERSION_PROPS = "buildTransitive/AdamE.Oahu.iOS.Version.props"
 TARGETS = "buildTransitive/AdamE.Oahu.iOS.targets"
 # Each XCFramework's libraries: identifier, architectures and platform variant.
 SLICES = {
@@ -176,12 +175,6 @@ def check(package_path):
             if "Condition=\"'$(OahuSwiftRuntimeFolder)' == ''\"" not in props:
                 errors.append(f"{PROPS} replaces an OahuSwiftRuntimeFolder the app set.")
 
-        if VERSION_PROPS not in names:
-            errors.append(f"Missing {VERSION_PROPS}.")
-        # The version as NuGet names the package, which the nuspec gives with at least three numbers: AdamE.Oahu.Build
-        # marks the frameworks with it, and AdamE.Oahu.iOS's targets compare the marks.
-        elif f"<_OahuIosVersion>{identity_version}</_OahuIosVersion>" not in package.read(VERSION_PROPS).decode():
-            errors.append(f"{VERSION_PROPS} does not set _OahuIosVersion to {identity_version!r}.")
         if TARGETS not in names:
             errors.append(f"Missing {TARGETS}.")
         elif 'Name="_OahuRemoveEmbeddedSwiftFramework"' not in package.read(TARGETS).decode():

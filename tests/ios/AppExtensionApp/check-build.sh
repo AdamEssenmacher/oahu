@@ -66,6 +66,7 @@ fail() {
     echo "check-build.sh: $*" >&2
     exit 1
 }
+# shellcheck disable=SC2154 # The trap sets status itself.
 trap 'status=$?; show_log; echo "check-build.sh: a command failed at line $LINENO with $status." >&2; exit $status' ERR
 
 step() {
@@ -138,10 +139,9 @@ grep -qi '"AdamE.Oahu.iOS/' "$app/obj/project.assets.json" ||
     fail "The app's restore does not have AdamE.Oahu.iOS through the extension."
 items=$(find "$share/bin" -name native-frameworks.items)
 [[ -n $items ]] || fail "The extension's build wrote no list of its frameworks."
-grep -qF '<OahuSwiftFramework>module</OahuSwiftFramework>' "$items" &&
-    grep -qF "<OahuVersion>$version</OahuVersion>" "$items" &&
-    grep -qF '<OahuProject>ShareExtension</OahuProject>' "$items" ||
-    fail "The extension's list of frameworks, $items, does not carry the Swift build's metadata."
+for metadata in '<OahuSwiftFramework>module</OahuSwiftFramework>' '<OahuProject>ShareExtension</OahuProject>'; do
+    grep -qF "$metadata" "$items" || fail "The extension's list of frameworks, $items, does not carry the Swift build's $metadata."
+done
 [[ -f $framework/ShareScreens_ShareScreens.bundle/note.txt ]] || fail "The app's copy of ShareScreens.framework does not hold note.txt."
 ls "$bundle/Frameworks"
 
@@ -176,7 +176,7 @@ grep -qF 'error OAHU265: The app extension ShareExtension references AdamE.Oahu.
 
 step '5. The app with a Swift package of the extension'"'"'s module' module
 ! build -p:AppSwiftPackage=true || fail 'The build with two packages of one module succeeded.'
-grep -qF 'error OAHU264: The Swift packages of ' "$log" && grep -qF ' have one module name, ShareScreens,' "$log" ||
+grep -q 'error OAHU264: The Swift packages of .* have one module name, ShareScreens,' "$log" ||
     fail 'The build with two packages of one module failed without OAHU264.'
 grep -m 1 -F 'error OAHU264: ' "$log"
 echo "check-build.sh: every step passed. The app is $bundle."

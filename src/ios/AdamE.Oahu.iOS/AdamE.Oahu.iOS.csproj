@@ -34,9 +34,7 @@
           still finds the runtime's by its relative path. A manifest declares its test target only when its Tests
           folder is there;
         - buildTransitive/AdamE.Oahu.iOS.props, which sets OahuSwiftRuntimeFolder to the xcframeworks folder for
-          AdamE.Oahu.Build's targets, and buildTransitive/AdamE.Oahu.iOS.Version.props, written here, which it imports
-          and which sets _OahuIosVersion to the package's version as NuGet names the package, with three numbers and
-          without build metadata;
+          AdamE.Oahu.Build's targets;
         - buildTransitive/AdamE.Oahu.iOS.targets, which checks the Swift frameworks an app embeds, its app extensions'
           among them, and removes the app's copies of the Swift packages' frameworks before the SDK copies them in.
     -->
@@ -49,10 +47,6 @@
             <_OahuPackBundleVersion>$(_OahuPackNumericVersion)</_OahuPackBundleVersion>
             <_OahuPackBundleVersion Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(_OahuPackNumericVersion)', '^[0-9]+$'))">$(_OahuPackNumericVersion).0.0</_OahuPackBundleVersion>
             <_OahuPackBundleVersion Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(_OahuPackNumericVersion)', '^[0-9]+[.][0-9]+$'))">$(_OahuPackNumericVersion).0</_OahuPackBundleVersion>
-            <!-- The package's version as NuGet names the package: three numbers and the prerelease label, without
-                 build metadata, which NuGet leaves out of a package's identity and its folder's name, so two packs that
-                 differ only in it are one package to a restore. 1.2-preview.1+abc is 1.2.0-preview.1. -->
-            <_OahuPackIdentityVersion>$(_OahuPackBundleVersion)$([System.Text.RegularExpressions.Regex]::Replace('$(PackageVersion)', '^[^-+]*(-[^+]*)?.*$', '$1'))</_OahuPackIdentityVersion>
             <_OahuPackBuildCommand>src/swift/build-xcframeworks.sh $(_OahuPackFrameworks) $(PackageVersion)</_OahuPackBuildCommand>
         </PropertyGroup>
         <!-- [.], not a backslash, which MSBuild on macOS and Linux would read as a path separator. A fourth number,
@@ -87,20 +81,6 @@
         </ItemGroup>
         <Error Condition="'@(_OahuPackFrameworkVersion->Count())' != '8' or '@(_OahuPackOtherVersion)' != ''"
                Text="The XCFrameworks in $(_OahuPackFrameworks) have the bundle versions @(_OahuPackFrameworkVersion->Distinct()), and this package's version $(PackageVersion) needs $(_OahuPackBundleVersion) in both CFBundleShortVersionString and CFBundleVersion of each framework. Build them with $(_OahuPackBuildCommand)." />
-        <PropertyGroup>
-            <_OahuPackVersionProps>$(IntermediateOutputPath)buildTransitive/AdamE.Oahu.iOS.Version.props</_OahuPackVersionProps>
-        </PropertyGroup>
-        <!-- WriteLinesToFile trims each line, so the file has no indentation. -->
-        <ItemGroup>
-            <_OahuPackVersionLine Include="&lt;Project&gt;" />
-            <_OahuPackVersionLine Include="&lt;!-- Written when the package was packed. --&gt;" />
-            <_OahuPackVersionLine Include="&lt;PropertyGroup&gt;" />
-            <_OahuPackVersionLine Include="&lt;_OahuIosVersion&gt;$(_OahuPackIdentityVersion)&lt;/_OahuIosVersion&gt;" />
-            <_OahuPackVersionLine Include="&lt;/PropertyGroup&gt;" />
-            <_OahuPackVersionLine Include="&lt;/Project&gt;" />
-        </ItemGroup>
-        <MakeDir Directories="$(IntermediateOutputPath)buildTransitive" />
-        <WriteLinesToFile File="$(_OahuPackVersionProps)" Lines="@(_OahuPackVersionLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
         <ItemGroup>
             <!-- A folder as each package path: NuGet adds the file's path below the wildcard, and would read a path
                  that ends in a file with no extension, as a framework's binary is, as a folder too. -->
@@ -116,7 +96,6 @@
             <TfmSpecificPackageFile Include="@(_OahuPackSwiftUISource)" PackagePath="swift/OahuSwiftUI/" />
             <TfmSpecificPackageFile Include="buildTransitive/AdamE.Oahu.iOS.props" PackagePath="buildTransitive/AdamE.Oahu.iOS.props" />
             <TfmSpecificPackageFile Include="buildTransitive/AdamE.Oahu.iOS.targets" PackagePath="buildTransitive/AdamE.Oahu.iOS.targets" />
-            <TfmSpecificPackageFile Include="$(_OahuPackVersionProps)" PackagePath="buildTransitive/AdamE.Oahu.iOS.Version.props" />
         </ItemGroup>
     </Target>
 </Project>
