@@ -56,6 +56,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      # The packaged consumer starts Gradle twice, through the .NET builds: for Oahu's Kotlin runtime in src/android
+      # (not in a candidate run, which takes the packages from its feed) and for the sample's :Screens module. Neither
+      # sets a Gradle home of its own, so both use GRADLE_USER_HOME. Cache its distribution and dependencies, so that
+      # a throttled Maven Central does not fail the job. Runs on main write the entry and pull requests read it.
+      # The cache action keys an entry by the repository's Gradle files, but reads version catalogs only at
+      # gradle/*.versions.toml from the repository root, so not the sample's. It also versions an entry by the cached
+      # paths, and never rewrites an entry it restored. So the Gradle home is this workflow's own, which keeps it off
+      # the Compose workflow's entry under the same key, and its name carries the hash of the sample's catalog, so
+      # that a change there starts a new entry rather than restoring one without the new dependencies. Both API
+      # levels build the same Gradle tasks and share the entry.
+      - name: Choose a Gradle home named for the sample's version catalog
+        run: echo "GRADLE_USER_HOME=$HOME/gradle-home-android-reference-$(sha256sum samples/ReferenceApp/Android/gradle/libs.versions.toml | cut -c1-16)" >> "$GITHUB_ENV"
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-provider: basic
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
           global-json-file: global.json
@@ -77,6 +92,7 @@ jobs:
           actual=$(python3 -B tests/release/candidate.py artifacts/feed verify "$DIGEST")
           test "$actual" = "$VERSION"
       - name: Run the packaged consumer
+        id: consumer
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         env:
           REFERENCE_RESULTS: ${{ runner.temp }}/results.txt
@@ -106,3 +122,15 @@ jobs:
             !${{ runner.temp }}/evidence/check_password/**
           retention-days: 90
           if-no-files-found: warn
+      # setup-gradle's post step saves the Gradle home whenever no entry matched the key, also after a failed job,
+      # and never replaces an entry. A run on main whose Gradle builds did not all succeed, say because Maven Central
+      # throttled one, would keep a partial entry until the Gradle files change. So the home is saved only if the
+      # step that runs Gradle succeeded; otherwise these directories go and the post step has nothing to save. That
+      # step also runs the reference checks after the builds, so a failed check saves nothing either, and the next
+      # run on main that passes saves the entry. A candidate run does not build Oahu's Kotlin runtime and would save
+      # an entry without its dependencies, so it saves nothing. Not after a cancellation: the post step does not run
+      # then (its post-if is !cancelled()).
+      - name: Keep a run whose Gradle builds did not all succeed from saving the Gradle cache
+        if: ${{ !cancelled() && (inputs.version != '' || steps.consumer.outcome != 'success') }}
+        shell: bash
+        run: if [ -n "${GRADLE_USER_HOME-}" ]; then rm -rf "$GRADLE_USER_HOME/caches" "$GRADLE_USER_HOME/wrapper"; fi
