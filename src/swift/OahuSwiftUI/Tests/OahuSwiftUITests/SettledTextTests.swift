@@ -122,6 +122,8 @@ struct SettledTextTests {
         let input = FakeInput()
         /// Another input, which has focus instead of `input` while set.
         var other: FakeInput?
+        /// Inputs that have focus in other windows, beside `input` or `other`.
+        var otherWindows: [FakeInput] = []
         /// The field's text while it composes.
         var composing: String? { didSet { sync() } }
         /// The field's text when it does not compose; nil, with `composing` nil, when it does not have focus.
@@ -134,7 +136,9 @@ struct SettledTextTests {
             settled.schedule = { [unowned self] delay, body in
                 due.append((now + Int(delay.components.attoseconds / 1_000_000_000_000_000), body))
             }
-            settled.focusedInput = { [unowned self] in focused.map(FakeWrapper.init) }
+            settled.focusedInputs = { [unowned self] in
+                (otherWindows + [focused].compactMap { $0 }).map(FakeWrapper.init)
+            }
             settled.nextTurn = { [unowned self] body in turnEnd.append(body) }
             settled.binding = (read: { [unowned self] in value }, propose: { [unowned self] in propose($0) })
         }
@@ -547,6 +551,76 @@ struct SettledTextTests {
         harness.value = "Server"
         #expect(harness.shown == "にほん")
         #expect(harness.settled.checking)
+    }
+
+    // raf:c56c7084c8: fields in two windows have focus and hold the text set. The one that reports the change is the
+    // view's, whichever began editing last: its caret is kept, and it is watched. The other is not touched, and its
+    // composition does not hold the view.
+    @available(macOS 14, *)
+    @Test(arguments: [true, false])
+    func ofTwoFocusedInputsWithTheTextSetTheOneThatReportsIsTaken(reporterBeganLast: Bool) {
+        let harness = Harness()
+        harness.answer = { $0.uppercased() }
+        let typed = FakeInput(isFocused: true, text: "AbC")
+        typed.selection = 2..<2
+        let elsewhere = FakeInput(isFocused: true, text: "AbC", composing: true)
+        elsewhere.selection = 1..<1
+        harness.otherWindows = reporterBeganLast ? [elsewhere, typed] : [typed, elsewhere]
+        harness.settled.set("AbC", read: { harness.value }) { harness.value = $0.uppercased() }
+        #expect(elsewhere.watching == 1)
+        typed.reportChange()
+        #expect(typed.watching == 1)
+        #expect(elsewhere.watching == 0)
+        #expect(harness.shown == "AbC")
+        harness.advance(milliseconds: 50)
+        #expect(typed.watchingWrites == 1)
+        #expect(elsewhere.watchingWrites == 0)
+        typed.write(harness.shown)
+        #expect(typed.text == "ABC")
+        #expect(typed.selection == 2..<2)
+        #expect(elsewhere.selects == 0)
+        #expect(elsewhere.selection == 1..<1)
+        #expect(elsewhere.text == "AbC")
+        #expect(elsewhere.composing)
+    }
+
+    // The same two inputs, and a set by code: neither reports a change, so neither is taken, and the hold ends by its
+    // timer although one composes, as with one unconfirmed input.
+    @available(macOS 14, *)
+    @Test func ofTwoFocusedInputsWithTheTextSetNeitherIsTakenWithoutAReport() {
+        let harness = Harness()
+        harness.answer = { $0.uppercased() }
+        let first = FakeInput(isFocused: true, text: "abc")
+        let second = FakeInput(isFocused: true, text: "abc", composing: true)
+        harness.otherWindows = [first, second]
+        harness.setFromCode("abc")
+        #expect(first.watching == 0)
+        #expect(second.watching == 0)
+        #expect(harness.shown == "abc")
+        harness.advance(milliseconds: 50)
+        #expect(harness.shown == "ABC")
+        #expect(first.watchingWrites == 0)
+        #expect(second.watchingWrites == 0)
+        #expect(first.selects == 0)
+        #expect(second.selects == 0)
+        harness.advance(milliseconds: 50)
+        #expect(!harness.settled.checking)
+    }
+
+    // The input of another view in another window was a candidate too. Once the set's own input has reported, a key
+    // the other field reports in the same turn, with no set, is still its own view's edit.
+    @available(macOS 14, *)
+    @Test func anInputNotTakenStaysItsOwnViewsField() {
+        let elsewhere = Harness()
+        elsewhere.fieldText = "x"
+        elsewhere.type("x")
+        let harness = Harness()
+        harness.fieldText = "x"
+        harness.otherWindows = [elsewhere.input]
+        harness.typeWithoutEndingTheTurn("x")
+        elsewhere.typeUnset("xy")
+        #expect(elsewhere.proposals == ["x", "xy"])
+        #expect(harness.proposals == ["x"])
     }
 
     // A change reported in a later turn does not take the input.

@@ -64,9 +64,9 @@ final class SettledText {
     /// Whether a check is due.
     var checking: Bool { phase != .idle }
 
-    /// The text input that has focus now, if any: on iOS, the text field or text view being edited, while it is
-    /// UIKit's first responder (see `EditingInput`); nil on macOS.
-    @ObservationIgnored var focusedInput: @MainActor () -> (any SettledInput)?
+    /// The text inputs that have focus now: on iOS, the text fields and text views being edited, each the first
+    /// responder of its window (see `EditingInput`); none on macOS.
+    @ObservationIgnored var focusedInputs: @MainActor () -> [any SettledInput]
     /// The view's field: the input whose own text change made the last such set. It is forgotten when it loses focus
     /// or is freed, and at reset; the next set from it takes it again.
     @ObservationIgnored private var captured: (any SettledInput)?
@@ -93,9 +93,9 @@ final class SettledText {
     /// The binding a change of the field that SwiftUI did not set is proposed to: how to read the model's value, and
     /// how to propose a text. The view gives it at each evaluation of its body, so it is the binding it shows.
     @ObservationIgnored var binding: (read: @MainActor () -> String, propose: @MainActor (String) -> Void)?
-    /// The focused input at the last set, when its text was the text set, until it confirms the set came from it by
-    /// reporting its own text change in the same main-queue turn; with the means to stop watching it.
-    @ObservationIgnored private var candidate: (input: any SettledInput, stop: @MainActor () -> Void)?
+    /// The focused inputs whose text was the text set at the last set that found any, until one confirms the set came
+    /// from it by reporting its own text change in the same main-queue turn; each with the means to stop watching it.
+    @ObservationIgnored private var candidates: [(input: any SettledInput, stop: @MainActor () -> Void)] = []
     /// Runs `body` on the main actor in a later main-queue turn.
     @ObservationIgnored var nextTurn: @MainActor (_ body: @escaping @MainActor () -> Void) -> Void = { body in
         DispatchQueue.main.async { MainActor.assumeIsolated(body) }
@@ -112,9 +112,9 @@ final class SettledText {
         #if canImport(UIKit)
         // Read here so that the tracker observes before the field this view wraps exists.
         let editing = EditingInput.shared
-        focusedInput = { (editing.current as? UIResponder & UITextInput).map(UIKitInput.init) }
+        focusedInputs = { editing.current.compactMap { ($0 as? UIResponder & UITextInput).map(UIKitInput.init) } }
         #else
-        focusedInput = { nil }
+        focusedInputs = { [] }
         #endif
     }
 
@@ -273,43 +273,55 @@ final class SettledText {
         settledByLastEdit = nil
         valueBeforeLastEdit = nil
         forgetField()
-        candidate?.stop()
-        candidate = nil
+        dropCandidates()
     }
 
-    /// Makes the focused input the view's field if the set of `typed` came from its own text change. UIKit reports
+    /// Makes a focused input the view's field if the set of `typed` came from its own text change. UIKit reports
     /// an edit of a text field or view, marked text included, with a text-did-change notification, which comes after
     /// SwiftUI's sets for that edit and before the next main-queue turn (measured on iOS 17.5, 18.6 and 27.2, for
     /// `TextField`, `TextField(axis: .vertical)` and `.searchable`); a text put by code, such as a set of the binding
-    /// from a button or a value SwiftUI gives the field, reports none. So the focused input whose text is `typed`
-    /// becomes a candidate, is taken as the field when it reports a change in this turn, and is dropped at the next.
-    /// Until then it is not asked about anything: the report comes in the same call as the edit, before any read or
-    /// check runs. At the sets SwiftUI makes as a field takes focus there is no focused input yet, as UIKit reports
-    /// the field's begin after them, so the field is taken at its next set (see `EditingInput`).
+    /// from a button or a value SwiftUI gives the field, reports none. So each focused input whose text is `typed`
+    /// becomes a candidate, the one that reports a change in this turn is taken as the field and the others are
+    /// dropped, and with no report all are dropped at the next turn. There are several only when several windows each
+    /// have a focused input with that text. Until then none is asked about anything: the report comes in the same call
+    /// as the edit, before any read or check runs. At the sets SwiftUI makes as a field takes focus it is not yet among
+    /// the focused inputs, as UIKit reports its begin after them, so it is taken at its next set (see `EditingInput`).
     private func watchForTheTextChange(of typed: String) {
-        guard let input = focusedInput(), input.text == typed else { return }
-        if let identity = input.identity {
-            Self.setsThisTurn[identity] = Setter(view: self)
-            nextTurn { [weak self] in
-                if Self.setsThisTurn[identity]?.view === self { Self.setsThisTurn[identity] = nil }
-            }
+        let inputs = focusedInputs().filter { $0.text == typed }
+        guard !inputs.isEmpty else { return }
+        dropCandidates { candidate in !inputs.contains { $0.identity == candidate.identity } }
+        for input in inputs { watchForTheTextChange(from: input) }
+    }
+
+    private func watchForTheTextChange(from input: any SettledInput) {
+        guard let identity = input.identity else { return }
+        Self.setsThisTurn[identity] = Setter(view: self)
+        nextTurn { [weak self] in
+            if Self.setsThisTurn[identity]?.view === self { Self.setsThisTurn[identity] = nil }
         }
-        // SwiftUI sets the binding twice for one edit, and each set wraps the first responder anew: the same
-        // responder is already being watched.
-        if let candidate, let identity = input.identity, candidate.input.identity == identity { return }
-        candidate?.stop()
+        // SwiftUI sets the binding twice for one edit, and each set wraps the input anew: the same input is already
+        // being watched.
+        if candidates.contains(where: { $0.input.identity == identity }) { return }
         let stop = input.watchTextChange { [weak self, weak input] in
-            guard let self, let input, let candidate = self.candidate, candidate.input === input else { return }
-            candidate.stop()
-            self.candidate = nil
+            guard let self, let input, candidates.contains(where: { $0.input === input }) else { return }
+            // The set was this input's, so it was not another candidate's: a change that one reports in this turn is
+            // its own view's.
+            for other in candidates where other.input !== input {
+                if let identity = other.input.identity, Self.setsThisTurn[identity]?.view === self {
+                    Self.setsThisTurn[identity] = nil
+                }
+            }
+            dropCandidates()
             take(input)
         }
-        candidate = (input, stop)
-        nextTurn { [weak self, weak input] in
-            guard let self, let candidate = self.candidate, candidate.input === input else { return }
-            candidate.stop()
-            self.candidate = nil
-        }
+        candidates.append((input, stop))
+        nextTurn { [weak self, weak input] in self?.dropCandidates { $0 === input } }
+    }
+
+    /// Stops watching the candidates that `dropped` picks, and forgets them.
+    private func dropCandidates(where dropped: (any SettledInput) -> Bool = { _ in true }) {
+        for candidate in candidates where dropped(candidate.input) { candidate.stop() }
+        candidates.removeAll { dropped($0.input) }
     }
 
     /// Makes `input` the view's field, and watches it for a change of its text that SwiftUI does not set. The same
