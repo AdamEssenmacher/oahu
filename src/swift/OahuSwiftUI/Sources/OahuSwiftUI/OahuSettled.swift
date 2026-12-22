@@ -139,11 +139,25 @@ import SwiftUI
 /// shows. A field elsewhere on the screen, in the same list, the navigation bar, a sheet or another screen, is not this
 /// view's unless its own edit made a set of this view's binding. When two views set from one field in a turn, a report
 /// is the later one's; and a report of a field that no longer shows the text set is not of that set. So a proposal can
-/// edit another window's field, and each view keeps its own. There are two exceptions, both until the next set that
-/// comes from the field. A set of this view's binding by code, of the very text that field's edit gave it, during the
-/// call that reports that edit, takes the field from its own view. And a set of this view's binding by code, of the
-/// text a field in another window shows, takes that field if it reports a change that SwiftUI does not set in the same
-/// turn, still showing that text.
+/// edit another window's field, and each view keeps its own.
+///
+/// The view and the text are all that tells whose a report is, so three orders give a field to the wrong view. Each
+/// needs both views to have the same text in one main-queue turn, and the next set that comes from the field puts it
+/// right. The last two need two focused fields, in different windows; the first can come with one:
+/// - Set by code: code sets this view's binding to the very text another view's field has just been edited to, after
+///   that view's last set and before the field reports the edit. This view takes the field, and the other view, which
+///   would otherwise have kept it, loses it.
+/// - Unchanged report: a view was set to the text another view's field shows, and in the same turn that field reports a
+///   change that SwiftUI does not set, still showing that text. The view that was set takes the field, or its own view
+///   forgets it.
+/// - Late report: two fields are edited to the same text and the one set last reports last. No edit does this, as a
+///   field reports in the call that sets its view.
+///
+/// With one window there is a cost too: when other code changes the field's text between SwiftUI's set and the field's
+/// report, a view that has no field yet does not take it at that key. It takes it at the next key whose text is not
+/// changed so, and never if every key's is. A view that has its field keeps it.
+///
+/// What else gives the view no field, or ends it:
 /// - A set by code, such as a clear button in the wrapped content or `onSubmit`, writing through this view's
 ///   binding: no input reported a change, so the view takes no field, even when the focused input holds the same
 ///   text, and holds by its timer alone, as on macOS. Nothing is needed from the app: such a set is proposed like

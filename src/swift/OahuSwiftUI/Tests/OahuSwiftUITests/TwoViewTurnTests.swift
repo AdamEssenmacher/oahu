@@ -42,8 +42,12 @@ struct TwoViewTurnTests {
         case editReportedLast(String)
     }
 
-    enum Known {
-        case never, whenTaken, always
+    /// The exceptions `OahuSettled`'s comment states under these names: both views set the same text in the turn, or
+    /// the field still shows the text A set, so the entry of a view and a text cannot tell whose the report is.
+    enum SameTextException: String {
+        case setByCode = "Set by code"
+        case unchangedReport = "Unchanged report"
+        case lateReport = "Late report"
     }
 
     struct Row: CustomTestStringConvertible {
@@ -56,8 +60,10 @@ struct TwoViewTurnTests {
         var otherModel: String?
         /// Whether B's field is B's after the turn when it was not before.
         var takesOther = false
-        /// From which starts the outcome is known to be wrong.
-        var known = Known.never
+        /// The exception by which the outcome is wrong, if it is.
+        var exception: SameTextException?
+        /// Whether it is wrong only when B had taken its field before the turn.
+        var wrongOnlyOnceTaken = false
 
         var testDescription: String { "A \(setter), B shows \(other), \(place): \(part)" }
     }
@@ -90,14 +96,14 @@ struct TwoViewTurnTests {
             // again at its own report, if A sets once more before it.
             Row(
                 setter: setter, other: "x", place: place, part: .unsetChange("x"),
-                known: code || setsBefore ? .always : reportsAfter ? .whenTaken : .never),
-            // Code sets B to the text of A's edit before A's field reports it: the exception `OahuSettled` states.
+                exception: code || reportsAfter ? .unchangedReport : nil, wrongOnlyOnceTaken: !code && !setsBefore),
+            // Code sets B to the text of A's edit before A's field reports it.
             Row(
                 setter: setter, other: "q", place: place, part: .code("x"), otherModel: "x",
-                known: setsBefore ? .always : .never),
+                exception: setsBefore ? .setByCode : nil),
             Row(
                 setter: setter, other: "x", place: place, part: .code("x"),
-                known: setsBefore ? .always : .never),
+                exception: setsBefore ? .setByCode : nil),
             Row(setter: setter, other: "x", place: place, part: .code("z"), otherModel: "z"),
             Row(
                 setter: setter, other: "x", place: place, part: .editReportedLast("xy"), otherModel: "xy",
@@ -105,7 +111,7 @@ struct TwoViewTurnTests {
             // No edit makes this order: B's report comes in the call that sets B.
             Row(
                 setter: setter, other: "q", place: place, part: .editReportedLast("x"), otherModel: "x",
-                takesOther: true, known: setsBefore ? .always : .never),
+                takesOther: true, exception: setsBefore ? .lateReport : nil),
         ]
     }
 
@@ -128,14 +134,8 @@ struct TwoViewTurnTests {
     @available(macOS 14, *)
     @Test(arguments: rows, Start.all)
     func eachReportIsItsOwnViews(row: Row, start: Start) {
-        let known =
-            switch row.known {
-            case .never: false
-            case .whenTaken: start.taken != .neither
-            case .always: true
-            }
-        if known {
-            withKnownIssue { check(row, start) }
+        if let exception = row.exception, !row.wrongOnlyOnceTaken || start.taken != .neither {
+            withKnownIssue("\(exception.rawValue)") { check(row, start) }
         } else {
             check(row, start)
         }
@@ -214,5 +214,38 @@ struct TwoViewTurnTests {
         b.typeUnset("2")
         #expect(a.value == (first ? "1" : "x"), "A's model after a key in B's field")
         #expect(b.value == (second ? "2" : model), "B's model after a key in B's field")
+    }
+
+    // The one exception that one window is enough for, as the view set by code needs no focused field: A's field alone
+    // has focus, and code sets B to the text of A's edit before the field reports it. The next set from A's field
+    // makes it A's again.
+    @available(macOS 14, *)
+    @Test(arguments: [true, false])
+    func aSetByCodeTakesTheOneFocusedFieldUntilItsNextSet(taken: Bool) {
+        let a = SettledTextTests.Harness()
+        let b = SettledTextTests.Harness()
+        b.otherWindows = [a.input]
+        a.fieldText = "w"
+        a.value = "w"
+        if taken { a.type("w") }
+        a.fieldText = "x"
+        a.set("x")
+        a.set("x")
+        b.set("x")
+        a.input.reportChange()
+        a.endTurn()
+        b.endTurn()
+        a.typeUnset("xy")
+        withKnownIssue("\(SameTextException.setByCode.rawValue)") {
+            #expect(a.value == "xy")
+            #expect(b.value == "x")
+        }
+        a.fieldText = "xyz"
+        a.type("xyz")
+        let other = b.value
+        a.typeUnset("wxyz")
+        #expect(a.value == "wxyz")
+        #expect(b.value == other)
+        #expect(a.input.watching == 1)
     }
 }

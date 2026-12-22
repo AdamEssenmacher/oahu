@@ -674,6 +674,31 @@ struct SettledTextTests {
         #expect(b.input.watching == 1)
     }
 
+    // Other code changes the field's text between SwiftUI's set and the field's report. A view with no field yet takes
+    // it at the next key whose text is not changed so; a view that has its field keeps it.
+    @available(macOS 14, *)
+    @Test func aFieldWhoseTextIsChangedBeforeItsReportIsTakenAtTheNextKey() {
+        let harness = Harness()
+        for text in ["x", "xy"] {
+            harness.fieldText = text
+            harness.set(text)
+            harness.fieldText = text.uppercased()
+            harness.input.reportChange()
+            harness.endTurn()
+            #expect(harness.input.watching == 0)
+        }
+        harness.fieldText = "xyz"
+        harness.type("xyz")
+        #expect(harness.input.watching == 1)
+        harness.fieldText = "xyzw"
+        harness.set("xyzw")
+        harness.fieldText = "XYZW"
+        harness.input.reportChange()
+        harness.endTurn()
+        #expect(harness.input.watching == 1)
+        #expect(harness.value == "XYZW")
+    }
+
     // A change reported in a later turn does not take the input.
     @available(macOS 14, *)
     @Test func aChangeReportedAfterTheTurnDoesNotTakeTheInput() {
