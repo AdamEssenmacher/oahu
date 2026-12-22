@@ -70,18 +70,15 @@ final class SettledText {
     /// The view's field: the input whose own text change made the last such set. It is forgotten when it loses focus
     /// or is freed, and at reset; the next set from it takes it again.
     @ObservationIgnored private var captured: (any SettledInput)?
-    /// For each input whose text a set in the current main-queue turn was, the view that set: the one thing views
-    /// share, so that a report of the input in that turn is known to be that view's. An entry is removed at the next
-    /// turn, and one whose view is gone counts for nothing.
+    /// For each input whose text a set in the current main-queue turn was, the view that set and the text: the one
+    /// thing views share, so that a report of the input in that turn, showing that text, is known to be that
+    /// view's. An entry is removed at the next turn, and one whose view is gone counts for nothing.
     private static var setsThisTurn: [ObjectIdentifier: Setter] = [:]
 
     private struct Setter {
         weak var view: SettledText?
-        /// The text set, when the view has reason to think the set was not this input's, because several focused
-        /// inputs held the text or the view's field is another one that still has focus: a report of the input
-        /// showing another text is then not of this set. Nil otherwise, as other code that hears of the user's edit
-        /// first can change the text of the one field there is before it reports.
-        let text: String?
+        /// The text set: a report of the input while it shows another text is not of this set.
+        let text: String
     }
 
     /// Stops watching the view's field for a change of its text that SwiftUI did not set.
@@ -289,23 +286,19 @@ final class SettledText {
     /// becomes a candidate, the one that reports a change in this turn is taken as the field and the others are
     /// dropped, and with no report all are dropped at the next turn. There are several only when several windows each
     /// have a focused input with that text. A report is not of this set when another view has set from that input
-    /// since, or when the input shows another text by then and there was another input the set may have come from: a
-    /// proposal can edit another window's field, which sets and reports first. The view then waits on for its own
-    /// field's report. Until then none is asked about anything: the report comes in the same call
+    /// since, or when the input shows another text by then: a proposal can edit another window's field, which sets and
+    /// reports first, and a field can change without a set after code set a view to the text it showed. The view then
+    /// waits on for its own field's report. Until then none is asked about anything: the report comes in the same call
     /// as the edit, before any read or check runs. At the sets SwiftUI makes as a field takes focus it is not yet among
     /// the focused inputs, as UIKit reports its begin after them, so it is taken at its next set (see `EditingInput`).
     private func watchForTheTextChange(of typed: String) {
         let inputs = focusedInputs().filter { $0.text == typed }
         guard !inputs.isEmpty else { return }
         dropCandidates { candidate in !inputs.contains { $0.identity == candidate.identity } }
-        let field = captured.flatMap { $0.isFocused ? $0.identity : nil }
-        for input in inputs {
-            let another = inputs.count > 1 || (field != nil && field != input.identity)
-            watchForTheTextChange(from: input, of: another ? typed : nil)
-        }
+        for input in inputs { watchForTheTextChange(from: input, of: typed) }
     }
 
-    private func watchForTheTextChange(from input: any SettledInput, of typed: String?) {
+    private func watchForTheTextChange(from input: any SettledInput, of typed: String) {
         guard let identity = input.identity else { return }
         Self.setsThisTurn[identity] = Setter(view: self, text: typed)
         nextTurn { [weak self] in
@@ -321,7 +314,7 @@ final class SettledText {
             // goes on waiting for its own.
             if let setter = Self.setsThisTurn[identity], let view = setter.view {
                 if view !== self { return }
-                if let text = setter.text, text != input.text { return }
+                if setter.text != input.text { return }
             }
             // The set was this input's, so it was not another candidate's: a change that one reports in this turn is
             // its own view's.
@@ -414,7 +407,7 @@ final class SettledText {
         stopWatchingTheWrites()
         guard let identity = captured?.identity, let field = field() else { return }
         if let setter = Self.setsThisTurn[identity], let view = setter.view, view !== self,
-            setter.text == nil || setter.text == field.text
+            setter.text == field.text
         {
             // Another view's set in this turn took the field: the change is that view's, and the field no longer this
             // one's. After this view's own set, a report of the text set is the last proposal, checked below.

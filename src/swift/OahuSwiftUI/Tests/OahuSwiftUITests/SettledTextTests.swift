@@ -651,6 +651,29 @@ struct SettledTextTests {
         #expect(b.value == "xyz")
     }
 
+    // raf:1065bf5727: code clears A, which has no field yet, while the focused field of B, in another window, is
+    // empty. B's field then reports changes SwiftUI does not set: they are B's, in that turn and after.
+    @available(macOS 14, *)
+    @Test func aClearByCodeDoesNotTakeAnotherWindowsEmptyField() {
+        let a = Harness()
+        let b = Harness()
+        a.fieldText = "w"
+        a.value = "w"
+        b.fieldText = ""
+        b.type("")
+        a.otherWindows = [b.input]
+        a.set("")
+        b.typeUnset("y")
+        #expect(b.value == "y")
+        a.endTurn()
+        b.endTurn()
+        b.typeUnset("yz")
+        #expect(a.value == "")
+        #expect(b.value == "yz")
+        #expect(a.input.watching == 0)
+        #expect(b.input.watching == 1)
+    }
+
     // A change reported in a later turn does not take the input.
     @available(macOS 14, *)
     @Test func aChangeReportedAfterTheTurnDoesNotTakeTheInput() {

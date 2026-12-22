@@ -43,7 +43,7 @@ struct TwoViewTurnTests {
     }
 
     enum Known {
-        case never, whenTaken, whenNotTaken, always
+        case never, whenTaken, always
     }
 
     struct Row: CustomTestStringConvertible {
@@ -84,10 +84,7 @@ struct TwoViewTurnTests {
             Row(setter: setter, other: "q", place: place, part: .edit("qy"), otherModel: "qy", takesOther: true),
             Row(setter: setter, other: "q", place: place, part: .edit("x"), otherModel: "x", takesOther: true),
             Row(setter: setter, other: "x", place: place, part: .edit("x"), takesOther: true),
-            // When only code sets A and A has no field yet, B's field is the one candidate and is taken as A's.
-            Row(
-                setter: setter, other: "x", place: place, part: .unsetChange("xy"), otherModel: "xy",
-                known: code ? .whenNotTaken : .never),
+            Row(setter: setter, other: "x", place: place, part: .unsetChange("xy"), otherModel: "xy"),
             Row(setter: setter, other: "q", place: place, part: .unsetChange("x"), otherModel: "x"),
             // The report shows the text A set, after A's set and with no set of B's: it reads as A's. A's field is A's
             // again at its own report, if A sets once more before it.
@@ -112,17 +109,20 @@ struct TwoViewTurnTests {
         ]
     }
 
-    /// Whether the views took their fields in an earlier turn, and whether A's field began editing last.
+    /// Which views took their fields in an earlier turn, and whether A's field began editing last.
+    enum Taken: CaseIterable {
+        case both, onlyB, neither
+    }
+
     struct Start: CustomTestStringConvertible {
-        let taken: Bool
+        let taken: Taken
         let firstBeganLast: Bool
         var testDescription: String {
-            "\(taken ? "fields taken" : "no field taken"), \(firstBeganLast ? "A" : "B") last"
+            "taken: \(taken), \(firstBeganLast ? "A" : "B") last"
         }
-        static let all = [
-            Start(taken: true, firstBeganLast: true), Start(taken: true, firstBeganLast: false),
-            Start(taken: false, firstBeganLast: true), Start(taken: false, firstBeganLast: false),
-        ]
+        static let all = Taken.allCases.flatMap { taken in
+            [Start(taken: taken, firstBeganLast: true), Start(taken: taken, firstBeganLast: false)]
+        }
     }
 
     @available(macOS 14, *)
@@ -131,8 +131,7 @@ struct TwoViewTurnTests {
         let known =
             switch row.known {
             case .never: false
-            case .whenTaken: start.taken
-            case .whenNotTaken: !start.taken
+            case .whenTaken: start.taken != .neither
             case .always: true
             }
         if known {
@@ -151,10 +150,8 @@ struct TwoViewTurnTests {
         b.fieldText = row.other
         a.value = "w"
         b.value = row.other
-        if start.taken {
-            a.type("w")
-            b.type(row.other)
-        }
+        if start.taken == .both { a.type("w") }
+        if start.taken != .neither { b.type(row.other) }
         // Each harness lists the other windows' fields before its own.
         if start.firstBeganLast { a.otherWindows = [b.input] } else { a.input.isFocused = true }
         let inputs = start.firstBeganLast ? [b.input, a.input] : [a.input, b.input]
@@ -202,13 +199,13 @@ struct TwoViewTurnTests {
 
         // A change SwiftUI did not set reaches B only when B had taken its field.
         var model = row.otherModel ?? row.other
-        if case .unsetChange = row.part, !start.taken { model = row.other }
+        if case .unsetChange = row.part, start.taken == .neither { model = row.other }
         #expect(a.value == "x", "A's model after the turn")
         #expect(b.value == model, "B's model after the turn")
 
         // Whose a field is shows in whose model a key changes that the field reports and SwiftUI does not set.
-        let first = start.taken || row.setter != .code
-        let second = start.taken || row.takesOther
+        let first = start.taken == .both || row.setter != .code
+        let second = start.taken != .neither || row.takesOther
         #expect(a.input.watching == (first ? 1 : 0), "watchers of A's field")
         #expect(b.input.watching == (second ? 1 : 0), "watchers of B's field")
         a.typeUnset("1")
