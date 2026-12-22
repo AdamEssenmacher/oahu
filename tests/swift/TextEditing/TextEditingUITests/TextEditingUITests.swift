@@ -1123,8 +1123,8 @@ final class TextEditingUITests: XCTestCase {
     // MARK: Focus
 
     /// Types "b" between the two letters `element` shows, upper-cased by the view model, and checks that `settled`
-    /// shows with the caret after the "B". Only a view that took the field, which it finds from UIKit's begin-editing
-    /// notification, keeps the caret there: without it the answer shows all the same, 50 ms later, and SwiftUI's
+    /// shows with the caret after the "B". Only a view that took the field, which it finds by asking the application,
+    /// keeps the caret there: without it the answer shows all the same, 50 ms later, and SwiftUI's
     /// write puts the caret at the end, at 3.
     private func checkAKeyInTheMiddleKeepsTheCaret(
         in element: XCUIElement, settled: String, file: StaticString = #filePath, line: UInt = #line
@@ -1137,9 +1137,7 @@ final class TextEditingUITests: XCTestCase {
             line: line)
     }
 
-    /// A wrapped field focused as its screen appears, before any key: the library's tracker of the fields being
-    /// edited starts with the first `OahuSettled` view, before its field exists, so it sees the field begin, and the
-    /// caret is kept where a key was typed.
+    /// A wrapped field focused as its screen appears, before any key: the caret is kept where a key was typed.
     func testAFieldFocusedAsTheScreenAppearsShowsAnUppercasedAnswer() {
         launch("uppercase", ["-focusOnAppear"])
         let subtitle = app.textFields["subtitle"]
@@ -1151,8 +1149,7 @@ final class TextEditingUITests: XCTestCase {
         checkAKeyInTheMiddleKeepsTheCaret(in: subtitle, settled: "ABC")
     }
 
-    /// Each field kind, left and focused again while it holds text: it begins editing again, and the caret is kept
-    /// where the next key was typed.
+    /// Each field kind, left and focused again while it holds text: the caret is kept where the next key was typed.
     func testAFieldFocusedAgainWithTextShowsAnUppercasedAnswerInEachKind() {
         for kind in [[], ["-vertical"], ["-search"]] {
             launch("uppercase", kind)
@@ -1166,9 +1163,8 @@ final class TextEditingUITests: XCTestCase {
         }
     }
 
-    /// Each field kind, with an observer the app registered first typing "x" as the field begins editing: the
-    /// library sees that edit before the field's begin, so the view takes its field at the next key instead. The
-    /// answer to each key shows, and the caret is kept where a later one was typed.
+    /// Each field kind, with an observer the app registered first typing "x" as the field begins editing. The answer to
+    /// each key shows, and the caret is kept where a later one was typed.
     func testAKeyTypedByCodeAsTheFieldTakesFocusShowsItsAnswerInEachKind() {
         for kind in [[], ["-vertical"], ["-search"]] {
             launch("uppercase", kind + ["-insertOnFocus"])
@@ -1180,5 +1176,26 @@ final class TextEditingUITests: XCTestCase {
             XCTAssertTrue(state().hasPrefix("field=XY caret=2 marked=false"), app.staticTexts["state"].label)
             checkAKeyInTheMiddleKeepsTheCaret(in: element, settled: "XBY")
         }
+    }
+
+    /// Two windows each keep a focused field with the same text. The first field is left and focused again, so its view
+    /// has let go of it, and is not typed into before the user goes to the second window. UIKit posts no begin-editing
+    /// notification on the return: the library asks the application which field has focus, so the view takes the field
+    /// at the next key, and the caret is kept where that key was typed.
+    func testAFieldReturnedToInAnotherWindowKeepsTheCaret() {
+        launch("uppercase", ["-twoWindows"])
+        focus()
+        type("ac", into: field)
+        waitFor(field, toShow: "AC")
+        app.buttons["done"].tap()
+        focus()
+        let second = app.textFields["second"]
+        focus(second)
+        type("ac", into: second)
+        waitFor(second, toShow: "AC")
+        // The first field still has the focus of its window: the tap only makes that window the key one again.
+        field.tap()
+        checkAKeyInTheMiddleKeepsTheCaret(in: field, settled: "ABC")
+        XCTAssertEqual(second.value as? String, "AC")
     }
 }

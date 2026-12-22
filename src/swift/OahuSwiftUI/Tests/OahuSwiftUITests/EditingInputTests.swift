@@ -1,4 +1,5 @@
 @testable import OahuSwiftUI
+import Foundation
 import Testing
 
 #if os(iOS)
@@ -17,22 +18,17 @@ struct EditingInputTests {
         EditingInput { ($0 as? Input)?.isFocused ?? false }
     }
 
-    /// Whether the inputs being edited are `expected`, in that order.
-    private func edited(_ tracker: EditingInput, are expected: [Input]) -> Bool {
-        tracker.current.map(ObjectIdentifier.init) == expected.map(ObjectIdentifier.init)
-    }
-
     @Test func nothingIsEditedBeforeABegin() {
-        #expect(tracker().current.isEmpty)
+        #expect(tracker().current == nil)
     }
 
     @Test func theInputThatBeganIsTheAnswerWhileFocused() {
         let tracker = tracker()
         let input = Input()
         tracker.began(input)
-        #expect(edited(tracker, are: [input]))
+        #expect(tracker.current === input)
         input.isFocused = false
-        #expect(tracker.current.isEmpty)
+        #expect(tracker.current == nil)
     }
 
     @Test func anEndOfTheInputClearsIt() {
@@ -40,53 +36,51 @@ struct EditingInputTests {
         let input = Input()
         tracker.began(input)
         tracker.ended(input)
-        #expect(tracker.current.isEmpty)
+        #expect(tracker.current == nil)
     }
 
-    // raf:c56c7084c8: two windows each keep a first responder, and a return to a window posts no new begin.
-    @Test func everyInputThatBeganIsAnAnswerUntilItsOwnEnd() {
+    @Test func theLastBeginWinsAndAnEndOfAnotherInputLeavesIt() {
         let tracker = tracker()
         let first = Input()
         let second = Input()
         tracker.began(first)
         tracker.began(second)
-        #expect(edited(tracker, are: [first, second]))
+        #expect(tracker.current === second)
+        tracker.ended(first)
+        #expect(tracker.current === second)
+    }
+
+    // UIKit posts no begin when the user returns to a window whose field kept its focus: a limit the type states.
+    @Test func aReturnToAFieldThatKeptItsFocusIsFoundOnlyOnceItBeginsAgain() {
+        let tracker = tracker()
+        let first = Input()
+        let second = Input()
+        tracker.began(first)
+        tracker.began(second)
+        #expect(tracker.current === second)
         tracker.ended(second)
-        #expect(edited(tracker, are: [first]))
-        tracker.ended(first)
-        #expect(tracker.current.isEmpty)
+        #expect(tracker.current == nil)
+        tracker.began(first)
+        #expect(tracker.current === first)
     }
 
-    @Test func anInputThatBeginsAgainIsOneAnswer() {
-        let tracker = tracker()
-        let first = Input()
-        let second = Input()
-        tracker.began(first)
-        tracker.began(second)
-        tracker.began(first)
-        #expect(edited(tracker, are: [second, first]))
-        tracker.ended(first)
-        #expect(edited(tracker, are: [second]))
+    @Test func anAppExtensionIsKnownByItsBundle() {
+        let app = URL(fileURLWithPath: "/Applications/Notes.app", isDirectory: true)
+        let share = app.appendingPathComponent("PlugIns/Share.appex", isDirectory: true)
+        #expect(EditingInput.inAppExtension(bundle: share))
+        #expect(!EditingInput.inAppExtension(bundle: app))
+        #expect(!EditingInput.inAppExtension())
     }
 
-    @Test func aFreedInputIsNotAnAnswer() {
+    @Test func aFreedInputIsNotTheAnswer() {
         let tracker = tracker()
-        let kept = Input()
         var input: Input? = Input()
-        weak let freed = input
-        tracker.began(kept)
         tracker.began(input!)
         input = nil
-        #expect(freed == nil)
-        #expect(edited(tracker, are: [kept]))
+        #expect(tracker.current == nil)
     }
 
     #if os(iOS)
-    /// Whether UIKit's tracker has `input`. Other tests' windows may hold inputs of their own meanwhile.
-    private func isTracked(_ input: UIView) -> Bool {
-        EditingInput.shared.current.contains { $0 === input }
-    }
-
     /// A window with a text field and a text view, either of which the test focuses.
     private func window() -> (UIWindow, UITextField, UITextView) {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
@@ -106,31 +100,35 @@ struct EditingInputTests {
             window.endEditing(true)
             window.isHidden = true
         }
-        _ = EditingInput.shared
+        let shared = EditingInput.shared
         #expect(field.becomeFirstResponder())
-        #expect(isTracked(field))
+        #expect(shared.current === field)
         #expect(view.becomeFirstResponder())
-        #expect(isTracked(view))
+        #expect(shared.current === view)
         #expect(field.becomeFirstResponder())
-        #expect(isTracked(field))
+        #expect(shared.current === field)
         #expect(field.resignFirstResponder())
-        #expect(!isTracked(field) && !isTracked(view))
+        #expect(shared.current == nil)
         #expect(view.becomeFirstResponder())
-        #expect(isTracked(view))
+        #expect(shared.current === view)
         #expect(view.resignFirstResponder())
-        #expect(!isTracked(field) && !isTracked(view))
+        #expect(shared.current == nil)
     }
 
-    @Test func settledTextFindsTheFieldBeingEdited() {
+    // As in an app extension, and as in an app without its application object, which this test process has not. The
+    // answer of an application is tested in the text-editing harness, an app.
+    @available(iOS 17, *)
+    @Test(arguments: [true, false])
+    func settledTextWithNoApplicationFindsTheFieldBeingEdited(inAppExtension: Bool) {
         let (window, field, _) = window()
         defer {
             window.endEditing(true)
             window.isHidden = true
         }
-        let settled = SettledText()
-        #expect(!settled.focusedInputs().contains { $0.identity == ObjectIdentifier(field) })
+        let settled = SettledText(inAppExtension: inAppExtension)
+        #expect(settled.focusedInput() == nil)
         #expect(field.becomeFirstResponder())
-        #expect(settled.focusedInputs().contains { $0.identity == ObjectIdentifier(field) })
+        #expect(settled.focusedInput()?.identity == ObjectIdentifier(field))
     }
 
     @Test func aSearchFieldIsTracked() {
@@ -143,11 +141,11 @@ struct EditingInputTests {
         window.rootViewController?.view.addSubview(search)
         // The tracker observes from its first read, as `SettledText` makes it before its field exists: read after
         // the focus, it missed the begin whenever this test ran before the others that read it.
-        _ = EditingInput.shared
+        let shared = EditingInput.shared
         #expect(search.becomeFirstResponder())
-        #expect(isTracked(search))
+        #expect(shared.current === search)
         #expect(search.resignFirstResponder())
-        #expect(!isTracked(search))
+        #expect(shared.current == nil)
     }
     #endif
 }
