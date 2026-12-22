@@ -1122,39 +1122,53 @@ final class TextEditingUITests: XCTestCase {
 
     // MARK: Focus
 
-    /// A wrapped field focused as its screen appears, before any key: the library's tracker of the field being
-    /// edited starts with the first `OahuSettled` view, before its field exists, so it sees the field begin, and an
-    /// answer that differs shows while editing.
+    /// Types "b" between the two letters `element` shows, upper-cased by the view model, and checks that `settled`
+    /// shows with the caret after the "B". Only a view that took the field, which it finds from UIKit's begin-editing
+    /// notification, keeps the caret there: without it the answer shows all the same, 50 ms later, and SwiftUI's
+    /// write puts the caret at the end, at 3.
+    private func checkAKeyInTheMiddleKeepsTheCaret(
+        in element: XCUIElement, settled: String, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        app.buttons["caret1"].tap()
+        element.typeText("b")
+        waitFor(element, toShow: settled, file: file, line: line)
+        XCTAssertTrue(
+            state().hasPrefix("field=\(settled) caret=2 marked=false"), app.staticTexts["state"].label, file: file,
+            line: line)
+    }
+
+    /// A wrapped field focused as its screen appears, before any key: the library's tracker of the fields being
+    /// edited starts with the first `OahuSettled` view, before its field exists, so it sees the field begin, and the
+    /// caret is kept where a key was typed.
     func testAFieldFocusedAsTheScreenAppearsShowsAnUppercasedAnswer() {
         launch("uppercase", ["-focusOnAppear"])
         let subtitle = app.textFields["subtitle"]
         let focused = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: subtitle)
         XCTAssertEqual(XCTWaiter.wait(for: [focused], timeout: 15), .completed)
-        type("ab", into: subtitle)
-        waitFor(subtitle, toShow: "AB")
+        type("ac", into: subtitle)
+        waitFor(subtitle, toShow: "AC")
+        checkAKeyInTheMiddleKeepsTheCaret(in: subtitle, settled: "ABC")
     }
 
-    /// Each field kind, left and focused again while it holds text: it begins editing again, and the next key's
-    /// answer shows while editing.
+    /// Each field kind, left and focused again while it holds text: it begins editing again, and the caret is kept
+    /// where the next key was typed.
     func testAFieldFocusedAgainWithTextShowsAnUppercasedAnswerInEachKind() {
         for kind in [[], ["-vertical"], ["-search"]] {
             launch("uppercase", kind)
             let element = kind.contains("-search") ? app.searchFields.firstMatch : field
             focus(element)
-            type("ab", into: element)
-            waitFor(element, toShow: "AB")
+            type("ac", into: element)
+            waitFor(element, toShow: "AC")
             app.buttons["done"].tap()
             focus(element)
-            app.buttons["caret2"].tap()
-            type("c", into: element)
-            waitFor(element, toShow: "ABC")
+            checkAKeyInTheMiddleKeepsTheCaret(in: element, settled: "ABC")
         }
     }
 
     /// Each field kind, with an observer the app registered first typing "x" as the field begins editing: the
-    /// library sees that edit before the field's begin, so the view takes its field at the next key instead, and
-    /// the answers to both keys show.
+    /// library sees that edit before the field's begin, so the view takes its field at the next key instead. The
+    /// answer to each key shows, and the caret is kept where a later one was typed.
     func testAKeyTypedByCodeAsTheFieldTakesFocusShowsItsAnswerInEachKind() {
         for kind in [[], ["-vertical"], ["-search"]] {
             launch("uppercase", kind + ["-insertOnFocus"])
@@ -1164,7 +1178,7 @@ final class TextEditingUITests: XCTestCase {
             element.typeText("y")
             waitFor(element, toShow: "XY")
             XCTAssertTrue(state().hasPrefix("field=XY caret=2 marked=false"), app.staticTexts["state"].label)
+            checkAKeyInTheMiddleKeepsTheCaret(in: element, settled: "XBY")
         }
     }
 }
-
