@@ -137,8 +137,13 @@ import SwiftUI
 /// asked nothing before then, and the notification comes in the same call as the edit, before any read or check. From
 /// then on the view asks its field, while it is still the first responder, whether it has marked text and what text it
 /// shows. A field elsewhere on the screen, in the same list, the navigation bar, a sheet or another screen, is not this
-/// view's unless its own edit made a set of this view's binding; the one exception is a set of this view's binding by
-/// code, of the very text that field's edit gave it, during the call that reports that edit.
+/// view's unless its own edit made a set of this view's binding. When two views set from one field in a turn, a report
+/// is the later one's; a report is no view's by a set of a text the field no longer shows, when that set may have come
+/// from another field. So a proposal can edit another window's field, and each view keeps its own. There are two
+/// exceptions, both until the next set that comes from the field. A set of this view's binding by code, of the very
+/// text that field's edit gave it, during the call that reports that edit, takes the field from its own view. And a
+/// set of this view's binding by code, of the text a field in another window shows, takes that field if it reports a
+/// change that SwiftUI does not set in the same turn, showing that same text or while this view has no field.
 /// - A set by code, such as a clear button in the wrapped content or `onSubmit`, writing through this view's
 ///   binding: no input reported a change, so the view takes no field, even when the focused input holds the same
 ///   text, and holds by its timer alone, as on macOS. Nothing is needed from the app: such a set is proposed like

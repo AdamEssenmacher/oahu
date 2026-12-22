@@ -172,7 +172,7 @@ struct SettledTextTests {
             endTurn()
         }
 
-        private func set(_ text: String) {
+        func set(_ text: String) {
             settled.set(text, read: { value }, propose: propose)
         }
 
@@ -189,7 +189,7 @@ struct SettledTextTests {
             endTurn()
         }
 
-        private func endTurn() {
+        func endTurn() {
             let bodies = turnEnd
             turnEnd = []
             for body in bodies { body() }
@@ -621,6 +621,34 @@ struct SettledTextTests {
         elsewhere.typeUnset("xy")
         #expect(elsewhere.proposals == ["x", "xy"])
         #expect(harness.proposals == ["x"])
+    }
+
+    // raf:f947a2d2a7: A sets "x" while the focused field of B, in another window, already holds "x". A's proposal
+    // types "y" in B's field, which sets and reports before A's field reports. The report is B's, and A still takes
+    // its own field at its own report: a key B's field reports later changes B's model and not A's.
+    @available(macOS 14, *)
+    @Test func anEditOfAnotherWindowsFieldInsideAProposalIsNotThisViews() {
+        let a = Harness()
+        let b = Harness()
+        a.otherWindows = [b.input]
+        b.otherWindows = [a.input]
+        b.fieldText = "x"
+        a.fieldText = "x"
+        a.answer = { text in
+            if b.input.text == "x" {
+                b.fieldText = "xy"
+                b.typeWithoutEndingTheTurn("xy")
+            }
+            return text
+        }
+        a.typeWithoutEndingTheTurn("x")
+        a.endTurn()
+        b.endTurn()
+        #expect(a.input.watching == 1)
+        #expect(b.input.watching == 1)
+        b.typeUnset("xyz")
+        #expect(a.value == "x")
+        #expect(b.value == "xyz")
     }
 
     // A change reported in a later turn does not take the input.
