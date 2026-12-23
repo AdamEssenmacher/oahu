@@ -34,10 +34,11 @@ public sealed class ConformanceTests(ConformanceBrowser browser) : IClassFixture
                 : await line.TextContentAsync() ?? "");
         }
 
+        var errorUi = await loaded.ErrorUiAsync();
         Output(
             $"""
             {string.Join(Environment.NewLine, lines)}
-            #blazor-error-ui: {await loaded.ErrorUiAsync()}
+            #blazor-error-ui: {errorUi}
             {loaded.Describe()}
             """);
         Assert.False(failed, "A probe failed. The output has each probe's line.");
@@ -45,8 +46,11 @@ public sealed class ConformanceTests(ConformanceBrowser browser) : IClassFixture
             await overall.CountAsync() == 1 && await overall.TextContentAsync() == "PASS",
             "The page wrote no overall PASS.");
         Assert.Empty(loaded.PageErrors);
-        // The default of OnFailure, for the probe whose method throws.
-        Assert.Equal(["Probe.0 failed: System.InvalidOperationException"], loaded.ConsoleErrors);
+        Assert.Empty(loaded.ConsoleErrors);
+        // The default of OnFailure, for the probe whose method throws. It writes to standard output, because the app
+        // goes on, and Blazor's error UI must mean a fault.
+        Assert.Single(loaded.ConsoleLogs, "Probe.0 failed: System.InvalidOperationException");
+        Assert.True(errorUi == "none", "Blazor showed #blazor-error-ui, though no fault was raised.");
     }
 
     [Theory]
@@ -106,6 +110,9 @@ public sealed class ConformanceTests(ConformanceBrowser browser) : IClassFixture
 
         // The host writes the fault to standard error with an OnFault and without one, and before it.
         Assert.Contains(loaded.ConsoleTexts, IsFaultText);
+        // The host ended the process itself. If it threw first, the loop ends it, with a text that starts the same.
+        Assert.DoesNotContain(
+            loaded.ConsoleTexts, static text => text.Contains("The fault sink threw", StringComparison.Ordinal));
         Assert.Single(loaded.ConsoleErrors, FaultLine);
         if (query == "?fault")
         {

@@ -15,11 +15,11 @@ CI runs the script in the `Run the Blazor conformance app in headless Chrome` jo
 The app uses only the public API of the core and the host. Its page runs the [probes](AdamE.Oahu.Blazor.Conformance/Probes.cs) and writes a line for each, which the driver prints:
 
 - `OahuScreens.Initialize` succeeds, does nothing the second time, throws when a later call passes options, and installs no `SynchronizationContext`.
-- An observer does not hear a change inside the call that made it, or in the browser's microtasks after that call. It hears the change in a later browser task.
+- An observer does not hear a change inside the call that made it, or, when JavaScript calls the C# that makes the change, in the microtasks after that call. It then hears it in a later browser task.
 - Several changes before the turn are one delivery, and two sources deliver in the order they first changed.
 - A change made in a delivery turn is delivered after its observer returns. Posted work runs in the order it was posted, and work posted during a drain waits for the next drain.
 - A change made after `Task.Yield`, `Task.Delay`, an `HttpClient` fetch, or work on the thread pool awaited without a context is delivered and raises no fault.
-- A failing method is written to the console by the default `OnFailure`, and the app goes on.
+- The default `OnFailure` writes a failing method to the console as a plain log, not as an error, and the app goes on. `#blazor-error-ui`, Blazor's error banner, stays hidden, so that it means a fault only.
 
 The driver fails if a probe fails, if the app ends or stops answering, or if the page has an error that no probe expects.
 
@@ -27,7 +27,7 @@ With `?fault` or `?fault=defaults` the app raises a fault when the driver clicks
 
 - the host's line for the fault reached the console as an error, and `OnFault`, where it is set, ran after it;
 - Blazor shows `#blazor-error-ui`, which it does when something is written to standard error. The page stays after the .NET runtime ends, so the host relies on this to show the user that the app has ended;
-- the message that ends the process reached the console;
+- the message that ends the process reached the console, and says that the host ended it. If the host throws while it handles the fault, the loop ends the process instead, and the check fails;
 - no C# of the app runs afterwards, from a timer, a click or a JavaScript call.
 
 The driver also prints what is left of the page, such as its DOM, which it does not check.

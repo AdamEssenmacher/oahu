@@ -21,8 +21,10 @@ internal sealed class LoadedPage : IAsyncDisposable
     internal IPage Page { get; }
 
     /// <summary>The console's errors, where a browser shows what C# writes to standard error.</summary>
-    internal string[] ConsoleErrors =>
-        [.. _console.Where(static message => message.Type == "error").Select(static message => message.Text)];
+    internal string[] ConsoleErrors => TextsOf("error");
+
+    /// <summary>The console's plain logs, where a browser shows what C# writes to standard output.</summary>
+    internal string[] ConsoleLogs => TextsOf("log");
 
     internal string[] ConsoleTexts => [.. _console.Select(static message => message.Text)];
 
@@ -41,4 +43,7 @@ internal sealed class LoadedPage : IAsyncDisposable
         "() => getComputedStyle(document.getElementById('blazor-error-ui')).display");
 
     public async ValueTask DisposeAsync() => await Page.CloseAsync();
+
+    private string[] TextsOf(string type) =>
+        [.. _console.Where(message => message.Type == type).Select(static message => message.Text)];
 }
