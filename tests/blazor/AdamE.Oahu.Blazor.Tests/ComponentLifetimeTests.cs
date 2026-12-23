@@ -327,7 +327,10 @@ public sealed class ComponentLifetimeTests
         var script = new Script { OnInitialized = component => component.ObserveState(stub), OnClosed = () => closed++ };
         harness.Show(script);
 
-        Assert.Same(thrown, await Assert.ThrowsAsync<ArithmeticException>(script.Component!.DisposeAsync));
+        var left = await Assert.ThrowsAsync<ArithmeticException>(
+            () => script.Component!.DisposeAsync().WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
+
+        Assert.Same(thrown, left);
         Assert.Equal(1, closed);
     }
 
