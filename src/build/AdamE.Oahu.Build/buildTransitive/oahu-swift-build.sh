@@ -46,6 +46,11 @@ for bundle in "$products"/*.bundle "$intermediates/IntermediateBuildFilesPath/Un
     rm -rf "$bundle" || fail "Could not remove the earlier resource bundle, $bundle." 2
 done
 cd "$package" || fail "Could not enter the package's folder, $package." 2
+# SwiftPM keeps what each Package.swift evaluated to, for its text and the environment, and not for the files it looks
+# at. So a manifest that sets a flag when a file exists would keep the last archive's answer after that file came or
+# went. This runs only when an input changed, so a value of its own in the environment has each archive evaluate anew.
+OAHU_SWIFT_ARCHIVE="$(date +%s)-$$-$RANDOM"
+export OAHU_SWIFT_ARCHIVE
 xcodebuild archive -scheme "$module" -destination "$destination" -configuration "$configuration" \
     -archivePath "$archive" -derivedDataPath "$work/DerivedData" -clonedSourcePackagesDirPath "$work/SourcePackages" \
     "ARCHS=$arch" ONLY_ACTIVE_ARCH=NO SKIP_INSTALL=NO CODE_SIGNING_ALLOWED=NO "IPHONEOS_DEPLOYMENT_TARGET=$ios" \

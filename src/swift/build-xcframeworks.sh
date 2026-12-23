@@ -2,7 +2,8 @@
 set -euo pipefail
 
 # Builds OahuRuntime.xcframework and OahuSwiftUI.xcframework into OUTPUT_DIR, for devices (arm64) and for the
-# simulator (arm64 and x86_64), with library evolution, module interfaces and dSYMs, from the two Swift packages.
+# simulator (arm64 and x86_64), with library evolution, module interfaces and dSYMs, from the two Swift packages,
+# restricted to the API that app extensions may use.
 #
 # One `xcodebuild archive` of OahuSwiftUI's dynamic library for each destination builds both frameworks in one build
 # graph, so the SwiftUI framework is linked against the very runtime framework shipped beside it. Xcode leaves the
@@ -29,6 +30,7 @@ set -euo pipefail
 #   it, and exports no symbol that OahuRuntime exports, so an app that links both has one runtime;
 # - no file of either XCFramework, its dSYMs included, names the checkout or the home folder, so nothing of the build
 #   machine ships. The dSYMs name the work folder, so a temporary folder inside the home folder fails the build;
+# - each binary, for each architecture, is marked APP_EXTENSION_SAFE in its header;
 # - a client compiled from the interfaces alone, for every slice and architecture, builds and links.
 #
 # Usage: build-xcframeworks.sh OUTPUT_DIR [VERSION]
@@ -72,6 +74,13 @@ destinations=(
     'simulator:generic/platform=iOS Simulator:iphonesimulator'
 )
 
+# Both frameworks are built for app extensions, and that one build is what apps use too. APPLICATION_EXTENSION_API_ONLY
+# compiles with -application-extension, so a use of an API unavailable in extensions, such as UIApplication.shared, is
+# an error, and links with -application_extension, which marks each binary APP_EXTENSION_SAFE. The check of each binary's
+# header below is what catches an unmarked one: Xcode 27.2's linker says nothing when an extension links it. Xcode links
+# a package's dynamic library with swiftc, and hands it that setting's linker argument for clang,
+# -fapplication-extension, which swiftc refuses, so the link is clang's.
+
 # The checkout as the debug information names it, as named and as resolved through any link.
 maps=("$root=/oahu" "$(cd "$root" && pwd -P)=/oahu")
 # shellcheck disable=SC2016 # $(inherited) is Xcode's, for xcodebuild to expand.
@@ -90,6 +99,7 @@ for entry in "${destinations[@]}"; do
     (cd "$root/src/swift/OahuSwiftUI" && xcodebuild archive -quiet -scheme OahuSwiftUI -destination "$destination" \
         -archivePath "$work/$name" -derivedDataPath "$work/derived-$name" \
         SKIP_INSTALL=NO BUILD_LIBRARY_FOR_DISTRIBUTION=YES CODE_SIGNING_ALLOWED=NO \
+        APPLICATION_EXTENSION_API_ONLY=YES LINKER_DRIVER=clang \
         "OTHER_SWIFT_FLAGS=$swift_flags" "OTHER_CFLAGS=$c_flags")
     built="$work/derived-$name/Build/Intermediates.noindex/ArchiveIntermediates/OahuSwiftUI/BuildProductsPath/Release-$sdk"
     for module in "${modules[@]}"; do
@@ -230,6 +240,13 @@ for entry in "${expected[@]}"; do
         if (( marked == 0 || marked != spi_declarations )); then
             fail "$library ($arch): the private interface of OahuRuntime marks $marked declarations with @_spi(OahuTesting), and OahuTestingSPI.swift declares $spi_declarations public: each must be in the SPI."
         fi
+        # Each binary is marked safe for app extensions, as the linker marks it only when it was linked for them.
+        for module in "${modules[@]}"; do
+            header=$(otool -arch "$arch" -hv "$output/$module.xcframework/$library/$module.framework/$module") ||
+                fail "$library ($arch): otool could not read the header of $module."
+            tail -n 1 <<< "$header" | grep -qw APP_EXTENSION_SAFE ||
+                fail "$library ($arch): $module is not marked APP_EXTENSION_SAFE: it was not linked for app extensions."
+        done
         # The libraries it loads, from this architecture's load commands: otool -L would also list its own install name.
         loads=$(otool -arch "$arch" -l "$binary") || fail "$library ($arch): otool could not read OahuSwiftUI."
         loads=$(awk '$1 == "cmd" { load = ($2 == "LC_LOAD_DYLIB") } load && $1 == "name" { print $2 }' <<< "$loads")
