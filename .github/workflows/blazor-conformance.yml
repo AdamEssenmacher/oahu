@@ -10,6 +10,9 @@ on:
       - 'src/hosts/**'
       - 'src/analyzers/**'
       - 'tests/blazor/**'
+      - 'docs/getting-started-blazor.md'
+      - 'samples/ReferenceApp/Contracts/Counter.cs'
+      - 'samples/ReferenceApp/Shared/Examples/Counter.cs'
       - 'Directory.*.props'
       - 'global.json'
       - 'NuGet.config'
@@ -23,6 +26,9 @@ on:
       - 'src/hosts/**'
       - 'src/analyzers/**'
       - 'tests/blazor/**'
+      - 'docs/getting-started-blazor.md'
+      - 'samples/ReferenceApp/Contracts/Counter.cs'
+      - 'samples/ReferenceApp/Shared/Examples/Counter.cs'
       - 'Directory.*.props'
       - 'global.json'
       - 'NuGet.config'
@@ -44,7 +50,7 @@ jobs:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     # The image has Google Chrome.
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,3 +62,10 @@ jobs:
 
       - name: Publish the conformance app and check it in headless Chrome
         run: bash tests/blazor/run-conformance.sh
+
+      # The app of docs/getting-started-blazor.md, which references only the packed AdamE.Oahu.Blazor: it builds without
+      # warnings, with the exporters the packed generator writes, a build with threads is OAHU267, and its published
+      # pages are worked in Chrome.
+      - name: Build the guide's app from the packed packages and run it
+        if: ${{ !cancelled() }}
+        run: bash tests/blazor/package/check-guide-app.sh

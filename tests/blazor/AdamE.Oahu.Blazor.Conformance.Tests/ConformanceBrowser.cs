@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
@@ -35,6 +36,15 @@ public sealed class ConformanceBrowser : IAsyncLifetime
         contentTypes.Mappings[".dat"] = "application/octet-stream";
         contentTypes.Mappings[".blat"] = "application/octet-stream";
         var files = new PhysicalFileProvider(Path.GetFullPath(root));
+        // Chrome asks for it where the page names no icon, and a missing one is an error in its console.
+        _server.Use((context, next) =>
+        {
+            if (context.Request.Path != "/favicon.ico")
+                return next(context);
+
+            context.Response.StatusCode = StatusCodes.Status204NoContent;
+            return Task.CompletedTask;
+        });
         _server.UseDefaultFiles(new DefaultFilesOptions { FileProvider = files });
         _server.UseStaticFiles(new StaticFileOptions { FileProvider = files, ContentTypeProvider = contentTypes });
         await _server.StartAsync();

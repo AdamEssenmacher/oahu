@@ -59,6 +59,12 @@ bash tests/blazor/run-conformance.sh
 
 It publishes a conformance app in Release, trimmed, and runs its probes in headless Chrome. The `Run the Blazor conformance app in headless Chrome` CI job runs the same command when the host, the core or the check changes. [tests/blazor/README.md](tests/blazor/README.md) says what it covers.
 
+To check the host's package, and the app of the [Blazor guide](docs/getting-started-blazor.md) built from the packed packages, run the following command. It also needs Python 3. The same job runs it.
+
+```sh
+bash tests/blazor/package/check-guide-app.sh
+```
+
 ### Swift runtime
 
 On macOS with Xcode and Swift 6, run the Swift tests from the repository root, in a debug and a release build, as CI does.
