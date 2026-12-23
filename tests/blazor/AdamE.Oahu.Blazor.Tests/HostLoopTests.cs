@@ -9,9 +9,8 @@ public sealed class HostLoopTests
     [Fact]
     public void An_observer_hears_a_change_only_after_the_pump_runs()
     {
-        var faults = new List<Exception>();
         var pump = new ManualPump();
-        var host = pump.CreateHost(new OahuHostOptions { OnFault = faults.Add });
+        var host = pump.CreateHost();
         using var loop = new OahuLoop(host, host, host);
         var source = new StateSource<int>(0);
         var heard = new List<int>();
@@ -30,7 +29,7 @@ public sealed class HostLoopTests
         Assert.Equal([2], heard);
         pump.RunAll();
         Assert.Equal([2, 3], heard);
-        Assert.Empty(faults);
+        Assert.Empty(pump.Faults);
         Assert.Null(loop.GetFirstFault());
     }
 

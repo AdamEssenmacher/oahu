@@ -11,6 +11,12 @@ internal sealed class ManualPump
     /// <summary>How many drains the host has scheduled so far.</summary>
     internal int Scheduled { get; private set; }
 
+    /// <summary>
+    /// The faults that would have ended the process of a host from <see cref="CreateHost"/>. Kept and not thrown: the
+    /// loop answers a throw there with a fail-fast, which would end the test process and name no test.
+    /// </summary>
+    internal List<Exception> Faults { get; } = [];
+
     /// <summary>What <see cref="Schedule"/> does in place of queuing, if set.</summary>
     internal Func<bool>? Refusal { get; set; }
 
@@ -33,10 +39,10 @@ internal sealed class ManualPump
             RunOne();
     }
 
-    /// <summary>A host on the calling thread that this pump drains, and that a fault must not end.</summary>
+    /// <summary>A host on the calling thread that this pump drains.</summary>
     internal BlazorMainThreadHost CreateHost(OahuHostOptions? options = null) => new(
         options,
-        static fault => throw new InvalidOperationException("Unexpected fault.", fault),
+        Faults.Add,
         static message => throw new InvalidOperationException("Unexpected fail-fast: " + message),
         Schedule);
 }
