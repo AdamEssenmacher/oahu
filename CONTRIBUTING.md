@@ -8,7 +8,7 @@ Oahu is under construction. It is being built in a planned sequence of small pul
 
 ## Build and test
 
-You need the .NET 11 SDK, version 11.0.100 or any later 11.0 release; `global.json` enforces this and does not allow preview SDKs. Run these commands from the repository root:
+You need the .NET 11 SDK, version 11.0.101 or any later 11.0 release; `global.json` enforces this and does not allow preview SDKs. Run these commands from the repository root:
 
 ```sh
 dotnet build Oahu.slnx -c Release
