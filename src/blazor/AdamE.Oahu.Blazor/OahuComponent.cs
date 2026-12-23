@@ -58,10 +58,11 @@ namespace AdamE.Oahu;
 /// <para>
 /// <b>When it renders.</b> Sources that change together are delivered together, and the component then renders once,
 /// after the delivery, however many of them it observes. Components that change together render in the order they were
-/// created, so a parent renders before its children, and a child that the parent then leaves out does not render. Blazor also renders it as it renders any component, such as
-/// after one of its own event handlers. If Blazor renders it while the loop has work waiting, it renders once more when
-/// that work has run, because the render can show a value that is changed back before the delivery, and a change that is
-/// undone is not delivered. <see cref="ComponentBase.ShouldRender"/> applies as usual.
+/// created, so a parent renders before its children, and a child that the parent then leaves out does not render.
+/// Blazor also renders it as it renders any component, such as after one of its own event handlers. If Blazor renders
+/// it while the loop has work waiting, it renders once more when that work has run, because the render can show a value
+/// that is changed back before the delivery, and a change that is undone is not delivered.
+/// <see cref="ComponentBase.ShouldRender"/> applies as usual.
 /// </para>
 /// <para>
 /// <b>When the parent changes the model.</b> The component goes on observing the sources it was given first, whatever
