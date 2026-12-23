@@ -22,7 +22,29 @@ public struct OahuKeyedList<Row: OahuKeyedRow>: RandomAccessCollection {
     public var count: Int { rows.count }
     public var isEmpty: Bool { rows.isEmpty }
 
-    public subscript(position: Int) -> Row { rows[position] }
+    /// The row at `position`, counted from 0. A position outside `indices` is a programming error and ends the process
+    /// with a message.
+    public subscript(position: Int) -> Row {
+        let size = rows.count
+        guard (0..<size).contains(position) else {
+            endProcess("Row index \(position) is out of range for a keyed list of size \(size).")
+        }
+        return rows[position]
+    }
+
+    /// The rows at `bounds`, as a slice that keeps the list's positions. The empty range at the end is a valid one. A
+    /// range that reaches outside the list is a programming error and ends the process with a message.
+    ///
+    /// Swift's own trap stops some ranges before they get here: one written with `...` whose upper bound is outside
+    /// `indices`, as `list[0...9]`, and one that starts after the end, as `list[4...]` of three rows. It also stops an
+    /// index outside the slice this returns.
+    public subscript(bounds: Range<Int>) -> Slice<OahuKeyedList> {
+        let size = rows.count
+        guard (0...size).contains(bounds.lowerBound), (0...size).contains(bounds.upperBound) else {
+            endProcess("Row range \(bounds) is out of range for a keyed list of size \(size).")
+        }
+        return Slice(base: self, bounds: bounds)
+    }
 
     /// Whether a row has `key`. Constant time.
     public func contains(key: OahuKey) -> Bool {
