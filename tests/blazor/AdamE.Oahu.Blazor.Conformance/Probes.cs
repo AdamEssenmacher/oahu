@@ -9,10 +9,10 @@ internal static class Probes
     internal static IEnumerable<(string Name, Func<Task<string>> Run)> All(HttpClient http) =>
     [
         ("initialize-succeeds", InitializeSucceeds),
-        ("initialize-again-does-nothing", InitializeAgainDoesNothing),
         ("initialize-with-options-later-throws", InitializeWithOptionsLaterThrows),
         ("initialize-installs-no-context", InitializeInstallsNoContext),
         ("change-is-not-heard-inside-the-call", ChangeIsNotHeardInsideTheCall),
+        ("initialize-again-does-nothing", InitializeAgainDoesNothing),
         ("change-is-heard-in-a-later-task", ChangeIsHeardInALaterTask),
         ("changes-before-the-turn-are-one-delivery", ChangesBeforeTheTurnAreOneDelivery),
         ("sources-deliver-in-the-order-changed", SourcesDeliverInTheOrderChanged),
