@@ -18,7 +18,7 @@ namespace AdamE.Oahu;
 /// <code>
 /// @inherits OahuComponent
 ///
-/// &lt;input @bind:get="Model.Title.Current" @bind:set="Model.Title.Edit" /&gt;
+/// &lt;input @bind:get="Model.Title.Current" @bind:set="value =&gt; Model.Title.Edit(value!)" /&gt;
 /// @foreach (var row in Model.Rows.Items)
 /// {
 ///     &lt;p @key="row.Key"&gt;@row.Text&lt;/p&gt;

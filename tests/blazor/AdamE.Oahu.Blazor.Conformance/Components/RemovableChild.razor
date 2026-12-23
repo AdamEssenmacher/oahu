@@ -1,0 +1,12 @@
+@inherits OahuComponent
+
+<p id="removable">@State.Current, render @(++State.Renders)</p>
+
+@code {
+    [Parameter, EditorRequired]
+    public required CountedState State { get; set; }
+
+    protected override void OnInitialized() => Observe(State);
+
+    protected override void OnClosed() => State.ObserversAtClose = State.Observers;
+}

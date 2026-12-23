@@ -1,0 +1,10 @@
+@inherits OahuComponent
+
+<input id="name" @bind:get="Model.Name.Current" @bind:set="value => Model.Name.Edit(value!)" />
+
+@code {
+    [Parameter, EditorRequired]
+    public required ComponentsModel Model { get; set; }
+
+    protected override void OnInitialized() => Observe(Model.Name);
+}

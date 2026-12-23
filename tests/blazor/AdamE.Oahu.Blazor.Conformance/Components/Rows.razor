@@ -1,0 +1,15 @@
+@inherits OahuComponent
+
+<ul id="rows">
+    @foreach (var row in Model.Rows.Items)
+    {
+        <li @key="row.Key" id="row-@row.Key">@row.Text<input /></li>
+    }
+</ul>
+
+@code {
+    [Parameter, EditorRequired]
+    public required ComponentsModel Model { get; set; }
+
+    protected override void OnInitialized() => Observe(Model.Rows);
+}

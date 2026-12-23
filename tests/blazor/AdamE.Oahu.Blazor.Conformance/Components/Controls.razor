@@ -1,0 +1,16 @@
+<button id="change-both" @onclick="Model.ChangeBoth">Change both states</button>
+<button id="rename" @onclick="Model.Rename">Rename</button>
+<button id="add-row" @onclick="Model.AddRow">Add a row</button>
+<button id="move-row" @onclick="Model.MoveRow">Move a row</button>
+<button id="remove-row" @onclick="Model.RemoveRow">Remove a row</button>
+<button id="fail" @onclick="() => Model.Failing.Set(1)">Have a render throw</button>
+<button id="recover" @onclick="() => Model.Failing.Set(2)">Have it render again</button>
+<button id="change-removable" @onclick="Model.Removable.Change">Change the removable component's state</button>
+<button id="count" @onclick="() => { }">Show its counts</button>
+@* As they were at the last click here. *@
+<p id="counts">observers @Model.Removable.Observers, renders @Model.Removable.Renders, observers at close @(Model.Removable.ObserversAtClose?.ToString() ?? "none yet")</p>
+
+@code {
+    [Parameter, EditorRequired]
+    public required ComponentsModel Model { get; set; }
+}

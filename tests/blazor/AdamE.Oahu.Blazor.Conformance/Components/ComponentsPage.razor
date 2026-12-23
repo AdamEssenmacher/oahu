@@ -1,0 +1,17 @@
+@implements IDisposable
+
+@* The driver works these by their ids. The buttons are in components of their own, so a click renders none of the
+   components that observe the model. *@
+<TwoStates Model="_model" />
+<Ticking Model="_model" />
+<NameField Model="_model" />
+<Rows Model="_model" />
+<Controls Model="_model" />
+<FailingRender Model="_model" />
+<Removable Model="_model" />
+
+@code {
+    private readonly ComponentsModel _model = new();
+
+    public void Dispose() => _model.Dispose();
+}

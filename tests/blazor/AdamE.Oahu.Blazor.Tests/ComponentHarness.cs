@@ -31,6 +31,9 @@ internal sealed class ComponentHarness : IDisposable
     /// <summary>What reached Blazor's handling of an unhandled exception.</summary>
     internal List<Exception> Unhandled => _renderer.Unhandled;
 
+    /// <summary>What Blazor's handling of an unhandled exception throws, if set.</summary>
+    internal Exception? HandlingFailure { set => _renderer.HandlingFailure = value; }
+
     /// <summary>What reached the error boundary, if the components are shown in one.</summary>
     internal List<Exception> Caught { get; } = [];
 
@@ -116,6 +119,8 @@ internal sealed class ComponentHarness : IDisposable
     {
         internal List<Exception> Unhandled { get; } = [];
 
+        internal Exception? HandlingFailure { get; set; }
+
         public override Dispatcher Dispatcher { get; } = new InlineDispatcher();
 
         internal void Show(IComponent root)
@@ -125,7 +130,12 @@ internal sealed class ComponentHarness : IDisposable
                 throw new InvalidOperationException("The first render did not end.", shown.Exception);
         }
 
-        protected override void HandleException(Exception exception) => Unhandled.Add(exception);
+        protected override void HandleException(Exception exception)
+        {
+            Unhandled.Add(exception);
+            if (HandlingFailure is { } failure)
+                throw failure;
+        }
 
         protected override Task UpdateDisplayAsync(in RenderBatch renderBatch) => Task.CompletedTask;
     }

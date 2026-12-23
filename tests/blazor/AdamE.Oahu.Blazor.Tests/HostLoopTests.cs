@@ -110,7 +110,7 @@ public sealed class HostLoopTests
         Assert.Contains(typeof(NotSupportedException).FullName!, message, StringComparison.Ordinal);
     }
 
-    // The only test that writes to standard error, which the whole process shares.
+    // This test and the next are the only ones that write to standard error, which the whole process shares.
     [Fact]
     public void The_defaults_write_the_types_to_standard_error_and_leave_the_messages_out()
     {
@@ -134,6 +134,37 @@ public sealed class HostLoopTests
         Assert.Equal(
             "TasksViewModel.save failed: System.IO.IOException" + Environment.NewLine +
             "An Oahu fault ends the app: System.ArithmeticException" + Environment.NewLine,
+            written.ToString());
+    }
+
+    [Fact]
+    public void An_exception_that_Blazor_cannot_handle_is_written_to_standard_error_and_is_no_fault()
+    {
+        using var harness = new ComponentHarness { HandlingFailure = new NotSupportedException("private") };
+        var state = new StateSource<int>(0);
+        harness.Show(new Script
+        {
+            OnInitialized = component => component.ObserveState(state),
+            ShouldRender = () => state.Current == 0 ? true : throw new ArithmeticException("private"),
+        });
+        var original = Console.Error;
+        using var written = new StringWriter();
+        Console.SetError(written);
+        try
+        {
+            state.Set(1);
+            harness.Pump.RunAll();
+        }
+        finally
+        {
+            Console.SetError(original);
+        }
+
+        Assert.IsType<ArithmeticException>(Assert.Single(harness.Unhandled));
+        Assert.Empty(harness.Pump.Faults);
+        Assert.Equal(
+            "Blazor could not handle an exception of an Oahu component, System.ArithmeticException: " +
+            "System.NotSupportedException" + Environment.NewLine,
             written.ToString());
     }
 
