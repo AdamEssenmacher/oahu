@@ -91,6 +91,21 @@ The Kotlin runtime, the Kotlin emitter and the Android host build on the shared 
 - [x] **Awaiting a method in Kotlin.** A `suspend` form `awaitX` of each `Task` method beside the form that returns at once; cancelling its coroutine cancels the token of a method that takes one, and does not end the wait. [Awaiting a call](contracts.md#awaiting-a-call) describes it.
 - [ ] **18. Android release gate.** The consumer and release checks of milestones 12A and 13 for Android, and the first preview package of `AdamE.Oahu.Android`.
 
+## macOS
+
+These milestones add a macOS host. A .NET app for macOS, built with AppKit and not Mac Catalyst, shows SwiftUI screens in windows that the app owns. They build on the Swift runtime, the Swift emitter and the build integration of the iOS milestones, for macOS 14 and later, on Apple silicon and Intel. They are planned in small pull requests the same way.
+
+The work lands on the `macos` branch, which follows `main`. Until that branch merges to `main`, a checked box in this section means the work is merged to `macos`.
+
+- [ ] **19. Swift for macOS.** The SwiftUI library's container on macOS: an `NSViewController` over a screen's content, which a host can close from inside the window's close notification. The runtime and the SwiftUI library, each built as an XCFramework for macOS with one slice for both architectures, and the checks the iOS frameworks have.
+- [ ] **20. macOS host.** The host code that iOS and macOS share, moved out of the iOS host under names of neither platform; the binding of the fixed interface; the port; screen lookup; showing a container or a mount in a .NET macOS app. The app makes and owns each window, and disposes the container when the window closes; nothing about the order of that is left to the app. A fault ends the process on macOS as it does on iOS, including where AppKit would catch the exception. The `AdamE.Oahu.macOS` project. A small sample app, built and run in continuous integration on the build machine itself, with no simulator, on Apple silicon and on Intel.
+- [ ] **21. Build integration for macOS.** The build targets accept a macOS app: they run the generator, build the app's Swift package into a framework for the app's architectures and package it with each build. An app that targets a macOS earlier than 14, or a runtime identifier the build has no framework for, is an error rather than an app without its screens. The tests of milestone 10, for macOS.
+- [ ] **22. macOS package.** The `AdamE.Oahu.macOS` package, which carries the macOS XCFrameworks and the Swift sources of both packages. A macOS framework holds symbolic links and a NuGet package cannot, so the package carries each XCFramework as an archive. Checks of the package and of an app built from the packed packages: its signature, its architectures, its minimum system version and one copy of each resource bundle. The same app built with the App Sandbox and the hardened runtime, and run.
+- [ ] **23. Text editing on macOS.** `OahuSettled` and the settled text of a field for AppKit, where a text field edits through its window's field editor: the wait for an input method's composition, the caret kept through the settled value, and holds measured on macOS, tested by typing in continuous integration. Until this lands, a text field on macOS has none of these.
+- [ ] **24. macOS reference app and guide.** A macOS app beside the iOS and Android ones in the reference app, with its windows and its menus, among them the Edit menu through which AppKit sends the text editing shortcuts. A guide to a first screen on macOS. The macOS host in the concepts, the architecture and the diagnostics. The package in the release candidate's checks.
+
+App extensions on macOS, notarization and Mac Catalyst are not part of these milestones.
+
 ## Building and diagnosing an app's screens
 
 These need no new platform. Each starts in C# and covers iOS and Android together.
@@ -111,7 +126,7 @@ These are expected to follow, with no commitment and no place in the order yet. 
 - Recording and playing back sessions
 - Localization and culture
 - An `oahu` command for setting up and diagnosing a project, and a project template
-- Hosts for other platforms, including macOS
+- Hosts for other platforms
 - Larger sample applications
 - A fault that the app raises itself
 - Exporter lookup by a `Type` rather than a type argument
