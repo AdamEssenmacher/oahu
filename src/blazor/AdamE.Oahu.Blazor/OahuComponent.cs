@@ -44,9 +44,12 @@ namespace AdamE.Oahu;
 /// </para>
 /// <para>
 /// <b>When the parent changes the model.</b> The component goes on observing the sources it was given first, whatever
-/// its parameters become. If the parent can replace the model, it must set <c>@key</c> to the model where it uses the
-/// component, as in <c>&lt;TaskList @key="model" Model="model" /&gt;</c>. Blazor then disposes the component and
-/// creates a new one.
+/// its parameters become. So a parent that can replace the model must set a <c>@key</c> where it uses the component, and
+/// the key must change whenever the model instance is replaced. Blazor then disposes the component and creates a new one.
+/// Blazor compares keys with <see cref="object.Equals(object)"/>, so the model itself is such a key, as in
+/// <c>&lt;TaskList @key="model" Model="model" /&gt;</c>, only if no two instances are equal, which holds for a class that
+/// does not define its own equality. If two can be equal, as with a record or a model that compares by ID, use a key that
+/// does change, such as a counter that the parent raises each time it replaces the model.
 /// </para>
 /// <para>
 /// <b>When it closes.</b> Blazor disposes the component when its parent no longer renders it. The component first stops
@@ -233,7 +236,7 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
         {
             throw new InvalidOperationException(
                 "The component observes this source already. Call Observe once for each source, in OnInitialized. If " +
-                "the parent can replace the model, set @key to the model where the component is used.");
+                "the parent can replace the model, set a @key that changes with it where the component is used.");
         }
 
         var added = new Observation<TValue>(this, source);
