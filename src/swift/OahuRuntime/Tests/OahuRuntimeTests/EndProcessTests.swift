@@ -29,7 +29,30 @@ struct EndProcessTests {
         #expect(Self.output(result).contains(/OahuRuntimeTests\/EndProcessTests\.swift:[0-9]+: Fatal error: Stopped here\.\n/))
     }
 
-    /// A closed standard error loses the message, and the process still ends.
+    /// The unified log holds the whole line that standard error got, as a fault, after the process has aborted. The
+    /// child makes the token, because an exit test's body cannot capture a value with every compiler this builds with,
+    /// and the line is read from its standard error.
+    @Test func itLogsTheLineItWrites() async throws {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
+            endProcess("Logged \(UUID().uuidString).")
+        }
+        let written = Self.output(result).split(separator: "\n").first { $0.contains(": Fatal error: Logged ") }
+        let line = String(try #require(written))
+        let token = try #require(line.split(separator: " ").last).dropLast()
+
+        // The child hands the entry to the log daemon and does not wait for it, so nothing promises that the entry is
+        // in the store when the child has ended. A read that finds none is therefore repeated, a few times at most.
+        var read = LogRead()
+        var reads = 0
+        while read.entries.isEmpty, reads < 5 {
+            read = try await LogRead.stops(holding: token)
+            reads += 1
+        }
+        if reads > 1 { print("The unified log had the stop after \(reads) reads: \(!read.entries.isEmpty)") }
+        #expect(read.entries == [LogRead.Entry(eventMessage: line, messageType: "Fault")], "\(reads) reads. \(read.errors)")
+    }
+
+    /// A closed standard error loses the line there, and the process still ends.
     @Test func itAbortsWithStandardErrorClosed() async {
         await #expect(processExitsWith: .signal(SIGABRT)) {
             close(STDERR_FILENO)
@@ -39,6 +62,43 @@ struct EndProcessTests {
 
     private static func output(_ result: ExitTest.Result?) -> String {
         String(decoding: result?.standardErrorContent ?? [], as: UTF8.self)
+    }
+}
+
+/// What `log show` found of this library's stops.
+private struct LogRead {
+    struct Entry: Decodable, Equatable {
+        let eventMessage: String
+        let messageType: String
+    }
+
+    var entries: [Entry] = []
+    var errors = ""
+
+    static func stops(holding token: Substring) async throws -> LogRead {
+        // On a queue of its own, because the wait for `log` blocks its thread.
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global().async { continuation.resume(with: Result { try show(token) }) }
+        }
+    }
+
+    private static func show(_ token: Substring) throws -> LogRead {
+        let log = Process()
+        log.executableURL = URL(fileURLWithPath: "/usr/bin/log")
+        log.arguments = [
+            "show", "--last", "2m", "--style", "ndjson", "--predicate",
+            "subsystem == \"com.adamessenmacher.oahu\" AND category == \"stop\" AND eventMessage CONTAINS \"\(token)\"",
+        ]
+        let (output, errors) = (Pipe(), Pipe())
+        log.standardOutput = output
+        log.standardError = errors
+        try log.run()
+        let lines = output.fileHandleForReading.readDataToEndOfFile().split(separator: UInt8(ascii: "\n"))
+        let complaints = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        log.waitUntilExit()
+        // The last line counts the entries and is not one.
+        let entries = lines.compactMap { try? JSONDecoder().decode(Entry.self, from: $0) }
+        return LogRead(entries: entries, errors: "log ended with \(log.terminationStatus). \(complaints)")
     }
 }
 #endif
