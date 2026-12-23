@@ -787,7 +787,7 @@ An Android app can be published in either form the .NET Android SDK has: its def
 
 A Blazor WebAssembly app calls `OahuScreens.Initialize` once, at the start of `Program.cs`. Its components are C# and read a view model through its contract's interfaces, so there is no generated native code and no message crosses a seam. The Blazor host:
 
-- creates the loop, and reports each failure to the app's handler, or to standard error without one. It always writes a fault to standard error, then gives it to the app's handler, because the page stays after the .NET runtime ends;
+- creates the loop, and reports each failure to the app's handler, or to standard output without one, which does not show Blazor's error UI, since the app survives a failure. It always writes a fault to standard error, then gives it to the app's handler, because the page stays after the .NET runtime ends;
 - runs posted work on the .NET thread pool, which single-threaded WebAssembly runs on its one thread. It schedules one drain at a time, and work posted during a drain waits for the next one;
 - must not install a `SynchronizationContext`, or start outside a browser or on the multithreaded WebAssembly runtime;
 - opens no screen and has no Razor component, container or mount: components and mounts are later milestones of the [roadmap](roadmap.md). It references no ASP.NET Core package.

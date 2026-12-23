@@ -132,8 +132,10 @@ internal sealed class BlazorMainThreadHost : IOahuDispatcher, IOahuFaultSink, IO
     // raise another fault inside the failure or fault path, and format no stack trace, whose text reads the UI culture.
     // They write where a failure came from, the types of the exception and of its inner exceptions, and the message of
     // an exception of Oahu's own, which Oahu wrote, as every host's defaults do.
+    // A failure goes to standard output: a Blazor page shows its error UI for a line on standard error, and a failure is
+    // something the app survives.
     internal static void LogFailure(OahuFailure failure) =>
-        Console.Error.WriteLine(OahuExceptionDescription.DescribeFailure(failure));
+        Console.Out.WriteLine(OahuExceptionDescription.DescribeFailure(failure));
 
     internal static void LogFault(Exception cause) =>
         Console.Error.WriteLine("An Oahu fault ends the app: " + OahuExceptionDescription.Describe(cause));
