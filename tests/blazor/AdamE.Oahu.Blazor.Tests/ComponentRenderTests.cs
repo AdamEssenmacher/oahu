@@ -165,16 +165,19 @@ public sealed class ComponentRenderTests
         var script = Observing(state);
         harness.Show(script);
 
-        // The drain makes the change and undoes it, so the state's turn, in the next drain, has nothing to deliver.
-        harness.Initializer.Host!.TryPost(() =>
+        // All in one delivery turn, so nothing is posted while it runs, and the state then has nothing to deliver.
+        var events = new EventSource<int>();
+        using var subscription = events.Subscribe(new Observer(() =>
         {
             state.Set(1);
             script.Component!.Render();
             state.Set(0);
-        });
+        }));
+        events.Publish(0);
         harness.Pump.RunOne();
 
         Assert.Equal(["0", "1", "0"], script.Renders);
+        Assert.Equal(1, harness.Pump.Scheduled);
     }
 
     [Fact]
@@ -587,4 +590,15 @@ public sealed class ComponentRenderTests
     }
 
     private sealed record Row(string Key) : IOahuKeyed;
+
+    private sealed class Observer(Action onNext) : IObserver<int>
+    {
+        public void OnNext(int value) => onNext();
+
+        public void OnError(Exception error) => throw error;
+
+        public void OnCompleted()
+        {
+        }
+    }
 }

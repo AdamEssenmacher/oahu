@@ -75,11 +75,6 @@ internal sealed class BlazorMainThreadHost : IOahuDispatcher, IOahuFaultSink, IO
 
     public bool IsOnThread => Environment.CurrentManagedThreadId == _threadId;
 
-    /// <summary>
-    /// Whether a drain has run its posted actions and is running the actions of its end. The loop's thread only.
-    /// </summary>
-    internal bool IsEndingDrain { get; private set; }
-
     /// <summary>Whether a posted action is queued, or a drain is running its posted actions.</summary>
     /// <remarks>
     /// An Oahu source that has changed and not yet delivered has its delivery in the loop's queue, and the loop then has
@@ -165,10 +160,8 @@ internal sealed class BlazorMainThreadHost : IOahuDispatcher, IOahuFaultSink, IO
             _afterDrain.Clear();
         }
 
-        IsEndingDrain = true;
         foreach (var (_, action) in ending)
             Run(action);
-        IsEndingDrain = false;
     }
 
     private void Run(Action action)

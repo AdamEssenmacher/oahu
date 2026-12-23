@@ -195,11 +195,10 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
         // A keyed list delivers every operation, so it needs no correction, but it is not told apart here.
         if (_closing is null && _observations.Count > 0)
         {
-            var host = Initializer.Host!;
-            // The drain has settled, so this render, as one by the parent, was the component's one render at its end.
-            if (host.IsEndingDrain)
-                _pendingRender = 0;
-            if (host.HasPostedWork)
+            // This render read the values of now, so one asked for earlier has nothing more to show, as when the
+            // parent's render at the end of a drain renders the component too. What can still change asks anew.
+            _pendingRender = 0;
+            if (Initializer.Host!.HasPostedWork)
                 RequestRender();
         }
 
