@@ -4,11 +4,12 @@ import Testing
 @testable import OahuSwiftUI
 
 // Each broken rule stops the process with a message for the developer. Exit tests run on the build machine only.
-// The container's own rules are checked through presentContainer, which the iOS-only viewController calls with
-// the hosting controller's construction.
 #if compiler(>=6.2) && os(macOS)
+import AppKit
+
 /// A handle that is not the SwiftUI library's.
 private final class ForeignHandle: NSObject, OahuScreenHandle {
+    var viewController: NSViewController { fatalError("The registry never reads it.") }
     func close() {}
 }
 
@@ -72,7 +73,7 @@ struct StopTests {
     @Test func readingTheContainerOffTheMainThreadStops() async {
         let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
             let screen = await MainActor.run { OahuScreen(onClose: {}) { EmptyView() } }
-            _ = screen.presentContainer { _ in 0 }
+            _ = screen.viewController
         }
         #expect(errorOutput(result).contains("Read a screen's view controller on the main thread."))
     }
@@ -82,7 +83,7 @@ struct StopTests {
             await MainActor.run {
                 let screen = OahuScreen(onClose: {}) { EmptyView() }
                 _ = OahuMounts.register(screen)
-                _ = screen.presentContainer { _ in 0 }
+                _ = screen.viewController
             }
         }
         #expect(errorOutput(result).contains("This screen already has a mount."))
@@ -92,7 +93,7 @@ struct StopTests {
         let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let screen = OahuScreen(onClose: {}) { EmptyView() }
-                _ = screen.presentContainer { _ in 0 }
+                _ = screen.viewController
                 _ = OahuMounts.register(screen)
             }
         }
@@ -103,9 +104,9 @@ struct StopTests {
         let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let screen = OahuScreen(onClose: {}) { EmptyView() }
-                _ = screen.presentContainer { _ in 0 }
+                _ = screen.viewController
                 screen.close()
-                _ = screen.presentContainer { _ in 0 }
+                _ = screen.viewController
             }
         }
         #expect(errorOutput(result).contains("This screen is closed."))

@@ -5,7 +5,7 @@ import PackageDescription
 // tool: the C# test SwiftConformanceSourcesTests fails when it is not what the emitter writes now, and writes it with
 // OAHU_WRITE_SWIFT_VECTORS=1. The tools version gives Swift 6 language mode and complete concurrency checking, as the
 // runtime's package has. Warnings are errors in CI's one debug build and run, through `-Xswiftc -warnings-as-errors`.
-// macOS 14 is the first with the Observation module the generated models name; the runtime itself needs only 13. Each
+// macOS 14 is the first with the Observation module the generated models name, and the two packages' floor. Each
 // target holds a hand-written empty screen for each contract, in Screens.swift, which its generated screen provider
 // names, as an app's module does; the providers need the SwiftUI library, whose sources build for macOS.
 let package = Package(
