@@ -23,7 +23,7 @@ The reference app's [share extension](../samples/ReferenceApp/ShareExtension) is
 3. **A Swift package of its own**, [ShareScreens](../samples/ReferenceApp/ShareExtension/ShareScreens/Package.swift), named in an `OahuSwiftPackage` item. Its module's name differs from the app's.
 4. **An `Info.plist`** whose [`NSExtension`](../samples/ReferenceApp/ShareExtension/Info.plist) entry names the extension point, the principal class, and what the extension accepts.
 5. **The principal class**, [ShareViewController](../samples/ReferenceApp/ShareExtension/ShareViewController.cs). In `ViewDidLoad` it calls `OahuScreens.CreateContainer` and adds the container's view controller as its child. That call starts the host, so an extension needs no app delegate. It disposes the container when the request ends, because the system can keep the process and use it for the next share. That is in two places:
-   - where the extension completes or cancels the request itself, in the completion handler of `CompleteRequest`. The system does not call `ViewDidDisappear` then;
+   - where the extension completes the request itself, as the sample's Done does, in the completion handler of `CompleteRequest`. The system does not call `ViewDidDisappear` then. `CancelRequest` takes no completion handler, and the sample does not call it: an extension that does disposes the container beside that call, on the main thread, through the same method, which does nothing the second time;
    - in `ViewDidDisappear`, for a sheet the user swipes away, which nothing else reports. A controller presented full screen over this one can also make it disappear, and the request goes on, so the sample checks that `PresentedViewController` is null.
 
 The app then references the extension:
