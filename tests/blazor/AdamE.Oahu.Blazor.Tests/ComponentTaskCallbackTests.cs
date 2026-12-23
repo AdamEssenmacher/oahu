@@ -5,7 +5,8 @@ namespace AdamE.Oahu.Blazor.Tests;
 
 /// <summary>
 /// The callbacks of an <see cref="OahuComponent"/> that return a task. Each test ends the task itself, on its own
-/// thread, which is the loop's, as every task ends in a browser.
+/// thread, which is the loop's, as every task ends in a browser. Each callback awaits a task of its own: of several that
+/// await one, desktop .NET can go on with some on another thread.
 /// </summary>
 [Collection(ConsoleOutput.Collection)]
 public sealed class ComponentTaskCallbackTests
@@ -83,7 +84,7 @@ public sealed class ComponentTaskCallbackTests
         var events = new EventSource<int>();
         var state = new StateSource<int>(0);
         var other = new StateSource<int>(0);
-        var gate = new TaskCompletionSource();
+        var gates = new List<TaskCompletionSource>();
         var steps = new List<string>();
         harness.Show(new Script
         {
@@ -100,14 +101,16 @@ public sealed class ComponentTaskCallbackTests
         state.Set(1);
         harness.Pump.RunOne();
         Assert.Equal(["event", "other", "state"], steps);
-        gate.SetResult();
+        gates[1].SetResult();
+        gates[0].SetResult();
 
-        Assert.Equal(["event", "other", "state"], steps[..3]);
-        Assert.Equal(["event ends", "state ends"], steps[3..].Order());
+        Assert.Equal(["event", "other", "state", "state ends", "event ends"], steps);
 
         async Task StepAsync(string name)
         {
             steps.Add(name);
+            var gate = new TaskCompletionSource();
+            gates.Add(gate);
             await gate.Task;
             steps.Add(name + " ends");
         }
@@ -192,7 +195,7 @@ public sealed class ComponentTaskCallbackTests
     {
         using var harness = new ComponentHarness();
         var events = new EventSource<int>();
-        var gate = new TaskCompletionSource();
+        var gates = new List<TaskCompletionSource>();
         var order = new List<string>();
         var child = Waiting("child", static () => null);
         var parent = Waiting("parent", () => child);
@@ -201,15 +204,22 @@ public sealed class ComponentTaskCallbackTests
         events.Publish(2);
         harness.Pump.RunAll();
         order.Clear();
+        Assert.Equal(4, gates.Count);
 
-        gate.SetResult();
+        foreach (var gate in gates)
+            gate.SetResult();
         harness.Pump.RunAll();
 
         Assert.Equal(["parent", "child"], order);
 
         Script Waiting(string name, Func<Script?> shows) => new()
         {
-            OnInitialized = component => component.ObserveEvents(events, async _ => await gate.Task),
+            OnInitialized = component => component.ObserveEvents(events, async _ =>
+            {
+                var gate = new TaskCompletionSource();
+                gates.Add(gate);
+                await gate.Task;
+            }),
             Text = () =>
             {
                 order.Add(name);
