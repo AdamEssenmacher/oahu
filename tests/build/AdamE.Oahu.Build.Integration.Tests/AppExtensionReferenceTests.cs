@@ -11,7 +11,7 @@ namespace AdamE.Oahu.Build.Integration.Tests;
 public sealed class AppExtensionReferenceTests : IDisposable
 {
     private readonly AppBuild _app = new(appItems: """
-        <ProjectReference Include="../Share/Share.csproj" IsAppExtension="true" ExcludeAssets="$(ShareExcludes)" Condition="'$(Extension)' == 'true'" />
+        <ProjectReference Include="../Share/Share.csproj" IsAppExtension="true" ExcludeAssets="$(ShareExcludes)" ReferenceOutputAssembly="$(ShareReferenced)" Condition="'$(Extension)' == 'true'" />
         <ProjectReference Include="../Widget/Widget.csproj" IsAppExtension="true" ExcludeAssets="$(WidgetExcludes)" Condition="'$(Widget)' == 'true'" />
         <OahuSwiftPackage Include="Screens" Condition="'$(SwiftPackage)' == 'true'" />
         """);
@@ -68,6 +68,21 @@ public sealed class AppExtensionReferenceTests : IDisposable
     [InlineData("All")]
     [InlineData("native; all")]
     public void A_reference_that_excludes_both_is_no_error(string excludes) => Check(excludes).Succeeded();
+
+    // NuGet leaves a reference with ReferenceOutputAssembly false out of the app's restore, so nothing leaks from it. It
+    // is checked as any other all the same, so that there is one rule and one line to write, as the documentation says.
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("compile;runtime", false)]
+    public void A_reference_with_ReferenceOutputAssembly_false_is_checked_too(string excludes, bool refused)
+    {
+        var run = Check(excludes, "-p:ShareReferenced=false");
+
+        if (refused)
+            Refused(run);
+        else
+            run.Succeeded();
+    }
 
     // Each is the refused reference but for one property.
     [Theory]
