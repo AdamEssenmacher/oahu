@@ -7,6 +7,7 @@ namespace AdamE.Oahu.Blazor.Tests;
 /// The rules of <see cref="OahuScreens.Initialize()"/>. It throws on desktop .NET, so the rules that follow its runtime
 /// checks are tested on an initializer that is told it runs in a browser.
 /// </summary>
+[Collection(StandardError.Collection)]
 public sealed class InitializeTests
 {
     [Fact]

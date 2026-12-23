@@ -4,8 +4,12 @@ using Xunit;
 namespace AdamE.Oahu.Blazor.Tests;
 
 /// <summary>A real loop on the host, with the drains run by hand, and what the host does with failures and faults.</summary>
+[Collection(StandardError.Collection)]
 public sealed class HostLoopTests
 {
+    private static readonly string ArithmeticFaultLine =
+        "An Oahu fault ends the app: System.ArithmeticException" + Environment.NewLine;
+
     [Fact]
     public void An_observer_hears_a_change_only_after_the_pump_runs()
     {
@@ -110,31 +114,58 @@ public sealed class HostLoopTests
         Assert.Contains(typeof(NotSupportedException).FullName!, message, StringComparison.Ordinal);
     }
 
-    // The only test that writes to standard error, which the whole process shares.
     [Fact]
     public void The_defaults_write_the_types_to_standard_error_and_leave_the_messages_out()
     {
         var ended = 0;
         var host = new BlazorMainThreadHost(null, _ => ended++, NoFailFast, new ManualPump().Schedule);
-        var original = Console.Error;
-        using var written = new StringWriter();
-        Console.SetError(written);
-        try
-        {
-            host.ReportFailure(new OahuFailure(new IOException("private"), "TasksViewModel", "save"));
-            Assert.Equal(0, ended);
-            host.HandleFatalFault(new ArithmeticException("private"));
-        }
-        finally
-        {
-            Console.SetError(original);
-        }
+        using var error = new StandardError();
+
+        host.ReportFailure(new OahuFailure(new IOException("private"), "TasksViewModel", "save"));
+        Assert.Equal(0, ended);
+        host.HandleFatalFault(new ArithmeticException("private"));
 
         Assert.Equal(1, ended);
         Assert.Equal(
-            "TasksViewModel.save failed: System.IO.IOException" + Environment.NewLine +
-            "An Oahu fault ends the app: System.ArithmeticException" + Environment.NewLine,
-            written.ToString());
+            "TasksViewModel.save failed: System.IO.IOException" + Environment.NewLine + ArithmeticFaultLine,
+            error.Written);
+    }
+
+    [Fact]
+    public void A_fault_is_on_standard_error_before_OnFault_has_it_and_a_failure_is_OnFailure_s_alone()
+    {
+        using var error = new StandardError();
+        var steps = new List<string>();
+        var host = new BlazorMainThreadHost(
+            new OahuHostOptions
+            {
+                OnFailure = _ => steps.Add("failure: " + error.Written),
+                OnFault = _ => steps.Add("fault: " + error.Written),
+            },
+            _ => steps.Add("end"),
+            NoFailFast,
+            new ManualPump().Schedule);
+
+        host.ReportFailure(new OahuFailure(new IOException(), "TasksViewModel", "save"));
+        host.HandleFatalFault(new ArithmeticException());
+
+        Assert.Equal(["failure: ", "fault: " + ArithmeticFaultLine, "end"], steps);
+        Assert.Equal(ArithmeticFaultLine, error.Written);
+    }
+
+    [Fact]
+    public void A_fault_is_on_standard_error_when_OnFault_throws()
+    {
+        using var error = new StandardError();
+        var thrown = new NotSupportedException();
+        var ended = false;
+        var host = new BlazorMainThreadHost(
+            new OahuHostOptions { OnFault = _ => throw thrown }, _ => ended = true, NoFailFast, new ManualPump().Schedule);
+
+        Assert.Same(thrown, Assert.Throws<NotSupportedException>(() => host.HandleFatalFault(new ArithmeticException())));
+
+        Assert.False(ended);
+        Assert.Equal(ArithmeticFaultLine, error.Written);
     }
 
     private static void NoFailFast(string message) =>

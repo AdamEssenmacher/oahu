@@ -24,7 +24,7 @@ internal sealed class BlazorMainThreadHost : IOahuDispatcher, IOahuFaultSink, IO
 {
     private readonly int _threadId = Environment.CurrentManagedThreadId;
     private readonly Action<OahuFailure> _onFailure;
-    private readonly Action<Exception> _onFault;
+    private readonly Action<Exception>? _onFault;
     private readonly Action<Exception> _endProcess;
     private readonly Action<string> _failFast;
     private readonly Func<IThreadPoolWorkItem, bool> _schedule;
@@ -57,7 +57,7 @@ internal sealed class BlazorMainThreadHost : IOahuDispatcher, IOahuFaultSink, IO
         Func<IThreadPoolWorkItem, bool>? schedule = null)
     {
         _onFailure = options?.OnFailure ?? LogFailure;
-        _onFault = options?.OnFault ?? LogFault;
+        _onFault = options?.OnFault;
         _endProcess = endProcess;
         _failFast = failFast;
         _schedule = schedule ?? (static drain => ThreadPool.UnsafeQueueUserWorkItem(drain, preferLocal: false));
@@ -118,10 +118,13 @@ internal sealed class BlazorMainThreadHost : IOahuDispatcher, IOahuFaultSink, IO
     // What the handler throws is a fault, as the core says.
     public void ReportFailure(OahuFailure failure) => _onFailure(failure);
 
-    // If the handler throws, the loop ends the process itself, naming what it threw.
+    // The log is written whether or not the app has a handler, and first, so that a handler that throws does not lose
+    // it: the page stays after the runtime ends, and standard error is the one sign of it that the host can give. If
+    // the handler throws, the loop ends the process itself, naming what it threw.
     public void HandleFatalFault(Exception cause)
     {
-        _onFault(cause);
+        LogFault(cause);
+        _onFault?.Invoke(cause);
         _endProcess(cause);
     }
 
