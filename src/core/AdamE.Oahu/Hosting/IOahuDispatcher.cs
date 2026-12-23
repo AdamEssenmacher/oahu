@@ -15,10 +15,10 @@ namespace AdamE.Oahu.Hosting;
 /// and either member on the thread a fault was raised on.
 /// </para>
 /// <para>
-/// The host must also make sure the dispatcher's thread has a <see cref="SynchronizationContext"/> that posts back to
-/// that thread, because the loop installs none. An app needs it: the code after an <see langword="await"/> in a view
-/// model's method must resume on the loop's thread, since changing a source bound to the loop on another thread is a
-/// fault.
+/// The host must also make sure that the code after an <see langword="await"/> in a view model's method resumes on the
+/// loop's thread, since changing a source bound to the loop on another thread is a fault. Where the process can have
+/// more than one thread, that takes a <see cref="SynchronizationContext"/> on the dispatcher's thread that posts back
+/// to it, because the loop installs none. Where it has only one, as on single-threaded WebAssembly, none is needed.
 /// </para>
 /// <para>
 /// Ending the app after a fault needs nothing from the dispatcher: the loop asks its <see cref="IOahuFaultSink"/>,

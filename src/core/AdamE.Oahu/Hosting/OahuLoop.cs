@@ -75,8 +75,10 @@ namespace AdamE.Oahu.Hosting;
 /// sink's <see cref="IOahuFaultSink.HandleFatalFault"/> as needed. The loop takes no lock of its own on these paths.
 /// </para>
 /// <para>
-/// The loop installs no <see cref="SynchronizationContext"/>. Where code after an <see langword="await"/> resumes is
-/// decided by the context the thread has, which the host must provide, as <see cref="IOahuDispatcher"/> says.
+/// The loop installs no <see cref="SynchronizationContext"/>. The host must make sure that code after an
+/// <see langword="await"/> in a view model's method resumes on the loop's thread, as <see cref="IOahuDispatcher"/>
+/// says: with a context that posts back to it where the process can have more than one thread, and with none needed
+/// where it has only one.
 /// </para>
 /// </remarks>
 public sealed partial class OahuLoop : IDisposable

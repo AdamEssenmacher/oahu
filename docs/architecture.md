@@ -787,14 +787,14 @@ A Blazor WebAssembly app calls `OahuScreens.Initialize` once, at the start of `P
 
 - creates the loop, and reports its failures and faults to the app's handlers or to standard error;
 - runs posted work on the .NET thread pool, which single-threaded WebAssembly runs on its one thread. It schedules one drain at a time, and work posted during a drain waits for the next one;
-- must not install a `SynchronizationContext`, use a Blazor dispatcher or JavaScript interop to post work, or start outside a browser or on the multithreaded WebAssembly runtime;
-- opens no screen and has no Razor component, container or mount. It references no ASP.NET Core package.
+- must not install a `SynchronizationContext`, or start outside a browser or on the multithreaded WebAssembly runtime;
+- opens no screen and has no Razor component, container or mount: components and mounts are later milestones of the [roadmap](roadmap.md). It references no ASP.NET Core package.
 
 The `AdamE.Oahu.Hosting` namespace is for platform hosts. `OahuMount`, which `RegisterMount` returns, `OahuMountState` and `OahuScope` are app-facing and are in the `AdamE.Oahu` namespace, so such a library can hold the mounts of the child screens its view models compose. `OahuScopeOwner`, which creates and closes a scope, is in `AdamE.Oahu.Hosting`.
 
 A platform host uses only the core's public hosting surface. The core grants no other package access to its internals. The testing package builds its stand-in mounts and native calls on the same public surface.
 
-A host **must** (the first three rules are for a host that opens native screens):
+A host **must**:
 
 - create each screen with `CreateScreen` or `CreateOwnedScreen`, which make the contract check, and hand an exporter to a native screen only through them;
 - call the exporter only on the UI thread, and deliver each message to the native side within the call that carries it;
@@ -823,4 +823,4 @@ A host **must not**:
 
 ## Not part of this design yet
 
-Some things are expected to follow the first preview and are not designed here, among them adapters for Rx and DynamicData, services, Razor components for the Blazor host, and hosts for platforms other than iOS, Android and Blazor WebAssembly. The [roadmap](roadmap.md#not-scheduled) keeps the list.
+Some things are expected to follow the first preview and are not designed here, among them adapters for Rx and DynamicData, services, and hosts for platforms other than iOS, Android and Blazor WebAssembly. The [roadmap](roadmap.md#not-scheduled) keeps the list.

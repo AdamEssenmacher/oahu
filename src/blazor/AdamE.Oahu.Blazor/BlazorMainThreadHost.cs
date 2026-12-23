@@ -16,7 +16,8 @@ namespace AdamE.Oahu.Blazor;
 /// On single-threaded WebAssembly the pool has no thread of its own. Queuing a work item asks the browser for a later
 /// task of its event loop, and the pool runs its work items there, on the one thread. The pool runs several work items
 /// in one such task while its time slice lasts, so a drain that a drain scheduled is a later work item, and not always
-/// a later task.
+/// a later task. Blazor's own dispatcher cannot take the pool's place: on WebAssembly its <c>InvokeAsync</c> runs the
+/// action inside the call.
 /// </para>
 /// </remarks>
 internal sealed class BlazorMainThreadHost : IOahuDispatcher, IOahuFaultSink, IOahuFailureSink, IThreadPoolWorkItem
