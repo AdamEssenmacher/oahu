@@ -135,6 +135,27 @@ public sealed class ComponentTests(ConformanceBrowser browser) : IClassFixture<C
         AssertHandledByBlazor(loaded, "System.TimeZoneNotFoundException: The callback threw.");
     }, showsError: true);
 
+    [Fact]
+    public Task A_callback_that_awaits_shows_its_end() => ProbeAsync("awaiting-callback", async loaded =>
+    {
+        await loaded.ClickAsync("run-awaiting");
+        await WaitForTextAsync(loaded, "awaiting", "awaiting 2");
+        await WaitForTextAsync(loaded, "awaiting", "ended 2");
+    });
+
+    [Fact]
+    public Task A_callback_that_throws_after_an_await_shows_the_error_UI_and_the_app_goes_on() =>
+        ProbeAsync("failing-awaiting-callback", async loaded =>
+        {
+            await loaded.ClickAsync("fail-awaiting");
+            await WaitForErrorUiAsync(loaded);
+
+            await SettleAsync(loaded);
+            await loaded.ClickAsync("run-awaiting");
+            await WaitForTextAsync(loaded, "awaiting", "ended 2");
+            AssertHandledByBlazor(loaded, "System.TimeZoneNotFoundException: The callback threw after an await.");
+        }, showsError: true);
+
     // The probe's own checks are that nothing reached the console as an error and that the error UI is hidden.
     [Fact]
     public Task A_call_given_Closed_is_cancelled_with_its_component() => ProbeAsync("cancelled-call", async loaded =>

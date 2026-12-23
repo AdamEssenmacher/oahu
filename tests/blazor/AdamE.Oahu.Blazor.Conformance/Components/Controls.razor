@@ -8,6 +8,8 @@
 <button id="change-step" @onclick="() => Model.Step.Set(Model.Step.Current + 1)">Change the step</button>
 <button id="fail-callback" @onclick="() => Model.FailingEvents.Publish(1)">Have a callback throw</button>
 <button id="run-callback" @onclick="() => Model.FailingEvents.Publish(2)">Run it again</button>
+<button id="fail-awaiting" @onclick="() => Model.AwaitedEvents.Publish(1)">Have a callback throw after an await</button>
+<button id="run-awaiting" @onclick="() => Model.AwaitedEvents.Publish(2)">Have it end</button>
 <button id="change-removable" @onclick="Model.Removable.Change">Change the removable component's state</button>
 <button id="count" @onclick="() => { }">Show its counts</button>
 @* As they were at the last click here. *@

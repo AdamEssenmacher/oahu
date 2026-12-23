@@ -453,10 +453,18 @@ public sealed class ComponentCallbackTests
             OnInitialized = component =>
             {
                 Assert.Throws<ArgumentNullException>("state", () => component.ObserveState(null!, static (int _) => { }));
-                Assert.Throws<ArgumentNullException>("onChange", () => component.ObserveState(stub, null!));
+                Assert.Throws<ArgumentNullException>("onChange", () => component.ObserveState(stub, (Action<int>)null!));
                 Assert.Throws<ArgumentNullException>("events", () => component.ObserveEvents(null!, static (int _) => { }));
                 Assert.Throws<ArgumentNullException>(
-                    "onEvent", () => component.ObserveEvents(new EventSource<int>(), null!));
+                    "onEvent", () => component.ObserveEvents(new EventSource<int>(), (Action<int>)null!));
+                Assert.Throws<ArgumentNullException>(
+                    "state", () => component.ObserveState(null!, static (int _) => Task.CompletedTask));
+                Assert.Throws<ArgumentNullException>(
+                    "onChange", () => component.ObserveState(stub, (Func<int, Task>)null!));
+                Assert.Throws<ArgumentNullException>(
+                    "events", () => component.ObserveEvents(null!, static (int _) => Task.CompletedTask));
+                Assert.Throws<ArgumentNullException>(
+                    "onEvent", () => component.ObserveEvents(new EventSource<int>(), (Func<int, Task>)null!));
             },
         });
 

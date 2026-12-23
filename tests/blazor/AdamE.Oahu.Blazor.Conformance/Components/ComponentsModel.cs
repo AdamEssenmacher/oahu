@@ -33,6 +33,9 @@ public sealed class ComponentsModel : IDisposable
     /// <summary>The callback of the component that observes it throws at 1.</summary>
     internal EventSource<int> FailingEvents { get; } = new();
 
+    /// <summary>The callback of the component that observes it awaits, and then throws at 1.</summary>
+    internal EventSource<int> AwaitedEvents { get; } = new();
+
     /// <summary>What became of the call of <see cref="Search"/>.</summary>
     internal IOahuState<string> SearchStatus => _search;
 

@@ -46,8 +46,42 @@ internal sealed class ScriptedComponent : OahuComponent
 
     internal void ObserveEvents<T>(IOahuEvents<T> events, Action<T> onEvent) => Observe(events, onEvent);
 
+    internal void ObserveState<T>(IOahuState<T> state, Func<T, Task> onChange) => Observe(state, onChange);
+
+    internal void ObserveEvents<T>(IOahuEvents<T> events, Func<T, Task> onEvent) => Observe(events, onEvent);
+
     internal void ObserveList<T>(IOahuKeyedList<T> list)
         where T : IOahuKeyed => Observe(list);
+
+    // How a subclass writes the call, so that the compiler picks the overload of the component itself.
+    internal void ObserveWithAsyncLambda(IOahuEvents<int> events, IOahuState<int> state, Func<int, Task> work)
+    {
+        Observe(events, async value => await work(value));
+        Observe(state, async value => await work(value));
+    }
+
+    internal void ObserveWithTaskMethod(IOahuEvents<int> events, IOahuState<int> state, Func<int, Task> work)
+    {
+        Observe(events, WorkAsync);
+        Observe(state, WorkAsync);
+
+        Task WorkAsync(int value) => work(value);
+    }
+
+    internal void ObserveWithoutTask(IOahuEvents<int>[] events, IOahuState<int>[] states, List<int> heard)
+    {
+        var last = 0;
+        Observe(events[0], value => last = value);
+        Observe(states[0], value => last = value);
+        Observe(events[1], Keep);
+        Observe(states[1], Keep);
+        Observe(events[2], value => { heard.Add(value + last); });
+        Observe(states[2], heard.Add);
+        Observe(events[3], _ => throw new ArithmeticException());
+        Observe(states[3], _ => throw new ArithmeticException());
+
+        void Keep(int value) => heard.Add(value);
+    }
 
     /// <summary>Asks Blazor for a render, as the subclass's own code can.</summary>
     internal void Render() => StateHasChanged();

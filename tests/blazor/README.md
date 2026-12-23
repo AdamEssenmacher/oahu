@@ -30,12 +30,13 @@ With `?components=` and the name of a probe the app shows [Razor components](Ada
 - An input bound with `@bind:get` and `@bind:set` to an editable shows the value the edit settled on: a trimmed one, or the old one when the view model refuses the edit or trims it back to the old value.
 - A keyed list drawn with `@key` adds, moves and removes rows, and a row that moves keeps its element and what was typed in it.
 - An event a timer publishes runs the component's callback, and the component shows what it set.
+- A callback that awaits shows what it set at its end, with nothing else to render the component.
 - A state's callback runs for a later change, and not for the value the state has as the page loads.
 - A component its parent removes has unsubscribed when its `OnClosed` runs, and renders no more.
 - A method given `Closed` is cancelled when its component is removed. The event handler that awaits it ends with the cancelled call's exception, which Blazor does not report.
-- A render that throws shows `#blazor-error-ui` and raises no fault. The .NET runtime stays alive, the other components go on, and so does the one that threw once it can render. The same holds for a callback that throws, which runs again for the next event.
+- A render that throws shows `#blazor-error-ui` and raises no fault. The .NET runtime stays alive, the other components go on, and so does the one that threw once it can render. The same holds for a callback that throws, at once or after an `await`, and it runs again for the next event.
 
-Only the two probes that throw may write a console error or show the banner. The page writes the probe's name to the console as it starts, and the driver writes its pass there once the checks have passed, so a probe that hangs is named here too.
+Only the three probes that throw may write a console error or show the banner. The page writes the probe's name to the console as it starts, and the driver writes its pass there once the checks have passed, so a probe that hangs is named here too.
 
 With `?fault` or `?fault=defaults` the app raises a fault when the driver clicks one of two buttons: in a delivery turn, or inside the click itself. `?fault` sets `OnFault` and `?fault=defaults` does not. In each of the four cases the driver checks that:
 
