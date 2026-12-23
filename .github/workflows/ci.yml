@@ -447,7 +447,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # The iOS host, the source it shares with the Android host, the Swift runtime, the build tool and its targets,
+      # The iOS host, the source it shares with other hosts, the Swift runtime, the build tool and its targets,
       # their tests, the probe and
       # every project and vector it builds from, the core, the SDK and build settings, this workflow and the script that decides. Git
       # matches them as pathspecs, so a path it would print quoted, such as one with a non-ASCII character, a
