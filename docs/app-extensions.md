@@ -34,6 +34,8 @@ The app then references the extension:
 
 The system calls back on its own threads, as when an attachment has loaded. Go back to the main thread before changing a view model's state, as [ShareViewController](../samples/ReferenceApp/ShareExtension/ShareViewController.cs) does with `BeginInvokeOnMainThread`.
 
+Apple marks some API as unavailable in extensions, such as `UIApplication.shared`. The Oahu runtime is built to use none of it, but the build does not refuse it in the extension's own Swift package, so keep it out yourself.
+
 The app and the extension share no memory. Saving something for the app to read needs an App Group, which is outside Oahu and which the example does not use: it drops its note when the sheet closes.
 
 ## What the build reports
