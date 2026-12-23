@@ -7,6 +7,9 @@ public sealed class ConformanceTests(ConformanceBrowser browser) : IClassFixture
 {
     private const string FaultType = "System.TimeZoneNotFoundException";
 
+    // What the host writes to standard error.
+    private const string FaultLine = "An Oahu fault ends the app: " + FaultType;
+
     [Fact]
     public async Task Every_probe_passes()
     {
@@ -101,11 +104,23 @@ public sealed class ConformanceTests(ConformanceBrowser browser) : IClassFixture
             {loaded.Describe()}
             """);
 
+        // The host writes the fault to standard error with an OnFault and without one, and before it.
         Assert.Contains(loaded.ConsoleTexts, IsFaultText);
+        Assert.Single(loaded.ConsoleErrors, FaultLine);
         if (query == "?fault")
+        {
             Assert.Equal("OnFault had " + FaultType, onFault);
+            var texts = loaded.ConsoleTexts;
+            Assert.InRange(Array.IndexOf(texts, "OnFault ran"), Array.IndexOf(texts, FaultLine) + 1, texts.Length);
+        }
         else
-            Assert.Contains("An Oahu fault ends the app: " + FaultType, loaded.ConsoleErrors);
+        {
+            Assert.Equal("", onFault);
+        }
+
+        // Blazor shows its error UI for what is written to standard error. The page stays after the runtime ends, and
+        // this is the sign of it that the host relies on, so a Blazor that stops showing it must fail here.
+        Assert.True(errorUi != "none", "Blazor did not show #blazor-error-ui for the fault's line in standard error.");
         Assert.Equal(ticks, ticksLater);
         Assert.Equal(ticks, ticksLast);
         Assert.Equal("1", clicks);

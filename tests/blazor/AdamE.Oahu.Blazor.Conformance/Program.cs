@@ -5,8 +5,8 @@ using Microsoft.AspNetCore.Components.WebAssembly.Hosting;
 
 [assembly: SupportedOSPlatform("browser")]
 
-// "?fault" records the fault in the page and "?fault=defaults" leaves it to the host's defaults. Any other query runs
-// the probes.
+// "?fault" and "?fault=defaults" show the page that raises a fault, with an OnFault and without one. Any other query
+// runs the probes.
 var query = Page.Query();
 Startup.ContextBefore = SynchronizationContext.Current;
 try

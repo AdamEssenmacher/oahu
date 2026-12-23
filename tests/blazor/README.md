@@ -23,7 +23,14 @@ The app uses only the public API of the core and the host. Its page runs the [pr
 
 The driver fails if a probe fails, if the app ends or stops answering, or if the page has an error that no probe expects.
 
-With `?fault` or `?fault=defaults` the app raises a fault when the driver clicks one of two buttons: in a delivery turn, or inside the click itself. The driver checks that `OnFault` ran, or that its default wrote to the console; that the message that ends the process reached the console; and that no C# of the app runs afterwards, from a timer, a click or a JavaScript call. It also prints what is left of the page, which it does not check.
+With `?fault` or `?fault=defaults` the app raises a fault when the driver clicks one of two buttons: in a delivery turn, or inside the click itself. `?fault` sets `OnFault` and `?fault=defaults` does not. In each of the four cases the driver checks that:
+
+- the host's line for the fault reached the console as an error, and `OnFault`, where it is set, ran after it;
+- Blazor shows `#blazor-error-ui`, which it does when something is written to standard error. The page stays after the .NET runtime ends, so the host relies on this to show the user that the app has ended;
+- the message that ends the process reached the console;
+- no C# of the app runs afterwards, from a timer, a click or a JavaScript call.
+
+The driver also prints what is left of the page, such as its DOM, which it does not check.
 
 ## What it does not check
 
