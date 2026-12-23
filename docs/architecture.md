@@ -738,7 +738,7 @@ The build sets the folder all the same. Without it, each build of the tree keeps
 
 ## Layers
 
-The layers, in the order they are built. Each builds only on layers above it, though not on all of them: the contract model, analyzer and C# generator do not use the loop or the exporter, and the property-change adapter uses none of the Swift, iOS, Kotlin or Android layers. The [roadmap](roadmap.md) follows this order.
+The layers, in the order they are built. Each builds only on layers above it, though not on all of them: the contract model, analyzer and C# generator do not use the loop or the exporter, the property-change adapter uses none of the Swift, iOS, Kotlin or Android layers, and the Blazor host uses only the loop and the hosting surface. The [roadmap](roadmap.md) follows this order.
 
 | Layer | Language | Owns |
 | --- | --- | --- |
@@ -757,12 +757,13 @@ The layers, in the order they are built. Each builds only on layers above it, th
 | Kotlin runtime | Kotlin | The Kotlin reader and writer, the fixed interface, the connection, events, keyed lists, awaited calls, the preview port, and the Compose library: the screen handle, the mount registry and `OahuMount`, text fields and colors |
 | Kotlin emitter | C# | The generated Kotlin model, codecs and screen provider for each contract |
 | Android host | C# | The binding of the fixed interface, the port, screen lookup, and showing a container or a mount in a .NET Android app |
+| Blazor host | C# | The loop of the browser's thread in a standalone, single-threaded Blazor WebAssembly app |
 
 The first release targets iOS 17 and later. The iOS host and the SwiftUI part of the Swift runtime carry no code for other Apple platforms. Support for iOS 16, which an app opts in to, follows as a step of its own. On Android it targets Android 9, API level 28, and later. Android has the same three native layers as iOS: the Kotlin runtime, the Kotlin emitter and the Android host. The [Kotlin wire codecs](../src/android/oahu-runtime) depend only on the wire format and can be built in parallel with the other layers.
 
 Four properties hold across the layers:
 
-- **The C# layers need no device, apart from the iOS and Android hosts.** The layers that run inside an app (the wire format, vocabulary, loop and sources, exporter, hosting and the property-change adapter) target `net11.0`, are trim- and AOT-compatible, and are tested in plain unit tests, with a test loop standing in for the UI thread. The contract model, the analyzer and the C# generator run inside the compiler and target `netstandard2.0`, as the compiler requires. The Swift and Kotlin emitters and the build integration run on the build machine.
+- **The C# layers need no device, apart from the iOS and Android hosts.** The layers that run inside an app (the wire format, vocabulary, loop and sources, exporter, hosting, the property-change adapter and the Blazor host) target `net11.0`, are trim- and AOT-compatible, and are tested in plain unit tests, with a test loop standing in for the UI thread. The Blazor host's tests run its queued work by hand on desktop .NET, and do not cover a browser. The contract model, the analyzer and the C# generator run inside the compiler and target `netstandard2.0`, as the compiler requires. The Swift and Kotlin emitters and the build integration run on the build machine.
 - **Most of the Swift runtime needs no simulator.** The reader, writer, port and sink protocols, and connection depend only on Foundation, build for macOS as well as iOS, and are tested on the build machine. Only the SwiftUI parts need a simulator.
 - **The Kotlin runtime needs no emulator.** Its reader, writer, port and sink interfaces, and connection are a JVM library with no Android dependency, tested on the build machine. The Compose library's tests run on the JVM too, under Robolectric, on API levels 28 and 36.
 - **A screen's previews need no .NET.** A **preview port** in the Swift runtime plays the C# side, so a screen can be developed and previewed in Xcode from recorded or hand-written state. The Kotlin runtime's preview port does the same for a Compose screen, and for a JVM test of one.
@@ -775,17 +776,25 @@ Four properties hold across the layers:
 | `AdamE.Oahu.Build` | The native code generator, which holds the contract model and the Swift and Kotlin emitters, and the build targets that run it. On iOS they build the app's Swift package into the app. On Android they write the generated Kotlin into the app's Gradle module, build the module with the app's Gradle wrapper, and add its AAR to the app as an Android library. |
 | `AdamE.Oahu.iOS` | The iOS host, and the Swift runtime that the app's native library builds against. |
 | `AdamE.Oahu.Android` | The Android host, the Kotlin runtime and the Compose library, and a Maven repository of the two that the app's Gradle module builds against. |
+| `AdamE.Oahu.Blazor` | The Blazor host, which creates the loop in a standalone Blazor WebAssembly app. It is not packed yet. |
 | `AdamE.Oahu.Testing` | The test loop, which stands in for the UI thread in a unit test of a view model, with stand-in mounts and native calls for a view model that composes child screens; the keyed-list check, which fails a test at the first batch of a keyed list that breaks a rule; the test screen, which opens a real screen with a stand-in native side and gives the test what crosses; and the capture of [preview fixtures](previews.md). It brings the core, with its analyzer and C# generator. |
 
 An iOS app references `AdamE.Oahu`, `AdamE.Oahu.Build` and `AdamE.Oahu.iOS`. An Android app references `AdamE.Oahu`, `AdamE.Oahu.Build` and `AdamE.Oahu.Android`, and its Gradle module takes the Kotlin runtime and the Compose library from the package's Maven repository, which the build names as `$(OahuAndroidMavenRepository)`. An app's view models and contracts live in a library that references only `AdamE.Oahu`, so they stay testable without a device and reusable across platforms.
 
 An Android app can be published in either form the .NET Android SDK has: its default, which runs on CoreCLR, or NativeAOT, which `PublishAot` selects. CI runs the Android host's [smoke app](../tests/android/README.md) in both on an emulator.
 
+A Blazor WebAssembly app calls `OahuScreens.Initialize` once, at the start of `Program.cs`. Its components are C# and read a view model through its contract's interfaces, so there is no generated native code and no message crosses a seam. The Blazor host:
+
+- creates the loop, and reports its failures and faults to the app's handlers or to standard error;
+- runs posted work on the .NET thread pool, which single-threaded WebAssembly runs on its one thread. It schedules one drain at a time, and work posted during a drain waits for the next one;
+- must not install a `SynchronizationContext`, use a Blazor dispatcher or JavaScript interop to post work, or start outside a browser or on the multithreaded WebAssembly runtime;
+- opens no screen and has no Razor component, container or mount. It references no ASP.NET Core package.
+
 The `AdamE.Oahu.Hosting` namespace is for platform hosts. `OahuMount`, which `RegisterMount` returns, `OahuMountState` and `OahuScope` are app-facing and are in the `AdamE.Oahu` namespace, so such a library can hold the mounts of the child screens its view models compose. `OahuScopeOwner`, which creates and closes a scope, is in `AdamE.Oahu.Hosting`.
 
 A platform host uses only the core's public hosting surface. The core grants no other package access to its internals. The testing package builds its stand-in mounts and native calls on the same public surface.
 
-A host **must**:
+A host **must** (the first three rules are for a host that opens native screens):
 
 - create each screen with `CreateScreen` or `CreateOwnedScreen`, which make the contract check, and hand an exporter to a native screen only through them;
 - call the exporter only on the UI thread, and deliver each message to the native side within the call that carries it;
@@ -814,4 +823,4 @@ A host **must not**:
 
 ## Not part of this design yet
 
-Some things are expected to follow the first preview and are not designed here, among them adapters for Rx and DynamicData, services, and hosts for platforms other than iOS and Android. The [roadmap](roadmap.md#not-scheduled) keeps the list.
+Some things are expected to follow the first preview and are not designed here, among them adapters for Rx and DynamicData, services, Razor components for the Blazor host, and hosts for platforms other than iOS, Android and Blazor WebAssembly. The [roadmap](roadmap.md#not-scheduled) keeps the list.

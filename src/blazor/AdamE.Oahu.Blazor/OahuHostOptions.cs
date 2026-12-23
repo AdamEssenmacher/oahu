@@ -1,0 +1,74 @@
+namespace AdamE.Oahu;
+
+/// <summary>What the Blazor host does with the failures and faults its loop reports.</summary>
+/// <remarks>
+/// <para>
+/// Pass it to <see cref="OahuScreens.Initialize(OahuHostOptions)"/>. A handler left <see langword="null"/> keeps its
+/// default, which writes to standard error, which a browser shows in its console, the exception's type, the types of
+/// its inner exceptions, and the message of an exception of Oahu's own, in text whose description is at most 3,000
+/// bytes and says how many inner exceptions it leaves out. For a failure the text starts with the contract and the
+/// member it came from, as <c>TasksViewModel.save failed: System.IO.IOException</c>; the exception's message stays
+/// out, as it can hold the user's data, and <see cref="OnFailure"/> has it. The defaults call no virtual member of an
+/// exception, such as its <see cref="Exception.Message"/>, <see cref="Exception.StackTrace"/> or
+/// <see cref="Exception.ToString"/>, because those can be the app's code and can throw or block, and format no stack
+/// trace, whose text reads the UI culture. To log more, such as stack traces, supply a handler.
+/// </para>
+/// <para>
+/// A failure is the view model's own code going wrong, and the app goes on. A fault is a broken rule of the seam, and
+/// the app ends. The core's <see cref="Hosting.IOahuFailureSink"/> and <see cref="Hosting.IOahuFaultSink"/> say which
+/// is which.
+/// </para>
+/// <para>
+/// The loop reports failures and trace events for screens opened through an exporter, and this host opens none. A
+/// component that calls a view model's method itself receives what the method throws.
+/// </para>
+/// </remarks>
+public sealed class OahuHostOptions
+{
+    /// <summary>
+    /// Receives each failure the loop reports. <see langword="null"/> writes it to standard error.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// It runs on the browser's thread, once for each failure, and is given the failure as
+    /// <see cref="Hosting.IOahuFailureSink.ReportFailure"/> describes it, with the contract and the member it came from.
+    /// </para>
+    /// <para>
+    /// It must not throw. What it throws is a fault, and ends the app through <see cref="OnFault"/>.
+    /// </para>
+    /// </remarks>
+    public Action<Hosting.OahuFailure>? OnFailure { get; init; }
+
+    /// <summary>
+    /// Receives a fault just before the process ends. <see langword="null"/> writes it to standard error.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// It runs where the fault was raised, once for each fault. When it returns, the host ends the process with
+    /// <see cref="Hosting.OahuLoop.EndProcess"/>. In a browser the process is the page's .NET runtime, not the browser's
+    /// tab. Use it to record the fault, for example for crash reporting; it cannot keep the app running.
+    /// </para>
+    /// <para>
+    /// What it reads of the fault, such as its <see cref="Exception.Message"/>, can be the app's own code. Work it
+    /// starts and does not finish before it returns, such as a request, may never finish. If it throws, the loop ends
+    /// the process itself, with a message that names the fault's type and what the handler threw.
+    /// </para>
+    /// </remarks>
+    public Action<Exception>? OnFault { get; init; }
+
+    /// <summary>
+    /// Receives each point in the life of a screen: opening, opened or failed, close requested, closed.
+    /// <see langword="null"/>, the default, reads no clock and builds no event.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// It runs on the browser's thread, as <see cref="Hosting.OahuLoop.OnTrace"/> describes. An event carries the
+    /// contract's native name, the screen's number, its mount ID once it has one, and the time since the event before
+    /// it; no value of the view model's.
+    /// </para>
+    /// <para>
+    /// It must not throw. What it throws is a fault, and ends the app through <see cref="OnFault"/>.
+    /// </para>
+    /// </remarks>
+    public Action<Hosting.OahuTraceEvent>? OnTrace { get; init; }
+}
