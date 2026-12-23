@@ -672,6 +672,92 @@ jobs:
         if: ${{ always() && env.PROBE_SIMULATOR_CREATED != '' }}
         run: bash tests/ios/run-probe.sh --delete-simulator "$PROBE_SIMULATOR_CREATED"
 
+  # The macOS host's job needs no simulator, so it also runs on pull requests, when they change what it builds or
+  # reads. On main it runs when that changed since it last passed there, and it always runs when started by hand.
+  macos-changes:
+    name: Decide whether the macOS host job runs
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    # To read the jobs of earlier runs on main.
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.paths.outputs.run }}
+    steps:
+      # A pull request's checkout is its merge commit, whose first parent is the base branch's tip.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      # The two Swift packages and the script that builds them, in src/swift/, that script's test, what selects the
+      # Xcode, the version the frameworks are stamped with, the SDK, this workflow and the script that decides on main.
+      - name: Compare the changed paths with the macOS job's inputs
+        id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+          REPOSITORY: ${{ github.repository }}
+          JOB: 'Build and check the macOS host'
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          inputs=(
+            src/swift/
+            tests/swift/test-build-xcframeworks.sh
+            tests/ios/select-xcode.sh
+            Directory.Build.props
+            global.json
+            .github/workflows/ci.yml
+            tests/ci/
+          )
+          if [ "$EVENT" != pull_request ]; then
+            bash tests/ci/changed-on-main.sh "$EVENT" "$REPOSITORY" "$JOB" "${inputs[@]}" >> "$GITHUB_OUTPUT"
+            exit
+          fi
+          # As the step "Decide whether the Swift steps run" compares them.
+          matched=$(git --literal-pathspecs diff --name-only --no-renames HEAD^1 HEAD -- "${inputs[@]}")
+          if [ -n "$matched" ]; then
+            printf 'The pull request changes:\n%s\n' "$matched"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "The pull request changes none of the macOS job's inputs."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  macos:
+    name: Build and check the macOS host
+    needs: macos-changes
+    if: needs.macos-changes.outputs.run == 'true'
+    # The image that has the Xcode the macOS workload requires, as the iOS job's.
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Install the macOS workload
+        run: dotnet workload install macos
+
+      - name: Select the Xcode the macOS workload requires
+        run: bash tests/ios/select-xcode.sh tests/analyzers/RegistrationProbe macos
+
+      # The Swift runtime and SwiftUI library for the Mac, as a universal XCFramework of each, which the script checks.
+      - name: Build the Swift runtime and SwiftUI library as XCFrameworks for macOS
+        run: |
+          version=$(dotnet msbuild src/core/AdamE.Oahu/AdamE.Oahu.csproj -getProperty:PackageVersion)
+          bash src/swift/build-xcframeworks.sh "$RUNNER_TEMP/xcframeworks" "$version" macos
+
+      # The script's checks accept the frameworks above and refuse copies of them damaged one way each, and the script
+      # refuses arguments it should. Nothing is built again.
+      - name: Check what the XCFrameworks script refuses
+        run: bash tests/swift/test-build-xcframeworks.sh "$RUNNER_TEMP/xcframeworks"
+
   build:
     name: Build and test (${{ matrix.name }})
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
