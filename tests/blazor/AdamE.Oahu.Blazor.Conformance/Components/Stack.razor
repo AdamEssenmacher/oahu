@@ -1,0 +1,24 @@
+@using AdamE.Oahu.Blazor.Tests
+@implements IDisposable
+
+@* The library of docs/child-screens.md, mounted as a page's first screen, and its stack of books. *@
+<OahuMountView TContract="ILibraryViewModel" Id="_library.Id" Context="library">
+    <LibraryView Model="library" />
+</OahuMountView>
+<button id="change-title" @onclick="() => _book!.Rename()">Change the book's title</button>
+<button id="stack-log" @onclick="() => { }">@string.Join(", ", _log)</button>
+
+@code {
+    private readonly List<string> _log = [];
+    private OahuMount _library = null!;
+    private LoggedBook? _book;
+
+    protected override void OnInitialized() => _library = OahuScreens.Mount<ILibraryViewModel>(
+        scope => new Library(scope, title =>
+        {
+            _book = new LoggedBook(title, _log);
+            return OahuScreens.Mount<IBookViewModel>(_book, _book);
+        }));
+
+    public void Dispose() => _library.Dispose();
+}

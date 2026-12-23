@@ -1,3 +1,4 @@
+using System.Reflection;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Rendering;
 using Microsoft.AspNetCore.Components.RenderTree;
@@ -10,7 +11,7 @@ namespace AdamE.Oahu.Blazor.Tests;
 
 /// <summary>
 /// A real loop on the Blazor host, with its drains run by hand, and a minimal Blazor renderer. It shows
-/// <see cref="ScriptedComponent"/>s under one parent, which can remove them.
+/// <see cref="ScriptedComponent"/>s under one parent, which can remove them, or a <see cref="Page"/>.
 /// </summary>
 internal sealed class ComponentHarness : IDisposable
 {
@@ -43,6 +44,13 @@ internal sealed class ComponentHarness : IDisposable
     {
         _parent = new Parent(this, inErrorBoundary, [.. scripts]);
         _renderer.Show(_parent);
+    }
+
+    /// <summary>Shows a root component of the test's own.</summary>
+    internal void Show(Page page)
+    {
+        page.Initializer = Initializer;
+        _renderer.Show(page);
     }
 
     /// <summary>Renders the parent again, which renders its components again.</summary>
@@ -142,10 +150,14 @@ internal sealed class ComponentHarness : IDisposable
 
     private sealed class Activator(LoopInitializer initializer) : IComponentActivator
     {
-        public IComponent CreateInstance(Type componentType) =>
-            componentType == typeof(ScriptedComponent)
-                ? new ScriptedComponent { Initializer = initializer }
-                : (IComponent)System.Activator.CreateInstance(componentType)!;
+        // Each component of the host's takes its initializer by a property of this name.
+        public IComponent CreateInstance(Type componentType)
+        {
+            var component = (IComponent)System.Activator.CreateInstance(componentType)!;
+            componentType.GetProperty("Initializer", BindingFlags.Instance | BindingFlags.NonPublic)
+                ?.SetValue(component, initializer);
+            return component;
+        }
     }
 
     private sealed class NoServices : IServiceProvider

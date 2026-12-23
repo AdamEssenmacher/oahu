@@ -169,6 +169,25 @@ public sealed class ComponentTests(ConformanceBrowser browser) : IClassFixture<C
         Assert.Null(await loaded.FindTextAsync("start-search"));
     });
 
+    // The mounts' exporters are generated, and found by an attribute of the trimmed app's assembly.
+    [Fact]
+    public Task A_stack_opens_a_book_and_closes_it_after_its_component_left() => ProbeAsync("stack", async loaded =>
+    {
+        Assert.Null(await loaded.FindTextAsync("book"));
+
+        await loaded.ClickAsync("open-book");
+        await WaitForTextAsync(loaded, "book", "Emma");
+        await loaded.ClickAsync("change-title");
+        await WaitForTextAsync(loaded, "book", "Emma, revised");
+
+        await loaded.ClickAsync("pop-book");
+        await loaded.WaitForAsync("() => document.getElementById('book') === null");
+        await SettleAsync(loaded);
+        // A click renders the log.
+        await loaded.ClickAsync("stack-log");
+        await WaitForTextAsync(loaded, "stack-log", "component unsubscribed, owned disposed");
+    });
+
     // Loads the page, which writes RUNNING and the probe's name to its console, and writes its pass there after it. A
     // question the page does not answer in time throws with all the page wrote, so with the name.
     private async Task ProbeAsync(string probe, Func<LoadedPage, Task> work, bool showsError = false)

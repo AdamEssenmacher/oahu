@@ -20,8 +20,10 @@ namespace AdamE.Oahu;
 /// is which.
 /// </para>
 /// <para>
-/// The loop reports failures and trace events for screens opened through an exporter, and this host opens none. A
-/// component that calls a view model's method itself receives what the method throws.
+/// The loop reports trace events for screens opened through an exporter, and in this host those are the mounts of
+/// <see cref="OahuScreens.Mount{TContract}(TContract)"/>. Its failures are what closing a mount threw. A component given
+/// its view model as a parameter opens no screen, so it is not traced, and one that calls a view model's method itself
+/// receives what the method throws.
 /// </para>
 /// </remarks>
 public sealed class OahuHostOptions

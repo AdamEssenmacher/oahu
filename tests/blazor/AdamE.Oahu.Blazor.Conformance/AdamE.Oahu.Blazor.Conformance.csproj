@@ -15,6 +15,14 @@
 
     <ItemGroup>
         <ProjectReference Include="../../../src/blazor/AdamE.Oahu.Blazor/AdamE.Oahu.Blazor.csproj" />
+        <!-- The core package brings it to an app. It generates the exporters of the app's contracts. -->
+        <ProjectReference Include="../../../src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj"
+                          OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- The view model of docs/child-screens.md, as the page has it. -->
+        <Compile Include="../AdamE.Oahu.Blazor.Tests/Library.cs" Link="Components/Library.cs" />
     </ItemGroup>
 
 </Project>

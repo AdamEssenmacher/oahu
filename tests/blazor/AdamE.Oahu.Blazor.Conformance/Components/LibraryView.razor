@@ -1,0 +1,18 @@
+@using AdamE.Oahu.Blazor.Tests
+@inherits OahuComponent
+
+<button id="open-book" @onclick="@(() => Model.Open("Emma"))">Open a book</button>
+<button id="pop-book" @onclick="() => Model.PopTo(0)">Go back</button>
+@foreach (var id in Model.Path.Current)
+{
+    <OahuMountView TContract="IBookViewModel" Id="id" Context="book">
+        <BookView Model="book" />
+    </OahuMountView>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public required ILibraryViewModel Model { get; set; }
+
+    protected override void OnInitialized() => Observe(Model.Path);
+}

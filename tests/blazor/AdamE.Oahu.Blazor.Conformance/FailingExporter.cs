@@ -4,7 +4,7 @@ namespace AdamE.Oahu.Blazor.Conformance;
 
 /// <summary>
 /// A hand-written exporter of a contract whose one method throws. The loop reports failures only for an exporter's
-/// calls, and the host opens no screen that would make one.
+/// calls, and the screen of a mount makes none.
 /// </summary>
 internal sealed class FailingExporter() : OahuExporter("Probe", 1)
 {

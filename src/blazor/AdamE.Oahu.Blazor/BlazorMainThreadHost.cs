@@ -16,6 +16,7 @@ namespace AdamE.Oahu.Blazor;
 /// A drain ends with the actions given to <see cref="TryRunAfterDrain"/>, once all of its posted actions have run. The
 /// components' renders are run there, so that a render reads what the whole drain settled on. They run in the order the
 /// components were created, so an ancestor renders before its descendants, and can remove one that has nothing to show.
+/// After them, a mount view that was removed gives back its use of the view model.
 /// </para>
 /// <para>
 /// On single-threaded WebAssembly the pool has no thread of its own. Queuing a work item asks the browser for a later
@@ -178,6 +179,22 @@ internal sealed class BlazorMainThreadHost : IOahuDispatcher, IOahuFaultSink, IO
 
     // What the handler throws is a fault, as the core says.
     public void ReportFailure(OahuFailure failure) => _onFailure(failure);
+
+    /// <summary>
+    /// Reports a failure of a disposal that the core did not run. As the loop does, it ends the app if the handler
+    /// throws.
+    /// </summary>
+    internal void ReportCleanupFailure(OahuFailure failure)
+    {
+        try
+        {
+            ReportFailure(failure);
+        }
+        catch (Exception fault)
+        {
+            EndAfterThrow(fault);
+        }
+    }
 
     // The log is written whether or not the app has a handler, and first, so that a handler that throws does not lose
     // it: the page stays after the runtime ends, and standard error is the one sign of it that the host can give. If

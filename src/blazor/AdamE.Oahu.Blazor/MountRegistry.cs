@@ -1,0 +1,244 @@
+using System.Reflection;
+using AdamE.Oahu.Hosting;
+
+namespace AdamE.Oahu.Blazor;
+
+/// <summary>
+/// The mounts of one loop: it registers a view model under an ID, and gives a mount view the view model of an ID.
+/// </summary>
+/// <remarks>
+/// A Razor component reads the view model itself, so the screen the core owns for a mount is a stand-in: a
+/// <see cref="Mounted"/>, which connects no sink, subscribes to no stream and calls no member. The mount, its state,
+/// its close and its tracing are the core's.
+/// </remarks>
+/// <param name="initializer">Creates the loop at the first mount, and has its host.</param>
+internal sealed class MountRegistry(LoopInitializer initializer)
+{
+    // The last ID issued. It starts at a random positive point, far below long.MaxValue, and only grows, so an ID is
+    // positive and never issued twice, and one kept from an earlier page load is unlikely to name a mount.
+    private static long s_lastId = Random.Shared.NextInt64(1, 1L << 62);
+
+    // The mounts whose close has not been requested.
+    private readonly Dictionary<long, Mounted> _open = [];
+
+    // The number of the last mount that closed while a mount view used it.
+    private long _lastHeld;
+
+    // Mount has started the loop before anything here needs its host.
+    private BlazorMainThreadHost Host => initializer.Host!;
+
+    /// <summary>Mounts the view model. Once the arguments are checked, <paramref name="owned"/> is the host's.</summary>
+    internal OahuMount Mount<TContract>(TContract viewModel, IDisposable? owned) where TContract : class
+    {
+        // The contract that was asked for, named as the generator names it until the exporter gives its own name.
+        var contractName = NativeName(typeof(TContract).Name);
+        OahuScreen<Mounted> screen;
+        try
+        {
+            initializer.Start(null);
+            var exporter = CreateExporter(viewModel);
+            contractName = exporter.ContractName;
+            var mounted = new Mounted<TContract>(this, viewModel, contractName, owned);
+            try
+            {
+                screen = exporter.CreateOwnedScreen(
+                    new StandInProvider(mounted, exporter.ContractHash), static _ => { }, owned is null ? null : mounted);
+            }
+            catch
+            {
+                exporter.Dispose();
+                throw;
+            }
+        }
+        catch
+        {
+            DisposeAfterFailure(owned, contractName);
+            throw;
+        }
+
+        // The screen has owned now, and its close disposes it.
+        try
+        {
+            return screen.RegisterMount(Register, id => _open.Remove(id));
+        }
+        catch
+        {
+            // The core has closed the screen already, unless it refused the call, as after a fault in the delivery that
+            // ends the screen's creation.
+            screen.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Builds the view model with a new scope and mounts it with the scope's owner.</summary>
+    internal OahuMount Mount<TContract>(Func<OahuScope, TContract> factory) where TContract : class
+    {
+        initializer.Start(null);
+        var owner = new OahuScopeOwner();
+        TContract viewModel;
+        try
+        {
+            viewModel = owner.Build(factory);
+        }
+        catch
+        {
+            DisposeAfterFailure(owner, NativeName(typeof(TContract).Name));
+            throw;
+        }
+
+        return Mount(viewModel, owner);
+    }
+
+    /// <summary>
+    /// Finds the open mount that has the ID and is of the contract, and takes a use of it, which
+    /// <see cref="Mounted.GiveBack"/> gives back. Null if there is none.
+    /// </summary>
+    internal Mounted<TContract>? Use<TContract>(long id) where TContract : class
+    {
+        if (!_open.TryGetValue(id, out var found) || found is not Mounted<TContract> mounted)
+            return null;
+
+        mounted.Take();
+        return mounted;
+    }
+
+    private long Register(Mounted mounted)
+    {
+        var id = Interlocked.Increment(ref s_lastId);
+        _open.Add(id, mounted);
+        return id;
+    }
+
+    private static OahuExporter CreateExporter<TContract>(TContract viewModel) where TContract : class
+    {
+        try
+        {
+            return OahuExporter.Create(viewModel);
+        }
+        catch (InvalidOperationException exception)
+            when (!typeof(TContract).Assembly.IsDefined(typeof(OahuExporterRegistrationAttribute<TContract>)))
+        {
+            // Blazor needs the exporter for nothing but a mount, so an app can meet this here first.
+            throw new InvalidOperationException(
+                exception.Message + " Give Mount the contract interface as its type argument, as in " +
+                "Mount<IContract>(viewModel). The interface needs [OahuContract], and its project a reference of its " +
+                "own to the AdamE.Oahu package, whose generator writes the exporter.",
+                exception);
+        }
+    }
+
+    private void DisposeAfterFailure(IDisposable? owned, string contractName)
+    {
+        try
+        {
+            owned?.Dispose();
+        }
+        catch (Exception exception)
+        {
+            // The mount's exception is the one that leaves.
+            var failure = new OahuFailure(exception, contractName, memberName: null);
+            if (initializer.Host is { } host)
+                host.ReportCleanupFailure(failure);
+            else
+                BlazorMainThreadHost.LogFailure(failure);
+        }
+    }
+
+    // A generated exporter's name for the contract: the interface's name without a leading I that an upper-case
+    // letter follows, as the contract model gives it. A handwritten exporter may give another.
+    private static string NativeName(string interfaceName) =>
+        interfaceName.Length > 1 && interfaceName[0] == 'I' && char.IsAsciiLetterUpper(interfaceName[1])
+            ? interfaceName[1..]
+            : interfaceName;
+
+    /// <summary>A mounted view model, how many mount views use it, and what its mount owns.</summary>
+    /// <remarks>
+    /// It is the stand-in for a native screen, and what the core disposes last in place of what the app gave as
+    /// <c>owned</c>. The core cannot wait for Razor: it closes a mount inside its <see cref="OahuMount.Dispose"/>, while
+    /// the components that show it are still subscribed to the view model, and may render once more before their parent
+    /// removes them. So while a mount view uses the view model, <c>owned</c> is held back until the last use ends.
+    /// </remarks>
+    internal abstract class Mounted(MountRegistry registry, string contractName, IDisposable? owned) : IDisposable
+    {
+        // Places at the end of a drain: after every component's render, and what is held back in the order the core
+        // closed the mounts, not in the order Blazor removed their views.
+        private const long FirstHeldOrder = long.MaxValue / 2;
+
+        private IDisposable? _owned = owned;
+        private int _uses;
+        private bool _held;
+        private long _order = long.MaxValue;
+
+        internal void Take() => _uses++;
+
+        /// <summary>
+        /// Ends a use at the end of a later drain. A mount view calls it as it lets go of the view model, which is
+        /// inside a render batch, and before Blazor disposes what the view showed.
+        /// </summary>
+        /// <remarks>
+        /// Blazor disposes a removed component before its descendants, and all of them within one render batch, which
+        /// never spans two work items of the thread pool. So the batch is over when the drain ends.
+        /// </remarks>
+        internal void GiveBack()
+        {
+            if (!registry.Host.TryRunAfterDrain(_order, EndUse))
+                throw new InvalidOperationException("The .NET thread pool did not take the mount's work.");
+        }
+
+        /// <summary>The core's disposal of what the mount owns, the last step of its close.</summary>
+        void IDisposable.Dispose()
+        {
+            if (_uses == 0)
+            {
+                // What it throws joins the core's report.
+                DisposeOwned();
+                return;
+            }
+
+            _held = true;
+            _order = FirstHeldOrder + ++registry._lastHeld;
+        }
+
+        private void EndUse()
+        {
+            if (--_uses > 0 || !_held)
+                return;
+
+            _held = false;
+            try
+            {
+                DisposeOwned();
+            }
+            catch (Exception exception)
+            {
+                // The core's report of the close is over, so this is one of its own, in the same shape.
+                registry.Host.ReportCleanupFailure(new OahuFailure(
+                    new AggregateException("Closing the hosted screen failed.", exception), contractName, memberName: null));
+            }
+        }
+
+        private void DisposeOwned()
+        {
+            var resource = _owned;
+            _owned = null;
+            resource?.Dispose();
+        }
+    }
+
+    /// <summary>A mounted view model of a contract. The type tells a mount view whether the contract is its own.</summary>
+    internal sealed class Mounted<TContract>(
+        MountRegistry registry, TContract viewModel, string contractName, IDisposable? owned)
+        : Mounted(registry, contractName, owned)
+        where TContract : class
+    {
+        internal TContract ViewModel => viewModel;
+    }
+
+    // Reports the exporter's own hash, so the core's contract check runs and passes.
+    private sealed class StandInProvider(Mounted mounted, ulong contractHash) : IOahuScreenProvider<Mounted>
+    {
+        public ulong ContractHash => contractHash;
+
+        Mounted IOahuScreenProvider<Mounted>.CreateScreen(OahuExporter exporter) => mounted;
+    }
+}

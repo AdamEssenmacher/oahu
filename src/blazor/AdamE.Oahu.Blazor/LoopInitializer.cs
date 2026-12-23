@@ -12,6 +12,9 @@ namespace AdamE.Oahu.Blazor;
 internal sealed class LoopInitializer(
     bool isBrowser, bool isMultithreaded, Func<OahuHostOptions?, BlazorMainThreadHost> createHost)
 {
+    /// <summary>The mounts of the loop.</summary>
+    internal MountRegistry Mounts => field ??= new MountRegistry(this);
+
     /// <summary>The loop, once <see cref="Start"/> has created it.</summary>
     internal OahuLoop? Loop { get; private set; }
 
