@@ -27,6 +27,11 @@ public sealed class ChildStackTests
         // block that had lost its first attribute, or its last type, would still be a part of the file.
         var example = compiled[(compiled.IndexOf("\n}\n\n", StringComparison.Ordinal) + 4)..];
         Assert.Equal(example, Assert.Single(here));
+
+        // The Blazor host's tests and its conformance app compile a copy, which they cannot take from this project.
+        var blazor = Normalized(File.ReadAllText(
+            Path.Combine(root, "tests", "blazor", "AdamE.Oahu.Blazor.Tests", "Library.cs")));
+        Assert.EndsWith("this file too.\n\n" + example, blazor, StringComparison.Ordinal);
     }
 
     [Fact]

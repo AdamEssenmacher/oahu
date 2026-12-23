@@ -19,7 +19,7 @@ internal static class PageBlocks
 {
     // Every tag the pages give a block. A block with another tag, or with none, fails the test that reads its page: a
     // C# block under "cs" or "c#", or with a title after its tag, would otherwise be one that no test compares.
-    private static readonly string[] Tags = ["csharp", "json", "kotlin", "mermaid", "sh", "swift", "text", "xml"];
+    private static readonly string[] Tags = ["csharp", "json", "kotlin", "mermaid", "razor", "sh", "swift", "text", "xml"];
 
     /// <summary>
     /// The text of each block of the page that has the tag, in the page's order: the block's lines as the page shows

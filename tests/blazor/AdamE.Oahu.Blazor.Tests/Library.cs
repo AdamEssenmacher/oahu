@@ -1,6 +1,8 @@
 namespace AdamE.Oahu.Blazor.Tests;
 
-// The view model of docs/child-screens.md, as the page has it. The conformance app compiles this file too.
+// The view model of docs/child-screens.md, as the page has it, which ChildStackTests checks. The conformance app compiles
+// this file too.
+
 [OahuContract]
 public interface IBookViewModel
 {
