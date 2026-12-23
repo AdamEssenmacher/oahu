@@ -13,8 +13,11 @@ public sealed class ConformanceTests(ConformanceBrowser browser) : IClassFixture
         await using var loaded = await browser.LoadAsync("");
         var overall = loaded.Page.Locator("#overall");
         var end = DateTime.UtcNow.AddMinutes(2);
-        // An app that ended never writes its overall result.
-        while (await overall.CountAsync() == 0 && loaded.PageErrors.Length == 0 && DateTime.UtcNow < end)
+        // An app that ended never writes its overall result. A fail-fast that no JavaScript called into is no page error,
+        // and only its text in the console shows it.
+        while (await overall.CountAsync() == 0 && loaded.PageErrors.Length == 0 &&
+            !loaded.ConsoleTexts.Any(static text => text.Contains("An Oahu fault ended", StringComparison.Ordinal)) &&
+            DateTime.UtcNow < end)
             await Task.Delay(100, TestContext.Current.CancellationToken);
 
         var lines = new List<string>();
