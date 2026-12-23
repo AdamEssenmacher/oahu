@@ -86,4 +86,4 @@ With the environment variable `PAL_MachExceptionMode` set to `2` in the app's en
 SIMCTL_CHILD_PAL_MachExceptionMode=2 xcrun simctl launch --console-pty booted com.adamessenmacher.oahu.referenceapp
 ```
 
-Oahu's own Swift is not affected when it stops the app for a broken rule: it [ends the process](architecture.md#how-a-swift-stop-ends-the-process) with its message.
+Oahu's own Swift is not affected when it stops the app for a broken rule: it [ends the process](architecture.md#how-a-swift-stop-ends-the-process) with its message, which is also in the device's log under the subsystem `com.adamessenmacher.oahu` and the category `stop`.
