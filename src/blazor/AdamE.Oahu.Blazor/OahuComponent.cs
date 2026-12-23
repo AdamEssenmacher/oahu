@@ -36,7 +36,8 @@ namespace AdamE.Oahu;
 /// </code>
 /// <para>
 /// <b>When it renders.</b> Sources that change together are delivered together, and the component then renders once,
-/// after the delivery, however many of them it observes. Blazor also renders it as it renders any component, such as
+/// after the delivery, however many of them it observes. Components that change together render in the order they were
+/// created, so a parent renders before its children, and a child that the parent then leaves out does not render. Blazor also renders it as it renders any component, such as
 /// after one of its own event handlers. If Blazor renders it while the loop has work waiting, it renders once more when
 /// that work has run, because the render can show a value that is changed back before the delivery, and a change that is
 /// undone is not delivered. <see cref="ComponentBase.ShouldRender"/> applies as usual.
@@ -62,6 +63,11 @@ namespace AdamE.Oahu;
 /// </remarks>
 public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncDisposable
 {
+    private static long s_created;
+
+    // The place of the component's render among those at the end of a drain. Blazor creates a parent before its children.
+    private readonly long _order = Interlocked.Increment(ref s_created);
+
     // In the order observed. Holds a source while it is being subscribed to as well.
     private readonly List<Observation> _observations = [];
 
@@ -73,7 +79,10 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
 
     // How many Subscribe calls are on the stack. The hook waits for them, because their handles are still to come.
     private int _subscribing;
-    private bool _renderPending;
+
+    // The number of the last render asked for, and of the one that is still to come, or 0.
+    private long _renderRequests;
+    private long _pendingRender;
     private bool _hasRendered;
 
     /// <summary>Creates the component. Blazor calls it.</summary>
@@ -184,8 +193,15 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     {
         // The source delivers nothing if the value goes back to the one it delivered last, and this render would stay.
         // A keyed list delivers every operation, so it needs no correction, but it is not told apart here.
-        if (_closing is null && _observations.Count > 0 && Initializer.Host!.HasPostedWork)
-            RequestRender();
+        if (_closing is null && _observations.Count > 0)
+        {
+            var host = Initializer.Host!;
+            // The drain has settled, so this render, as one by the parent, was the component's one render at its end.
+            if (host.IsEndingDrain)
+                _pendingRender = 0;
+            if (host.HasPostedWork)
+                RequestRender();
+        }
 
         var firstRender = !_hasRendered;
         _hasRendered = true;
@@ -283,15 +299,21 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     // An observer calls it, where an exception is an Oahu fault, so neither this nor what it calls may throw.
     private void RequestRender()
     {
-        if (!_renderPending)
-            _renderPending = TryRunAfterDrain(RenderPending);
+        if (_pendingRender != 0)
+            return;
+
+        var request = ++_renderRequests;
+        if (TryRunAfterDrain(() => RenderPending(request)))
+            _pendingRender = request;
     }
 
-    private void RenderPending()
+    private void RenderPending(long request)
     {
-        _renderPending = false;
-        if (_closing is not null)
+        // Another render took its place, or the component is gone, as when its parent's render removed it.
+        if (_pendingRender != request || _closing is not null)
             return;
+
+        _pendingRender = 0;
 
         try
         {
@@ -322,7 +344,7 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
         Exception refusal;
         try
         {
-            if (Initializer.Host!.TryRunAfterDrain(action))
+            if (Initializer.Host!.TryRunAfterDrain(_order, action))
                 return true;
             refusal = new InvalidOperationException("The .NET thread pool did not take the component's render.");
         }

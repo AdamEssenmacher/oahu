@@ -71,7 +71,6 @@ internal sealed class ComponentHarness : IDisposable
         {
             foreach (var script in scripts)
             {
-                builder.OpenRegion(0);
                 if (inErrorBoundary)
                 {
                     builder.OpenComponent<Boundary>(0);
@@ -84,8 +83,6 @@ internal sealed class ComponentHarness : IDisposable
                 {
                     Add(builder, script);
                 }
-
-                builder.CloseRegion();
             }
         }
 

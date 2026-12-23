@@ -14,7 +14,8 @@ namespace AdamE.Oahu.Blazor;
 /// </para>
 /// <para>
 /// A drain ends with the actions given to <see cref="TryRunAfterDrain"/>, once all of its posted actions have run. The
-/// components' renders are run there, so that a render reads what the whole drain settled on.
+/// components' renders are run there, so that a render reads what the whole drain settled on. They run in the order the
+/// components were created, so an ancestor renders before its descendants, and can remove one that has nothing to show.
 /// </para>
 /// <para>
 /// On single-threaded WebAssembly the pool has no thread of its own. Queuing a work item asks the browser for a later
@@ -43,7 +44,7 @@ internal sealed class BlazorMainThreadHost : IOahuDispatcher, IOahuFaultSink, IO
 
     // What runs at the end of a drain, and whether one is running its posted actions, so that its end is still to come.
     // Under _lock.
-    private readonly Queue<Action> _afterDrain = new();
+    private readonly List<(long Order, Action Action)> _afterDrain = [];
     private bool _draining;
 
     internal BlazorMainThreadHost(OahuHostOptions? options)
@@ -73,6 +74,11 @@ internal sealed class BlazorMainThreadHost : IOahuDispatcher, IOahuFaultSink, IO
     }
 
     public bool IsOnThread => Environment.CurrentManagedThreadId == _threadId;
+
+    /// <summary>
+    /// Whether a drain has run its posted actions and is running the actions of its end. The loop's thread only.
+    /// </summary>
+    internal bool IsEndingDrain { get; private set; }
 
     /// <summary>Whether a posted action is queued, or a drain is running its posted actions.</summary>
     /// <remarks>
@@ -111,17 +117,19 @@ internal sealed class BlazorMainThreadHost : IOahuDispatcher, IOahuFaultSink, IO
     /// Runs the action at the end of the drain that is running, after the last of its posted actions, or, outside a
     /// drain, at the end of the next one. An action given by one that runs at a drain's end waits for the next drain.
     /// </summary>
+    /// <param name="order">Its place at that end: lower first, and in the order given among equals.</param>
+    /// <param name="action">What to run.</param>
     /// <returns>
     /// False, or an exception, only when the pool does not take the drain the action needs, as for
     /// <see cref="TryPost"/>. While a drain runs its posted actions, the action is always taken.
     /// </returns>
-    internal bool TryRunAfterDrain(Action action)
+    internal bool TryRunAfterDrain(long order, Action action)
     {
         lock (_lock)
         {
             if (!_draining && !TryScheduleDrain())
                 return false;
-            _afterDrain.Enqueue(action);
+            _afterDrain.Add((order, action));
             return true;
         }
     }
@@ -140,33 +148,38 @@ internal sealed class BlazorMainThreadHost : IOahuDispatcher, IOahuFaultSink, IO
             batch = _actions.Count;
         }
 
-        Run(_actions, batch);
-
-        lock (_lock)
-        {
-            _draining = false;
-            batch = _afterDrain.Count;
-        }
-
-        Run(_afterDrain, batch);
-    }
-
-    private void Run(Queue<Action> actions, int batch)
-    {
         for (; batch > 0; batch--)
         {
             Action action;
             lock (_lock)
-                action = actions.Dequeue();
+                action = _actions.Dequeue();
+            Run(action);
+        }
 
-            try
-            {
-                action();
-            }
-            catch (Exception fault)
-            {
-                EndAfterThrow(fault);
-            }
+        (long Order, Action Action)[] ending;
+        lock (_lock)
+        {
+            _draining = false;
+            // The sort is stable.
+            ending = [.. _afterDrain.OrderBy(static entry => entry.Order)];
+            _afterDrain.Clear();
+        }
+
+        IsEndingDrain = true;
+        foreach (var (_, action) in ending)
+            Run(action);
+        IsEndingDrain = false;
+    }
+
+    private void Run(Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (Exception fault)
+        {
+            EndAfterThrow(fault);
         }
     }
 

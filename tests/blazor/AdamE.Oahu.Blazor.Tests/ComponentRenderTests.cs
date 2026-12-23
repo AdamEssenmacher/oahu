@@ -342,6 +342,110 @@ public sealed class ComponentRenderTests
         Assert.Equal(["0", "1", "2"], script.Renders);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_parent_renders_before_the_child_it_removes(bool childFirst)
+    {
+        using var harness = new ComponentHarness();
+        var item = new StateSource<string?>("a");
+        var shown = new StateSource<bool>(true);
+        var closed = 0;
+        var child = new Script
+        {
+            OnInitialized = component => component.ObserveState(item),
+            Text = () => item.Current!.Length.ToString(),
+            OnClosed = () => closed++,
+        };
+        var parent = new Script
+        {
+            OnInitialized = component => component.ObserveState(shown),
+            Text = () => shown.Current.ToString(),
+            Child = () => shown.Current ? child : null,
+        };
+        harness.Show(parent);
+
+        if (childFirst)
+            item.Set(null);
+        shown.Set(false);
+        item.Set(null);
+        harness.Pump.RunOne();
+
+        Assert.Equal(["True", "False"], parent.Renders);
+        Assert.Equal(["1"], child.Renders);
+        Assert.Equal(1, closed);
+        AssertNothingWrong(harness);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_child_that_stays_renders_once_after_its_parent(bool childFirst)
+    {
+        using var harness = new ComponentHarness();
+        var parentState = new StateSource<int>(0);
+        var childState = new StateSource<int>(0);
+        var order = new List<string>();
+        var child = new Script
+        {
+            OnInitialized = component => component.ObserveState(childState),
+            Text = () => Logged("child " + childState.Current),
+        };
+        var parent = new Script
+        {
+            OnInitialized = component => component.ObserveState(parentState),
+            Text = () => Logged("parent " + parentState.Current),
+            Child = () => child,
+        };
+        harness.Show(parent);
+
+        (childFirst ? childState : parentState).Set(1);
+        (childFirst ? parentState : childState).Set(1);
+        harness.Pump.RunAll();
+        childState.Set(2);
+        harness.Pump.RunAll();
+
+        Assert.Equal(["parent 0", "child 0", "parent 1", "child 1", "child 2"], order);
+        AssertNothingWrong(harness);
+
+        string Logged(string text)
+        {
+            order.Add(text);
+            return text;
+        }
+    }
+
+    // The parent's render shows the child what the drain settled on, except for the change made while it rendered.
+    [Fact]
+    public void A_change_made_as_the_parent_renders_reaches_the_child_in_the_next_drain()
+    {
+        using var harness = new ComponentHarness();
+        var state = new StateSource<int>(0);
+        var child = Observing(state);
+        var parent = new Script
+        {
+            OnInitialized = component => component.ObserveState(state),
+            Text = () =>
+            {
+                if (state.Current == 1)
+                    state.Set(2);
+                return state.Current.ToString();
+            },
+            Child = () => child,
+        };
+        harness.Show(parent);
+
+        state.Set(1);
+        harness.Pump.RunOne();
+        Assert.Equal(["0", "2"], child.Renders);
+        state.Set(1);
+        state.Set(3);
+        harness.Pump.RunOne();
+
+        Assert.Equal(["0", "2", "3"], child.Renders);
+        Assert.Equal(["0", "2", "3"], parent.Renders);
+    }
+
     // Case 8.
     [Fact]
     public void A_render_that_throws_goes_to_Blazor_and_strands_nothing()

@@ -140,10 +140,10 @@ public sealed class DispatcherTests
         var pump = new ManualPump();
         var host = pump.CreateHost();
         var ran = new List<string>();
-        host.TryPost(() => Assert.True(host.TryRunAfterDrain(() =>
+        host.TryPost(() => Assert.True(host.TryRunAfterDrain(0, () =>
         {
             ran.Add("after");
-            Assert.True(host.TryRunAfterDrain(() => ran.Add("after the next")));
+            Assert.True(host.TryRunAfterDrain(0, () => ran.Add("after the next")));
             host.TryPost(() => ran.Add("posted after"));
         })));
         host.TryPost(() => ran.Add("last of the batch"));
@@ -163,15 +163,36 @@ public sealed class DispatcherTests
         var host = pump.CreateHost();
         var ran = new List<string>();
 
-        Assert.False(host.TryRunAfterDrain(() => ran.Add("refused")));
+        Assert.False(host.TryRunAfterDrain(0, () => ran.Add("refused")));
         pump.Refusal = null;
-        Assert.True(host.TryRunAfterDrain(() => ran.Add("after")));
+        Assert.True(host.TryRunAfterDrain(0, () => ran.Add("after")));
         host.TryPost(() => ran.Add("posted"));
 
         Assert.Empty(ran);
         Assert.Equal(1, pump.Scheduled);
         pump.RunOne();
         Assert.Equal(["posted", "after"], ran);
+    }
+
+    [Fact]
+    public void Work_for_after_a_drain_runs_by_its_order_and_then_as_it_was_given()
+    {
+        var pump = new ManualPump();
+        var host = pump.CreateHost();
+        var ran = new List<string>();
+
+        host.TryRunAfterDrain(2, () => ran.Add("2 first"));
+        host.TryRunAfterDrain(1, () =>
+        {
+            ran.Add("1");
+            host.TryRunAfterDrain(0, () => ran.Add("0, given at the end"));
+        });
+        host.TryRunAfterDrain(2, () => ran.Add("2 second"));
+        pump.RunOne();
+
+        Assert.Equal(["1", "2 first", "2 second"], ran);
+        pump.RunOne();
+        Assert.Equal(["1", "2 first", "2 second", "0, given at the end"], ran);
     }
 
     // The app's own schedule. On desktop .NET the pool runs the drain on another thread, which is all this checks.
