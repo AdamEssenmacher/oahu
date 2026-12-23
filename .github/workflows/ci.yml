@@ -694,7 +694,9 @@ jobs:
           fetch-depth: 2
 
       # The two Swift packages and the script that builds them, in src/swift/, that script's test, what selects the
-      # Xcode, the version the frameworks are stamped with, the SDK, this workflow and the script that decides on main.
+      # Xcode and the project it reads the Xcode's version from, the project the frameworks' version is read from and
+      # the file it imports, the settings every project takes, the SDK, this workflow and the script that decides on
+      # main.
       - name: Compare the changed paths with the macOS job's inputs
         id: paths
         env:
@@ -707,6 +709,9 @@ jobs:
             src/swift/
             tests/swift/test-build-xcframeworks.sh
             tests/ios/select-xcode.sh
+            tests/analyzers/RegistrationProbe/RegistrationProbe.csproj
+            src/core/AdamE.Oahu/AdamE.Oahu.csproj
+            src/core/AdamE.Oahu/buildTransitive/AdamE.Oahu.props
             Directory.Build.props
             global.json
             .github/workflows/ci.yml
