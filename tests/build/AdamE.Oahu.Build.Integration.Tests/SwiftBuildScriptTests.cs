@@ -20,7 +20,8 @@ public sealed class SwiftBuildScriptTests : IDisposable
         // xcodebuild archive makes the archive's framework, and each resource bundle that the file bundles lists, one a
         // line with its files, as Xcode does: in its intermediate folder, linked from its products for the configuration
         // and platform, and a bundle built for the Mac beside them. -create-xcframework copies the framework it is given
-        // into the folder it makes. plutil writes what it was asked to do in plutil.log.
+        // into the folder it makes. Each archive adds its OAHU_SWIFT_ARCHIVE to archives.log.
+        // plutil writes what it was asked to do in plutil.log.
         Tool("xcodebuild", """
             output= archive= derived= destination= configuration= framework=
             while (( $# )); do
@@ -35,6 +36,7 @@ public sealed class SwiftBuildScriptTests : IDisposable
                 shift
             done
             if [[ -n $archive ]]; then
+                printf '%s\n' "$OAHU_SWIFT_ARCHIVE" >> "$(dirname "$0")/archives.log"
                 mkdir -p "$archive/Products/usr/local/lib/Screens.framework"
                 touch "$archive/Products/usr/local/lib/Screens.framework/Info.plist"
                 platform=iphoneos
@@ -118,6 +120,22 @@ public sealed class SwiftBuildScriptTests : IDisposable
         Assert.True(exitCode == 0, output);
         Assert.True(File.Exists(Path.Combine(Work, "Screens.xcframework", "Info.plist")));
         Assert.False(Directory.Exists(Path.Combine(Work, "staged")));
+    }
+
+    // SwiftPM caches an evaluated Package.swift by its text and the environment, so one that looks for a file is evaluated
+    // again only in another environment.
+    [Fact]
+    public void Each_archive_runs_with_a_value_of_its_own_in_the_environment()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "The script runs on macOS.");
+
+        Assert.Equal(0, Run().ExitCode);
+        Assert.Equal(0, Run().ExitCode);
+
+        var archives = File.ReadAllLines(Path.Combine(Tools, "archives.log"));
+        Assert.Equal(2, archives.Length);
+        Assert.DoesNotContain("", archives);
+        Assert.NotEqual(archives[0], archives[1]);
     }
 
     [Fact]
