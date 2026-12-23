@@ -1,0 +1,17 @@
+<Project>
+    <!--
+        A WebAssembly app built with threads: OAHU267, before the compiler. The host runs the loop on the browser's one
+        thread and installs no SynchronizationContext, so on the multithreaded runtime the code after an await could
+        resume on another thread than the loop's. The host refuses to start there too, which covers a runtime that this
+        property did not select.
+
+        The Blazor WebAssembly SDK gives an app the runtime identifier browser-wasm, and a library has none, so a
+        property of the whole solution is one error, in the app's build.
+    -->
+    <Target Name="_OahuCheckWebAssemblyThreads"
+            BeforeTargets="PrepareForBuild"
+            Condition="'$(WasmEnableThreads)' == 'true' and '$(RuntimeIdentifier)' == 'browser-wasm' and '$(DesignTimeBuild)' != 'true'">
+        <Error Code="OAHU267"
+               Text="$(MSBuildProjectName) sets WasmEnableThreads to true, and AdamE.Oahu.Blazor runs only on the single-threaded WebAssembly runtime, where every change to a view model is made on the browser's one thread. Remove WasmEnableThreads, or set it to false." />
+    </Target>
+</Project>

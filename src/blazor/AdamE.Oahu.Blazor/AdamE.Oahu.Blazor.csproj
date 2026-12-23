@@ -8,11 +8,17 @@
     </PropertyGroup>
 
     <PropertyGroup>
-        <!-- Not packed yet: a later pull request adds the package, with the release scripts' lists of packages. -->
-        <IsPackable>false</IsPackable>
+        <!-- Packed and checked by CI. The release scripts do not list it: a preview of its own publishes it. -->
+        <IsPackable>true</IsPackable>
         <PackageId>AdamE.Oahu.Blazor</PackageId>
-        <Description>Oahu for .NET (One App, Host-native UIs): the Blazor host, which runs the Oahu loop in a standalone, single-threaded Blazor WebAssembly app, and the base class of a Razor component that shows a view model.</Description>
+        <Description>Oahu for .NET (One App, Host-native UIs): the Blazor host, which runs the Oahu loop in a standalone, single-threaded Blazor WebAssembly app, the base class of a Razor component that shows a view model, and mounts for child screens.</Description>
+        <PackageTags>$(PackageTags);blazor;webassembly</PackageTags>
     </PropertyGroup>
+
+    <ItemGroup>
+        <!-- Refuses an app built with WebAssembly threads. -->
+        <None Include="buildTransitive/AdamE.Oahu.Blazor.targets" Pack="true" PackagePath="buildTransitive/AdamE.Oahu.Blazor.targets" />
+    </ItemGroup>
 
     <ItemGroup>
         <!-- The platform analyzer then refuses an API that a browser lacks. -->
@@ -20,7 +26,8 @@
     </ItemGroup>
 
     <ItemGroup>
-        <ProjectReference Include="../../core/AdamE.Oahu/AdamE.Oahu.csproj" />
+        <!-- An app that references only this package gets the core's analyzer, generator and build props. -->
+        <ProjectReference Include="../../core/AdamE.Oahu/AdamE.Oahu.csproj" PrivateAssets="contentfiles" />
         <Compile Include="../../hosts/OahuExceptionDescription.cs" Link="OahuExceptionDescription.cs" />
         <InternalsVisibleTo Include="AdamE.Oahu.Blazor.Tests" />
         <PackageReference Include="Microsoft.AspNetCore.Components" />
