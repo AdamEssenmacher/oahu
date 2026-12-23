@@ -12,7 +12,10 @@ set -Eeuo pipefail
 # 3. one of the two resources of the extension's package removed: the app's copy of the framework, and its signature,
 #    do not hold it, and hold the other;
 # 4. the extension's reference to AdamE.Oahu.iOS with PrivateAssets="all": OAHU265, in the extension's build;
-# 5. the app with a Swift package of its own whose module is the extension's: OAHU264, in the app's build.
+# 5. the app with a Swift package of its own, and a reference to the extension that excludes none of its assets:
+#    OAHU266, in the app's build, before anything is generated;
+# 6. the same with the reference as it is checked in, where the package's module is the extension's: OAHU264, in the
+#    app's build.
 #
 # Usage: check-build.sh PACKAGE_FOLDER COPY_FOLDER. PACKAGE_FOLDER holds AdamE.Oahu, AdamE.Oahu.Build and
 # AdamE.Oahu.iOS, packed at one version; the builds restore them from it alone, into a packages folder of the copy's
@@ -174,9 +177,16 @@ step "4. The extension's reference to AdamE.Oahu.iOS with PrivateAssets=\"all\""
 grep -qF 'error OAHU265: The app extension ShareExtension references AdamE.Oahu.iOS with PrivateAssets="all"' "$log" ||
     fail 'The build with the private reference failed without OAHU265.'
 
-step '5. The app with a Swift package of the extension'"'"'s module' module
+step "5. The app with a Swift package and the extension's references" references
+! build -p:AppSwiftPackage=true -p:ShareExcludeAssets=none || fail "The build with the extension's references succeeded."
+grep -qF 'error OAHU266: AppExtensionApp references the app extension ../Share/ShareExtension.csproj without' "$log" ||
+    fail "The build with the extension's references failed without OAHU266."
+[[ ! -e $app/ShareScreens/Sources/ShareScreens/Generated ]] || fail 'The build with OAHU266 generated Swift.'
+
+step '6. The app with a Swift package of the extension'"'"'s module' module
 ! build -p:AppSwiftPackage=true || fail 'The build with two packages of one module succeeded.'
 grep -q 'error OAHU264: The Swift packages of .* have one module name, ShareScreens,' "$log" ||
     fail 'The build with two packages of one module failed without OAHU264.'
+! grep -qF 'OAHU266' "$log" || fail 'The build with the reference as it is checked in reported OAHU266.'
 grep -m 1 -F 'error OAHU264: ' "$log"
 echo "check-build.sh: every step passed. The app is $bundle."

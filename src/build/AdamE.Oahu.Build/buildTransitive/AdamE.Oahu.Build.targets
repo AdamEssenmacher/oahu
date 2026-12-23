@@ -69,6 +69,29 @@
     </Target>
 
     <!--
+        An app's reference to an app extension, one with IsAppExtension, as the iOS SDK knows it, that leaves the
+        extension's own references the app's: NuGet restores the extension as any project, so the extension's references,
+        its contracts among them, would reach the app, and the app would generate Swift for the extension's screens. The
+        SDK takes only the extension itself out of the app's references. ExcludeAssets with both compile and runtime, or
+        all, keeps them from the app at restore; without it the reference is OAHU266. NuGet separates the values with
+        semicolons and ignores letter case and spaces. Only an app that builds a Swift package is checked. The SDK moves
+        the reference out of ProjectReference in _SeparateAppExtensionReferences, so this runs before that target, by its
+        name: both run before AssignProjectConfiguration, and between two such targets the order is that of the imports.
+    -->
+    <Target Name="_OahuCheckAppExtensionReferences"
+            BeforeTargets="_SeparateAppExtensionReferences;AssignProjectConfiguration"
+            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(IsAppExtension)' != 'true' and '$(OahuSwift)' != 'false' and '@(OahuSwiftPackage)' != '' and '$(DesignTimeBuild)' != 'true'">
+        <ItemGroup>
+            <_OahuLeakingExtensionReference Include="@(ProjectReference)" Condition="'%(ProjectReference.IsAppExtension)' == 'true'" />
+            <_OahuLeakingExtensionReference Remove="@(_OahuLeakingExtensionReference)"
+                                            Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(_OahuLeakingExtensionReference.ExcludeAssets)', '(?i)(^|;)\s*(all|compile)\s*(;|$)')) and $([System.Text.RegularExpressions.Regex]::IsMatch('%(_OahuLeakingExtensionReference.ExcludeAssets)', '(?i)(^|;)\s*(all|runtime)\s*(;|$)'))" />
+        </ItemGroup>
+        <Error Code="OAHU266" Condition="'@(_OahuLeakingExtensionReference)' != ''"
+               Text="$(MSBuildProjectName) references the app extension %(_OahuLeakingExtensionReference.Identity) without excluding its compile and runtime assets, so the extension's own references would become the app's, and the app would generate Swift for the extension's screens. Write it as &lt;ProjectReference Include=&quot;%(_OahuLeakingExtensionReference.Identity)&quot; IsAppExtension=&quot;true&quot; ExcludeAssets=&quot;compile;runtime&quot; /&gt;."
+               File="$(MSBuildProjectFullPath)" />
+    </Target>
+
+    <!--
         A build that is one of several an outer build runs, for one runtime identifier each, generates nothing: the outer
         build generated once, before it ran them, into the folders they share. The SDK runs those builds of an iOS app
         built for several runtime identifiers with _IsMultiRidBuild. The property is the one to set for any other build
