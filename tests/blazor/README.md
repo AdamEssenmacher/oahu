@@ -21,7 +21,7 @@ The app uses only the public API of the core and the host. Its page runs the [pr
 - A change made after `Task.Yield`, `Task.Delay`, an `HttpClient` fetch, or work on the thread pool awaited without a context is delivered and raises no fault.
 - The default `OnFailure` writes a failing method to the console as a plain log, not as an error, and the app goes on. `#blazor-error-ui`, Blazor's error banner, stays hidden, so that it means a fault only.
 
-The driver fails if a probe fails, if the app ends or stops answering, or if the page has an error that no probe expects.
+The driver fails if a probe fails, if the app ends or stops answering, or if the probe page has any page error or console error.
 
 With `?fault` or `?fault=defaults` the app raises a fault when the driver clicks one of two buttons: in a delivery turn, or inside the click itself. `?fault` sets `OnFault` and `?fault=defaults` does not. In each of the four cases the driver checks that:
 
