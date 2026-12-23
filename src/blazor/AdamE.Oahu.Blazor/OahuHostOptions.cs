@@ -3,13 +3,13 @@ namespace AdamE.Oahu;
 /// <summary>What the Blazor host does with the failures and faults its loop reports.</summary>
 /// <remarks>
 /// <para>
-/// Pass it to <see cref="OahuScreens.Initialize(OahuHostOptions)"/>. A handler left <see langword="null"/> keeps its
-/// default, which writes to standard error, which a browser shows in its console, the exception's type, the types of
-/// its inner exceptions, and the message of an exception of Oahu's own, in text whose description is at most 3,000
-/// bytes and says how many inner exceptions it leaves out. For a failure the text starts with the contract and the
-/// member it came from, as <c>TasksViewModel.save failed: System.IO.IOException</c>; the exception's message stays
-/// out, as it can hold the user's data, and <see cref="OnFailure"/> has it. The defaults call no virtual member of an
-/// exception, such as its <see cref="Exception.Message"/>, <see cref="Exception.StackTrace"/> or
+/// Pass it to <see cref="OahuScreens.Initialize(OahuHostOptions)"/>. The host writes each fault, and each failure when
+/// <see cref="OnFailure"/> is <see langword="null"/>, to standard error, which a browser shows in its console: the
+/// exception's type, the types of its inner exceptions, and the message of an exception of Oahu's own, in text whose
+/// description is at most 3,000 bytes and says how many inner exceptions it leaves out. For a failure the text starts
+/// with the contract and the member it came from, as <c>TasksViewModel.save failed: System.IO.IOException</c>; the
+/// exception's message stays out, as it can hold the user's data, and <see cref="OnFailure"/> has it. These logs call
+/// no virtual member of an exception, such as its <see cref="Exception.Message"/>, <see cref="Exception.StackTrace"/> or
 /// <see cref="Exception.ToString"/>, because those can be the app's code and can throw or block, and format no stack
 /// trace, whose text reads the UI culture. To log more, such as stack traces, supply a handler.
 /// </para>
@@ -40,13 +40,19 @@ public sealed class OahuHostOptions
     public Action<Hosting.OahuFailure>? OnFailure { get; init; }
 
     /// <summary>
-    /// Receives a fault just before the process ends. <see langword="null"/> writes it to standard error.
+    /// Receives a fault just before the process ends, after the host has written it to standard error.
     /// </summary>
     /// <remarks>
     /// <para>
+    /// The host writes the fault to standard error whether or not this is set, because the page stays after the runtime
+    /// ends, and standard error, for which a Blazor page shows its error UI, is what tells the user. So this adds to
+    /// the log, where <see cref="OnFailure"/> replaces its own.
+    /// </para>
+    /// <para>
     /// It runs where the fault was raised, once for each fault. When it returns, the host ends the process with
     /// <see cref="Hosting.OahuLoop.EndProcess"/>. In a browser the process is the page's .NET runtime, not the browser's
-    /// tab. Use it to record the fault, for example for crash reporting; it cannot keep the app running.
+    /// tab. Use it to record the fault, for example for crash reporting; it cannot keep the app running, and a render
+    /// it requests may never show.
     /// </para>
     /// <para>
     /// What it reads of the fault, such as its <see cref="Exception.Message"/>, can be the app's own code. Work it
