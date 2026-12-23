@@ -4,7 +4,7 @@ using UIKit;
 
 namespace ReferenceApp;
 
-/// <summary>The extension's principal class, which Info.plist names. It holds the screen while the share sheet shows it.</summary>
+/// <summary>The extension's principal class, which Info.plist names. It holds the screen until the request ends.</summary>
 [Register("ShareViewController")]
 public sealed class ShareViewController : UIViewController
 {
@@ -13,7 +13,7 @@ public sealed class ShareViewController : UIViewController
     public override void ViewDidLoad()
     {
         base.ViewDidLoad();
-        var note = new ShareNote(() => ExtensionContext?.CompleteRequest([], null));
+        var note = new ShareNote(Complete);
         _screen = OahuScreens.CreateContainer<IShareNoteViewModel>(note);
         var child = _screen.ViewController;
         AddChildViewController(child);
@@ -24,9 +24,21 @@ public sealed class ShareViewController : UIViewController
         ReadLink(note);
     }
 
+    // Done ends the request. The system does not call ViewDidDisappear after it.
+    private void Complete() => ExtensionContext?.CompleteRequest([], _ => BeginInvokeOnMainThread(Close));
+
+    // Swiping the sheet away ends the request too, and only this tells. A controller presented over this one can also
+    // make it disappear, and is no end.
     public override void ViewDidDisappear(bool animated)
     {
         base.ViewDidDisappear(animated);
+        if (PresentedViewController is null)
+            Close();
+    }
+
+    // The system can keep the process for the next share, so the screen is closed with its own request.
+    private void Close()
+    {
         _screen?.Dispose();
         _screen = null;
     }

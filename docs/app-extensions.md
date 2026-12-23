@@ -4,13 +4,13 @@ An app extension runs in a process of its own, inside another app's sheet. An Oa
 
 ## What is supported
 
-Any extension whose principal class is a view controller is supported.
+Any extension whose principal class is a view controller is supported, except a keyboard extension.
 
 | Kind | State |
 | --- | --- |
 | Share extension | Tested. The [reference app's](../samples/ReferenceApp/ShareExtension) is built and published for a device with Native AOT, and a UI test opens it from the share sheet and types in it on a simulator |
-| Every other kind with a view controller as its principal class, such as an action extension with a user interface | Supported by that rule, and not tested |
-| Widgets, keyboard extensions and notification service extensions | Not supported |
+| Every other kind with a view controller as its principal class, such as an action extension with a user interface, but not a keyboard | Supported by that rule, and not tested |
+| Keyboard extensions, though their principal class is a view controller (`UIInputViewController`); widgets; notification service extensions | Not supported |
 
 No signed extension has been checked on a phone as part of the release checks. The [phone build](release.md) of the reference app leaves its extension out.
 
@@ -22,7 +22,9 @@ The reference app's [share extension](../samples/ReferenceApp/ShareExtension) is
 2. **The extension's project**, [ShareExtension.csproj](../samples/ReferenceApp/ShareExtension/ShareExtension.csproj): `OutputType` is `Library`, `IsAppExtension` is `true`, and `ApplicationId` starts with the app's. It references `AdamE.Oahu.iOS` without `PrivateAssets`, and `AdamE.Oahu.Build`, both at the app's version.
 3. **A Swift package of its own**, [ShareScreens](../samples/ReferenceApp/ShareExtension/ShareScreens/Package.swift), named in an `OahuSwiftPackage` item. Its module's name differs from the app's.
 4. **An `Info.plist`** whose [`NSExtension`](../samples/ReferenceApp/ShareExtension/Info.plist) entry names the extension point, the principal class, and what the extension accepts.
-5. **The principal class**, [ShareViewController](../samples/ReferenceApp/ShareExtension/ShareViewController.cs). In `ViewDidLoad` it calls `OahuScreens.CreateContainer` and adds the container's view controller as its child. That call starts the host, so an extension needs no app delegate. It disposes the container when its view disappears.
+5. **The principal class**, [ShareViewController](../samples/ReferenceApp/ShareExtension/ShareViewController.cs). In `ViewDidLoad` it calls `OahuScreens.CreateContainer` and adds the container's view controller as its child. That call starts the host, so an extension needs no app delegate. It disposes the container when the request ends, because the system can keep the process and use it for the next share. That is in two places:
+   - where the extension completes or cancels the request itself, in the completion handler of `CompleteRequest`. The system does not call `ViewDidDisappear` then;
+   - in `ViewDidDisappear`, for a sheet the user swipes away, which nothing else reports. A controller presented full screen over this one can also make it disappear, and the request goes on, so the sample checks that `PresentedViewController` is null.
 
 The app then references the extension:
 
