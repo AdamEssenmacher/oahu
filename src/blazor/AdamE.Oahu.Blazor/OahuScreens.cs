@@ -27,8 +27,8 @@ public static class OahuScreens
         static options => new BlazorMainThreadHost(options));
 
     /// <summary>
-    /// Creates the app's Oahu loop, with failures and faults written to standard error, which a browser shows in its
-    /// console. Does nothing if the loop exists already.
+    /// Creates the app's Oahu loop, with failures written to standard output and faults to standard error, both of which
+    /// a browser shows in its console. Does nothing if the loop exists already.
     /// </summary>
     /// <remarks>A second call is a no-op whichever overload created the loop.</remarks>
     /// <exception cref="PlatformNotSupportedException">

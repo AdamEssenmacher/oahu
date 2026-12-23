@@ -3,15 +3,16 @@ namespace AdamE.Oahu;
 /// <summary>What the Blazor host does with the failures and faults its loop reports.</summary>
 /// <remarks>
 /// <para>
-/// Pass it to <see cref="OahuScreens.Initialize(OahuHostOptions)"/>. The host writes each fault, and each failure when
-/// <see cref="OnFailure"/> is <see langword="null"/>, to standard error, which a browser shows in its console: the
-/// exception's type, the types of its inner exceptions, and the message of an exception of Oahu's own, in text whose
-/// description is at most 3,000 bytes and says how many inner exceptions it leaves out. For a failure the text starts
-/// with the contract and the member it came from, as <c>TasksViewModel.save failed: System.IO.IOException</c>; the
-/// exception's message stays out, as it can hold the user's data, and <see cref="OnFailure"/> has it. These logs call
-/// no virtual member of an exception, such as its <see cref="Exception.Message"/>, <see cref="Exception.StackTrace"/> or
-/// <see cref="Exception.ToString"/>, because those can be the app's code and can throw or block, and format no stack
-/// trace, whose text reads the UI culture. To log more, such as stack traces, supply a handler.
+/// Pass it to <see cref="OahuScreens.Initialize(OahuHostOptions)"/>. The host writes each fault to standard error and,
+/// when <see cref="OnFailure"/> is <see langword="null"/>, each failure to standard output. A browser shows both in its
+/// console. The text has the exception's type, the types of its inner exceptions, and the message of an exception of
+/// Oahu's own, and its description is at most 3,000 bytes and says how many inner exceptions it leaves out. For a
+/// failure the text starts with the contract and the member it came from, as <c>TasksViewModel.save failed:
+/// System.IO.IOException</c>; the exception's message stays out, as it can hold the user's data, and
+/// <see cref="OnFailure"/> has it. These logs call no virtual member of an exception, such as its
+/// <see cref="Exception.Message"/>, <see cref="Exception.StackTrace"/> or <see cref="Exception.ToString"/>, because
+/// those can be the app's code and can throw or block, and format no stack trace, whose text reads the UI culture. To
+/// log more, such as stack traces, supply a handler.
 /// </para>
 /// <para>
 /// A failure is the view model's own code going wrong, and the app goes on. A fault is a broken rule of the seam, and
@@ -26,9 +27,13 @@ namespace AdamE.Oahu;
 public sealed class OahuHostOptions
 {
     /// <summary>
-    /// Receives each failure the loop reports. <see langword="null"/> writes it to standard error.
+    /// Receives each failure the loop reports. <see langword="null"/> writes it to standard output.
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// The default is not standard error, because a failure is something the app survives, and the error UI that a
+    /// Blazor page shows for standard error is the sign this host keeps for a fault, after which nothing runs.
+    /// </para>
     /// <para>
     /// It runs on the browser's thread, once for each failure, and is given the failure as
     /// <see cref="Hosting.IOahuFailureSink.ReportFailure"/> describes it, with the contract and the member it came from.
