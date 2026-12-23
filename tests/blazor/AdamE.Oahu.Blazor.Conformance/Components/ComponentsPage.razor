@@ -1,6 +1,6 @@
 @implements IDisposable
 
-@* The driver works these by their ids. The buttons are in components of their own, so a click renders none of the
+@* Shown for "?components=" and the name of the driver's probe. The driver works these by their ids. The buttons are in components of their own, so a click renders none of the
    components that observe the model. *@
 <TwoStates Model="_model" />
 <Ticking Model="_model" />
@@ -12,6 +12,10 @@
 
 @code {
     private readonly ComponentsModel _model = new();
+
+    // Before the components render, so that a probe that ends the app, or never gives the thread back, is named. The
+    // driver writes the pass, as it makes the checks.
+    protected override void OnInitialized() => Console.WriteLine($"RUNNING {Page.Query()["?components=".Length..]}: ");
 
     public void Dispose() => _model.Dispose();
 }

@@ -91,6 +91,28 @@ The Kotlin runtime, the Kotlin emitter and the Android host build on the shared 
 - [x] **Awaiting a method in Kotlin.** A `suspend` form `awaitX` of each `Task` method beside the form that returns at once; cancelling its coroutine cancels the token of a method that takes one, and does not end the wait. [Awaiting a call](contracts.md#awaiting-a-call) describes it.
 - [ ] **18. Android release gate.** The consumer and release checks of milestones 12A and 13 for Android, and the first preview package of `AdamE.Oahu.Android`.
 
+## Browser
+
+These milestones add a host for a standalone, single-threaded Blazor WebAssembly app on .NET 11. A Razor component is C#, so it reads a view model's contract interfaces directly: there is no generated model, no wire format and no exporter between a component and the view model. The host supplies the loop of the browser's thread, a component base that renders when the view model changes, and mounts for child screens. The view models an app shows on iOS and Android can then be shown in a browser too. These milestones are planned in small pull requests the same way.
+
+The work lands on the `blazor-host` branch, which follows `main`. Until that branch merges to `main`, a checked box in this section means the work is merged to `blazor-host`.
+
+- [x] **25. Blazor loop host.** The loop of the browser's thread; `OahuScreens.Initialize` and the host's options for failures, faults and tracing; a dispatcher that never runs posted work inside the call that posted it, and runs it in the order posted, in batches. Work posted during a batch waits for the next one, and batches can share one task of the browser's event loop, so a post does not by itself yield to the browser. A fault ends the .NET runtime, as it ends the process on a phone. The host refuses a threaded WebAssembly runtime when it starts. Tests of the dispatcher and the loop that need no browser.
+
+  The [host](../src/blazor/AdamE.Oahu.Blazor) exists. Its [tests](../tests/blazor/AdamE.Oahu.Blazor.Tests) run on desktop .NET, where they run the dispatcher's batches by hand. The check in a browser is milestone 26.
+
+- [x] **26. Browser check.** A conformance app, published trimmed and run in headless Chromium in continuous integration. It checks the order of delivery, that a change is not heard inside the call that made it and is heard afterwards, that work posted during a batch waits for the next, and what a fault leaves of the page. Chromium is the only browser checked at first.
+
+  The [check](../tests/blazor/README.md) exists: the conformance app and the driver that loads it. Its [workflow](../.github/workflows/blazor-conformance.yml) runs it in the Google Chrome of the CI image, headless.
+
+- [ ] **27. Razor component base.** `OahuComponent`, with which a component observes the states, editables, keyed lists and events it reads, and renders once after each delivery turn, however many of them changed; a form that runs a callback when a state changes; a token cancelled when the component is disposed, for a contract method that takes one; unsubscribing before the component's own cleanup. Reading `Current` and `Items`, proposing an edit with `Edit` and calling a method are ordinary C# calls on the contract interface.
+- [ ] **28. Mounts in Blazor.** `OahuScreens.Mount` in the forms the other hosts have, including the form that takes a factory, which builds the view model with a scope. Each returns the same `OahuMount`, so a view model that composes child screens runs unchanged. Resolving a mount's ID to its contract interface in a component; tracing and the list of open screens for mounted screens; teardown that waits until the outgoing component has unsubscribed.
+- [ ] **29. Blazor package and guide.** The `AdamE.Oahu.Blazor` package; a build check that refuses a threaded WebAssembly build; checks of the package and of an app built from the packed packages; a guide to a first screen in Blazor; the Blazor host in the concepts and the architecture. The package is published in a preview of its own after the iOS and Android release gates (milestones 13 and 18), not with the first previews.
+
+Blazor Server and static server rendering, where a component is not tied to one thread, Blazor Hybrid, threaded WebAssembly and previews of Razor components are not part of these milestones.
+
+A contract method that throws when a component calls it throws an ordinary C# exception, which Blazor handles as it handles any exception from a component; it is not reported to the host as a failure, because no call crosses a seam.
+
 ## Building and diagnosing an app's screens
 
 These need no new platform. Each starts in C# and covers iOS and Android together.

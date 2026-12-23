@@ -311,7 +311,8 @@ public abstract class OahuComponent : ComponentBase, IAsyncDisposable
         return false;
     }
 
-    // Never throws. If Blazor's own handling throws, there is no one left to tell but the console.
+    // Never throws. If Blazor's own handling throws, neither an error boundary nor Blazor has shown the exception. So it
+    // goes to standard error, for which Blazor shows its error UI, as it does for any exception that nothing handled.
     private async Task DispatchAsync(Exception exception)
     {
         try

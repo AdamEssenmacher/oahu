@@ -12,7 +12,8 @@ namespace AdamE.Oahu;
 /// <para>
 /// Call <see cref="Initialize()"/> once before any view model uses Oahu, typically at the start of <c>Program.cs</c>.
 /// It creates the app's <see cref="OahuLoop"/>. An <see cref="OahuComponent"/> calls it too as it observes its first
-/// source, so an app that only uses the defaults may leave the call out. The loop lives as long as the page and is never disposed.
+/// source, so an app that only uses the defaults may leave the call out. The loop lives as long as the page and is
+/// never disposed.
 /// </para>
 /// <para>
 /// The loop posts its work to the .NET thread pool, which single-threaded WebAssembly runs on its one thread, and never
@@ -31,8 +32,8 @@ public static class OahuScreens
     internal static LoopInitializer Initializer => s_initializer;
 
     /// <summary>
-    /// Creates the app's Oahu loop, with failures and faults written to standard error, which a browser shows in its
-    /// console. Does nothing if the loop exists already.
+    /// Creates the app's Oahu loop, with failures written to standard output and faults to standard error, both of which
+    /// a browser shows in its console. Does nothing if the loop exists already.
     /// </summary>
     /// <remarks>A second call is a no-op whichever overload created the loop.</remarks>
     /// <exception cref="PlatformNotSupportedException">

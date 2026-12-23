@@ -28,7 +28,7 @@ internal sealed class BlazorMainThreadHost : IOahuDispatcher, IOahuFaultSink, IO
 {
     private readonly int _threadId = Environment.CurrentManagedThreadId;
     private readonly Action<OahuFailure> _onFailure;
-    private readonly Action<Exception> _onFault;
+    private readonly Action<Exception>? _onFault;
     private readonly Action<Exception> _endProcess;
     private readonly Action<string> _failFast;
     private readonly Func<IThreadPoolWorkItem, bool> _schedule;
@@ -66,7 +66,7 @@ internal sealed class BlazorMainThreadHost : IOahuDispatcher, IOahuFaultSink, IO
         Func<IThreadPoolWorkItem, bool>? schedule = null)
     {
         _onFailure = options?.OnFailure ?? LogFailure;
-        _onFault = options?.OnFault ?? LogFault;
+        _onFault = options?.OnFault;
         _endProcess = endProcess;
         _failFast = failFast;
         _schedule = schedule ?? (static drain => ThreadPool.UnsafeQueueUserWorkItem(drain, preferLocal: false));
@@ -158,10 +158,13 @@ internal sealed class BlazorMainThreadHost : IOahuDispatcher, IOahuFaultSink, IO
     // What the handler throws is a fault, as the core says.
     public void ReportFailure(OahuFailure failure) => _onFailure(failure);
 
-    // If the handler throws, the loop ends the process itself, naming what it threw.
+    // The log is written whether or not the app has a handler, and first, so that a handler that throws does not lose
+    // it: the page stays after the runtime ends, and standard error is the one sign of it that the host can give. If
+    // the handler throws, the loop ends the process itself, naming what it threw.
     public void HandleFatalFault(Exception cause)
     {
-        _onFault(cause);
+        LogFault(cause);
+        _onFault?.Invoke(cause);
         _endProcess(cause);
     }
 
@@ -169,17 +172,19 @@ internal sealed class BlazorMainThreadHost : IOahuDispatcher, IOahuFaultSink, IO
     // raise another fault inside the failure or fault path, and format no stack trace, whose text reads the UI culture.
     // They write where a failure came from, the types of the exception and of its inner exceptions, and the message of
     // an exception of Oahu's own, which Oahu wrote, as every host's defaults do.
+    // A failure goes to standard output: a Blazor page shows its error UI for a line on standard error, and a failure is
+    // something the app survives.
     internal static void LogFailure(OahuFailure failure) =>
-        Console.Error.WriteLine(OahuExceptionDescription.DescribeFailure(failure));
+        Console.Out.WriteLine(OahuExceptionDescription.DescribeFailure(failure));
 
     internal static void LogFault(Exception cause) =>
         Console.Error.WriteLine("An Oahu fault ends the app: " + OahuExceptionDescription.Describe(cause));
 
     // A backstop for an action that throws. The loop's actions catch what the code they run throws and raise it as a
-    // fault, and a component's give it to Blazor, so this is reached only through a defect of the core's or the host's. It is kept because the fault sink would not
-    // see an exception that leaves a work item, and the rest of the batch would never run. It does what the loop does
-    // with a fault: the fault sink has it, and if the sink throws, the process ends with a fail-fast that names the
-    // fault's type and what the sink threw.
+    // fault, and a component's give it to Blazor, so this is reached only through a defect of the core's or the host's.
+    // It is kept because the fault sink would not see an exception that leaves a work item, and the rest of the batch
+    // would never run. It does what the loop does with a fault: the fault sink has it, and if the sink throws, the
+    // process ends with a fail-fast that names the fault's type and what the sink threw.
     private void EndAfterThrow(Exception fault)
     {
         try

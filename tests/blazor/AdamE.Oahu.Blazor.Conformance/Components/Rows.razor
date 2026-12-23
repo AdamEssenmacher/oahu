@@ -3,7 +3,7 @@
 <ul id="rows">
     @foreach (var row in Model.Rows.Items)
     {
-        <li @key="row.Key" id="row-@row.Key">@row.Text<input /></li>
+        <li @key="row.Key" id="row-@row.Key">@row.Text<input id="input-@row.Key" /></li>
     }
 </ul>
 

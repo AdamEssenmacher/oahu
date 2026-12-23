@@ -22,9 +22,9 @@
 
         foreach (var (name, run) in Probes.All(Http))
         {
-            // In the page before the probe runs, so that one that ends the app is named.
+            // Before the probe runs, so that one that ends the app, or never gives the thread back, is named.
             _lines.Add(new Line(name, "RUNNING", ""));
-            StateHasChanged();
+            Show();
             // The renderer is busy during the first render's callback. After this it renders inside StateHasChanged.
             await Task.Yield();
             try
@@ -36,10 +36,17 @@
                 _lines[^1] = new Line(name, "FAIL", exception.GetType().Name + ": " + exception.Message);
             }
 
-            StateHasChanged();
+            Show();
         }
 
         _overall = _lines.TrueForAll(static line => line.Result == "PASS") ? "PASS" : "FAIL";
+        StateHasChanged();
+    }
+
+    // In the page, and in the console, which the driver reads: it cannot ask anything of a page whose thread is busy.
+    private void Show()
+    {
+        Console.WriteLine($"{_lines[^1].Result} {_lines[^1].Probe}: {_lines[^1].Saw}");
         StateHasChanged();
     }
 

@@ -17,9 +17,13 @@
     private int _callbacks;
     private string? _recorded;
 
-    /// <summary>The page's OnFault. It writes to the page directly, and then through the component.</summary>
+    /// <summary>
+    /// The page's OnFault. It writes to the console, where the driver sees what came before it, to the page directly,
+    /// and then through the component.
+    /// </summary>
     internal static void Record(Exception fault)
     {
+        Console.WriteLine("OnFault ran");
         Page.SetText("on-fault", "OnFault had " + fault.GetType().FullName);
         if (s_current is { } page)
         {
