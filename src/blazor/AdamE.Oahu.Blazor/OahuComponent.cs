@@ -68,9 +68,9 @@ namespace AdamE.Oahu;
 /// nothing checks for it.
 /// </para>
 /// <para>
-/// <b>What throws.</b> What the component throws as it renders, or in a callback, goes to the enclosing error boundary, or to Blazor's
-/// handling of an unhandled exception if there is none, as for any component. It is not an Oahu fault, and other
-/// components go on.
+/// <b>What throws.</b> What the component throws as it renders, or in a callback, goes to the enclosing error
+/// boundary, or to Blazor's handling of an unhandled exception if there is none, as for any component. It is not an
+/// Oahu fault, and other components go on.
 /// </para>
 /// </remarks>
 public abstract class OahuComponent : ComponentBase, IAsyncDisposable
