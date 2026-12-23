@@ -10,7 +10,7 @@ In the [reference app](../samples/ReferenceApp/README.md), complete a task in **
 
 ## Build a first screen
 
-The counter isolates the connection between a native control and C# state. Build it on [iOS](getting-started-ios.md) or [Android](getting-started-android.md), then [test it without a device](getting-started-testing.md). For editing, validation and cancellation, [pick an example in Explore](../samples/ReferenceApp/README.md#explore-one-technique).
+The counter isolates the connection between a native control and C# state. Build it on [iOS](getting-started-ios.md) or [Android](getting-started-android.md), then [test it without a device](getting-started-testing.md). The same counter runs in a browser with [Blazor](getting-started-blazor.md), whose package follows after the first previews. For editing, validation and cancellation, [pick an example in Explore](../samples/ReferenceApp/README.md#explore-one-technique).
 
 ## Understand how it fits together
 
