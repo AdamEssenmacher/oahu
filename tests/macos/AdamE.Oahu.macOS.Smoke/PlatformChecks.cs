@@ -41,8 +41,6 @@ internal static partial class PlatformChecks
     private static NSWindow Show(OahuContainer container)
     {
         var window = NSWindow.GetWindowWithContentViewController(container.ViewController);
-        // A window made by this class method releases itself as it closes, and the managed object would release it again.
-        window.ReleaseWhenClosed(false);
         window.SetContentSize(ContentSize);
         window.OrderFrontRegardless();
         return window;
