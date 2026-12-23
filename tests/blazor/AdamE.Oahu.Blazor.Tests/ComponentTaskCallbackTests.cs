@@ -313,10 +313,10 @@ public sealed class ComponentTaskCallbackTests
         events.Publish(1);
         harness.Pump.RunAll();
         using var console = new ConsoleOutput();
+        var scheduled = harness.Pump.Scheduled;
 
         harness.Remove(script);
         Assert.Equal(["1 ends, closed: True", "OnClosed"], steps);
-        var scheduled = harness.Pump.Scheduled;
         gate.SetResult();
 
         Assert.Equal("0 ends, closed: True", steps[^1]);
