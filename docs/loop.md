@@ -44,7 +44,7 @@ Some work must run on the loop's thread but is not a delivery turn, such as an e
 
 ## One loop per thread
 
-A loop belongs to one thread, and a thread has at most one loop. In an app, the loop's thread is the UI thread, and the host for the platform, `AdamE.Oahu.iOS` or `AdamE.Oahu.Android`, creates the loop. There is no loop shared by the whole process, and an app never passes a loop to a source: a source binds to a loop on its own, as [Sources and their loop](#sources-and-their-loop) says.
+A loop belongs to one thread, and a thread has at most one loop. In an app, the loop's thread is the UI thread, and the host for the platform, `AdamE.Oahu.iOS`, `AdamE.Oahu.Android` or `AdamE.Oahu.Blazor`, creates the loop. In a Blazor WebAssembly app the UI thread is the browser's one thread. There is no loop shared by the whole process, and an app never passes a loop to a source: a source binds to a loop on its own, as [Sources and their loop](#sources-and-their-loop) says.
 
 Creating a second loop on a thread whose loop is not disposed throws. Disposing a loop frees its thread for another one, so a test can create a fresh loop and discard it.
 
@@ -342,7 +342,7 @@ In an app nothing comes after a fault. A test's sink returns from `HandleFatalFa
 
 ## Where code after an await resumes
 
-The loop installs no `SynchronizationContext`. Where the code after an `await` in a view model resumes is decided by the context the UI thread has, which the host must make sure of, as [For hosts](#for-hosts) says. On .NET for iOS and Android, the platform's context resumes it on the UI thread. Code that leaves the UI thread, such as code after `ConfigureAwait(false)`, must return to it before it changes a source.
+The loop installs no `SynchronizationContext`. Where the code after an `await` in a view model resumes is decided by the context the UI thread has. The host must make sure that it resumes on the UI thread, as [For hosts](#for-hosts) says. On .NET for iOS and Android, the platform's context resumes it there. On single-threaded WebAssembly there is no context and only one thread, so it always resumes on that thread. On a platform with more threads, code that leaves the UI thread, such as code after `ConfigureAwait(false)`, must return to it before it changes a source.
 
 The test loop installs a context of its own while it runs work, so that a view model's `await` resumes on the test's thread, as [Testing a view model](#testing-a-view-model) says.
 
@@ -568,7 +568,7 @@ A host is the Oahu package for one platform. It creates the loop of its UI threa
 
 `IsOnThread` must be true exactly on the thread the loop was created on, and false on every other.
 
-The host must make sure the UI thread has a `SynchronizationContext` that posts back to the UI thread, because the loop installs none. An app needs it: the code after an `await` in a view model's method must resume on the loop's thread, because changing a source bound to the loop on another thread is a fault.
+The host must make sure that the code after an `await` in a view model's method resumes on the loop's thread, because changing a source bound to the loop on another thread is a fault. Where the process can have more than one thread, the UI thread therefore needs a `SynchronizationContext` that posts back to it, and the loop installs none. Where the process has only one thread, as on single-threaded WebAssembly, no context is needed: the Blazor host installs none, and refuses to start on the multithreaded runtime.
 
 `TryPost` returns true when the dispatcher accepts the action for exactly one execution on the UI thread. A `TryPost` that returns true must run the action. The loop posts no other turn while one is pending, so a posted turn that never runs makes the loop stop delivering, and nothing reports it. It returns false when the dispatcher has stopped taking work, and then the action never runs. Platform APIs that post to the UI thread often say whether they took the work, as Android's `Handler.post` and WinUI's `DispatcherQueue.TryEnqueue` do: pass that answer on. An exception thrown by `TryPost` counts as false.
 

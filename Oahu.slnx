@@ -2,6 +2,9 @@
   <Folder Name="/src/analyzers/">
     <Project Path="src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj" />
   </Folder>
+  <Folder Name="/src/blazor/">
+    <Project Path="src/blazor/AdamE.Oahu.Blazor/AdamE.Oahu.Blazor.csproj" />
+  </Folder>
   <Folder Name="/src/build/">
     <Project Path="src/build/AdamE.Oahu.Build/AdamE.Oahu.Build.csproj" />
     <Project Path="src/build/AdamE.Oahu.Build.PreviewRunner/AdamE.Oahu.Build.PreviewRunner.csproj" />
@@ -19,6 +22,9 @@
     <Project Path="tests/analyzers/AdamE.Oahu.Generated.Tests/AdamE.Oahu.Generated.Tests.csproj" />
     <Project Path="tests/analyzers/AdamE.Oahu.Generated.Vectors/AdamE.Oahu.Generated.Vectors.csproj" />
     <Project Path="tests/analyzers/RegistrationProbe/RegistrationProbe.csproj" />
+  </Folder>
+  <Folder Name="/tests/blazor/">
+    <Project Path="tests/blazor/AdamE.Oahu.Blazor.Tests/AdamE.Oahu.Blazor.Tests.csproj" />
   </Folder>
   <Folder Name="/tests/build/">
     <Project Path="tests/build/AdamE.Oahu.Build.Integration.Tests/AdamE.Oahu.Build.Integration.Tests.csproj" />
