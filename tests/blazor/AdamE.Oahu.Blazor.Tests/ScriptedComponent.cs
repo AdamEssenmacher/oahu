@@ -30,7 +30,13 @@ internal sealed class ScriptedComponent : OahuComponent
     [Parameter]
     public Script Script { get; set; } = new();
 
+    internal CancellationToken Token => Closed;
+
     internal void ObserveState<T>(IOahuState<T> state) => Observe(state);
+
+    internal void ObserveState<T>(IOahuState<T> state, Action<T> onChange) => Observe(state, onChange);
+
+    internal void ObserveEvents<T>(IOahuEvents<T> events, Action<T> onEvent) => Observe(events, onEvent);
 
     internal void ObserveList<T>(IOahuKeyedList<T> list)
         where T : IOahuKeyed => Observe(list);

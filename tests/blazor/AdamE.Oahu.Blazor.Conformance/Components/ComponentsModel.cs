@@ -7,13 +7,15 @@ public sealed class ComponentsModel : IDisposable
         "ada", static (current, proposed) => proposed.Contains('!') ? current : proposed.Trim());
 
     private readonly StateSource<int> _ticks = new(0);
+    private readonly EventSource<string> _notices = new();
+    private readonly StateSource<string> _search = new("not started");
     private readonly KeyedListSource<Row> _rows = new();
     private readonly Timer _timer;
 
     internal ComponentsModel()
     {
         _rows.Reconcile([new Row("a", "A"), new Row("b", "B"), new Row("c", "C")]);
-        _timer = new Timer(_ => _ticks.Set(_ticks.Current + 1), null, 100, 100);
+        _timer = new Timer(_ => Tick(), null, 100, 100);
     }
 
     internal StateSource<int> First { get; } = new(0);
@@ -22,6 +24,17 @@ public sealed class ComponentsModel : IDisposable
 
     /// <summary>The timer adds one every 100 milliseconds.</summary>
     internal IOahuState<int> Ticks => _ticks;
+
+    /// <summary>The timer publishes one with each tick.</summary>
+    internal IOahuEvents<string> Notices => _notices;
+
+    internal StateSource<int> Step { get; } = new(1);
+
+    /// <summary>The callback of the component that observes it throws at 1.</summary>
+    internal EventSource<int> FailingEvents { get; } = new();
+
+    /// <summary>What became of the call of <see cref="Search"/>.</summary>
+    internal IOahuState<string> SearchStatus => _search;
 
     /// <summary>Trims an edit, and refuses one with an exclamation mark.</summary>
     internal IOahuEditable<string> Name => _name;
@@ -47,7 +60,31 @@ public sealed class ComponentsModel : IDisposable
 
     internal void RemoveRow() => _rows.Apply([new ListOp<Row>.Remove(_rows.IndexOf("a"))]);
 
+    /// <summary>Ends only when it is cancelled.</summary>
+    internal async Task Search(CancellationToken cancellation)
+    {
+        _search.Set("running");
+        try
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellation);
+        }
+        catch (OperationCanceledException)
+        {
+            _search.Set("cancelled");
+            throw;
+        }
+    }
+
+    /// <summary>The component's handler, which called <see cref="Search"/>, is about to end.</summary>
+    internal void SearchHandlerEnds(string how) => _search.Set(_search.Current + ", " + how);
+
     public void Dispose() => _timer.Dispose();
+
+    private void Tick()
+    {
+        _ticks.Set(_ticks.Current + 1);
+        _notices.Publish("notice " + _ticks.Current);
+    }
 }
 
 public sealed record Row(string Key, string Text) : IOahuKeyed;

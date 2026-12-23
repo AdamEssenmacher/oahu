@@ -1,0 +1,17 @@
+@inherits OahuComponent
+
+<p id="callback-runs">@_runs</p>
+
+@code {
+    private int _runs;
+
+    [Parameter, EditorRequired]
+    public required ComponentsModel Model { get; set; }
+
+    protected override void OnInitialized() => Observe(Model.FailingEvents, value =>
+    {
+        _runs++;
+        if (value == 1)
+            throw new TimeZoneNotFoundException("The callback threw.");
+    });
+}

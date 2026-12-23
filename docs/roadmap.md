@@ -105,13 +105,16 @@ The work lands on the `blazor-host` branch, which follows `main`. Until that bra
 
   The [check](../tests/blazor/README.md) exists: the conformance app and the driver that loads it. Its [workflow](../.github/workflows/blazor-conformance.yml) runs it in the Google Chrome of the CI image, headless.
 
-- [ ] **27. Razor component base.** `OahuComponent`, with which a component observes the states, editables, keyed lists and events it reads, and renders once after each delivery turn, however many of them changed; a form that runs a callback when a state changes; a token cancelled when the component is disposed, for a contract method that takes one; unsubscribing before the component's own cleanup. Reading `Current` and `Items`, proposing an edit with `Edit` and calling a method are ordinary C# calls on the contract interface.
+- [x] **27. Razor component base.** `OahuComponent`, with which a component observes the states, editables, keyed lists and events it reads, and renders once after each delivery turn, however many of them changed; a form that runs a callback when a state changes; a token cancelled when the component is disposed, for a contract method that takes one; unsubscribing before the component's own cleanup. Reading `Current` and `Items`, proposing an edit with `Edit` and calling a method are ordinary C# calls on the contract interface.
+
+  The [component base](../src/blazor/AdamE.Oahu.Blazor/OahuComponent.cs) exists. Its [tests](../tests/blazor/AdamE.Oahu.Blazor.Tests) run its components in a minimal renderer on desktop .NET, and the [browser check](../tests/blazor/README.md) clicks and types in components derived from it.
+
 - [ ] **28. Mounts in Blazor.** `OahuScreens.Mount` in the forms the other hosts have, including the form that takes a factory, which builds the view model with a scope. Each returns the same `OahuMount`, so a view model that composes child screens runs unchanged. Resolving a mount's ID to its contract interface in a component; tracing and the list of open screens for mounted screens; teardown that waits until the outgoing component has unsubscribed.
 - [ ] **29. Blazor package and guide.** The `AdamE.Oahu.Blazor` package; a build check that refuses a threaded WebAssembly build; checks of the package and of an app built from the packed packages; a guide to a first screen in Blazor; the Blazor host in the concepts and the architecture. The package is published in a preview of its own after the iOS and Android release gates (milestones 13 and 18), not with the first previews.
 
 Blazor Server and static server rendering, where a component is not tied to one thread, Blazor Hybrid, threaded WebAssembly and previews of Razor components are not part of these milestones.
 
-A contract method that throws when a component calls it throws an ordinary C# exception, which Blazor handles as it handles any exception from a component; it is not reported to the host as a failure, because no call crosses a seam.
+A contract method that throws when a component calls it throws an ordinary C# exception, which Blazor handles as it handles any exception from a component; it is not reported to the host as a failure, because no call crosses a seam. When a `Task` method fails and the component neither awaited its task nor returned it to Blazor, neither Blazor nor the host reports it and the app goes on: .NET only raises [`TaskScheduler.UnobservedTaskException`](https://learn.microsoft.com/dotnet/api/system.threading.tasks.taskscheduler.unobservedtaskexception), once the garbage collector has collected the task.
 
 ## Building and diagnosing an app's screens
 

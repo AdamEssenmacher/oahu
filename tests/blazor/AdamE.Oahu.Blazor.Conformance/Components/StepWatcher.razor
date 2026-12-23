@@ -1,0 +1,12 @@
+@inherits OahuComponent
+
+<p id="step">step @Model.Step.Current, heard @_heard</p>
+
+@code {
+    private string _heard = "";
+
+    [Parameter, EditorRequired]
+    public required ComponentsModel Model { get; set; }
+
+    protected override void OnInitialized() => Observe(Model.Step, step => _heard += $"[{step}]");
+}

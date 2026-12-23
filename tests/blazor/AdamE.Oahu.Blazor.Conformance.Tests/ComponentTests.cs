@@ -92,8 +92,7 @@ public sealed class ComponentTests(ConformanceBrowser browser) : IClassFixture<C
         Assert.Equal("none", await loaded.ErrorUiAsync());
 
         await loaded.ClickAsync("fail");
-        await loaded.WaitForAsync(
-            "() => getComputedStyle(document.getElementById('blazor-error-ui')).display !== 'none'");
+        await WaitForErrorUiAsync(loaded);
 
         // The runtime is alive and the other components update.
         await SettleAsync(loaded);
@@ -101,12 +100,53 @@ public sealed class ComponentTests(ConformanceBrowser browser) : IClassFixture<C
         await WaitForTextAsync(loaded, "two-states", "[0 0][1 1]");
         await loaded.ClickAsync("recover");
         await WaitForTextAsync(loaded, "failing", "2");
-        Assert.Contains(
-            loaded.ConsoleErrors,
-            static text => text.Contains("System.TimeZoneNotFoundException: The render threw.", StringComparison.Ordinal));
-        Assert.DoesNotContain(
-            loaded.ConsoleTexts, static text => text.Contains("Oahu fault", StringComparison.Ordinal));
+        AssertHandledByBlazor(loaded, "System.TimeZoneNotFoundException: The render threw.");
     }, showsError: true);
+
+    [Fact]
+    public Task An_event_from_a_timer_runs_the_callback_and_shows_its_effect() => ProbeAsync("timer-event", async loaded =>
+    {
+        await loaded.WaitForAsync("() => document.getElementById('notices').textContent.startsWith('notice ')");
+        var first = await loaded.TextAsync("notices");
+        await loaded.WaitForAsync($"() => document.getElementById('notices').textContent !== '{first}'");
+    });
+
+    [Fact]
+    public Task A_state_callback_runs_for_a_later_change_and_not_on_load() => ProbeAsync("state-callback", async loaded =>
+    {
+        await SettleAsync(loaded);
+        Assert.Equal("step 1, heard ", await loaded.TextAsync("step"));
+
+        await loaded.ClickAsync("change-step");
+        await WaitForTextAsync(loaded, "step", "step 2, heard [2]");
+        await SettleAsync(loaded);
+        Assert.Equal("step 2, heard [2]", await loaded.TextAsync("step"));
+    });
+
+    [Fact]
+    public Task A_callback_that_throws_shows_the_error_UI_and_the_app_goes_on() => ProbeAsync("failing-callback", async loaded =>
+    {
+        await loaded.ClickAsync("fail-callback");
+        await WaitForErrorUiAsync(loaded);
+
+        await SettleAsync(loaded);
+        await loaded.ClickAsync("run-callback");
+        await WaitForTextAsync(loaded, "callback-runs", "2");
+        AssertHandledByBlazor(loaded, "System.TimeZoneNotFoundException: The callback threw.");
+    }, showsError: true);
+
+    // The probe's own checks are that nothing reached the console as an error and that the error UI is hidden.
+    [Fact]
+    public Task A_call_given_Closed_is_cancelled_with_its_component() => ProbeAsync("cancelled-call", async loaded =>
+    {
+        await loaded.ClickAsync("start-search");
+        await WaitForTextAsync(loaded, "search-status", "running");
+
+        await loaded.ClickAsync("remove-search");
+        await WaitForTextAsync(loaded, "search-status", "cancelled, the handler ends closed");
+        await SettleAsync(loaded);
+        Assert.Null(await loaded.FindTextAsync("start-search"));
+    });
 
     // Loads the page, which writes RUNNING and the probe's name to its console, and writes its pass there after it. A
     // question the page does not answer in time throws with all the page wrote, so with the name.
@@ -145,6 +185,17 @@ public sealed class ComponentTests(ConformanceBrowser browser) : IClassFixture<C
     {
         var ticks = int.Parse(await loaded.TextAsync("ticking"), CultureInfo.InvariantCulture) + 3;
         await loaded.WaitForAsync($"() => Number(document.getElementById('ticking').textContent) >= {ticks}");
+    }
+
+    private static Task WaitForErrorUiAsync(LoadedPage loaded) => loaded.WaitForAsync(
+        "() => getComputedStyle(document.getElementById('blazor-error-ui')).display !== 'none'");
+
+    // Blazor wrote the exception, and it was no fault.
+    private static void AssertHandledByBlazor(LoadedPage loaded, string exception)
+    {
+        Assert.Contains(loaded.ConsoleErrors, text => text.Contains(exception, StringComparison.Ordinal));
+        Assert.DoesNotContain(
+            loaded.ConsoleTexts, static text => text.Contains("Oahu fault", StringComparison.Ordinal));
     }
 
     private static Task WaitForTextAsync(LoadedPage loaded, string id, string text) =>

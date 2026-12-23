@@ -1,0 +1,12 @@
+@inherits OahuComponent
+
+<p id="notices">@_notice</p>
+
+@code {
+    private string? _notice;
+
+    [Parameter, EditorRequired]
+    public required ComponentsModel Model { get; set; }
+
+    protected override void OnInitialized() => Observe(Model.Notices, notice => _notice = notice);
+}
