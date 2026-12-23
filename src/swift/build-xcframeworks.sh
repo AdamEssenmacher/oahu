@@ -76,9 +76,11 @@ destinations=(
 
 # Both frameworks are built for app extensions, and that one build is what apps use too. APPLICATION_EXTENSION_API_ONLY
 # compiles with -application-extension, so a use of an API unavailable in extensions, such as UIApplication.shared, is
-# an error, and links with -application_extension, which marks each binary APP_EXTENSION_SAFE: an extension that links
-# an unmarked library gets the linker's warning. Xcode links a package's dynamic library with swiftc, and hands it that
-# setting's linker argument for clang, -fapplication-extension, which swiftc refuses, so the link is clang's.
+# an error, and links with -application_extension, which marks each binary APP_EXTENSION_SAFE. The check of each binary's
+# header below is what catches an unmarked one: Xcode 27.2's linker says nothing when an extension links it. Xcode links
+# a package's dynamic library with swiftc, and hands it that setting's linker argument for clang,
+# -fapplication-extension, which swiftc refuses, so the link is clang's.
+
 # The checkout as the debug information names it, as named and as resolved through any link.
 maps=("$root=/oahu" "$(cd "$root" && pwd -P)=/oahu")
 # shellcheck disable=SC2016 # $(inherited) is Xcode's, for xcodebuild to expand.
