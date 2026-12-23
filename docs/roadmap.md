@@ -98,6 +98,7 @@ These milestones add a host for a standalone, single-threaded Blazor WebAssembly
 The work lands on the `blazor-host` branch, which follows `main`. Until that branch merges to `main`, a checked box in this section means the work is merged to `blazor-host`.
 
 - [x] **25. Blazor loop host.** The loop of the browser's thread; `OahuScreens.Initialize` and the host's options for failures, faults and tracing; a dispatcher that runs posted work in a later task of the browser's event loop, in the order posted, one batch at a time. A fault ends the .NET runtime, as it ends the process on a phone. The host refuses a threaded WebAssembly runtime when it starts. Tests of the dispatcher and the loop that need no browser.
+
   The [host](../src/blazor/AdamE.Oahu.Blazor) exists. Its [tests](../tests/blazor/AdamE.Oahu.Blazor.Tests) run on desktop .NET, where they run the dispatcher's batches by hand. The check in a browser is milestone 26.
 
 - [ ] **26. Browser check.** A conformance app, published trimmed and run in headless Chromium in continuous integration. It checks the order of delivery, that posted work runs in a later task, and what a fault leaves of the page. Chromium is the only browser checked at first.
