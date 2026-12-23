@@ -22,7 +22,7 @@ The guide filename identifies the example. Each guide links to compiled sources.
 | [cancellation](../../../samples/ReferenceApp/Guides/cancellation.md) | Explore → View cancellation | `testRemovingPreviewCancelsOnlyItsInvocation` |
 | [refresh](../../../samples/ReferenceApp/Guides/refresh.md) | Projects → Task inbox | `testInboxRefreshOrderRetryAndImport`, `testInboxPullCancelAndDismiss`, `testAdaptiveInbox` |
 | [adapters](../../../samples/ReferenceApp/Guides/adapters.md) | Explore → Digest settings | `testExistingSettingsModel` |
-| [links](../../../samples/ReferenceApp/Guides/links.md) | Open a task URL | `testLinksDismissListSheets`, `testTaskLinksAndBack`, `testTaskLinkDuringSheetAndAfterDeletion` |
+| [links](../../../samples/ReferenceApp/Guides/links.md) | Open a task URL | `testLinksDismissListSheets`, `testTaskLinksAndBack`, `testTaskLinkDuringSheetAndAfterDeletion`, `testShareExtension` |
 | [journey](../../../samples/ReferenceApp/Guides/journey.md) | Projects → Field guide → New task | `testPlannerJourney` |
 
 ## Check on a simulator or device

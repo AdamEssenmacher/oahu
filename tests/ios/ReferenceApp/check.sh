@@ -55,16 +55,23 @@ dotnet publish iOS -c Release -r ios-arm64 "-p:OahuVersion=$version" -p:EnableCo
     echo "Missing Native AOT output for ReferenceApp" >&2
     exit 1
 }
+[[ -s ShareExtension/obj/Release/net11.0-ios/ios-arm64/native/ShareExtension.o ]] || {
+    echo "Missing Native AOT output for ShareExtension" >&2
+    exit 1
+}
 for name in AdamE.Oahu AdamE.Oahu.Testing AdamE.Oahu.Build AdamE.Oahu.iOS; do
     file="$name.$version.nupkg"
     cmp "$feed/$file" "$NUGET_PACKAGES/$(echo "$name/$version/$file" | tr '[:upper:]' '[:lower:]')"
 done
 output="$work/app/iOS/bin/Release/net11.0-ios"
 for rid in iossimulator-arm64 ios-arm64; do
-    for name in Screens OahuRuntime OahuSwiftUI; do
+    # The app embeds the frameworks of its share extension's package too.
+    for name in Screens ShareScreens OahuRuntime OahuSwiftUI; do
         binary="$output/$rid/ReferenceApp.app/Frameworks/$name.framework/$name"
         [[ -s $binary ]] || { echo "Missing $binary" >&2; exit 1; }
     done
+    extension="$output/$rid/ReferenceApp.app/PlugIns/ShareExtension.appex/ShareExtension"
+    [[ -s $extension ]] || { echo "Missing $extension" >&2; exit 1; }
 done
 
 sim="$output/iossimulator-arm64/ReferenceApp.app"
