@@ -45,6 +45,9 @@ internal sealed class ComponentHarness : IDisposable
         _renderer.Show(_parent);
     }
 
+    /// <summary>Renders the parent again, which renders its components again.</summary>
+    internal void RenderParent() => _parent!.Render();
+
     /// <summary>Has the parent render without the component, so that Blazor disposes it.</summary>
     internal void Remove(Script script)
     {

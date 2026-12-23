@@ -71,6 +71,202 @@ public sealed class ComponentRenderTests
         Assert.Equal(["0"], script.Renders);
     }
 
+    // The scripted component overrides OnAfterRender without calling the base, here as in every test.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_change_that_was_rendered_and_is_then_undone_is_rendered_again(bool byParent)
+    {
+        using var harness = new ComponentHarness();
+        var state = new StateSource<int>(0);
+        var script = Observing(state);
+        harness.Show(script);
+
+        state.Set(1);
+        if (byParent)
+            harness.RenderParent();
+        else
+            script.Component!.Render();
+        state.Set(0);
+        harness.Pump.RunAll();
+
+        Assert.Equal(["0", "1", "0"], script.Renders);
+        AssertNothingWrong(harness);
+    }
+
+    [Fact]
+    public void A_change_that_the_first_render_showed_and_is_then_undone_is_rendered_again()
+    {
+        using var harness = new ComponentHarness();
+        var state = new StateSource<int>(0);
+        var script = new Script
+        {
+            OnInitialized = component =>
+            {
+                component.ObserveState(state);
+                state.Set(1);
+            },
+            Text = () => state.Current.ToString(),
+        };
+        harness.Show(script);
+
+        state.Set(0);
+        harness.Pump.RunAll();
+
+        Assert.Equal(["1", "0"], script.Renders);
+    }
+
+    [Fact]
+    public void A_change_that_the_render_after_a_delivery_showed_and_is_then_undone_is_rendered_again()
+    {
+        using var harness = new ComponentHarness();
+        var state = new StateSource<int>(0);
+        var other = new StateSource<int>(0);
+        var changed = false;
+        var changes = new Script
+        {
+            OnInitialized = component => component.ObserveState(other),
+            Text = () =>
+            {
+                if (other.Current == 1 && !changed)
+                {
+                    changed = true;
+                    state.Set(1);
+                }
+
+                return "";
+            },
+        };
+        var script = new Script
+        {
+            OnInitialized = component =>
+            {
+                component.ObserveState(state);
+                component.ObserveState(other);
+            },
+            Text = () => state.Current.ToString(),
+        };
+        harness.Show(changes, script);
+
+        other.Set(1);
+        harness.Pump.RunOne();
+        Assert.Equal(["0", "1"], script.Renders);
+        state.Set(0);
+        harness.Pump.RunAll();
+
+        Assert.Equal(["0", "1", "0"], script.Renders);
+    }
+
+    [Fact]
+    public void A_render_while_a_drain_runs_its_posted_work_is_followed_by_one_at_its_end()
+    {
+        using var harness = new ComponentHarness();
+        var state = new StateSource<int>(0);
+        var script = Observing(state);
+        harness.Show(script);
+
+        // All in one delivery turn, so nothing is posted while it runs, and the state then has nothing to deliver.
+        var events = new EventSource<int>();
+        using var subscription = events.Subscribe(new Observer(() =>
+        {
+            state.Set(1);
+            script.Component!.Render();
+            state.Set(0);
+        }));
+        events.Publish(0);
+        harness.Pump.RunOne();
+
+        Assert.Equal(["0", "1", "0"], script.Renders);
+        Assert.Equal(1, harness.Pump.Scheduled);
+    }
+
+    [Fact]
+    public void A_render_with_no_posted_work_is_not_followed_by_another()
+    {
+        using var harness = new ComponentHarness();
+        var state = new StateSource<int>(0);
+        var script = Observing(state);
+        harness.Show(script);
+
+        harness.RenderParent();
+        script.Component!.Render();
+        Assert.Equal(0, harness.Pump.Scheduled);
+        state.Set(1);
+        harness.Pump.RunAll();
+
+        Assert.Equal(["0", "0", "0", "1"], script.Renders);
+        Assert.Equal(1, harness.Pump.Scheduled);
+    }
+
+    [Fact]
+    public void Work_posted_in_every_drain_gives_at_most_one_render_in_each()
+    {
+        using var harness = new ComponentHarness();
+        var script = Observing(new StateSource<int>(0));
+        harness.Show(script);
+        var host = harness.Initializer.Host!;
+        void PostAgain() => host.TryPost(PostAgain);
+
+        PostAgain();
+        harness.RenderParent();
+        for (var drains = 1; drains <= 5; drains++)
+        {
+            harness.Pump.RunOne();
+            Assert.InRange(script.Renders.Count, 3, 2 + drains);
+        }
+    }
+
+    [Fact]
+    public void The_after_render_methods_run_as_ComponentBase_runs_them()
+    {
+        using var harness = new ComponentHarness();
+        var state = new StateSource<int>(0);
+        var calls = new List<string>();
+        var script = new Script
+        {
+            OnInitialized = component => component.ObserveState(state),
+            Text = () => state.Current.ToString(),
+            OnAfterRender = first => calls.Add("sync " + first),
+            OnAfterRenderAsync = first =>
+            {
+                calls.Add("async " + first);
+                return Task.CompletedTask;
+            },
+        };
+        harness.Show(script);
+        state.Set(1);
+        harness.Pump.RunAll();
+
+        Assert.Equal(["sync True", "async True", "sync False", "async False"], calls);
+    }
+
+    [Fact]
+    public void An_after_render_method_that_throws_does_not_lose_the_next_render()
+    {
+        using var harness = new ComponentHarness();
+        var state = new StateSource<int>(0);
+        var thrown = new ArithmeticException();
+        var script = new Script
+        {
+            OnInitialized = component => component.ObserveState(state),
+            Text = () => state.Current.ToString(),
+            OnAfterRender = _ =>
+            {
+                if (state.Current == 1)
+                    throw thrown;
+            },
+        };
+        harness.Show(script);
+
+        state.Set(1);
+        harness.RenderParent();
+        state.Set(0);
+        harness.Pump.RunAll();
+
+        Assert.Same(thrown, Assert.Single(harness.Unhandled).InnerException);
+        Assert.Equal(["0", "1", "0"], script.Renders);
+    }
+
     [Fact]
     public void Each_component_that_observes_a_source_renders_once_and_the_others_do_not()
     {
@@ -147,6 +343,110 @@ public sealed class ComponentRenderTests
         Assert.Equal(["0", "1"], script.Renders);
         harness.Pump.RunAll();
         Assert.Equal(["0", "1", "2"], script.Renders);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_parent_renders_before_the_child_it_removes(bool childFirst)
+    {
+        using var harness = new ComponentHarness();
+        var item = new StateSource<string?>("a");
+        var shown = new StateSource<bool>(true);
+        var closed = 0;
+        var child = new Script
+        {
+            OnInitialized = component => component.ObserveState(item),
+            Text = () => item.Current!.Length.ToString(),
+            OnClosed = () => closed++,
+        };
+        var parent = new Script
+        {
+            OnInitialized = component => component.ObserveState(shown),
+            Text = () => shown.Current.ToString(),
+            Child = () => shown.Current ? child : null,
+        };
+        harness.Show(parent);
+
+        if (childFirst)
+            item.Set(null);
+        shown.Set(false);
+        item.Set(null);
+        harness.Pump.RunOne();
+
+        Assert.Equal(["True", "False"], parent.Renders);
+        Assert.Equal(["1"], child.Renders);
+        Assert.Equal(1, closed);
+        AssertNothingWrong(harness);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_child_that_stays_renders_once_after_its_parent(bool childFirst)
+    {
+        using var harness = new ComponentHarness();
+        var parentState = new StateSource<int>(0);
+        var childState = new StateSource<int>(0);
+        var order = new List<string>();
+        var child = new Script
+        {
+            OnInitialized = component => component.ObserveState(childState),
+            Text = () => Logged("child " + childState.Current),
+        };
+        var parent = new Script
+        {
+            OnInitialized = component => component.ObserveState(parentState),
+            Text = () => Logged("parent " + parentState.Current),
+            Child = () => child,
+        };
+        harness.Show(parent);
+
+        (childFirst ? childState : parentState).Set(1);
+        (childFirst ? parentState : childState).Set(1);
+        harness.Pump.RunAll();
+        childState.Set(2);
+        harness.Pump.RunAll();
+
+        Assert.Equal(["parent 0", "child 0", "parent 1", "child 1", "child 2"], order);
+        AssertNothingWrong(harness);
+
+        string Logged(string text)
+        {
+            order.Add(text);
+            return text;
+        }
+    }
+
+    // The parent's render shows the child what the drain settled on, except for the change made while it rendered.
+    [Fact]
+    public void A_change_made_as_the_parent_renders_reaches_the_child_in_the_next_drain()
+    {
+        using var harness = new ComponentHarness();
+        var state = new StateSource<int>(0);
+        var child = Observing(state);
+        var parent = new Script
+        {
+            OnInitialized = component => component.ObserveState(state),
+            Text = () =>
+            {
+                if (state.Current == 1)
+                    state.Set(2);
+                return state.Current.ToString();
+            },
+            Child = () => child,
+        };
+        harness.Show(parent);
+
+        state.Set(1);
+        harness.Pump.RunOne();
+        Assert.Equal(["0", "2"], child.Renders);
+        state.Set(1);
+        state.Set(3);
+        harness.Pump.RunOne();
+
+        Assert.Equal(["0", "2", "3"], child.Renders);
+        Assert.Equal(["0", "2", "3"], parent.Renders);
     }
 
     // Case 8.
@@ -290,4 +590,15 @@ public sealed class ComponentRenderTests
     }
 
     private sealed record Row(string Key) : IOahuKeyed;
+
+    private sealed class Observer(Action onNext) : IObserver<int>
+    {
+        public void OnNext(int value) => onNext();
+
+        public void OnError(Exception error) => throw error;
+
+        public void OnCompleted()
+        {
+        }
+    }
 }

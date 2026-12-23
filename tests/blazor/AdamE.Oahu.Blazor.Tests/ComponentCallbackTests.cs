@@ -68,7 +68,8 @@ public sealed class ComponentCallbackTests
 
         Assert.Equal(["a", "b"], first);
         Assert.Empty(second);
-        Assert.Equal((2, 1), (scripts[0].Renders.Count, scripts[1].Renders.Count));
+        // The source's release is posted work as both render first, so the second renders again too, with nothing new.
+        Assert.Equal((2, 2), (scripts[0].Renders.Count, scripts[1].Renders.Count));
     }
 
     [Fact]

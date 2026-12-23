@@ -50,14 +50,20 @@ namespace AdamE.Oahu;
 /// </code>
 /// <para>
 /// <b>When it renders.</b> Sources that change together are delivered together, and the component then renders once,
-/// after the delivery, however many of them it observes. Blazor also renders it as it renders any component, such as
-/// after one of its own event handlers. <see cref="ComponentBase.ShouldRender"/> applies as usual.
+/// after the delivery, however many of them it observes. Components that change together render in the order they were
+/// created, so a parent renders before its children, and a child that the parent then leaves out does not render. Blazor also renders it as it renders any component, such as
+/// after one of its own event handlers. If Blazor renders it while the loop has work waiting, it renders once more when
+/// that work has run, because the render can show a value that is changed back before the delivery, and a change that is
+/// undone is not delivered. <see cref="ComponentBase.ShouldRender"/> applies as usual.
 /// </para>
 /// <para>
 /// <b>When the parent changes the model.</b> The component goes on observing the sources it was given first, whatever
-/// its parameters become. If the parent can replace the model, it must set <c>@key</c> to the model where it uses the
-/// component, as in <c>&lt;TaskList @key="model" Model="model" /&gt;</c>. Blazor then disposes the component and
-/// creates a new one.
+/// its parameters become. So a parent that can replace the model must set a <c>@key</c> where it uses the component, and
+/// the key must change whenever the model instance is replaced. Blazor then disposes the component and creates a new one.
+/// Blazor compares keys with <see cref="object.Equals(object)"/>, so the model itself is such a key, as in
+/// <c>&lt;TaskList @key="model" Model="model" /&gt;</c>, only if no two instances are equal, which holds for a class that
+/// does not define its own equality. If two can be equal, as with a record or a model that compares by ID, use a key that
+/// does change, such as a counter that the parent raises each time it replaces the model.
 /// </para>
 /// <para>
 /// <b>When it closes.</b> Blazor disposes the component when its parent no longer renders it. The component first stops
@@ -73,8 +79,13 @@ namespace AdamE.Oahu;
 /// Oahu fault, and other components go on.
 /// </para>
 /// </remarks>
-public abstract class OahuComponent : ComponentBase, IAsyncDisposable
+public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncDisposable
 {
+    private static long s_created;
+
+    // The place of the component's render among those at the end of a drain. Blazor creates a parent before its children.
+    private readonly long _order = Interlocked.Increment(ref s_created);
+
     // In the order observed. Holds a source while it is being subscribed to as well.
     private readonly List<Observation> _observations = [];
 
@@ -86,7 +97,11 @@ public abstract class OahuComponent : ComponentBase, IAsyncDisposable
 
     // How many Subscribe calls are on the stack. The hook waits for them, because their handles are still to come.
     private int _subscribing;
-    private bool _renderPending;
+
+    // The number of the last render asked for, and of the one that is still to come, or 0.
+    private long _renderRequests;
+    private long _pendingRender;
+    private bool _hasRendered;
 
     // Null until Closed is first read, and never disposed: it owns no timer, and a method that is still running may
     // register on the token after the component has closed.
@@ -313,6 +328,33 @@ public abstract class OahuComponent : ComponentBase, IAsyncDisposable
     }
 
     /// <summary>
+    /// Asks for another render if this one can have shown a change that is not delivered yet, and then does what
+    /// <see cref="ComponentBase"/> does. Blazor calls it after every render, whatever caused it.
+    /// </summary>
+    /// <remarks>
+    /// Implemented here, and not as an override of <see cref="ComponentBase.OnAfterRender"/>, which a subclass can
+    /// override without calling the base. The request comes first, so that a method that throws does not lose it.
+    /// </remarks>
+    Task IHandleAfterRender.OnAfterRenderAsync()
+    {
+        // The source delivers nothing if the value goes back to the one it delivered last, and this render would stay.
+        // A keyed list delivers every operation, so it needs no correction, but it is not told apart here.
+        if (_closing is null && _observations.Count > 0)
+        {
+            // This render read the values of now, so one asked for earlier has nothing more to show, as when the
+            // parent's render at the end of a drain renders the component too. What can still change asks anew.
+            _pendingRender = 0;
+            if (Initializer.Host!.HasPostedWork)
+                RequestRender();
+        }
+
+        var firstRender = !_hasRendered;
+        _hasRendered = true;
+        OnAfterRender(firstRender);
+        return OnAfterRenderAsync(firstRender);
+    }
+
+    /// <summary>
     /// Stops observing every source, cancels <see cref="Closed"/>, and then calls <see cref="OnClosedAsync"/>. Blazor
     /// calls it. A later call returns the outcome of the first.
     /// </summary>
@@ -337,7 +379,8 @@ public abstract class OahuComponent : ComponentBase, IAsyncDisposable
         {
             throw new InvalidOperationException(
                 "The component observes this source already. Call Observe once for each source, with a callback or " +
-                "without one, in OnInitialized. If the parent can replace the model, set @key to the model where the component is used.");
+                "without one, in OnInitialized. If the parent can replace the model, set a @key that changes with it " +
+                "where the component is used.");
         }
 
         var added = new Observation<TValue>(this, source, callback);
@@ -409,18 +452,24 @@ public abstract class OahuComponent : ComponentBase, IAsyncDisposable
             closing.SetException(_closeErrors.Count == 1 ? _closeErrors[0] : new AggregateException(_closeErrors));
     }
 
-    // Called by an observer, where an exception is an Oahu fault, so neither this nor what it calls may throw.
+    // An observer calls it, where an exception is an Oahu fault, so neither this nor what it calls may throw.
     private void RequestRender()
     {
-        if (!_renderPending)
-            _renderPending = TryRunAfterDrain(RenderPending);
+        if (_pendingRender != 0)
+            return;
+
+        var request = ++_renderRequests;
+        if (TryRunAfterDrain(() => RenderPending(request)))
+            _pendingRender = request;
     }
 
-    private void RenderPending()
+    private void RenderPending(long request)
     {
-        _renderPending = false;
-        if (_closing is not null)
+        // Another render took its place, or the component is gone, as when its parent's render removed it.
+        if (_pendingRender != request || _closing is not null)
             return;
+
+        _pendingRender = 0;
 
         try
         {
@@ -452,7 +501,7 @@ public abstract class OahuComponent : ComponentBase, IAsyncDisposable
         Exception refusal;
         try
         {
-            if (Initializer.Host!.TryRunAfterDrain(action))
+            if (Initializer.Host!.TryRunAfterDrain(_order, action))
                 return true;
             refusal = new InvalidOperationException("The .NET thread pool did not take the component's work.");
         }

@@ -11,7 +11,15 @@ internal sealed class Script
     /// <summary>The text of a render.</summary>
     internal Func<string> Text { get; init; } = static () => "";
 
+    /// <summary>The child a render shows, if any.</summary>
+    internal Func<Script?> Child { get; init; } = static () => null;
+
     internal Func<bool> ShouldRender { get; init; } = static () => true;
+
+    /// <summary>What an override of OnAfterRender does, which does not call the base.</summary>
+    internal Action<bool>? OnAfterRender { get; init; }
+
+    internal Func<bool, Task>? OnAfterRenderAsync { get; init; }
 
     internal Action? OnClosed { get; init; }
 
@@ -41,6 +49,9 @@ internal sealed class ScriptedComponent : OahuComponent
     internal void ObserveList<T>(IOahuKeyedList<T> list)
         where T : IOahuKeyed => Observe(list);
 
+    /// <summary>Asks Blazor for a render, as the subclass's own code can.</summary>
+    internal void Render() => StateHasChanged();
+
     internal Task DisposeAsync() => ((IAsyncDisposable)this).DisposeAsync().AsTask();
 
     protected override void OnInitialized()
@@ -56,7 +67,19 @@ internal sealed class ScriptedComponent : OahuComponent
         var text = Script.Text();
         Script.Renders.Add(text);
         builder.AddContent(0, text);
+        if (Script.Child() is { } child)
+        {
+            builder.OpenComponent<ScriptedComponent>(1);
+            builder.SetKey(child);
+            builder.AddAttribute(2, nameof(Script), child);
+            builder.CloseComponent();
+        }
     }
+
+    protected override void OnAfterRender(bool firstRender) => Script.OnAfterRender?.Invoke(firstRender);
+
+    protected override Task OnAfterRenderAsync(bool firstRender) =>
+        Script.OnAfterRenderAsync?.Invoke(firstRender) ?? Task.CompletedTask;
 
     protected override void OnClosed() => Script.OnClosed?.Invoke();
 
