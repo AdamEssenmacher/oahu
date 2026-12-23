@@ -37,7 +37,9 @@ namespace AdamE.Oahu;
 /// <para>
 /// <b>When it renders.</b> Sources that change together are delivered together, and the component then renders once,
 /// after the delivery, however many of them it observes. Blazor also renders it as it renders any component, such as
-/// after one of its own event handlers. <see cref="ComponentBase.ShouldRender"/> applies as usual.
+/// after one of its own event handlers. If Blazor renders it while the loop has work waiting, it renders once more when
+/// that work has run, because the render can show a value that is changed back before the delivery, and a change that is
+/// undone is not delivered. <see cref="ComponentBase.ShouldRender"/> applies as usual.
 /// </para>
 /// <para>
 /// <b>When the parent changes the model.</b> The component goes on observing the sources it was given first, whatever
@@ -58,7 +60,7 @@ namespace AdamE.Oahu;
 /// components go on.
 /// </para>
 /// </remarks>
-public abstract class OahuComponent : ComponentBase, IAsyncDisposable
+public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncDisposable
 {
     // In the order observed. Holds a source while it is being subscribed to as well.
     private readonly List<Observation> _observations = [];
@@ -72,6 +74,7 @@ public abstract class OahuComponent : ComponentBase, IAsyncDisposable
     // How many Subscribe calls are on the stack. The hook waits for them, because their handles are still to come.
     private int _subscribing;
     private bool _renderPending;
+    private bool _hasRendered;
 
     /// <summary>Creates the component. Blazor calls it.</summary>
     /// <exception cref="InvalidOperationException">
@@ -170,6 +173,27 @@ public abstract class OahuComponent : ComponentBase, IAsyncDisposable
     }
 
     /// <summary>
+    /// Asks for another render if this one can have shown a change that is not delivered yet, and then does what
+    /// <see cref="ComponentBase"/> does. Blazor calls it after every render, whatever caused it.
+    /// </summary>
+    /// <remarks>
+    /// Implemented here, and not as an override of <see cref="ComponentBase.OnAfterRender"/>, which a subclass can
+    /// override without calling the base. The request comes first, so that a method that throws does not lose it.
+    /// </remarks>
+    Task IHandleAfterRender.OnAfterRenderAsync()
+    {
+        // The source delivers nothing if the value goes back to the one it delivered last, and this render would stay.
+        // A keyed list delivers every operation, so it needs no correction, but it is not told apart here.
+        if (_closing is null && _observations.Count > 0 && Initializer.Host!.HasPostedWork)
+            RequestRender();
+
+        var firstRender = !_hasRendered;
+        _hasRendered = true;
+        OnAfterRender(firstRender);
+        return OnAfterRenderAsync(firstRender);
+    }
+
+    /// <summary>
     /// Stops observing every source, and then calls <see cref="OnClosedAsync"/>. Blazor calls it. A later call returns
     /// the outcome of the first.
     /// </summary>
@@ -256,7 +280,7 @@ public abstract class OahuComponent : ComponentBase, IAsyncDisposable
             closing.SetException(_closeErrors.Count == 1 ? _closeErrors[0] : new AggregateException(_closeErrors));
     }
 
-    // Called by an observer, where an exception is an Oahu fault, so neither this nor what it calls may throw.
+    // An observer calls it, where an exception is an Oahu fault, so neither this nor what it calls may throw.
     private void RequestRender()
     {
         if (!_renderPending)

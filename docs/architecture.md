@@ -791,7 +791,7 @@ Razor does not see an `IObservable` change, so a component derives from [`OahuCo
 
 - creates the loop, and reports each failure to the app's handler, or to standard output without one, which does not show Blazor's error UI, since the app survives a failure. It always writes a fault to standard error, then gives it to the app's handler, because the page stays after the .NET runtime ends;
 - runs posted work on the .NET thread pool, which single-threaded WebAssembly runs on its one thread. It schedules one drain at a time, and work posted during a drain waits for the next one;
-- renders a component once after a delivery, however many of the sources it observes changed. An observer only marks its component, and the marked components render at the end of the drain, when its posted work has run;
+- renders a component once after a delivery, however many of the sources it observes changed. An observer only marks its component, and the marked components render at the end of the drain, when its posted work has run. If Blazor renders a component while posted work waits or runs, as after a parent's render, the component renders again at the end of that drain: a change can be shown and then undone, and an undone change is not delivered;
 - gives Blazor what a component throws as it renders, for its error boundary or its handling of an unhandled exception, which shows its error UI. It is not a fault, and the other components go on;
 - unsubscribes a component from every source when Blazor disposes it, and then calls its `OnClosedAsync`, which calls `OnClosed`, where a component disposes a view model it owns;
 - must not let an exception of a component or of Blazor leave an observer, where it would be a fault;
