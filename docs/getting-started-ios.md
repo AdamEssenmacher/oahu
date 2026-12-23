@@ -74,4 +74,16 @@ dotnet publish iOS -c Release -r ios-arm64 -p:EnableCodeSigning=false -p:BuildIp
 
 Increment should change 41 to 42. Reset should restore 41. The last command checks Native AOT compilation without signing. For a phone, use your own registered app identifier and signing profile and omit the signing override. Keep `PublishAot` conditional on the app's device build so it does not propagate to the contracts library.
 
-The build generates the C# exporter, Swift model and provider, then supplies both runtime frameworks. If Swift cannot see the model, check the library reference and Screens path, then build the .NET app before opening the Swift package. Continue with [tabs and child mounts](../samples/ReferenceApp/Guides/tabs.md) or [test the counter](getting-started-testing.md). For the model behind these pieces, read [How Oahu fits together](concepts.md).
+The build generates the C# exporter, Swift model and provider, then supplies both runtime frameworks. If Swift cannot see the model, check the library reference and Screens path, then build the .NET app before opening the Swift package. If the app freezes, see [below](#if-the-app-freezes-instead-of-crashing). Continue with [tabs and child mounts](../samples/ReferenceApp/Guides/tabs.md) or [test the counter](getting-started-testing.md). For the model behind these pieces, read [How Oahu fits together](concepts.md).
+
+## If the app freezes instead of crashing
+
+A mistake in your own Swift, such as unwrapping a nil with `!`, an array index out of range or your own `fatalError`, normally ends the app. On Apple silicon under CoreCLR, it can instead leave the app frozen, with one thread using a processor core, until [dotnet/runtime#138266](https://github.com/dotnet/runtime/issues/138266) is fixed. This was measured on the iOS simulator, not on a phone. Look for a line with `Fatal error:` in the app's console output: Swift writes it before the freeze, when it has a message.
+
+With the environment variable `PAL_MachExceptionMode` set to `2` in the app's environment, the same mistake ends the app. The issue says that this setting turns off managed debugging, which was not tested here. Oahu does not set it. For a simulator launch, `simctl` passes on a variable that starts with `SIMCTL_CHILD_`:
+
+```sh
+SIMCTL_CHILD_PAL_MachExceptionMode=2 xcrun simctl launch --console-pty booted com.adamessenmacher.oahu.referenceapp
+```
+
+Oahu's own Swift is not affected when it stops the app for a broken rule: it [ends the process](architecture.md#how-a-swift-stop-ends-the-process) with its message.

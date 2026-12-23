@@ -14,7 +14,7 @@ extension OahuConnection {
     /// A missing replay, a stream that ends or a screen that closes during it, and a value that does not decode are
     /// faults, as for every stream. In an app a fault stops the process, so `openState` returns only with a value. If a
     /// fault has stopped the connection when the port returns, which happens only where a test's stop returns, it
-    /// traps.
+    /// ends the process.
     public func openState<V>(
         _ stream: Int32, read: @escaping (inout OahuReader) throws(OahuFormatError) -> V
     ) -> OahuOpened<V> {
@@ -56,7 +56,7 @@ extension OahuConnection {
                 }))
         // A fault during this open, or before it, leaves the connection stopped; only a test's stop returns here.
         guard !isClosed, let initial = target.takeInitial() else {
-            fatalError(
+            endProcess(
                 "Stream \(stream) has no current value: the connection had stopped on a fault when it was opened.")
         }
         return OahuOpened(initial: initial, target: target)
@@ -82,7 +82,7 @@ public struct OahuOpened<Value> {
     /// stream's change, the held value is applied at once, ahead of the messages that arrived after that change. Once
     /// the stream's unsubscribe has begun, or the screen has closed, `apply` is not called again, not even with the
     /// held value. The connection keeps `apply` until then, so it should capture its model weakly. Registering a second
-    /// function for the same stream is a programming error and traps.
+    /// function for the same stream is a programming error and ends the process.
     @MainActor
     public func onChange(_ apply: @escaping @MainActor (Value) -> Void) {
         target.register(apply)
@@ -139,8 +139,7 @@ final class StateTarget<Value> {
     }
 
     func register(_ apply: @escaping @MainActor (Value) -> Void) {
-        // fatalError, not precondition, so an optimized build still says why it stopped.
-        guard !registered else { fatalError("onChange was registered twice for stream \(stream).") }
+        guard !registered else { endProcess("onChange was registered twice for stream \(stream).") }
         registered = true
         guard !ended else { return }
         self.apply = apply

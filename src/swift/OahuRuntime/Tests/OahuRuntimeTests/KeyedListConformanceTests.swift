@@ -353,15 +353,15 @@ struct KeyedListConformanceTests {
     #if compiler(>=6.2) && os(macOS)
     /// A replay that breaks a rule stops the opener, so each case runs in a process of its own.
     @Test func replayMustStartWithClearAndAppendEachRowInOrder() async {
-        let noClear = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let noClear = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run { openWithReplay([.insert(index: 0, item: TaskRow("a"))]) }
         }
-        let clearAgain = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let clearAgain = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run {
                 openWithReplay([.clear, .insert(index: 0, item: TaskRow("a")), .clear])
             }
         }
-        let notAtTheEnd = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let notAtTheEnd = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run {
                 openWithReplay([.clear, .insert(index: 0, item: TaskRow("a")), .insert(index: 0, item: TaskRow("b"))])
             }

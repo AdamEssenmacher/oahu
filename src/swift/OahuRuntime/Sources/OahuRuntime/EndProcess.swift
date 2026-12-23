@@ -1,0 +1,28 @@
+import Foundation
+
+/// Ends the process for a broken rule, after writing `message` to standard error on the line `fatalError` writes:
+/// the caller's file and line, `Fatal error:` and the message.
+///
+/// Every stop this module makes on purpose goes through it, and none through `fatalError`, `precondition` or another
+/// trap. A trap does not end every process: on arm64 under CoreCLR, a trap instruction that native code runs on a .NET
+/// thread leaves the thread spinning inside the runtime's exception handling, so the app freezes instead of ending
+/// (https://github.com/dotnet/runtime/issues/138266). `abort()` ends the process there as everywhere else.
+///
+/// The SwiftUI library has the same function in a file of the same name, so that the runtime exports
+/// nothing for it.
+/// Keep the two alike.
+@inline(never)
+func endProcess(_ message: String, file: StaticString = #fileID, line: UInt = #line) -> Never {
+    // Written straight to the descriptor, so nothing is left in a buffer that abort() would drop.
+    var rest = Array("\(file):\(line): Fatal error: \(message)\n".utf8)[...]
+    while !rest.isEmpty {
+        let written = rest.withUnsafeBytes { write(STDERR_FILENO, $0.baseAddress, $0.count) }
+        if written > 0 {
+            rest = rest.dropFirst(written)
+        } else if written == 0 || errno != EINTR {
+            // Standard error is closed or takes nothing more. The process ends all the same.
+            break
+        }
+    }
+    abort()
+}

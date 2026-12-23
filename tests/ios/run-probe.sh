@@ -237,8 +237,11 @@ bounded "$timeout" xcrun simctl launch --console-pty "$device" "$bundle_id" "$@"
 # which puts the time, the process name and its process and thread IDs before each line. The time may end in
 # a UTC offset, such as -0800.
 tr -d '\r' < "$work/console.txt"
+# Swift puts the source file and line before the message it stops with, as in "Module/File.swift:12: Fatal error: ",
+# which are removed too, so a pass line does not name a line number.
 lines=$(tr -d '\r' < "$work/console.txt" |
-    sed -E 's/^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]+([+-][0-9]{4})? [^[]+\[[0-9]+:[0-9a-f]+\] //')
+    sed -E -e 's/^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]+([+-][0-9]{4})? [^[]+\[[0-9]+:[0-9a-f]+\] //' \
+        -e 's/^[^ :]+\.swift:[0-9]+: (Fatal error: )/\1/')
 
 if grep -q '^FAIL' <<< "$lines"; then
     echo "$bundle_id reported a failure." >&2

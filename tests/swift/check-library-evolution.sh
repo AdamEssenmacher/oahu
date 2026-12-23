@@ -98,13 +98,9 @@ if [[ $faults != "$expected_faults" ]]; then
     echo "$expected_faults" >&2
     exit 1
 fi
-# The runtime's stops end the process with the trap instruction's signal: SIGTRAP on arm64, SIGILL on x86_64. Any other
-# end, a crash on another signal included, is not the stop.
-case ${target%%-*} in
-    arm64) stop_status=$(( 128 + 5 )) ;;
-    x86_64) stop_status=$(( 128 + 4 )) ;;
-    *) echo "No stop status is known for ${target%%-*}." >&2; exit 1 ;;
-esac
+# The runtime's stops end the process with abort(), whose signal is SIGABRT. Any other end is not the stop: neither a
+# crash on another signal nor a trap, which hangs a .NET app on arm64.
+stop_status=$(( 128 + 6 ))
 failed=0
 for fault in $faults; do
     status=0

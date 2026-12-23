@@ -80,4 +80,20 @@ struct CapturedTests {
         #expect(message { () throws(CapturedValueError) in _ = try _OahuCaptured.decodeRows(text, readRow: readRow) } ==
             "A preview's keyed list is not a replay: a clear, then an insert of each row at the end.")
     }
+
+    #if compiler(>=6.2) && os(macOS)
+    @Test func aValueThatDoesNotDecodeEndsTheProcess() async {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
+            _ = _OahuCaptured.value("not base64!", read: readInt)
+        }
+        expectStop(result, "A preview's value is not base64.")
+    }
+
+    @Test func rowsThatDoNotDecodeEndTheProcess() async {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
+            _ = _OahuCaptured.rows("not base64!", readRow: readRow)
+        }
+        expectStop(result, "A preview's value is not base64.")
+    }
+    #endif
 }
