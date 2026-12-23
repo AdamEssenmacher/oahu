@@ -93,7 +93,7 @@ The Kotlin runtime, the Kotlin emitter and the Android host build on the shared 
 
 ## Browser
 
-These milestones add a host for a standalone Blazor WebAssembly app on .NET 11, single-threaded. A Razor component is C#, so it reads a view model's contract interfaces directly: there is no generated model, no wire format and no exporter between a component and the view model. The host supplies the loop of the browser's thread, a component base that renders when the view model changes, and mounts for child screens. The view models an app shows on iOS and Android can then be shown in a browser too. They are planned in small pull requests the same way.
+These milestones add a host for a standalone, single-threaded Blazor WebAssembly app on .NET 11. A Razor component is C#, so it reads a view model's contract interfaces directly: there is no generated model, no wire format and no exporter between a component and the view model. The host supplies the loop of the browser's thread, a component base that renders when the view model changes, and mounts for child screens. The view models an app shows on iOS and Android can then be shown in a browser too. These milestones are planned in small pull requests the same way.
 
 The work lands on the `blazor-host` branch, which follows `main`. Until that branch merges to `main`, a checked box in this section means the work is merged to `blazor-host`.
 
