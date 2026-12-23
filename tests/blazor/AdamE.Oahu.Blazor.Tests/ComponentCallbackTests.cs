@@ -3,6 +3,7 @@ using Xunit;
 namespace AdamE.Oahu.Blazor.Tests;
 
 /// <summary>The callbacks an <see cref="OahuComponent"/> gives with the events and states it observes.</summary>
+[Collection(ConsoleOutput.Collection)]
 public sealed class ComponentCallbackTests
 {
     [Fact]
@@ -222,6 +223,118 @@ public sealed class ComponentCallbackTests
         Assert.Equal(["a", "closed 1", "callback ends"], steps);
         Assert.Single(script.Renders);
         Assert.Equal(["a", "b"], others);
+        AssertNothingWrong(harness);
+    }
+
+    [Fact]
+    public void A_callback_does_not_run_once_the_parent_has_rendered_without_the_component()
+    {
+        using var harness = new ComponentHarness();
+        var events = new EventSource<int>();
+        var heard = new List<int>();
+        var removed = Hearing(events, heard);
+        var removes = new Script
+        {
+            OnInitialized = component => component.ObserveEvents(events, _ => harness.Remove(removed)),
+        };
+        harness.Show(removes, removed);
+
+        events.Publish(1);
+        harness.Pump.RunAll();
+
+        Assert.Empty(heard);
+        Assert.Single(removed.Renders);
+        AssertNothingWrong(harness);
+    }
+
+    [Fact]
+    public void What_the_callbacks_of_a_drain_set_is_rendered_by_the_parent_first()
+    {
+        using var harness = new ComponentHarness();
+        var childEvents = new EventSource<int>();
+        var parentEvents = new EventSource<int>();
+        var item = "a";
+        var shown = true;
+        var child = new Script
+        {
+            OnInitialized = component => component.ObserveEvents(childEvents, _ => item = null!),
+            Text = () => item.Length.ToString(),
+        };
+        var parent = new Script
+        {
+            OnInitialized = component => component.ObserveEvents(parentEvents, _ => shown = false),
+            Text = () => shown.ToString(),
+            Child = () => shown ? child : null,
+        };
+        harness.Show(parent);
+
+        childEvents.Publish(1);
+        parentEvents.Publish(1);
+        harness.Pump.RunAll();
+
+        Assert.Equal(["True", "False"], parent.Renders);
+        Assert.Equal(["1"], child.Renders);
+        AssertNothingWrong(harness);
+    }
+
+    [Fact]
+    public void A_state_with_a_callback_that_is_changed_back_after_a_render_is_rendered_again()
+    {
+        using var harness = new ComponentHarness();
+        var state = new StateSource<int>(0);
+        var heard = new List<int>();
+        var script = new Script
+        {
+            OnInitialized = component => component.ObserveState(state, heard.Add),
+            Text = () => state.Current.ToString(),
+        };
+        harness.Show(script);
+
+        state.Set(1);
+        harness.RenderParent();
+        state.Set(0);
+        harness.Pump.RunAll();
+
+        Assert.Empty(heard);
+        Assert.Equal(["0", "1", "0"], script.Renders);
+    }
+
+    // The callback removes its own component, or another observer does before the drain ends.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void What_a_callback_threw_goes_to_standard_error_if_its_component_has_closed(bool byAnother)
+    {
+        using var harness = new ComponentHarness();
+        var events = new EventSource<int>();
+        Script? script = null;
+        script = new Script
+        {
+            OnInitialized = component => component.ObserveEvents(events, _ =>
+            {
+                if (!byAnother)
+                    harness.Remove(script!);
+                throw new ArithmeticException("private");
+            }),
+        };
+        var other = new Script
+        {
+            OnInitialized = component => component.ObserveEvents(events, _ =>
+            {
+                if (byAnother)
+                    harness.Remove(script);
+            }),
+        };
+        harness.Show(script, other);
+        using var console = new ConsoleOutput();
+
+        events.Publish(1);
+        harness.Pump.RunAll();
+
+        Assert.Equal(
+            "Blazor was not given an exception of an Oahu component that had closed: System.ArithmeticException" +
+            Environment.NewLine,
+            console.Error);
         AssertNothingWrong(harness);
     }
 

@@ -3,6 +3,7 @@ using Xunit;
 namespace AdamE.Oahu.Blazor.Tests;
 
 /// <summary>How an <see cref="OahuComponent"/> registers its sources, and what its disposal does.</summary>
+[Collection(ConsoleOutput.Collection)]
 public sealed class ComponentLifetimeTests
 {
     [Fact]
@@ -83,7 +84,7 @@ public sealed class ComponentLifetimeTests
 
     // Case 7. ShouldRender is the first thing a render asks.
     [Fact]
-    public void A_render_and_an_error_pending_at_disposal_do_nothing()
+    public void A_render_pending_at_disposal_does_nothing_and_an_error_goes_to_standard_error()
     {
         using var harness = new ComponentHarness();
         var stub = new StubState();
@@ -97,6 +98,7 @@ public sealed class ComponentLifetimeTests
         stub.Observer!.OnNext(1);
         stub.Observer.OnError(new ArithmeticException());
         asked = 0;
+        using var console = new ConsoleOutput();
 
         // Directly, so that Blazor still has the component and would render it.
         Assert.True(script.Component!.DisposeAsync().IsCompletedSuccessfully);
@@ -105,6 +107,10 @@ public sealed class ComponentLifetimeTests
         Assert.Equal(0, asked);
         Assert.Single(script.Renders);
         Assert.Empty(harness.Unhandled);
+        Assert.Equal(
+            "Blazor was not given an exception of an Oahu component that had closed: System.ArithmeticException" +
+            Environment.NewLine,
+            console.Error);
     }
 
     // Case 2.

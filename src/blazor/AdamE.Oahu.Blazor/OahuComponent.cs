@@ -76,7 +76,8 @@ namespace AdamE.Oahu;
 /// <para>
 /// <b>What throws.</b> What the component throws as it renders, or in a callback, goes to the enclosing error
 /// boundary, or to Blazor's handling of an unhandled exception if there is none, as for any component. It is not an
-/// Oahu fault, and other components go on.
+/// Oahu fault, and other components go on. If the component has closed before Blazor could be told what a callback
+/// threw, the exception's type is written to standard error, for which Blazor shows its error UI.
 /// </para>
 /// </remarks>
 public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncDisposable
@@ -490,8 +491,11 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
 
         void Dispatch()
         {
+            // Blazor shows an exception only for a component it still has.
             if (_closing is null)
                 _ = DispatchAsync(error);
+            else
+                WriteUnhandled("Blazor was not given an exception of an Oahu component that had closed", error);
         }
     }
 
@@ -514,8 +518,7 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
         return false;
     }
 
-    // Never throws. If Blazor's own handling throws, neither an error boundary nor Blazor has shown the exception. So it
-    // goes to standard error, for which Blazor shows its error UI, as it does for any exception that nothing handled.
+    // Never throws. If Blazor's own handling throws, neither an error boundary nor Blazor has shown the exception.
     private async Task DispatchAsync(Exception exception)
     {
         try
@@ -524,11 +527,16 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
         }
         catch (Exception failure)
         {
-            Console.Error.WriteLine(
+            WriteUnhandled(
                 "Blazor could not handle an exception of an Oahu component, " +
-                OahuExceptionDescription.TypeName(exception) + ": " + OahuExceptionDescription.TypeName(failure));
+                OahuExceptionDescription.TypeName(exception),
+                failure);
         }
     }
+
+    // To standard error, for which Blazor shows its error UI, as it does for any exception that nothing handled.
+    private static void WriteUnhandled(string what, Exception exception) =>
+        Console.Error.WriteLine(what + ": " + OahuExceptionDescription.TypeName(exception));
 
     // One source, from just before its Subscribe call.
     private abstract class Observation(object source)
