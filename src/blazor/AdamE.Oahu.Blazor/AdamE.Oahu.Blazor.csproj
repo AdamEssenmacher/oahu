@@ -11,7 +11,7 @@
         <!-- Not packed yet: a later pull request adds the package, with the release scripts' lists of packages. -->
         <IsPackable>false</IsPackable>
         <PackageId>AdamE.Oahu.Blazor</PackageId>
-        <Description>Oahu for .NET (One App, Host-native UIs): the Blazor host, which runs the Oahu loop in a standalone, single-threaded Blazor WebAssembly app.</Description>
+        <Description>Oahu for .NET (One App, Host-native UIs): the Blazor host, which runs the Oahu loop in a standalone, single-threaded Blazor WebAssembly app, and the base class of a Razor component that shows a view model.</Description>
     </PropertyGroup>
 
     <ItemGroup>
@@ -23,6 +23,7 @@
         <ProjectReference Include="../../core/AdamE.Oahu/AdamE.Oahu.csproj" />
         <Compile Include="../../hosts/OahuExceptionDescription.cs" Link="OahuExceptionDescription.cs" />
         <InternalsVisibleTo Include="AdamE.Oahu.Blazor.Tests" />
+        <PackageReference Include="Microsoft.AspNetCore.Components" />
         <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
     </ItemGroup>
 

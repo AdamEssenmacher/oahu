@@ -1,0 +1,58 @@
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Rendering;
+
+namespace AdamE.Oahu.Blazor.Tests;
+
+/// <summary>What a <see cref="ScriptedComponent"/> does, and what it did.</summary>
+internal sealed class Script
+{
+    internal Action<ScriptedComponent>? OnInitialized { get; init; }
+
+    /// <summary>The text of a render.</summary>
+    internal Func<string> Text { get; init; } = static () => "";
+
+    internal Func<bool> ShouldRender { get; init; } = static () => true;
+
+    internal Action? OnClosed { get; init; }
+
+    /// <summary>Replaces the call of <see cref="OnClosed"/>, as an override of OnClosedAsync does.</summary>
+    internal Func<ValueTask>? OnClosedAsync { get; init; }
+
+    /// <summary>The text of each render so far.</summary>
+    internal List<string> Renders { get; } = [];
+
+    /// <summary>The component, once Blazor has initialized it.</summary>
+    internal ScriptedComponent? Component { get; set; }
+}
+
+internal sealed class ScriptedComponent : OahuComponent
+{
+    [Parameter]
+    public Script Script { get; set; } = new();
+
+    internal void ObserveState<T>(IOahuState<T> state) => Observe(state);
+
+    internal void ObserveList<T>(IOahuKeyedList<T> list)
+        where T : IOahuKeyed => Observe(list);
+
+    internal Task DisposeAsync() => ((IAsyncDisposable)this).DisposeAsync().AsTask();
+
+    protected override void OnInitialized()
+    {
+        Script.Component = this;
+        Script.OnInitialized?.Invoke(this);
+    }
+
+    protected override bool ShouldRender() => Script.ShouldRender();
+
+    protected override void BuildRenderTree(RenderTreeBuilder builder)
+    {
+        var text = Script.Text();
+        Script.Renders.Add(text);
+        builder.AddContent(0, text);
+    }
+
+    protected override void OnClosed() => Script.OnClosed?.Invoke();
+
+    protected override ValueTask OnClosedAsync() => Script.OnClosedAsync?.Invoke() ?? base.OnClosedAsync();
+}

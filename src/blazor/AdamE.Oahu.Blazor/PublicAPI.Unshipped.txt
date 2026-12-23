@@ -1,4 +1,8 @@
 #nullable enable
+AdamE.Oahu.OahuComponent
+AdamE.Oahu.OahuComponent.OahuComponent() -> void
+AdamE.Oahu.OahuComponent.Observe<T>(AdamE.Oahu.IOahuKeyedList<T>! list) -> void
+AdamE.Oahu.OahuComponent.Observe<T>(AdamE.Oahu.IOahuState<T>! state) -> void
 AdamE.Oahu.OahuHostOptions
 AdamE.Oahu.OahuHostOptions.OahuHostOptions() -> void
 AdamE.Oahu.OahuHostOptions.OnFailure.get -> System.Action<AdamE.Oahu.Hosting.OahuFailure!>?
@@ -10,3 +14,5 @@ AdamE.Oahu.OahuHostOptions.OnTrace.init -> void
 AdamE.Oahu.OahuScreens
 static AdamE.Oahu.OahuScreens.Initialize() -> void
 static AdamE.Oahu.OahuScreens.Initialize(AdamE.Oahu.OahuHostOptions! options) -> void
+virtual AdamE.Oahu.OahuComponent.OnClosed() -> void
+virtual AdamE.Oahu.OahuComponent.OnClosedAsync() -> System.Threading.Tasks.ValueTask

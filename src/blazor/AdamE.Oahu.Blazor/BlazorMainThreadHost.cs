@@ -13,6 +13,10 @@ namespace AdamE.Oahu.Blazor;
 /// action posted while a drain runs schedules the next one and waits for it.
 /// </para>
 /// <para>
+/// A drain ends with the actions given to <see cref="TryRunAfterDrain"/>, once all of its posted actions have run. The
+/// components' renders are run there, so that a render reads what the whole drain settled on.
+/// </para>
+/// <para>
 /// On single-threaded WebAssembly the pool has no thread of its own. Queuing a work item asks the browser for a later
 /// task of its event loop, and the pool runs its work items there, on the one thread. The pool runs several work items
 /// in one such task while its time slice lasts, so a drain that a drain scheduled is a later work item, and not always
@@ -36,6 +40,11 @@ internal sealed class BlazorMainThreadHost : IOahuDispatcher, IOahuFaultSink, IO
     // The queued actions, and whether a drain that has not started is scheduled for them. Under _lock.
     private readonly Queue<Action> _actions = new();
     private bool _drainScheduled;
+
+    // What runs at the end of a drain, and whether one is running its posted actions, so that its end is still to come.
+    // Under _lock.
+    private readonly Queue<Action> _afterDrain = new();
+    private bool _draining;
 
     internal BlazorMainThreadHost(OahuHostOptions? options)
         : this(options, OahuLoop.EndProcess, Environment.FailFast)
@@ -76,17 +85,34 @@ internal sealed class BlazorMainThreadHost : IOahuDispatcher, IOahuFaultSink, IO
         {
             // Scheduled before the action is queued, so a refusal leaves nothing to take back. The drain needs the
             // lock, so it cannot start before the action is queued.
-            if (!_drainScheduled)
-            {
-                if (!_schedule(this))
-                    return false;
-                _drainScheduled = true;
-            }
-
+            if (!TryScheduleDrain())
+                return false;
             _actions.Enqueue(action);
             return true;
         }
     }
+
+    /// <summary>
+    /// Runs the action at the end of the drain that is running, after the last of its posted actions, or, outside a
+    /// drain, at the end of the next one. An action given by one that runs at a drain's end waits for the next drain.
+    /// </summary>
+    /// <returns>
+    /// False, or an exception, only when the pool does not take the drain the action needs, as for
+    /// <see cref="TryPost"/>. While a drain runs its posted actions, the action is always taken.
+    /// </returns>
+    internal bool TryRunAfterDrain(Action action)
+    {
+        lock (_lock)
+        {
+            if (!_draining && !TryScheduleDrain())
+                return false;
+            _afterDrain.Enqueue(action);
+            return true;
+        }
+    }
+
+    // Under _lock.
+    private bool TryScheduleDrain() => _drainScheduled || (_drainScheduled = _schedule(this));
 
     // One drain. The pool calls it.
     void IThreadPoolWorkItem.Execute()
@@ -95,14 +121,28 @@ internal sealed class BlazorMainThreadHost : IOahuDispatcher, IOahuFaultSink, IO
         lock (_lock)
         {
             _drainScheduled = false;
+            _draining = true;
             batch = _actions.Count;
         }
 
+        Run(_actions, batch);
+
+        lock (_lock)
+        {
+            _draining = false;
+            batch = _afterDrain.Count;
+        }
+
+        Run(_afterDrain, batch);
+    }
+
+    private void Run(Queue<Action> actions, int batch)
+    {
         for (; batch > 0; batch--)
         {
             Action action;
             lock (_lock)
-                action = _actions.Dequeue();
+                action = actions.Dequeue();
 
             try
             {
@@ -135,8 +175,8 @@ internal sealed class BlazorMainThreadHost : IOahuDispatcher, IOahuFaultSink, IO
     internal static void LogFault(Exception cause) =>
         Console.Error.WriteLine("An Oahu fault ends the app: " + OahuExceptionDescription.Describe(cause));
 
-    // A backstop for a posted action that throws. The loop's actions catch what the code they run throws and raise it
-    // as a fault, so this is reached only through a defect of the core's. It is kept because the fault sink would not
+    // A backstop for an action that throws. The loop's actions catch what the code they run throws and raise it as a
+    // fault, and a component's give it to Blazor, so this is reached only through a defect of the core's or the host's. It is kept because the fault sink would not
     // see an exception that leaves a work item, and the rest of the batch would never run. It does what the loop does
     // with a fault: the fault sink has it, and if the sink throws, the process ends with a fail-fast that names the
     // fault's type and what the sink threw.

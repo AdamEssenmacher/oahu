@@ -1,0 +1,390 @@
+using AdamE.Oahu.Blazor;
+using Microsoft.AspNetCore.Components;
+
+namespace AdamE.Oahu;
+
+/// <summary>
+/// The base class of a Razor component that shows a view model: it renders again after a state, an editable or a keyed
+/// list it observes has changed, and stops observing when Blazor disposes it.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Take the view model's contract as a parameter, call <see cref="Observe{T}(IOahuState{T})"/> or
+/// <see cref="Observe{T}(IOahuKeyedList{T})"/> in <see cref="ComponentBase.OnInitialized"/>, once for each source the
+/// markup reads, and use the view model directly in the markup: read <see cref="IOahuState{T}.Current"/> and
+/// <see cref="IOahuKeyedList{T}.Items"/>, propose an edit with <see cref="IOahuEditable{T}.Edit"/>, and call the
+/// contract's methods. Nothing is copied, so a render always shows the values of that moment.
+/// </para>
+/// <code>
+/// @inherits OahuComponent
+///
+/// &lt;input @bind:get="Model.Title.Current" @bind:set="Model.Title.Edit" /&gt;
+/// @foreach (var row in Model.Rows.Items)
+/// {
+///     &lt;p @key="row.Key"&gt;@row.Text&lt;/p&gt;
+/// }
+///
+/// @code {
+///     [Parameter, EditorRequired] public required ITasksViewModel Model { get; set; }
+///
+///     protected override void OnInitialized()
+///     {
+///         Observe(Model.Title);
+///         Observe(Model.Rows);
+///     }
+/// }
+/// </code>
+/// <para>
+/// <b>When it renders.</b> Sources that change together are delivered together, and the component then renders once,
+/// after the delivery, however many of them it observes. Blazor also renders it as it renders any component, such as
+/// after one of its own event handlers. <see cref="ComponentBase.ShouldRender"/> applies as usual.
+/// </para>
+/// <para>
+/// <b>When the parent changes the model.</b> The component goes on observing the sources it was given first, whatever
+/// its parameters become. If the parent can replace the model, it must set <c>@key</c> to the model where it uses the
+/// component, as in <c>&lt;TaskList @key="model" Model="model" /&gt;</c>. Blazor then disposes the component and
+/// creates a new one.
+/// </para>
+/// <para>
+/// <b>When it closes.</b> Blazor disposes the component when its parent no longer renders it. The component first stops
+/// observing every source, and then calls <see cref="OnClosedAsync"/>, which calls <see cref="OnClosed"/>. Override one
+/// of the two to clean up, and to dispose a view model that the component created itself. Do not implement
+/// <see cref="IDisposable"/> in a subclass: Blazor would never call it, so the constructor throws. Do not implement
+/// <see cref="IAsyncDisposable"/> again either: that replaces this class's disposal, and nothing checks for it.
+/// </para>
+/// <para>
+/// <b>What throws.</b> What the component throws as it renders goes to the enclosing error boundary, or to Blazor's
+/// handling of an unhandled exception if there is none, as for any component. It is not an Oahu fault, and other
+/// components go on.
+/// </para>
+/// </remarks>
+public abstract class OahuComponent : ComponentBase, IAsyncDisposable
+{
+    // In the order observed. Holds a source while it is being subscribed to as well.
+    private readonly List<Observation> _observations = [];
+
+    // What the unsubscribes and the hook threw.
+    private readonly List<Exception> _closeErrors = [];
+
+    // Completes when the component has closed. Not null once its disposal has begun.
+    private TaskCompletionSource? _closing;
+
+    // How many Subscribe calls are on the stack. The hook waits for them, because their handles are still to come.
+    private int _subscribing;
+    private bool _renderPending;
+
+    /// <summary>Creates the component. Blazor calls it.</summary>
+    /// <exception cref="InvalidOperationException">
+    /// The subclass implements <see cref="IDisposable"/>, whose <see cref="IDisposable.Dispose"/> Blazor would never
+    /// call.
+    /// </exception>
+    protected OahuComponent()
+    {
+        if (this is IDisposable)
+        {
+            throw new InvalidOperationException(
+                GetType() + " derives from OahuComponent and implements IDisposable. Blazor calls only DisposeAsync " +
+                "on a component that has both, so its Dispose would never run. Override OnClosed instead.");
+        }
+    }
+
+    /// <summary>The app's initializer. Only a test gives a component another one, before it observes anything.</summary>
+    internal LoopInitializer Initializer { get; set; } = OahuScreens.Initializer;
+
+    /// <summary>Renders the component again after each delivery of a change to a state or an editable.</summary>
+    /// <remarks>
+    /// Call it in <see cref="ComponentBase.OnInitialized"/>, once for each source. The value the state has then needs
+    /// no render of its own, because the component's first render follows. It creates the app's loop, as
+    /// <see cref="OahuScreens.Initialize()"/> does, if nothing has yet.
+    /// </remarks>
+    /// <typeparam name="T">The type of the state's value.</typeparam>
+    /// <param name="state">The state, or the editable, to observe.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="state"/> is null.</exception>
+    /// <exception cref="ObjectDisposedException">The component has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The component observes this source already; or the thread has a loop that <see cref="OahuScreens"/> did not
+    /// create.
+    /// </exception>
+    /// <exception cref="PlatformNotSupportedException">
+    /// The app does not run in a browser, or runs there on the multithreaded WebAssembly runtime.
+    /// </exception>
+    protected void Observe<T>(IOahuState<T> state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        ObserveSource(state);
+    }
+
+    /// <summary>Renders the component again after each delivery of changes to a keyed list.</summary>
+    /// <remarks>
+    /// Call it in <see cref="ComponentBase.OnInitialized"/>, once for each source. The rows the list has then need no
+    /// render of their own, because the component's first render follows. Set <c>@key</c> to each row's key in the
+    /// markup, so that a row that moves keeps its elements. It creates the app's loop, as
+    /// <see cref="OahuScreens.Initialize()"/> does, if nothing has yet.
+    /// </remarks>
+    /// <typeparam name="T">The type of a row.</typeparam>
+    /// <param name="list">The keyed list to observe.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="list"/> is null.</exception>
+    /// <exception cref="ObjectDisposedException">The component has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The component observes this source already; or the thread has a loop that <see cref="OahuScreens"/> did not
+    /// create.
+    /// </exception>
+    /// <exception cref="PlatformNotSupportedException">
+    /// The app does not run in a browser, or runs there on the multithreaded WebAssembly runtime.
+    /// </exception>
+    protected void Observe<T>(IOahuKeyedList<T> list)
+        where T : IOahuKeyed
+    {
+        ArgumentNullException.ThrowIfNull(list);
+        ObserveSource(list);
+    }
+
+    /// <summary>Called once when Blazor has disposed the component, after it stopped observing every source.</summary>
+    /// <remarks>
+    /// <para>
+    /// Override it to clean up, and to dispose a view model that the component created. A view model that the parent
+    /// passed in belongs to the parent. If the work must be awaited, override <see cref="OnClosedAsync"/> instead.
+    /// </para>
+    /// <para>
+    /// It also runs when <see cref="ComponentBase.OnInitialized"/> threw, so what that method creates can be missing. It
+    /// does not run when the user closes or reloads the page. What it throws goes to Blazor.
+    /// </para>
+    /// </remarks>
+    protected virtual void OnClosed()
+    {
+    }
+
+    /// <summary>
+    /// Called once when Blazor has disposed the component, after it stopped observing every source. Calls
+    /// <see cref="OnClosed"/> unless overridden.
+    /// </summary>
+    /// <remarks>
+    /// Override it in place of <see cref="OnClosed"/> when the work must be awaited. The remarks on
+    /// <see cref="OnClosed"/> apply. An override that does not call the base does not run <see cref="OnClosed"/>.
+    /// </remarks>
+    /// <returns>A task that ends when the work has.</returns>
+    protected virtual ValueTask OnClosedAsync()
+    {
+        OnClosed();
+        return ValueTask.CompletedTask;
+    }
+
+    /// <summary>
+    /// Stops observing every source, and then calls <see cref="OnClosedAsync"/>. Blazor calls it. A later call returns
+    /// the outcome of the first.
+    /// </summary>
+    ValueTask IAsyncDisposable.DisposeAsync()
+    {
+        if (_closing is null)
+        {
+            _closing = new TaskCompletionSource();
+            foreach (var observation in _observations)
+                Stop(observation);
+            CloseIfUnsubscribed();
+        }
+
+        return new ValueTask(_closing.Task);
+    }
+
+    private void ObserveSource<TValue>(IObservable<TValue> source)
+    {
+        ObjectDisposedException.ThrowIf(_closing is not null, this);
+        Initializer.Start(null);
+        if (_observations.Exists(observation => ReferenceEquals(observation.Source, source)))
+        {
+            throw new InvalidOperationException(
+                "The component observes this source already. Call Observe once for each source, in OnInitialized. If " +
+                "the parent can replace the model, set @key to the model where the component is used.");
+        }
+
+        var added = new Observation<TValue>(this, source);
+        _observations.Add(added);
+        _subscribing++;
+        try
+        {
+            added.Subscribe();
+            // The component was disposed during the call, before there was a handle to dispose.
+            if (_closing is not null)
+                Stop(added);
+        }
+        catch
+        {
+            added.IsStopped = true;
+            _observations.Remove(added);
+            throw;
+        }
+        finally
+        {
+            _subscribing--;
+            CloseIfUnsubscribed();
+        }
+    }
+
+    private void Stop(Observation observation)
+    {
+        try
+        {
+            observation.Stop();
+        }
+        catch (Exception exception)
+        {
+            _closeErrors.Add(exception);
+        }
+    }
+
+    private void CloseIfUnsubscribed()
+    {
+        if (_closing is { } closing && _subscribing == 0)
+            _ = CloseAsync(closing);
+    }
+
+    // Never throws: what it catches is the outcome of the disposal.
+    private async Task CloseAsync(TaskCompletionSource closing)
+    {
+        try
+        {
+            await OnClosedAsync();
+        }
+        catch (Exception exception)
+        {
+            _closeErrors.Add(exception);
+        }
+
+        if (_closeErrors.Count == 0)
+            closing.SetResult();
+        else
+            closing.SetException(_closeErrors.Count == 1 ? _closeErrors[0] : new AggregateException(_closeErrors));
+    }
+
+    // Called by an observer, where an exception is an Oahu fault, so neither this nor what it calls may throw.
+    private void RequestRender()
+    {
+        if (!_renderPending)
+            _renderPending = TryRunAfterDrain(RenderPending);
+    }
+
+    private void RenderPending()
+    {
+        _renderPending = false;
+        if (_closing is not null)
+            return;
+
+        try
+        {
+            StateHasChanged();
+        }
+        catch (Exception exception)
+        {
+            _ = DispatchAsync(exception);
+        }
+    }
+
+    // Blazor shows the error by rendering an error boundary, so it is not told inside the observer's call.
+    private void RequestDispatch(Exception error)
+    {
+        if (!TryRunAfterDrain(Dispatch))
+            Dispatch();
+
+        void Dispatch()
+        {
+            if (_closing is null)
+                _ = DispatchAsync(error);
+        }
+    }
+
+    // An observation exists only once Initializer has started, so there is a host.
+    private bool TryRunAfterDrain(Action action)
+    {
+        Exception refusal;
+        try
+        {
+            if (Initializer.Host!.TryRunAfterDrain(action))
+                return true;
+            refusal = new InvalidOperationException("The .NET thread pool did not take the component's render.");
+        }
+        catch (Exception exception)
+        {
+            refusal = exception;
+        }
+
+        _ = DispatchAsync(refusal);
+        return false;
+    }
+
+    // Never throws. If Blazor's own handling throws, there is no one left to tell but the console.
+    private async Task DispatchAsync(Exception exception)
+    {
+        try
+        {
+            await DispatchExceptionAsync(exception);
+        }
+        catch (Exception failure)
+        {
+            Console.Error.WriteLine(
+                "Blazor could not handle an exception of an Oahu component, " +
+                OahuExceptionDescription.TypeName(exception) + ": " + OahuExceptionDescription.TypeName(failure));
+        }
+    }
+
+    // One source, from just before its Subscribe call.
+    private abstract class Observation(object source)
+    {
+        public object Source => source;
+
+        /// <summary>Whether the source is to be heard no longer, even if it goes on calling the observer.</summary>
+        public bool IsStopped { get; set; }
+
+        /// <summary>
+        /// Stops hearing the source and disposes the handle, if <c>Subscribe</c> has returned it. Throws what the handle
+        /// throws.
+        /// </summary>
+        public abstract void Stop();
+    }
+
+    private sealed class Observation<TValue>(OahuComponent component, IObservable<TValue> source)
+        : Observation(source), IObserver<TValue>
+    {
+        private IDisposable? _handle;
+
+        // The error of a source that failed during Subscribe.
+        private Exception? _earlyError;
+
+        // Until Subscribe has returned, what the source sends is its replay, and the component's first render follows.
+        private bool _isSubscribed;
+
+        public void Subscribe()
+        {
+            _handle = source.Subscribe(this);
+            _isSubscribed = true;
+            if (_earlyError is { } error)
+                OnError(error);
+        }
+
+        public override void Stop()
+        {
+            IsStopped = true;
+            var handle = _handle;
+            _handle = null;
+            handle?.Dispose();
+        }
+
+        public void OnNext(TValue value)
+        {
+            if (_isSubscribed && !IsStopped)
+                component.RequestRender();
+        }
+
+        // A stream of a contract never fails, so this is a broken source. Blazor shows it as the component's error.
+        public void OnError(Exception error)
+        {
+            if (!_isSubscribed)
+                _earlyError = error;
+            else if (!IsStopped)
+                component.RequestDispatch(error);
+        }
+
+        public void OnCompleted()
+        {
+        }
+    }
+}

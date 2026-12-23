@@ -6,6 +6,7 @@
 
     <ItemGroup>
         <PackageVersion Include="Markdig" Version="1.6.0" />
+        <PackageVersion Include="Microsoft.AspNetCore.Components" Version="11.0.1" />
         <PackageVersion Include="Microsoft.AspNetCore.Components.WebAssembly" Version="11.0.1" />
         <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="5.12.0" />
         <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
