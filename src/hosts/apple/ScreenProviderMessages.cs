@@ -1,4 +1,4 @@
-namespace AdamE.Oahu.iOS;
+namespace AdamE.Oahu.Apple;
 
 /// <summary>
 /// The provider class name the host looks up for a contract, and the message of each lookup failure, built from the

@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using AdamE.Oahu.Apple;
 using AdamE.Oahu.Hosting;
 using Foundation;
 using ObjCRuntime;
@@ -136,7 +137,7 @@ internal static partial class ContainerChecks
                 throw new InvalidOperationException("The seeded greeting did not reach the model: " + Screens.Greeting());
             if (Screens.ProviderCount() != 1)
                 throw new InvalidOperationException("The host did not create one provider for the screen: " + Screens.ProviderCount());
-            if (Screens.LastPort() is not IosExporterPort)
+            if (Screens.LastPort() is not AppleExporterPort)
                 throw new InvalidOperationException("The provider was not given the exporter's port.");
             ExpectNoLiveProvider("once the screen was created");
             if (!Screens.HasHandle())

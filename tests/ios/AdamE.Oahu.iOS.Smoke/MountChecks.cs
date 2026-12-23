@@ -1,3 +1,4 @@
+using AdamE.Oahu.Apple;
 using AdamE.Oahu.Hosting;
 using Foundation;
 using static AdamE.Oahu.iOS.Smoke.ContainerChecks;
@@ -94,7 +95,7 @@ internal static class MountChecks
                 throw new InvalidOperationException($"The mount is not open under a positive ID: {mount.Id}, {mount.State}.");
             if (!Screens.Resolves(mount.Id))
                 throw new InvalidOperationException("The registry does not resolve an open mount's ID.");
-            if (Screens.LastPort() is not IosExporterPort)
+            if (Screens.LastPort() is not AppleExporterPort)
                 throw new InvalidOperationException("The provider was not given the exporter's port.");
             ExpectNoLiveProvider("once the mounted screen was created");
 
@@ -493,7 +494,7 @@ internal static class MountChecks
         var failuresBefore = failures.Count;
         var log = new List<string>();
         Exception? failure;
-        IosScreen.MountsClassName = "OAHUSmokeNoMounts";
+        AppleScreen.MountsClassName = "OAHUSmokeNoMounts";
         try
         {
             using (new NSAutoreleasePool())
@@ -501,7 +502,7 @@ internal static class MountChecks
         }
         finally
         {
-            IosScreen.MountsClassName = "OAHUMounts";
+            AppleScreen.MountsClassName = "OAHUMounts";
         }
 
         try

@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace AdamE.Oahu.iOS;
+namespace AdamE.Oahu.Apple;
 
 /// <summary>The Objective-C runtime calls the host makes itself, without a binding.</summary>
 /// <remarks>
