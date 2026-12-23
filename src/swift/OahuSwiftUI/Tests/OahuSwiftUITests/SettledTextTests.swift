@@ -168,7 +168,7 @@ struct SettledTextTests {
             endTurn()
         }
 
-        private func set(_ text: String) {
+        func set(_ text: String) {
             settled.set(text, read: { value }, propose: propose)
         }
 
@@ -185,7 +185,7 @@ struct SettledTextTests {
             endTurn()
         }
 
-        private func endTurn() {
+        func endTurn() {
             let bodies = turnEnd
             turnEnd = []
             for body in bodies { body() }
@@ -547,6 +547,112 @@ struct SettledTextTests {
         harness.value = "Server"
         #expect(harness.shown == "にほん")
         #expect(harness.settled.checking)
+    }
+
+    // raf:f354539e58, raf:f4a69e7d3b: a field that view A took is reused, still focused, for view B, and other code
+    // changes its text between B's sets and the report. The report is not A's edit, and A forgets the field.
+    @available(macOS 14, *)
+    @Test func aReusedFieldWhoseTextOtherCodeChangesLeavesTheEarlierViewsModel() {
+        let a = Harness()
+        a.fieldText = "first"
+        a.type("first")
+        let b = Harness()
+        b.value = "secon"
+        b.other = a.input
+        a.fieldText = "second"
+        b.set("second")
+        b.set("second")
+        a.fieldText = "SECOND"
+        a.input.reportChange()
+        a.endTurn()
+        b.endTurn()
+        #expect(a.value == "first")
+        #expect(a.proposals == ["first"])
+        #expect(b.value == "second")
+        #expect(a.input.watching == 1)
+        a.input.text = "SECOND!"
+        a.input.reportChange()
+        #expect(a.value == "first")
+        #expect(b.value == "SECOND!")
+    }
+
+    // raf:1065bf5727: code in A's window clears A, whose focused field shows "w" and was not taken yet, while the
+    // field B took, in another window, is empty. B's field then reports changes SwiftUI does not set: they are B's.
+    @available(macOS 14, *)
+    @Test func aClearByCodeDoesNotTakeAnotherWindowsEmptyField() {
+        let a = Harness()
+        let b = Harness()
+        b.fieldText = ""
+        b.type("")
+        a.value = "w"
+        a.fieldText = "w"
+        a.set("")
+        b.typeUnset("y")
+        #expect(b.value == "y")
+        a.endTurn()
+        b.typeUnset("yz")
+        #expect(a.value == "")
+        #expect(b.value == "yz")
+        #expect(a.input.watching == 0)
+        #expect(b.input.watching == 1)
+    }
+
+    // raf:f947a2d2a7: the user types "x" in A's field, and A's proposal types "y" after the "x" of the field B took,
+    // in another window, which sets and reports before A's field reports. Each view keeps its own field.
+    @available(macOS 14, *)
+    @Test func anEditOfAnotherWindowsFieldInsideAProposalIsNotThisViews() {
+        let a = Harness()
+        let b = Harness()
+        b.fieldText = "x"
+        b.type("x")
+        // The first responder the application answers with is A's field throughout.
+        b.other = a.input
+        a.fieldText = "x"
+        a.answer = { text in
+            b.fieldText = "xy"
+            b.set("xy")
+            b.input.reportChange()
+            return text
+        }
+        a.typeWithoutEndingTheTurn("x")
+        a.endTurn()
+        b.endTurn()
+        #expect(a.input.watching == 1)
+        #expect(b.input.watching == 1)
+        #expect(b.proposals == ["x", "xy"])
+        b.typeUnset("xyz")
+        #expect(a.value == "x")
+        #expect(b.value == "xyz")
+    }
+
+    // raf:83f2cdbc89: B took its empty field; code clears A, and in the same turn the user deletes the last character
+    // of C's field, in a third window. Then B's field reports a change SwiftUI does not set: it is B's, and so is the
+    // next.
+    @available(macOS 14, *)
+    @Test func aThirdViewsEditLeavesAnotherWindowsFieldToItsView() {
+        let a = Harness()
+        let b = Harness()
+        let c = Harness()
+        b.fieldText = ""
+        b.type("")
+        // The first responder the application answers with is C's field.
+        c.value = "c"
+        c.fieldText = "c"
+        a.other = c.input
+        a.value = "w"
+        a.set("")
+        c.fieldText = ""
+        c.typeWithoutEndingTheTurn("")
+        b.typeUnset("y")
+        a.endTurn()
+        c.endTurn()
+        b.typeUnset("yz")
+        #expect(a.value == "")
+        #expect(b.value == "yz")
+        #expect(c.value == "")
+        #expect(a.input.watching == 0)
+        #expect(b.input.watching == 1)
+        #expect(c.input.watching == 1)
     }
 
     // A change reported in a later turn does not take the input.

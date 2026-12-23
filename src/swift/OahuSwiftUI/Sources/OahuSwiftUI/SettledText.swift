@@ -64,7 +64,8 @@ final class SettledText {
     /// Whether a check is due.
     var checking: Bool { phase != .idle }
 
-    /// The text input that has focus now, if any: on iOS, UIKit's first responder; nil on macOS.
+    /// The text input that has focus now, if any: on iOS, UIKit's first responder, or in an app extension the text
+    /// input `EditingInput` tracks; nil on macOS.
     @ObservationIgnored var focusedInput: @MainActor () -> (any SettledInput)?
     /// The view's field: the input whose own text change made the last such set. It is forgotten when it loses focus
     /// or is freed, and at reset; the next set from it takes it again.
@@ -107,9 +108,9 @@ final class SettledText {
             DispatchQueue.main.asyncAfter(deadline: .now() + interval) { MainActor.assumeIsolated(body) }
         }
 
-    init() {
+    init(inAppExtension: Bool = EditingInput.inAppExtension()) {
         #if canImport(UIKit)
-        focusedInput = { FirstResponder.input() }
+        focusedInput = FirstResponder.lookup(inAppExtension: inAppExtension)
         #else
         focusedInput = { nil }
         #endif
@@ -554,10 +555,27 @@ private final class UIKitInput: SettledInput {
 private enum FirstResponder {
     static weak var found: UIResponder?
 
-    /// The first responder, when it is a text input.
-    static func input() -> (any SettledInput)? {
+    /// How to find the first responder, when it is a text input: by asking the application, or, in an app extension
+    /// and in a process that has no application, by the editing notifications (see `EditingInput`), which are observed
+    /// from this call on.
+    static func lookup(inAppExtension: Bool) -> @MainActor () -> (any SettledInput)? {
+        if !inAppExtension, let application { return { input(from: application) } }
+        let editing = EditingInput.shared
+        return { (editing.current as? UIResponder & UITextInput).map(UIKitInput.init) }
+    }
+
+    /// The application, or nil when the process has none. It is reached by its selector, as the compiler refuses
+    /// `UIApplication.shared` in code built for app extensions, and this is not called in one.
+    private static var application: UIApplication? {
+        let shared = NSSelectorFromString("sharedApplication")
+        let type = UIApplication.self as AnyObject
+        guard type.responds(to: shared) else { return nil }
+        return type.perform(shared)?.takeUnretainedValue() as? UIApplication
+    }
+
+    private static func input(from application: UIApplication) -> (any SettledInput)? {
         found = nil
-        UIApplication.shared.sendAction(#selector(UIResponder.oahuSettledReportFocus), to: nil, from: nil, for: nil)
+        application.sendAction(#selector(UIResponder.oahuSettledReportFocus), to: nil, from: nil, for: nil)
         return (found as? UIResponder & UITextInput).map(UIKitInput.init)
     }
 }

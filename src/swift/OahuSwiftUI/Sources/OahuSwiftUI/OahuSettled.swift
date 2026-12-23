@@ -134,6 +134,10 @@ import SwiftUI
 /// elsewhere on the screen, in the same list, the navigation bar, a sheet or another screen, is not this view's
 /// unless its own edit made a set of this view's binding; the one exception is a set of this view's binding by code,
 /// of the very text that field's edit gave it, during the call that reports that edit.
+/// In an app the first responder is the one the application answers with. An app extension cannot ask it, so there it
+/// is the text field or text view that last posted UIKit's begin-editing notification and has not ended editing;
+/// `EditingInput` states where that differs: a field returned to in another window, a custom `UITextInput`, and text
+/// changed by code as a field takes focus.
 /// - A set by code, such as a clear button in the wrapped content or `onSubmit`, writing through this view's
 ///   binding: no input reported a change, so the view takes no field, even when the focused input holds the same
 ///   text, and holds by its timer alone, as on macOS. Nothing is needed from the app: such a set is proposed like
