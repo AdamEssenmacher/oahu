@@ -13,6 +13,9 @@ case "$platform" in
 esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
+# As CI does. Otherwise the CLI gives each build a telemetry session ID in its environment, and SwiftPM, whose cache of
+# an evaluated Package.swift is by its text and the environment, never reuses one: that hides a stale evaluation.
+export DOTNET_CLI_TELEMETRY_OPTOUT=true
 for enabled in false true false true; do
     echo "Checking $platform with OahuPreviews=$enabled"
     dotnet build "$project" -c Debug -r "$rid" "-t:$target" "-p:OahuVersion=$version" "-p:OahuPreviews=$enabled"
