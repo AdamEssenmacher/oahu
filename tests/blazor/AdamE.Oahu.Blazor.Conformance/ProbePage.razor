@@ -1,0 +1,47 @@
+@inject HttpClient Http
+
+<ul id="results">
+    @foreach (var line in _lines)
+    {
+        <li data-probe="@line.Probe" data-result="@line.Result">@line.Result @line.Probe: @line.Saw</li>
+    }
+</ul>
+@if (_overall is not null)
+{
+    <p id="overall">@_overall</p>
+}
+
+@code {
+    private readonly List<Line> _lines = [];
+    private string? _overall;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+
+        foreach (var (name, run) in Probes.All(Http))
+        {
+            // In the page before the probe runs, so that one that ends the app is named.
+            _lines.Add(new Line(name, "RUNNING", ""));
+            StateHasChanged();
+            // The renderer is busy during the first render's callback. After this it renders inside StateHasChanged.
+            await Task.Yield();
+            try
+            {
+                _lines[^1] = new Line(name, "PASS", await run().WaitAsync(TimeSpan.FromSeconds(10)));
+            }
+            catch (Exception exception)
+            {
+                _lines[^1] = new Line(name, "FAIL", exception.GetType().Name + ": " + exception.Message);
+            }
+
+            StateHasChanged();
+        }
+
+        _overall = _lines.TrueForAll(static line => line.Result == "PASS") ? "PASS" : "FAIL";
+        StateHasChanged();
+    }
+
+    private sealed record Line(string Probe, string Result, string Saw);
+}

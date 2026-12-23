@@ -1,0 +1,58 @@
+name: Blazor conformance
+
+on:
+  pull_request:
+    # Converting back to draft lets concurrency cancel the active run.
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    paths:
+      - 'src/blazor/**'
+      - 'src/core/**'
+      - 'src/hosts/**'
+      - 'src/analyzers/**'
+      - 'tests/blazor/**'
+      - 'Directory.*.props'
+      - 'global.json'
+      - 'NuGet.config'
+      - '.editorconfig'
+      - '.github/workflows/blazor-conformance.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'src/blazor/**'
+      - 'src/core/**'
+      - 'src/hosts/**'
+      - 'src/analyzers/**'
+      - 'tests/blazor/**'
+      - 'Directory.*.props'
+      - 'global.json'
+      - 'NuGet.config'
+      - '.editorconfig'
+      - '.github/workflows/blazor-conformance.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Retrying an older commit must not cancel the current build on the same ref.
+  group: blazor-conformance-${{ github.workflow }}-${{ (github.event_name == 'workflow_dispatch' || github.run_attempt > 1) && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  conformance:
+    name: Run the Blazor conformance app in headless Chrome
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    # The image has Google Chrome.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Publish the conformance app and check it in headless Chrome
+        run: bash tests/blazor/run-conformance.sh

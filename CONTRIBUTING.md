@@ -49,6 +49,16 @@ For Android, choose the runtime identifier for the connected emulator or device.
 )
 ```
 
+### Blazor host in a browser
+
+The Blazor host's tests in `Oahu.slnx` run on desktop .NET. To check the host in a browser, run the following command from the repository root. It needs Google Chrome, and no workload or Node.js install.
+
+```sh
+bash tests/blazor/run-conformance.sh
+```
+
+It publishes a conformance app in Release, trimmed, and runs its probes in headless Chrome. The `Run the Blazor conformance app in headless Chrome` CI job runs the same command when the host, the core or the check changes. [tests/blazor/README.md](tests/blazor/README.md) says what it covers.
+
 ### Swift runtime
 
 On macOS with Xcode and Swift 6, run the Swift tests from the repository root, in a debug and a release build, as CI does.
@@ -150,7 +160,7 @@ A pull request must:
 - Add any new package version to `Directory.Packages.props`. Project files reference packages without a version.
 - Keep the wire format's specification, test vectors and code in step. A change to the format changes [`docs/wire-format.md`](docs/wire-format.md), the vectors in [`tests/conformance/wire-format`](tests/conformance/wire-format/README.md) and the code together, in the same pull request.
 
-Add new library projects to `Oahu.slnx`, except for Android and iOS projects covered by the dedicated Android and iOS builds. Their platform-free parts can still be tested in the solution, as the iOS host's are by `tests/ios/AdamE.Oahu.iOS.Tests`, which links the files it tests. For every library project, copy `IsAotCompatible`, `GenerateDocumentationFile` and the `Microsoft.CodeAnalysis.PublicApiAnalyzers` reference from `src/core/AdamE.Oahu/AdamE.Oahu.csproj`. If the library ships as a package, also copy `IsPackable` and give it its own `PackageId` and `Description`; projects are not packed unless they set `IsPackable`. Then create `PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` next to the project file, each starting with the line `#nullable enable`, as in `src/core/AdamE.Oahu`. If one file is missing, the build fails with RS0048.
+Add new library projects to `Oahu.slnx`, except for Android and iOS projects covered by the dedicated Android and iOS builds. Their platform-free parts can still be tested in the solution, as the iOS host's are by `tests/ios/AdamE.Oahu.iOS.Tests`, which links the files it tests. The Blazor host's conformance app and its driver, in `tests/blazor`, also stay out of `Oahu.slnx`, so that its tests need no browser or publish step. For every library project, copy `IsAotCompatible`, `GenerateDocumentationFile` and the `Microsoft.CodeAnalysis.PublicApiAnalyzers` reference from `src/core/AdamE.Oahu/AdamE.Oahu.csproj`. If the library ships as a package, also copy `IsPackable` and give it its own `PackageId` and `Description`; projects are not packed unless they set `IsPackable`. Then create `PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` next to the project file, each starting with the line `#nullable enable`, as in `src/core/AdamE.Oahu`. If one file is missing, the build fails with RS0048.
 
 ## License
 

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- Needs Google Chrome and the published conformance app, so it is not in Oahu.slnx. tests/blazor/run-conformance.sh
+         runs it. -->
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <OutputType>Exe</OutputType>
+        <ImplicitUsings>enable</ImplicitUsings>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <FrameworkReference Include="Microsoft.AspNetCore.App" />
+        <PackageReference Include="Microsoft.Playwright" />
+        <PackageReference Include="xunit.v3" />
+    </ItemGroup>
+
+</Project>

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <title>Oahu Blazor conformance</title>
+    <base href="/" />
+    <link rel="icon" href="data:," />
+    <link rel="preload" id="webassembly" />
+    <style>
+        #blazor-error-ui { display: none; }
+    </style>
+    <script type="importmap"></script>
+</head>
+
+<body>
+    <div id="app">Loading</div>
+
+    <!-- C# writes these through page.js, not through a component. -->
+    <p id="on-fault"></p>
+    <p id="after-fault"></p>
+    <p id="ticks"></p>
+
+    <div id="blazor-error-ui">An unhandled error has occurred.</div>
+    <script src="page.js"></script>
+    <script src="_framework/blazor.webassembly#[.{fingerprint}].js"></script>
+</body>
+
+</html>
