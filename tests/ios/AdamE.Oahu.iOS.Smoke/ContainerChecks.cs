@@ -3,7 +3,6 @@ using AdamE.Oahu.Apple;
 using AdamE.Oahu.Hosting;
 using Foundation;
 using ObjCRuntime;
-using UIKit;
 
 namespace AdamE.Oahu.iOS.Smoke;
 
@@ -81,7 +80,7 @@ internal static partial class ContainerChecks
         Expect<ArgumentNullException>(() => OahuScreens.CreateContainer<ISmokeGreeting>((ISmokeGreeting)null!), "a null view model without owned");
         var offThread = await Task.Run(() => Catch(() => OahuScreens.CreateContainer<ISmokeGreeting>(viewModel, owned)));
         if (offThread is not InvalidOperationException ||
-            offThread.Message != "OahuScreens.CreateContainer must be called on the iOS main thread.")
+            offThread.Message != $"OahuScreens.CreateContainer must be called on the {ApplePlatform.Name} main thread.")
             throw new InvalidOperationException("A call from a worker did not throw the main-thread exception.", offThread);
         var offThreadWithout = await Task.Run(() => Catch(() => OahuScreens.CreateContainer<ISmokeGreeting>(viewModel)));
         if (offThreadWithout is not InvalidOperationException)
@@ -102,7 +101,7 @@ internal static partial class ContainerChecks
         Expect<ArgumentNullException>(() => OahuScreens.CreateContainer<ISmokeGreeting>((Func<OahuScope, ISmokeGreeting>)null!), "a null factory");
         var offThread = await Task.Run(() => Catch(() => OahuScreens.CreateContainer<ISmokeGreeting>(factory)));
         if (offThread is not InvalidOperationException ||
-            offThread.Message != "OahuScreens.CreateContainer must be called on the iOS main thread.")
+            offThread.Message != $"OahuScreens.CreateContainer must be called on the {ApplePlatform.Name} main thread.")
             throw new InvalidOperationException("A call with a factory from a worker did not throw the main-thread exception.", offThread);
         if (ran)
             throw new InvalidOperationException("A refused call ran its factory.");
@@ -129,7 +128,7 @@ internal static partial class ContainerChecks
         try
         {
             var controllerClass = container.ViewController.Class.Name ?? "";
-            if (!controllerClass.Contains("UIHostingController", StringComparison.Ordinal))
+            if (!controllerClass.Contains(PlatformChecks.HostingController, StringComparison.Ordinal))
                 throw new InvalidOperationException("The container's view controller is not the screen's hosting controller: " + controllerClass);
             if (!ReferenceEquals(container.ViewController, container.ViewController))
                 throw new InvalidOperationException("The container returned another view controller on a second read.");

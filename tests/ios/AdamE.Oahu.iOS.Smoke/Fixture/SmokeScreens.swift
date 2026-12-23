@@ -3,7 +3,6 @@ import OahuRuntime
 import OahuSwiftUI
 import Observation
 import SwiftUI
-import UIKit
 
 // Screen providers for the smoke app's test contracts, found by the host by their Objective-C class names.
 // SmokeGreetingScreenProvider is written as the Swift emitter will write a model and its provider, except that it
@@ -25,7 +24,7 @@ public final class SmokeScreens: NSObject {
     static var inheritedCount = -1
     static var shown: String?
     static var placementsComposed = 0
-    static var placementWindow: UIWindow?
+    static var placementWindow: PlacementWindow?
 
     /// The greeting of the last screen created, or nil if none was.
     @objc public static func greeting() -> String? { greetingModel?.greeting }
@@ -78,26 +77,21 @@ public final class SmokeScreens: NSObject {
     /// Whether a new placement of the ID would resolve a screen.
     @objc public static func resolves(_ id: Int64) -> Bool { OahuMounts.isRegistered(id) }
 
-    /// Shows `OahuMountView(id:)` in a window of its own on the app's scene, replacing an earlier placement, and
-    /// returns true; or returns false if the app has no window scene yet.
+    /// Shows `OahuMountView(id:)` in a window of its own, replacing an earlier placement, and returns true; or returns
+    /// false if the app can have no window yet, as before an iOS app's scene connects.
     @objc public static func place(_ id: Int64) -> Bool {
-        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
-            return false
-        }
+        guard let window = PlacementWindow() else { return false }
         unplace()
         shown = nil
         placementsComposed = 0
-        let window = UIWindow(windowScene: scene)
-        window.rootViewController = UIHostingController(rootView: SmokePlacement(id: id))
-        window.makeKeyAndVisible()
+        window.show(SmokePlacement(id: id))
         placementWindow = window
         return true
     }
 
     /// Takes the placement out of the hierarchy, so it lets go of what it resolved.
     @objc public static func unplace() {
-        placementWindow?.isHidden = true
-        placementWindow?.rootViewController = nil
+        placementWindow?.remove()
         placementWindow = nil
     }
 
@@ -180,14 +174,14 @@ final class SmokeGreetingScreenProvider: SmokeCountedProvider, OahuScreenProvide
     }
 }
 
-/// The greeting screen, which records what it draws.
+/// The greeting screen, which records what it draws. It fills its container, so a Mac window keeps the size it is given.
 struct SmokeGreetingView: View {
     let model: SmokeGreetingModel
 
     var body: some View {
         let greeting = model.greeting
         SmokeScreens.shown = greeting
-        return Text(greeting)
+        return Text(greeting).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

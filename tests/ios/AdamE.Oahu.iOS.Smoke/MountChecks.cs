@@ -50,7 +50,7 @@ internal static class MountChecks
         Expect<ArgumentNullException>(() => OahuScreens.Mount<ISmokeGreeting>(viewModel, null!), "a null owned");
         Expect<ArgumentNullException>(() => OahuScreens.Mount<ISmokeGreeting>((ISmokeGreeting)null!), "a null view model without owned");
         var offThread = await Task.Run(() => Catch(() => OahuScreens.Mount<ISmokeGreeting>(viewModel, owned)));
-        if (offThread is not InvalidOperationException || offThread.Message != "OahuScreens.Mount must be called on the iOS main thread.")
+        if (offThread is not InvalidOperationException || offThread.Message != $"OahuScreens.Mount must be called on the {ApplePlatform.Name} main thread.")
             throw new InvalidOperationException("A mount from a worker did not throw the main-thread exception.", offThread);
         var offThreadWithout = await Task.Run(() => Catch(() => OahuScreens.Mount<ISmokeGreeting>(viewModel)));
         if (offThreadWithout is not InvalidOperationException)
@@ -70,7 +70,7 @@ internal static class MountChecks
         };
         Expect<ArgumentNullException>(() => OahuScreens.Mount<ISmokeGreeting>((Func<OahuScope, ISmokeGreeting>)null!), "a null factory");
         var offThread = await Task.Run(() => Catch(() => OahuScreens.Mount<ISmokeGreeting>(factory)));
-        if (offThread is not InvalidOperationException || offThread.Message != "OahuScreens.Mount must be called on the iOS main thread.")
+        if (offThread is not InvalidOperationException || offThread.Message != $"OahuScreens.Mount must be called on the {ApplePlatform.Name} main thread.")
             throw new InvalidOperationException("A mount with a factory from a worker did not throw the main-thread exception.", offThread);
         if (ran)
             throw new InvalidOperationException("A refused mount ran its factory.");
@@ -633,7 +633,7 @@ internal static class MountChecks
     // The scene connects after the app starts, so the first placement may wait for it.
     private static Task PlaceAsync(long id) => WaitForAsync(() => Screens.Place(id), "the app's window scene");
 
-    private static async Task WaitForAsync(Func<bool> condition, string what)
+    internal static async Task WaitForAsync(Func<bool> condition, string what)
     {
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
         while (!condition())
