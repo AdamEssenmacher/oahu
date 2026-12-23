@@ -1,4 +1,4 @@
-using AdamE.Oahu.iOS;
+using AdamE.Oahu.Apple;
 using Xunit;
 
 namespace AdamE.Oahu.iOS.Tests;

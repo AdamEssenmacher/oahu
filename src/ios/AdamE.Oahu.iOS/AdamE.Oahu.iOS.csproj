@@ -18,6 +18,7 @@
     <ItemGroup>
         <ProjectReference Include="../../core/AdamE.Oahu/AdamE.Oahu.csproj" />
         <Compile Include="../../hosts/OahuExceptionDescription.cs" Link="OahuExceptionDescription.cs" />
+        <Compile Include="../../hosts/apple/*.cs" Link="%(Filename)%(Extension)" />
         <InternalsVisibleTo Include="AdamE.Oahu.iOS.Smoke" />
         <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
     </ItemGroup>

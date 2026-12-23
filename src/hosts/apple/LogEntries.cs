@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text;
 
-namespace AdamE.Oahu.iOS;
+namespace AdamE.Oahu.Apple;
 
 /// <summary>Splits a message into entries that the unified log keeps whole.</summary>
 /// <remarks>

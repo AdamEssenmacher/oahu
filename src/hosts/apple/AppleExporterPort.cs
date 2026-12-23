@@ -5,7 +5,7 @@ using AdamE.Oahu.Hosting;
 using Foundation;
 using ObjCRuntime;
 
-namespace AdamE.Oahu.iOS;
+namespace AdamE.Oahu.Apple;
 
 /// <summary>The Objective-C port for one screen, Swift's <c>OAHUPort</c>. The host owns it until the native screen closes.</summary>
 /// <remarks>
@@ -28,11 +28,11 @@ namespace AdamE.Oahu.iOS;
 /// used, through the Objective-C runtime, rather than at registration, where the registrar would need its declaration.
 /// </para>
 /// </remarks>
-[Register("OAHUIosExporterPort")]
-internal sealed class IosExporterPort : NSObject
+[Register("OAHUExporterPort")]
+internal sealed class AppleExporterPort : NSObject
 {
     internal const string DisposedMessage =
-        "The iOS port was called after its host disposed it. The host owns the port until the native screen closes.";
+        "The " + ApplePlatform.Name + " port was called after its host disposed it. The host owns the port until the native screen closes.";
 
     // Null only in a peer the runtime made for a call after Dispose.
     private readonly OahuExporter? _exporter;
@@ -46,19 +46,19 @@ internal sealed class IosExporterPort : NSObject
 
     // Runs before any instance exists, also one the runtime makes for a native call. Without the Swift runtime loaded
     // there is no protocol to adopt, and no Swift code to check for it.
-    static IosExporterPort()
+    static AppleExporterPort()
     {
         var protocol = ObjectiveC.Protocol("OAHUPort");
         if (protocol != IntPtr.Zero)
-            ObjectiveC.AddProtocol(Class.GetHandle("OAHUIosExporterPort"), protocol);
+            ObjectiveC.AddProtocol(Class.GetHandle("OAHUExporterPort"), protocol);
     }
 
-    public IosExporterPort(OahuExporter exporter) => _exporter = exporter;
+    public AppleExporterPort(OahuExporter exporter) => _exporter = exporter;
 
     // A native caller that kept the port after Dispose can still call it. If the runtime makes a new peer for that
     // call, it needs this constructor, without which it throws across into Objective-C; with it, the call ends the app
     // with Oahu's message.
-    private IosExporterPort(NativeHandle handle)
+    private AppleExporterPort(NativeHandle handle)
         : base(handle)
     {
     }
@@ -264,7 +264,7 @@ internal sealed class IosExporterPort : NSObject
     // of an Oahu exception, and the failure's own message may run app code or carry app values.
     private void Fail(Exception failure)
     {
-        var message = "The iOS port failed with " + OahuExceptionDescription.TypeName(failure) + ".";
+        var message = "The " + ApplePlatform.Name + " port failed with " + OahuExceptionDescription.TypeName(failure) + ".";
         try
         {
             _exporter?.ReportFault(message, failure);

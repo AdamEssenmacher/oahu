@@ -2,13 +2,13 @@ using System.Runtime.InteropServices;
 using AdamE.Oahu.Hosting;
 using CoreFoundation;
 
-namespace AdamE.Oahu.iOS;
+namespace AdamE.Oahu.Apple;
 
 /// <summary>
 /// The dispatcher, failure sink and fault sink of the main thread's loop. Created on the main thread, by
 /// <see cref="OahuScreens"/>, and kept for the life of the process.
 /// </summary>
-internal sealed unsafe partial class IosMainThreadHost : IOahuDispatcher, IOahuFaultSink, IOahuFailureSink
+internal sealed unsafe partial class AppleMainThreadHost : IOahuDispatcher, IOahuFaultSink, IOahuFailureSink
 {
     internal const string LogSubsystem = "com.adamessenmacher.oahu";
     internal const string LogCategory = "host";
@@ -37,7 +37,7 @@ internal sealed unsafe partial class IosMainThreadHost : IOahuDispatcher, IOahuF
     // How many actions TryPost has taken. For tests.
     private int _posts;
 
-    internal IosMainThreadHost(OahuHostOptions? options)
+    internal AppleMainThreadHost(OahuHostOptions? options)
         : this(options, OahuLoop.EndProcess, Environment.FailFast)
     {
     }
@@ -47,7 +47,7 @@ internal sealed unsafe partial class IosMainThreadHost : IOahuDispatcher, IOahuF
     /// ends it when a fault handler throws.
     /// </summary>
     /// <remarks>Only a test passes calls that return.</remarks>
-    internal IosMainThreadHost(OahuHostOptions? options, Action<Exception> endProcess, Action<string> failFast)
+    internal AppleMainThreadHost(OahuHostOptions? options, Action<Exception> endProcess, Action<string> failFast)
     {
         _threadId = Environment.CurrentManagedThreadId;
         _mainQueue = DispatchQueue.MainQueue.Handle;
@@ -141,7 +141,7 @@ internal sealed unsafe partial class IosMainThreadHost : IOahuDispatcher, IOahuF
     {
         try
         {
-            var host = (IosMainThreadHost)GCHandle.FromIntPtr(context).Target!;
+            var host = (AppleMainThreadHost)GCHandle.FromIntPtr(context).Target!;
             try
             {
                 host._ring.Take()?.Invoke();

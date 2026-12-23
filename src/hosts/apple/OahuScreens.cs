@@ -1,31 +1,31 @@
 using System.Runtime.CompilerServices;
+using AdamE.Oahu.Apple;
 using AdamE.Oahu.Hosting;
-using AdamE.Oahu.iOS;
 using Foundation;
 
 namespace AdamE.Oahu;
 
-/// <summary>The iOS host's entry point: it runs the Oahu loop on the app's main thread.</summary>
+/// <summary>The host's entry point: it runs the Oahu loop on the app's main thread.</summary>
 /// <remarks>
 /// <para>
 /// Call <see cref="Initialize()"/> once on the main thread before any view model on that thread uses Oahu, typically
-/// in the app delegate's <c>FinishedLaunching</c>. It creates this process's <see cref="OahuLoop"/> for the main
+/// in the app delegate's <c>FinishedLaunching</c> on iOS. It creates this process's <see cref="OahuLoop"/> for the main
 /// thread. The loop lives as long as the process and is never disposed.
 /// </para>
 /// <para>
 /// The loop posts its work to the main dispatch queue, and never runs it inside the call that posts it. The host
-/// installs no <see cref="SynchronizationContext"/> of its own: the one .NET for iOS gives the main thread stays, so
+/// installs no <see cref="SynchronizationContext"/> of its own: the one .NET gives the main thread stays, so
 /// the code after an <see langword="await"/> in a view model's method resumes on the main thread.
 /// </para>
 /// </remarks>
 public static partial class OahuScreens
 {
     // The main thread's only: Initialize checks the thread before it reads or writes them.
-    private static IosMainThreadHost? s_host;
+    private static AppleMainThreadHost? s_host;
     private static OahuLoop? s_loop;
 
     /// <summary>The host of the process's loop, once <see cref="Initialize()"/> has created it. For tests.</summary>
-    internal static IosMainThreadHost? Host => s_host;
+    internal static AppleMainThreadHost? Host => s_host;
 
     /// <summary>
     /// Creates this process's Oahu loop on the main thread, with failures and faults written to the unified log. Does
@@ -33,7 +33,7 @@ public static partial class OahuScreens
     /// </summary>
     /// <remarks>
     /// A second call is a no-op whichever overload created the loop, so code that may run more than once, such as a
-    /// scene's <c>WillConnect</c>, can call it.
+    /// scene's <c>WillConnect</c> on iOS, can call it.
     /// </remarks>
     /// <exception cref="InvalidOperationException">
     /// The caller is not on the main thread, or the main thread already has an <see cref="OahuLoop"/> that this method
@@ -45,7 +45,7 @@ public static partial class OahuScreens
     /// <remarks>
     /// Only one call may supply options, and it must be the one that creates the loop: the handlers are fixed for the
     /// life of the process. To make sure no earlier code created the loop with the defaults, call this first, in the
-    /// app delegate's <c>FinishedLaunching</c>.
+    /// app delegate's <c>FinishedLaunching</c> on iOS.
     /// </remarks>
     /// <param name="options">What the host does with failures and faults.</param>
     /// <exception cref="ArgumentNullException"><paramref name="options"/> is null.</exception>
@@ -194,7 +194,7 @@ public static partial class OahuScreens
     /// <para>
     /// Disposing the mount removes the ID from the registry, so that no new placement finds the screen, then closes
     /// the native screen and disposes the exporter. A view model that composes child screens can take this method as a
-    /// <c>Func&lt;TChild, OahuMount&gt;</c>, and stay free of iOS types.
+    /// <c>Func&lt;TChild, OahuMount&gt;</c>, and stay free of the platform's types.
     /// </para>
     /// <para>
     /// The registry cannot throw to .NET. A handle it refuses, as one that a hand-written provider returns that is not
@@ -325,11 +325,11 @@ public static partial class OahuScreens
     {
         // The contract that was asked for, named as the generator names it until the exporter gives its own name.
         var contractName = NativeName(typeof(TContract).Name);
-        OahuScreen<IosScreen> screen;
+        OahuScreen<AppleScreen> screen;
         try
         {
             Initialize();
-            screen = IosScreen.Open(viewModel, owned, ref contractName);
+            screen = AppleScreen.Open(viewModel, owned, ref contractName);
         }
         catch
         {
@@ -347,11 +347,11 @@ public static partial class OahuScreens
     {
         // The contract that was asked for, named as the generator names it until the exporter gives its own name.
         var contractName = NativeName(typeof(TContract).Name);
-        OahuScreen<IosScreen> screen;
+        OahuScreen<AppleScreen> screen;
         try
         {
             Initialize();
-            screen = IosScreen.Open(viewModel, owned, ref contractName);
+            screen = AppleScreen.Open(viewModel, owned, ref contractName);
         }
         catch
         {
@@ -361,7 +361,7 @@ public static partial class OahuScreens
 
         // The owner has owned now. If the app has no registry, the core closes the screen, which disposes it: at once,
         // or on a later pass if this runs inside a native call.
-        return screen.RegisterMount(static screen => screen.Register(), static id => IosScreen.Unregister(id));
+        return screen.RegisterMount(static screen => screen.Register(), static id => AppleScreen.Unregister(id));
     }
 
     private static void DisposeAfterFailure(IDisposable? owned, string contractName)
@@ -379,7 +379,7 @@ public static partial class OahuScreens
             if (s_host is { } host)
                 host.ReportCleanupFailure(reported);
             else
-                IosMainThreadHost.LogFailure(reported);
+                AppleMainThreadHost.LogFailure(reported);
         }
     }
 
@@ -393,7 +393,7 @@ public static partial class OahuScreens
     private static void CheckMainThread([CallerMemberName] string caller = "")
     {
         if (!NSThread.IsMain)
-            throw new InvalidOperationException($"OahuScreens.{caller} must be called on the iOS main thread.");
+            throw new InvalidOperationException($"OahuScreens.{caller} must be called on the {ApplePlatform.Name} main thread.");
     }
 
     private static void Start(OahuHostOptions? options)
@@ -401,7 +401,7 @@ public static partial class OahuScreens
         if (!NSThread.IsMain)
         {
             throw new InvalidOperationException(
-                "OahuScreens.Initialize must be called on the iOS main thread, as in the app delegate's FinishedLaunching.");
+                $"OahuScreens.Initialize must be called on the {ApplePlatform.Name} main thread, as in the app delegate's {ApplePlatform.LaunchCallback}.");
         }
 
         if (s_loop is not null)
@@ -410,13 +410,13 @@ public static partial class OahuScreens
             {
                 throw new InvalidOperationException(
                     "The Oahu loop exists already, so these options would be ignored. Call Initialize with options " +
-                    "once, before anything else initializes Oahu, as in the app delegate's FinishedLaunching.");
+                    $"once, before anything else initializes Oahu, as in the app delegate's {ApplePlatform.LaunchCallback}.");
             }
 
             return;
         }
 
-        var host = new IosMainThreadHost(options);
+        var host = new AppleMainThreadHost(options);
         // Throws if code on this thread created a loop of its own: a thread has at most one.
         s_loop = new OahuLoop(host, host, host) { OnTrace = options?.OnTrace };
         s_host = host;

@@ -1,3 +1,4 @@
+using AdamE.Oahu.Apple;
 using AdamE.Oahu.Hosting;
 using Foundation;
 
@@ -33,7 +34,7 @@ internal static class HostLoopChecks
 
         // Creates the process's loop, so it comes after every check that creates a loop of its own on the main thread.
         var failures = new List<(Exception Failure, string? Contract, bool OnMain)>();
-        IosMainThreadHost? host = null;
+        AppleMainThreadHost? host = null;
         passed &= await Check("options are taken only by the call that creates the loop", () => VerifyInitialize(failures, out host));
         if (host is null)
             return false;
@@ -68,7 +69,7 @@ internal static class HostLoopChecks
     }
 
     // The process's loop: the parameterless call is then a no-op, and options after initialization are refused.
-    private static void VerifyInitialize(List<(Exception Failure, string? Contract, bool OnMain)> failures, out IosMainThreadHost? created)
+    private static void VerifyInitialize(List<(Exception Failure, string? Contract, bool OnMain)> failures, out AppleMainThreadHost? created)
     {
         created = null;
         var options = new OahuHostOptions
@@ -93,7 +94,7 @@ internal static class HostLoopChecks
     // so they throw Initialize's exception and never run the factory.
     private static void VerifyOwnLoopBlocksInitialize()
     {
-        var own = new IosMainThreadHost(null, static _ => { }, NoFailFast);
+        var own = new AppleMainThreadHost(null, static _ => { }, NoFailFast);
         var factoryRan = false;
         Func<OahuScope, ISmokeGreeting> factory = _ =>
         {
@@ -105,10 +106,10 @@ internal static class HostLoopChecks
         Exception? mount;
         using (new OahuLoop(own, own, own))
         {
-            var handles = IosMainThreadHost.Handles;
+            var handles = AppleMainThreadHost.Handles;
             Expect<InvalidOperationException>(OahuScreens.Initialize, "a loop the app created");
             Expect<InvalidOperationException>(OahuScreens.Initialize, "a loop the app created, a second time");
-            if (IosMainThreadHost.Handles != handles)
+            if (AppleMainThreadHost.Handles != handles)
                 throw new InvalidOperationException("A refused Initialize left its host rooted by a handle.");
             initialization = ContainerChecks.Catch(OahuScreens.Initialize);
             container = ContainerChecks.Catch(() => OahuScreens.CreateContainer(factory));
@@ -135,7 +136,7 @@ internal static class HostLoopChecks
         var steps = new List<string>();
         var thrown = new InvalidOperationException("The failure handler threw.");
         Exception? faulted = null;
-        var host = new IosMainThreadHost(
+        var host = new AppleMainThreadHost(
             new OahuHostOptions
             {
                 OnFailure = failure => { steps.Add("failure " + failure.Exception.Message); throw thrown; },
@@ -157,7 +158,7 @@ internal static class HostLoopChecks
         var thrown = new InvalidOperationException("A posted action threw.");
         var ended = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var steps = new List<string>();
-        var host = new IosMainThreadHost(
+        var host = new AppleMainThreadHost(
             new OahuHostOptions { OnFault = fault => steps.Add("fault " + ReferenceEquals(fault, thrown)) },
             endProcess: fault =>
             {
@@ -178,7 +179,7 @@ internal static class HostLoopChecks
     {
         var hostile = new HostileException();
         var ends = 0;
-        var host = new IosMainThreadHost(null, _ => Interlocked.Increment(ref ends), NoFailFast);
+        var host = new AppleMainThreadHost(null, _ => Interlocked.Increment(ref ends), NoFailFast);
         var described = await Within(Task.Run(() =>
         {
             ((IOahuFailureSink)host).ReportFailure(new OahuFailure(hostile, "ProbeViewModel", "save"));
@@ -212,7 +213,7 @@ internal static class HostLoopChecks
         using var store = OSLog.OSLogStore.CreateStore(OSLog.OSLogStoreScope.CurrentProcessIdentifier, out var error) ??
             throw new InvalidOperationException("The log store did not open: " + error?.LocalizedDescription);
         using var start = store.GetPosition(NSDate.Now.AddSeconds(-1));
-        IosMainThreadHost.LogFailure(new OahuFailure(aggregate, "ProbeViewModel", "save"));
+        AppleMainThreadHost.LogFailure(new OahuFailure(aggregate, "ProbeViewModel", "save"));
 
         // A timeout says how many reads finished and what the last one held, which tells entries that never came
         // from a read that never returned.
@@ -262,7 +263,7 @@ internal static class HostLoopChecks
     {
         var entries = new List<string>();
         using var predicate = NSPredicate.FromFormat(
-            "subsystem == %@ AND category == %@", new NSObject[] { new NSString(IosMainThreadHost.LogSubsystem), new NSString(IosMainThreadHost.LogCategory) });
+            "subsystem == %@ AND category == %@", new NSObject[] { new NSString(AppleMainThreadHost.LogSubsystem), new NSString(AppleMainThreadHost.LogCategory) });
         using var enumerator = store.GetEntriesEnumerator(default(OSLog.OSLogEnumeratorOptions), start, predicate, out var error) ??
             throw new InvalidOperationException("The log entries could not be read: " + error?.LocalizedDescription);
         while (enumerator.NextObject() is OSLog.OSLogEntry entry)
@@ -278,7 +279,7 @@ internal static class HostLoopChecks
     private static async Task VerifyWorkerFaultAsync()
     {
         var calls = new List<string>();
-        var host = new IosMainThreadHost(
+        var host = new AppleMainThreadHost(
             new OahuHostOptions { OnFault = _ => { lock (calls) calls.Add("fault " + Environment.CurrentManagedThreadId); } },
             endProcess: _ => { lock (calls) calls.Add("end " + Environment.CurrentManagedThreadId); },
             NoFailFast);
@@ -312,7 +313,7 @@ internal static class HostLoopChecks
     {
         var failedFast = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var ended = false;
-        var host = new IosMainThreadHost(
+        var host = new AppleMainThreadHost(
             new OahuHostOptions { OnFault = static _ => throw new NotSupportedException("The fault handler threw.") },
             endProcess: _ => ended = true,
             failFast: message => failedFast.TrySetResult(message));
@@ -345,7 +346,7 @@ internal static class HostLoopChecks
     }
 
     // A post runs on the main thread, in order, and never inside the call that posts it, from either thread.
-    private static async Task VerifyPostsAsync(IosMainThreadHost host)
+    private static async Task VerifyPostsAsync(AppleMainThreadHost host)
     {
         if (!host.IsOnThread || await Task.Run(() => host.IsOnThread))
             throw new InvalidOperationException("IsOnThread is not true exactly on the main thread.");
