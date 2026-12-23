@@ -19,7 +19,7 @@ body:
     attributes:
       label: Platform and target framework
       description: The operating system and version you ran on, the target framework your app builds for, and the output of `dotnet --version`.
-      placeholder: macOS 15.2, net11.0, SDK 11.0.100
+      placeholder: macOS 15.2, net11.0, SDK 11.0.101
     validations:
       required: true
   - type: textarea

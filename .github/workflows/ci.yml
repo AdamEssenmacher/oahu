@@ -600,7 +600,8 @@ jobs:
       # references no Oahu package, gets AdamE.Oahu.iOS's targets through the extension, embeds the extension's Swift
       # frameworks, and removes its copy of the extension's package's framework before each copy, so a resource removed
       # from the package goes from the app. An extension's private reference to the package is OAHU265, and an app's
-      # package of the extension's module OAHU264. It is only built.
+      # package of the extension's module OAHU264. A reference to the extension that leaves the extension's references
+      # the app's is OAHU266. It is only built.
       - name: Check the build of an app with an app extension
         if: ${{ !cancelled() && steps.ios-pack.outcome == 'success' }}
         run: bash tests/ios/AppExtensionApp/check-build.sh "$RUNNER_TEMP/ios-package" "$RUNNER_TEMP/app-extension-app"

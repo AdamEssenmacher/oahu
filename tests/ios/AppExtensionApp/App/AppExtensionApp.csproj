@@ -6,6 +6,9 @@
         whose restore lists the package, and remove the app's copy of the extension's Swift framework before the SDK
         copies the extension's frameworks into the app. With AppSwiftPackage set, it references the packages and builds
         a Swift package of its own, whose module is the extension's, as check-build.sh does to show OAHU264.
+        The reference to the extension excludes its compile and runtime assets, so the extension's references are not the
+        app's: with the Swift package, a reference that does not is OAHU266, which check-build.sh shows by setting
+        ShareExcludeAssets to another value.
         UniversalSimulator builds both for both of the simulator's architectures at once.
     -->
     <PropertyGroup>
@@ -17,11 +20,12 @@
         <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
+        <ShareExcludeAssets Condition="'$(ShareExcludeAssets)' == ''">compile;runtime</ShareExcludeAssets>
         <RuntimeIdentifiers Condition="'$(UniversalSimulator)' == 'true'">iossimulator-arm64;iossimulator-x64</RuntimeIdentifiers>
     </PropertyGroup>
 
     <ItemGroup>
-        <ProjectReference Include="../Share/ShareExtension.csproj" IsAppExtension="true" />
+        <ProjectReference Include="../Share/ShareExtension.csproj" IsAppExtension="true" ExcludeAssets="$(ShareExcludeAssets)" />
     </ItemGroup>
 
     <ItemGroup Condition="'$(AppSwiftPackage)' == 'true'">
