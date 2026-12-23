@@ -13,38 +13,41 @@ public sealed class ConformanceTests(ConformanceBrowser browser) : IClassFixture
     [Fact]
     public async Task Every_probe_passes()
     {
-        await using var loaded = await browser.LoadAsync("");
-        var overall = loaded.Page.Locator("#overall");
-        var end = DateTime.UtcNow.AddMinutes(2);
-        // An app that ended never writes its overall result. A fail-fast that no JavaScript called into is no page error,
-        // and only its text in the console shows it.
-        while (await overall.CountAsync() == 0 && loaded.PageErrors.Length == 0 &&
-            !loaded.ConsoleTexts.Any(static text => text.Contains("An Oahu fault ended", StringComparison.Ordinal)) &&
-            DateTime.UtcNow < end)
-            await Task.Delay(100, TestContext.Current.CancellationToken);
-
-        var lines = new List<string>();
-        var failed = false;
-        foreach (var line in await loaded.Page.Locator("#results li").AllAsync())
+        // Less than the CI job's limit, so that the job names the probe that hangs.
+        await using var loaded = await browser.LoadAsync("", TimeSpan.FromMinutes(2));
+        string? overall = null;
+        string? errorUi = null;
+        string? unanswered = null;
+        try
         {
-            var result = await line.GetAttributeAsync("data-result");
-            failed |= result != "PASS";
-            lines.Add(result == "RUNNING"
-                ? $"FAIL {await line.GetAttributeAsync("data-probe")}: the app ended, or never answered, as it ran"
-                : await line.TextContentAsync() ?? "");
+            // An app that ended never writes its overall result. A fail-fast that no JavaScript called into is no page
+            // error, and only its text in the console shows it.
+            while ((overall = await loaded.FindTextAsync("overall")) is null && loaded.PageErrors.Length == 0 &&
+                !loaded.ConsoleTexts.Any(static text => text.Contains("An Oahu fault ended", StringComparison.Ordinal)))
+            {
+                await Task.Delay(100, TestContext.Current.CancellationToken);
+            }
+
+            errorUi = await loaded.ErrorUiAsync();
+        }
+        catch (TimeoutException exception)
+        {
+            unanswered = exception.Message;
         }
 
-        var errorUi = await loaded.ErrorUiAsync();
+        // From the console, which has them when the page no longer answers.
+        var lines = ProbeLines(loaded.ConsoleLogs);
         Output(
             $"""
             {string.Join(Environment.NewLine, lines)}
             #blazor-error-ui: {errorUi}
             {loaded.Describe()}
             """);
-        Assert.False(failed, "A probe failed. The output has each probe's line.");
-        Assert.True(
-            await overall.CountAsync() == 1 && await overall.TextContentAsync() == "PASS",
-            "The page wrote no overall PASS.");
+        var failed = lines.Where(static line => !line.StartsWith("PASS ", StringComparison.Ordinal)).ToArray();
+        Assert.True(failed.Length == 0, string.Join(Environment.NewLine, failed));
+        Assert.True(unanswered is null, unanswered);
+        Assert.Equal("PASS", overall);
+        Assert.NotEmpty(lines);
         Assert.Empty(loaded.PageErrors);
         Assert.Empty(loaded.ConsoleErrors);
         // The default of OnFailure, for the probe whose method throws. It writes to standard output, because the app
@@ -60,17 +63,16 @@ public sealed class ConformanceTests(ConformanceBrowser browser) : IClassFixture
     [InlineData("?fault=defaults", "fault-in-click")]
     public async Task A_fault_is_reported_and_no_code_of_the_app_runs_after_it(string query, string button)
     {
-        await using var loaded = await browser.LoadAsync(query);
-        var page = loaded.Page;
+        await using var loaded = await browser.LoadAsync(query, TimeSpan.FromMinutes(1));
 
         // The three ways into C# work before the fault.
-        await page.WaitForFunctionAsync("() => document.getElementById('ticks').textContent.startsWith('tick ')");
-        await page.ClickAsync("#click");
-        await page.WaitForFunctionAsync("() => document.getElementById('clicks').textContent === '1'");
-        Assert.Equal("callback 1", await page.EvaluateAsync<string>(
+        await loaded.WaitForAsync("() => document.getElementById('ticks').textContent.startsWith('tick ')");
+        await loaded.ClickAsync("click");
+        await loaded.WaitForAsync("() => document.getElementById('clicks').textContent === '1'");
+        Assert.Equal("callback 1", await loaded.EvaluateAsync<string>(
             "() => { conformance.callback(); return document.getElementById('ticks').textContent; }"));
 
-        await page.ClickAsync("#" + button);
+        await loaded.ClickAsync(button);
         var end = DateTime.UtcNow.AddSeconds(10);
         while (!loaded.ConsoleTexts.Any(IsFaultText) && DateTime.UtcNow < end)
             await Task.Delay(50, TestContext.Current.CancellationToken);
@@ -82,8 +84,8 @@ public sealed class ConformanceTests(ConformanceBrowser browser) : IClassFixture
         var errorUi = await loaded.ErrorUiAsync();
         var writtenByFault = loaded.Describe();
 
-        await page.ClickAsync("#click");
-        var callback = await page.EvaluateAsync<string>(
+        await loaded.ClickAsync("click");
+        var callback = await loaded.EvaluateAsync<string>(
             "() => { try { conformance.callback(); return 'returned'; } catch (error) { return 'threw ' + error; } }");
         await Task.Delay(200, TestContext.Current.CancellationToken);
         var ticksLast = await loaded.TextAsync("ticks");
@@ -100,7 +102,7 @@ public sealed class ConformanceTests(ConformanceBrowser browser) : IClassFixture
             #ticks: {ticks}, a second later {ticksLater}, after a click and a callback {ticksLast}
             #clicks, 1 before the fault: {clicks}
             #blazor-error-ui: {errorUi}, after a click and a callback {await loaded.ErrorUiAsync()}
-            #app: {await page.EvaluateAsync<string>("() => document.getElementById('app').innerHTML")}
+            #app: {await loaded.EvaluateAsync<string>("() => document.getElementById('app').innerHTML")}
             JavaScript's call of the C# callback {callback}
             Written by the fault:
             {writtenByFault}
@@ -133,6 +135,17 @@ public sealed class ConformanceTests(ConformanceBrowser browser) : IClassFixture
         Assert.Equal("1", clicks);
         Assert.Equal("", afterFault);
     }
+
+    // The page writes a probe's name as it starts it, and again with its result.
+    private static string[] ProbeLines(string[] logs) =>
+    [
+        .. logs.Where(static text => text.StartsWith("RUNNING ", StringComparison.Ordinal))
+            .Select(static text => text["RUNNING ".Length..].TrimEnd(' ', ':'))
+            .Select(probe => logs.FirstOrDefault(
+                text => text.StartsWith($"PASS {probe}: ", StringComparison.Ordinal) ||
+                    text.StartsWith($"FAIL {probe}: ", StringComparison.Ordinal)) ??
+                $"FAIL {probe}: the app ended, or stopped answering, as it ran"),
+    ];
 
     // What EndProcess gives the fail-fast. The runtime writes it to the console as a warning, not an error.
     private static bool IsFaultText(string text) =>

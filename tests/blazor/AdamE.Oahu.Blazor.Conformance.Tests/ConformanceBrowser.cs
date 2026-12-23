@@ -50,20 +50,37 @@ public sealed class ConformanceBrowser : IAsyncLifetime
         TestContext.Current.SendDiagnosticMessage("Browser version {0}", _browser.Version);
     }
 
-    /// <summary>Loads the app with the query given, in a context of its own.</summary>
-    internal async Task<LoadedPage> LoadAsync(string query)
+    /// <summary>
+    /// Loads the app with the query given, in a context of its own. The limit bounds everything the test asks of the
+    /// page, from the load on.
+    /// </summary>
+    internal async Task<LoadedPage> LoadAsync(string query, TimeSpan limit)
     {
-        var page = await _browser!.NewPageAsync();
-        page.SetDefaultTimeout(30_000);
-        var loaded = new LoadedPage(page);
-        await page.GotoAsync(_address + "/" + query);
-        return loaded;
+        var loaded = new LoadedPage(await _browser!.NewPageAsync().WaitAsync(limit), limit);
+        try
+        {
+            await loaded.GoToAsync(_address + "/" + query);
+            return loaded;
+        }
+        catch
+        {
+            await loaded.DisposeAsync();
+            throw;
+        }
     }
 
     public async ValueTask DisposeAsync()
     {
-        if (_browser is not null)
-            await _browser.DisposeAsync();
+        try
+        {
+            if (_browser is not null)
+                await _browser.CloseAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        }
+        catch (Exception exception) when (exception is TimeoutException or PlaywrightException)
+        {
+            // Playwright's own process, which goes next, takes the browser with it.
+        }
+
         _playwright?.Dispose();
         if (_server is not null)
             await _server.DisposeAsync();
