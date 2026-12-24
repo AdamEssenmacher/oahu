@@ -585,7 +585,9 @@ public sealed partial class OahuLoop : IDisposable
     /// <remarks>
     /// C# code starts it, often a view model method in the middle of its own changes, and a drain delivers everything
     /// queued. So it drains only if nothing was queued when it began: then all it delivers was changed during the
-    /// creation. Otherwise the turn already posted delivers the earlier changes, and the creation's own behind them.
+    /// creation. Otherwise the turn already posted delivers the earlier changes, and the creation's own behind them. Only
+    /// the drain at the end is skipped: a nested run loop that the platform pumps during the creation can still reach
+    /// that turn, which runs inside a native call as any posted turn does.
     /// </remarks>
     /// <returns>Whether to drain at its end: no other native call is in progress, and nothing is queued.</returns>
     internal bool EnterScreenCreation() => EnterNativeCall() && _queue.Count == 0;

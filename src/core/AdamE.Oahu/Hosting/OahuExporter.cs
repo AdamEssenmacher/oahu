@@ -268,9 +268,10 @@ public abstract class OahuExporter : IDisposable
     /// current value, so creation is refused. Once creation begins, the host owns cleanup even if creation throws.
     /// Outermost creation that begins with no change waiting for delivery delivers the changes made during it and checks
     /// editable identity before returning. When <c>AdamE.Oahu.VerifyEditSettlement</c> is enabled, it also verifies the
-    /// settled values. If earlier changes are waiting, nothing is delivered before it returns: the next delivery turn
-    /// delivers them, then the changes made during creation, and makes these checks. Creating a container or a mount
-    /// from the screen follows the same rule.
+    /// settled values. If earlier changes are waiting when it begins, it does not deliver on its way out: the turn
+    /// already posted delivers them, then the changes made during creation, and a turn makes these checks after creation.
+    /// That turn normally runs after creation returns, but a provider that runs a nested UI loop can let it run, and
+    /// deliver, during creation. Creating a container or a mount from the screen follows the same rule.
     /// </remarks>
     /// <typeparam name="TScreen">The platform host's screen handle type.</typeparam>
     /// <param name="provider">The host's adapter for the native screen provider.</param>
