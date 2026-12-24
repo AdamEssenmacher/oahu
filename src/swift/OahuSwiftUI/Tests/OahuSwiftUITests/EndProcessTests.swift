@@ -40,6 +40,33 @@ struct EndProcessTests {
         let line = String(try #require(written))
         let token = try #require(line.split(separator: " ").last).dropLast()
 
+        let read = try await Self.logged(token)
+        #expect(read.entries == [LogRead.Entry(eventMessage: line, messageType: "Fault")], "\(read.errors)")
+    }
+
+    /// A standard error that is a pipe with no reader can end the process by SIGPIPE, before `abort()`, and the unified
+    /// log has the line by then. The child gives its token on standard output, because standard error is lost.
+    @Test func itLogsTheLineBeforeAPipeWithNoReaderEndsIt() async throws {
+        let result = await #expect(processExitsWith: .signal(SIGPIPE), observing: [\.standardOutputContent]) {
+            let token = UUID().uuidString
+            print("Token \(token).")
+            fflush(stdout)
+            signal(SIGPIPE, SIG_DFL)
+            var ends: [Int32] = [0, 0]
+            guard pipe(&ends) == 0, dup2(ends[1], STDERR_FILENO) >= 0 else { return }
+            close(ends[0])
+            // The signal goes to the process, so off the main thread `abort()` can come before it.
+            await MainActor.run { endProcess("Logged \(token).", file: "Module/File.swift", line: 12) }
+        }
+        let output = String(decoding: result?.standardOutputContent ?? [], as: UTF8.self)
+        let token = try #require(output.firstMatch(of: /Token ([0-9A-F-]+)\./)).1
+
+        let read = try await Self.logged(token)
+        let line = "Module/File.swift:12: Fatal error: Logged \(token)."
+        #expect(read.entries == [LogRead.Entry(eventMessage: line, messageType: "Fault")], "\(read.errors)")
+    }
+
+    private static func logged(_ token: Substring) async throws -> LogRead {
         // The child hands the entry to the log daemon and does not wait for it, so nothing promises that the entry is
         // in the store when the child has ended. A read that finds none is therefore repeated, a few times at most.
         var read = LogRead()
@@ -49,7 +76,7 @@ struct EndProcessTests {
             reads += 1
         }
         if reads > 1 { print("The unified log had the stop after \(reads) reads: \(!read.entries.isEmpty)") }
-        #expect(read.entries == [LogRead.Entry(eventMessage: line, messageType: "Fault")], "\(reads) reads. \(read.errors)")
+        return read
     }
 
     /// A closed standard error loses the line there, and the process still ends.

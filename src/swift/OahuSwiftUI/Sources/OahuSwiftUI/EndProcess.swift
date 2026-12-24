@@ -1,12 +1,13 @@
 import Foundation
 import os
 
-/// Ends the process for a broken rule, after writing `message` to standard error on the line `fatalError` writes:
-/// the caller's file and line, `Fatal error:` and the message.
+/// Ends the process for a broken rule, after writing `message` to the unified log and to standard error on the line
+/// `fatalError` writes: the caller's file and line, `Fatal error:` and the message.
 ///
-/// The same line then goes to the unified log, as `fatalError`'s does, so the message can be read afterwards on a device
-/// with no console: at fault level, under the subsystem `com.adamessenmacher.oahu` and the category `stop`. The log cuts
-/// an entry after about 1 KB. Standard error comes first, because it is the write that cannot be lost.
+/// In the log the line can be read afterwards on a device with no console: at fault level, under the subsystem
+/// `com.adamessenmacher.oahu` and the category `stop`. The log cuts an entry after about 1 KB; standard error gets the
+/// whole line. The log comes first, because the write to standard error may not return: it waits while a pipe there is
+/// full, and SIGPIPE can end the process in it when that pipe has no reader.
 ///
 /// Every stop this module makes on purpose goes through it, and none through `fatalError`, `precondition` or another
 /// trap. A trap does not end every process: on arm64 under CoreCLR, a trap instruction that native code runs on a .NET
@@ -18,6 +19,7 @@ import os
 @inline(never)
 func endProcess(_ message: String, file: StaticString = #fileID, line: UInt = #line) -> Never {
     let stop = "\(file):\(line): Fatal error: \(message)"
+    Logger(subsystem: "com.adamessenmacher.oahu", category: "stop").fault("\(stop, privacy: .public)")
     // Written straight to the descriptor, so nothing is left in a buffer that abort() would drop.
     var rest = Array("\(stop)\n".utf8)[...]
     while !rest.isEmpty {
@@ -29,6 +31,5 @@ func endProcess(_ message: String, file: StaticString = #fileID, line: UInt = #l
             break
         }
     }
-    Logger(subsystem: "com.adamessenmacher.oahu", category: "stop").fault("\(stop, privacy: .public)")
     abort()
 }
