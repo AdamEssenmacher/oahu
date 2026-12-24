@@ -91,5 +91,8 @@ public sealed class GuideAppTests(ConformanceBrowser browser) : IClassFixture<Co
     {
         Assert.Equal("none", await loaded.ErrorUiAsync());
         Assert.True(loaded.PageErrors.Length == 0 && loaded.ConsoleErrors.Length == 0, loaded.Describe());
+        // A failure, such as what closing the mount threw, shows no error bar. The guide's OnFailure writes it to
+        // standard output with these words, as the host does without one.
+        Assert.DoesNotContain(loaded.ConsoleLogs, static text => text.Contains(" failed: ", StringComparison.Ordinal));
     }
 }
