@@ -336,4 +336,71 @@ public sealed class SwiftBuildSettingsTests : IDisposable
         Assert.Equal("", json.RootElement.GetProperty("Properties").GetProperty("_OahuSwiftBuildHere").GetString());
         Assert.Equal("", json.RootElement.GetProperty("Properties").GetProperty("_OahuSwiftDestination").GetString());
     }
+
+    // The targets run their script with stand-ins for xcodebuild and plutil: xcodebuild writes its arguments and makes a
+    // framework, and a resource bundle where Xcode builds one for the platform of its destination. So the bundle is in
+    // the XCFramework only when the targets gave the script the platform of the destination.
+    [Theory]
+    [InlineData("iossimulator-arm64", "generic/platform=iOS Simulator", "arm64")]
+    [InlineData("iossimulator-x64", "generic/platform=iOS Simulator", "x86_64")]
+    [InlineData("ios-arm64", "generic/platform=iOS", "arm64")]
+    public void The_script_is_given_the_platform_destination_architecture_and_versions_of_the_build(
+        string runtimeIdentifier, string destination, string architecture)
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Only macOS builds the Swift package.");
+        var tools = Path.Combine(_app.Root, "tools");
+        Directory.CreateDirectory(tools);
+        Tool("xcodebuild", """
+            if [[ $1 == archive ]]; then
+                printf '%s\n' "$@" > "$(dirname "$0")/arguments.log"
+                while (( $# )); do
+                    case $1 in
+                        -archivePath) archive=$2 ;;
+                        -derivedDataPath) derived=$2 ;;
+                        -destination) [[ $2 == *Simulator ]] && platform=iphonesimulator || platform=iphoneos ;;
+                    esac
+                    shift
+                done
+                mkdir -p "$archive/Products/usr/local/lib/Screens.framework"
+                touch "$archive/Products/usr/local/lib/Screens.framework/Info.plist"
+                mkdir -p "$derived/Build/Intermediates.noindex/ArchiveIntermediates/Screens/BuildProductsPath/Debug-$platform/Screens_Screens.bundle"
+            else
+                mkdir -p "$5" && touch "$5/Info.plist" && cp -R "$3" "$5/"
+            fi
+            """);
+        Tool("plutil", """printf '%s\n' "$*" >> "$(dirname "$0")/plutil.log" """);
+        _app.Variables["PATH"] = $"{tools}:{Environment.GetEnvironmentVariable("PATH")}";
+
+        _app.MSBuild(
+            "-t:_OahuSwiftSettings;_OahuArchiveSwiftPackage", "-p:TargetPlatformIdentifier=ios", $"-p:RuntimeIdentifier={runtimeIdentifier}",
+            "-p:SupportedOSPlatformVersion=17.2", $"-p:OahuSwiftRuntimeFolder={Runtime}", "-p:ApplicationId=com.example.app",
+            "-p:ApplicationDisplayVersion=2.3", "-p:ApplicationVersion=45").Succeeded();
+
+        var arguments = File.ReadAllLines(Path.Combine(tools, "arguments.log"));
+        Assert.Equal(destination, arguments[Array.IndexOf(arguments, "-destination") + 1]);
+        Assert.Equal("Debug", arguments[Array.IndexOf(arguments, "-configuration") + 1]);
+        Assert.Contains("ARCHS=" + architecture, arguments);
+        Assert.Contains("IPHONEOS_DEPLOYMENT_TARGET=17.2", arguments);
+        var archive = arguments[Array.IndexOf(arguments, "-archivePath") + 1];
+        var plist = Path.Combine(archive, "Products", "usr", "local", "lib", "Screens.framework", "Info.plist");
+        Assert.Equal(
+            [
+                "-replace CFBundleIdentifier -string com.example.app.Screens " + plist,
+                "-replace CFBundleShortVersionString -string 2.3 " + plist,
+                "-replace CFBundleVersion -string 45 " + plist,
+                "-convert xml1 " + plist,
+            ],
+            File.ReadAllLines(Path.Combine(tools, "plutil.log")));
+        var work = Path.GetDirectoryName(archive)!;
+        Assert.True(Directory.Exists(Path.Combine(work, "Screens.xcframework", "Screens.framework", "Screens_Screens.bundle")));
+        Assert.Contains("minimum system version: 17.2", File.ReadAllLines(Path.Combine(work, "settings.txt")));
+
+        void Tool(string name, string body)
+        {
+            var file = Path.Combine(tools, name);
+            File.WriteAllText(file, "#!/bin/bash\n" + body + "\n");
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
 }
