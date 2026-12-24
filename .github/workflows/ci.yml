@@ -196,7 +196,7 @@ jobs:
         run: if [ -n "${GRADLE_USER_HOME-}" ]; then rm -rf "$GRADLE_USER_HOME/caches" "$GRADLE_USER_HOME/wrapper"; fi
 
   android:
-    name: Run the Android JNI smoke APK
+    name: Build and run the Android smoke apps
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     # Before the NativeAOT build, which adds about a minute and a half, the job took 12 to 23 minutes on main, by the
@@ -459,6 +459,24 @@ jobs:
         if: ${{ !cancelled() && !(steps.smoke-arm64-apk.outcome == 'success' && steps.smoke-apk.outcome == 'success' && steps.kotlin-changed.outcome == 'success' && steps.smoke-release-apk.outcome == 'success' && steps.smoke-aot-apk.outcome == 'success' && steps.android-pack.outcome == 'success' && steps.maven-consumer.outcome == 'success' && steps.gradle-module-app.outcome == 'success') }}
         shell: bash
         run: if [ -n "${GRADLE_USER_HOME-}" ]; then rm -rf "$GRADLE_USER_HOME/caches" "$GRADLE_USER_HOME/wrapper"; fi
+
+  # The check that merging into main requires, for both Android jobs. It runs whatever they did, also after a
+  # cancellation, because a required check that is skipped counts as passed. On a draft all three are skipped.
+  android-required:
+    name: Run the Android JNI smoke APK
+    needs: [android, android-scripts]
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require both Android jobs
+        env:
+          SMOKE: ${{ needs.android.result }}
+          SCRIPTS: ${{ needs.android-scripts.result }}
+        run: |
+          echo "Build and run the Android smoke apps: $SMOKE"
+          echo "Test the Android smoke runner and the Gradle runs: $SCRIPTS"
+          [ "$SMOKE" = success ] && [ "$SCRIPTS" = success ]
 
   # Simulator jobs run on main and on explicit requests. Compare with the latest run
   # that requested the job, including pending work. The host job also compares with
