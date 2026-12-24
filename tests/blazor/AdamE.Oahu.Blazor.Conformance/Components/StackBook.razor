@@ -1,0 +1,11 @@
+@using AdamE.Oahu.Blazor.Tests
+@inherits OahuComponent
+
+<p id="book">@Model.Title.Current</p>
+
+@code {
+    [Parameter, EditorRequired]
+    public required IBookViewModel Model { get; set; }
+
+    protected override void OnInitialized() => Observe(Model.Title);
+}

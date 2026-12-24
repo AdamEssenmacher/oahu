@@ -12,6 +12,9 @@
 
     <ItemGroup>
         <ProjectReference Include="../../../src/blazor/AdamE.Oahu.Blazor/AdamE.Oahu.Blazor.csproj" />
+        <!-- The core package brings it to an app. It generates the exporters of the tests' contracts. -->
+        <ProjectReference Include="../../../src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj"
+                          OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     </ItemGroup>
 
 </Project>

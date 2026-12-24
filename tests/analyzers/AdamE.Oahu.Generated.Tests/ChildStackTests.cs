@@ -27,6 +27,29 @@ public sealed class ChildStackTests
         // block that had lost its first attribute, or its last type, would still be a part of the file.
         var example = compiled[(compiled.IndexOf("\n}\n\n", StringComparison.Ordinal) + 4)..];
         Assert.Equal(example, Assert.Single(here));
+
+        // The Blazor host's tests and its conformance app compile a copy, which they cannot take from this project.
+        var blazor = Normalized(File.ReadAllText(
+            Path.Combine(root, "tests", "blazor", "AdamE.Oahu.Blazor.Tests", "Library.cs")));
+        Assert.EndsWith("this file too.\n\n" + example, blazor, StringComparison.Ordinal);
+    }
+
+    // The conformance app compiles these files. Only the last block is a part of a component.
+    [Fact]
+    public void Each_Razor_block_of_the_page_is_a_component_of_the_Blazor_conformance_app()
+    {
+        var root = typeof(ChildStackTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .Single(attribute => attribute.Key == "RepositoryRoot").Value!;
+        var blocks = PageBlocks.Of(Normalized(File.ReadAllText(Path.Combine(root, "docs", "child-screens.md"))), "razor");
+
+        Assert.Collection(
+            blocks,
+            block => Assert.Equal(Component("LibraryRoot"), block),
+            block => Assert.Equal(Component("LibraryView"), block),
+            block => Assert.StartsWith(block, Component("MixedPath"), StringComparison.Ordinal));
+
+        string Component(string name) => Normalized(File.ReadAllText(Path.Combine(
+            root, "tests", "blazor", "AdamE.Oahu.Blazor.Conformance", "ChildScreens", name + ".razor")));
     }
 
     [Fact]

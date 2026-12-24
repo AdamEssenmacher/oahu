@@ -1,6 +1,6 @@
 # Blazor host browser check
 
-[AdamE.Oahu.Blazor.Tests](AdamE.Oahu.Blazor.Tests) tests the Blazor host on desktop .NET, with its queued work run by hand and its components in a minimal renderer. This check runs the host in a browser. From the repository root:
+[AdamE.Oahu.Blazor.Tests](AdamE.Oahu.Blazor.Tests) tests the Blazor host on desktop .NET, with its queued work run by hand and its components and mounts in a minimal renderer. This check runs the host in a browser. From the repository root:
 
 ```sh
 bash tests/blazor/run-conformance.sh
@@ -36,6 +36,7 @@ With `?components=` and the name of a probe the app shows [Razor components](Ada
 - A component its parent removes has unsubscribed when its `OnClosed` runs, and renders no more.
 - A method given `Closed` is cancelled when its component is removed. The event handler that awaits it ends with the cancelled call's exception, which Blazor does not report.
 - A render that throws shows `#blazor-error-ui` and raises no fault. The .NET runtime stays alive, the other components go on, and so does the one that threw once it can render. The same holds for a callback that throws, at once or after an `await`, and it runs again for the next event.
+- A [stack](AdamE.Oahu.Blazor.Conformance/Components/Stack.razor) with the view model of [A stack of child screens](../../docs/child-screens.md): a click mounts a book, whose component shows its title and a change to it, and another click closes it. The component leaves, and what the mount owned is disposed after the component has unsubscribed. The mounts' exporters are generated and found in the trimmed app. The page's own Razor blocks are [compiled](AdamE.Oahu.Blazor.Conformance/ChildScreens) with the app, and not shown.
 
 Only the three probes that throw may write a console error or show the banner. The page writes the probe's name to the console as it starts, and the driver writes its pass there once the checks have passed, so a probe that hangs is named here too.
 

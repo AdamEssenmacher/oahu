@@ -15,13 +15,19 @@
 <FailingCallback Model="_model" />
 <AwaitingCallback Model="_model" />
 <SearchStatus Model="_model" />
+@if (s_probe == "stack")
+{
+    <Stack />
+}
 
 @code {
+    private static readonly string s_probe = Page.Query()["?components=".Length..];
+
     private readonly ComponentsModel _model = new();
 
     // Before the components render, so that a probe that ends the app, or never gives the thread back, is named. The
     // driver writes the pass, as it makes the checks.
-    protected override void OnInitialized() => Console.WriteLine($"RUNNING {Page.Query()["?components=".Length..]}: ");
+    protected override void OnInitialized() => Console.WriteLine($"RUNNING {s_probe}: ");
 
     public void Dispose() => _model.Dispose();
 }

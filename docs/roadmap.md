@@ -110,7 +110,10 @@ The work lands on the `blazor-host` branch, which follows `main`. Until that bra
 
   The [component base](../src/blazor/AdamE.Oahu.Blazor/OahuComponent.cs) exists. Its [tests](../tests/blazor/AdamE.Oahu.Blazor.Tests) run its components in a minimal renderer on desktop .NET, and the [browser check](../tests/blazor/README.md) clicks and types in components derived from it.
 
-- [ ] **28. Mounts in Blazor.** `OahuScreens.Mount` in the forms the other hosts have, including the form that takes a factory, which builds the view model with a scope. Each returns the same `OahuMount`, so a view model that composes child screens runs unchanged. Resolving a mount's ID to its contract interface in a component; tracing and the list of open screens for mounted screens; teardown that waits until the outgoing component has unsubscribed.
+- [x] **28. Mounts in Blazor.** `OahuScreens.Mount` in the forms the other hosts have, including the form that takes a factory, which builds the view model with a scope. Each returns the same `OahuMount`, so a view model that composes child screens runs unchanged. Resolving a mount's ID to its contract interface in a component; tracing and the list of open screens for mounted screens; teardown that waits until the outgoing component has unsubscribed.
+
+  The [mounts](../src/blazor/AdamE.Oahu.Blazor/MountRegistry.cs) and [`OahuMountView`](../src/blazor/AdamE.Oahu.Blazor/OahuMountView.cs), the component that shows one by its ID, exist. Their [tests](../tests/blazor/AdamE.Oahu.Blazor.Tests/MountViewTests.cs) run the view model of [A stack of child screens](child-screens.md) as it is, and the [browser check](../tests/blazor/README.md) opens and closes a book of it in the trimmed app.
+
 - [ ] **29. Blazor package and guide.** The `AdamE.Oahu.Blazor` package; a build check that refuses a threaded WebAssembly build; checks of the package and of an app built from the packed packages; a guide to a first screen in Blazor; the Blazor host in the concepts and the architecture. The package is published in a preview of its own after the iOS and Android release gates (milestones 13 and 18), not with the first previews.
 
 Blazor Server and static server rendering, where a component is not tied to one thread, Blazor Hybrid, threaded WebAssembly and previews of Razor components are not part of these milestones.

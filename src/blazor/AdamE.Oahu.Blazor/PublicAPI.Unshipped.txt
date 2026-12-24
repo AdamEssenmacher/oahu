@@ -16,8 +16,17 @@ AdamE.Oahu.OahuHostOptions.OnFault.get -> System.Action<System.Exception!>?
 AdamE.Oahu.OahuHostOptions.OnFault.init -> void
 AdamE.Oahu.OahuHostOptions.OnTrace.get -> System.Action<AdamE.Oahu.Hosting.OahuTraceEvent>?
 AdamE.Oahu.OahuHostOptions.OnTrace.init -> void
+AdamE.Oahu.OahuMountView<TContract>
+AdamE.Oahu.OahuMountView<TContract>.ChildContent.get -> Microsoft.AspNetCore.Components.RenderFragment<TContract!>!
+AdamE.Oahu.OahuMountView<TContract>.ChildContent.set -> void
+AdamE.Oahu.OahuMountView<TContract>.Id.get -> long
+AdamE.Oahu.OahuMountView<TContract>.Id.set -> void
+AdamE.Oahu.OahuMountView<TContract>.OahuMountView() -> void
 AdamE.Oahu.OahuScreens
 static AdamE.Oahu.OahuScreens.Initialize() -> void
 static AdamE.Oahu.OahuScreens.Initialize(AdamE.Oahu.OahuHostOptions! options) -> void
+static AdamE.Oahu.OahuScreens.Mount<TContract>(System.Func<AdamE.Oahu.OahuScope!, TContract!>! factory) -> AdamE.Oahu.OahuMount!
+static AdamE.Oahu.OahuScreens.Mount<TContract>(TContract! viewModel) -> AdamE.Oahu.OahuMount!
+static AdamE.Oahu.OahuScreens.Mount<TContract>(TContract! viewModel, System.IDisposable! owned) -> AdamE.Oahu.OahuMount!
 virtual AdamE.Oahu.OahuComponent.OnClosed() -> void
 virtual AdamE.Oahu.OahuComponent.OnClosedAsync() -> System.Threading.Tasks.ValueTask
