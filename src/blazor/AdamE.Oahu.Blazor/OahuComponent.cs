@@ -84,7 +84,8 @@ namespace AdamE.Oahu;
 /// <para>
 /// <b>What throws.</b> What the component throws as it renders, or in a callback, goes to the enclosing error boundary,
 /// or to Blazor's handling of an unhandled exception if there is none, as for any component. It is not an Oahu fault,
-/// and other components go on. What a callback throws goes there before any component renders for the delivery. If the
+/// and other components go on. What callbacks throw goes there before the renders that Oahu has queued for the
+/// delivery. A render that Blazor or the app starts while an earlier exception is handled is not held back. If the
 /// component has closed before Blazor could be told what a callback threw, the exception's type is written to standard
 /// error, for which Blazor shows its error UI.
 /// </para>
