@@ -67,20 +67,17 @@ struct EndProcessTests {
     }
 
     /// A standard error that is a full pipe, which its reader holds open and does not read, holds the stop up for a
-    /// second and no longer. The bounds here are wider, for a busy machine.
+    /// second and no longer. The child bounds the stop itself, because the parent's clock also counts the child's launch
+    /// and the report of its end, which take seconds on a busy machine: a stop that waits longer ends by SIGALRM.
     @Test func itAbortsOnAFullPipe() async throws {
         let start = ContinuousClock.now
         let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardOutputContent]) {
             let token = printToken()
             guard fillStandardError() else { return }
-            // Ends a child that does not end by itself, which the test would otherwise wait for without an end.
-            alarm(20)
-            await stopOnTheMainThread(holding: token)
+            alarm(10)
+            endProcess("Logged \(token).", file: "Module/File.swift", line: 12)
         }
-        let elapsed = start.duration(to: .now)
-
-        #expect(elapsed < .seconds(10))
-        print("A stop with a full pipe as standard error took \(elapsed).")
+        print("A stop with a full pipe as standard error took \(start.duration(to: .now)), its child's launch included.")
         try await Self.expectLogged(result)
     }
 
