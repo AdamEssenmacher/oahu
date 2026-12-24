@@ -225,6 +225,109 @@ public sealed class MountViewTests : IDisposable
         Assert.Equal(["disposed Emma"], Taken());
     }
 
+    // The library's scope holds a database and then an open book, which may use the database until it is disposed.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_shown_childs_owned_is_disposed_in_its_place_in_the_parents_scope(bool closedBeforeRemoval)
+    {
+        ILibraryViewModel? library = null;
+        var mount = Mounts.Mount<ILibraryViewModel>(scope =>
+        {
+            scope.Add(new LoggedResource("database", _log));
+            return library = new Library(scope, title => MountBook(title));
+        });
+        library!.Open("Emma");
+        var isShown = true;
+        var page = new Page
+        {
+            Content = builder =>
+            {
+                if (isShown)
+                    AddView<ILibraryViewModel>(builder, mount.Id, shown => inner => AddPath(inner, shown));
+            },
+        };
+        _harness.Show(page);
+        Taken();
+
+        isShown = false;
+        if (closedBeforeRemoval)
+            mount.Dispose();
+        page.Render();
+        mount.Dispose();
+        _harness.Pump.RunAll();
+
+        Assert.Equal(["unsubscribed Emma", "closed Emma", "disposed Emma", "disposed database"], Taken());
+    }
+
+    [Fact]
+    public void Mounts_closed_after_their_views_left_are_disposed_in_the_order_they_closed()
+    {
+        var emma = MountBook("Emma");
+        var persuasion = MountBook("Persuasion");
+        var isShown = true;
+        var page = new Page
+        {
+            Content = builder =>
+            {
+                if (!isShown)
+                    return;
+                AddView(builder, emma.Id);
+                AddView(builder, persuasion.Id);
+            },
+        };
+        _harness.Show(page);
+        isShown = false;
+        page.Render();
+        Taken();
+
+        persuasion.Dispose();
+        emma.Dispose();
+        Assert.Empty(Taken());
+        _harness.Pump.RunAll();
+
+        Assert.Equal(["disposed Persuasion", "disposed Emma"], Taken());
+    }
+
+    // As docs/child-screens.md shows a path of mixed contracts. Two siblings with one key would throw at the second
+    // render.
+    [Fact]
+    public void Views_of_several_contracts_share_a_keyed_element_for_each_ID()
+    {
+        var first = MountBook("Emma");
+        var second = MountBook("Persuasion");
+        List<long> path = [first.Id, second.Id];
+        var page = new Page
+        {
+            Content = builder =>
+            {
+                foreach (var id in path)
+                {
+                    builder.OpenElement(0, "div");
+                    builder.SetKey(id);
+                    builder.OpenRegion(1);
+                    AddView(builder, id);
+                    builder.CloseRegion();
+                    builder.OpenRegion(2);
+                    AddOtherView(builder, id);
+                    builder.CloseRegion();
+                    builder.CloseElement();
+                }
+            },
+        };
+        _harness.Show(page);
+        page.Render();
+        Assert.Empty(_harness.Unhandled);
+        Taken();
+
+        path.Remove(first.Id);
+        page.Render();
+
+        // The second book keeps its component.
+        Assert.Equal(["closed Emma", "shows Persuasion", "unsubscribed Emma"], Taken().Order());
+        Assert.Empty(_harness.Unhandled);
+    }
+
     // The view model and the host's call are those of docs/child-screens.md.
     [Fact]
     public void The_library_runs_unchanged_and_pops_several_books_in_one_call()
