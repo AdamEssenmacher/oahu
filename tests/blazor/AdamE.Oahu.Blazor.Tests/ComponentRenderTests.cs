@@ -199,7 +199,24 @@ public sealed class ComponentRenderTests
     }
 
     [Fact]
-    public void Work_posted_in_every_drain_gives_at_most_one_render_in_each()
+    public void Two_renders_before_the_drain_still_give_the_one_that_corrects_them()
+    {
+        using var harness = new ComponentHarness();
+        var state = new StateSource<int>(0);
+        var script = Observing(state);
+        harness.Show(script);
+
+        state.Set(1);
+        harness.RenderParent();
+        harness.RenderParent();
+        state.Set(0);
+        harness.Pump.RunAll();
+
+        Assert.Equal(["0", "1", "1", "0"], script.Renders);
+    }
+
+    [Fact]
+    public void Work_posted_in_every_drain_adds_no_render()
     {
         using var harness = new ComponentHarness();
         var script = Observing(new StateSource<int>(0));
@@ -210,10 +227,191 @@ public sealed class ComponentRenderTests
         PostAgain();
         harness.RenderParent();
         for (var drains = 1; drains <= 5; drains++)
-        {
             harness.Pump.RunOne();
-            Assert.InRange(script.Renders.Count, 3, 2 + drains);
+
+        Assert.Equal(["0", "0"], script.Renders);
+    }
+
+    // The child does it again each time its parent renders, so a parent that rendered for it would never stop.
+    [Fact]
+    public void An_event_that_a_child_publishes_as_the_parent_renders_it_does_not_render_the_parent()
+    {
+        using var harness = new ComponentHarness();
+        harness.Initializer.Start(null);
+        var events = new EventSource<int>();
+        var heard = 0;
+        using var subscription = events.Subscribe(new Observer(() => heard++));
+        var parent = ParentOf(() => events.Publish(1), new StateSource<int>(0));
+        harness.Show(parent);
+
+        RunUntilEmpty(harness);
+
+        Assert.Single(parent.Renders);
+        Assert.Equal(1, heard);
+        AssertNothingWrong(harness);
+    }
+
+    // As a load whose result is cached does with the state that says it is busy.
+    [Fact]
+    public void A_state_that_a_child_sets_and_resets_as_the_parent_renders_it_does_not_render_the_parent()
+    {
+        using var harness = new ComponentHarness();
+        var busy = new StateSource<int>(0);
+        var loads = 0;
+        var parent = ParentOf(
+            () =>
+            {
+                loads++;
+                busy.Set(1);
+                busy.Set(0);
+            },
+            busy);
+        harness.Show(parent);
+
+        RunUntilEmpty(harness);
+
+        Assert.Single(parent.Renders);
+        Assert.Equal(1, loads);
+        AssertNothingWrong(harness);
+    }
+
+    [Fact]
+    public void An_unrelated_state_that_changes_as_the_component_renders_adds_no_render()
+    {
+        using var harness = new ComponentHarness();
+        harness.Initializer.Start(null);
+        var unrelated = new StateSource<int>(0);
+        using var subscription = unrelated.Subscribe(new Observer(static () => { }));
+        var parent = ParentOf(() => unrelated.Set(unrelated.Current + 1), new StateSource<int>(0));
+        harness.Show(parent);
+
+        RunUntilEmpty(harness);
+
+        Assert.Single(parent.Renders);
+        Assert.Equal(1, unrelated.Current);
+    }
+
+    // The parent's after-render call sees the state set each time, and the child's then resets it undelivered.
+    [Fact]
+    public void A_state_reset_after_each_render_of_the_parent_gives_it_one_more_render()
+    {
+        using var harness = new ComponentHarness();
+        var busy = new StateSource<int>(0);
+        var child = new Script { OnParametersSet = () => busy.Set(1), OnAfterRender = _ => busy.Set(0) };
+        var parent = new Script
+        {
+            OnInitialized = component => component.ObserveState(busy),
+            Child = () => child,
+        };
+        harness.Show(parent);
+
+        RunUntilEmpty(harness);
+
+        Assert.Equal(2, parent.Renders.Count);
+    }
+
+    // The other system changes the value without a signal.
+    [Fact]
+    public void A_value_that_differs_and_is_never_delivered_gives_one_more_render()
+    {
+        using var harness = new ComponentHarness();
+        var value = 0;
+        var state = OahuState.FromNotification(() => value, static _ => new Observer(static () => { }));
+        var script = Observing(state);
+        harness.Show(script);
+
+        value = 1;
+        harness.RenderParent();
+        RunUntilEmpty(harness);
+        Assert.Equal(["0", "1", "1"], script.Renders);
+
+        harness.RenderParent();
+        RunUntilEmpty(harness);
+        Assert.Equal(["0", "1", "1", "1"], script.Renders);
+    }
+
+    [Fact]
+    public void A_state_that_gives_a_new_unequal_value_at_each_read_gives_one_more_render_after_each_delivery()
+    {
+        using var harness = new ComponentHarness();
+        Action? signal = null;
+        var state = OahuState.FromNotification(
+            static () => new object(),
+            given =>
+            {
+                signal = given;
+                return new Observer(static () => { });
+            });
+        var script = new Script { OnInitialized = component => component.ObserveState(state) };
+        harness.Show(script);
+        RunUntilEmpty(harness);
+        Assert.Equal(2, script.Renders.Count);
+
+        signal!();
+        RunUntilEmpty(harness);
+        Assert.Equal(4, script.Renders.Count);
+
+        harness.RenderParent();
+        RunUntilEmpty(harness);
+        Assert.Equal(5, script.Renders.Count);
+        AssertNothingWrong(harness);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void What_reading_or_comparing_a_state_throws_after_a_render_goes_to_Blazor(bool comparing)
+    {
+        using var harness = new ComponentHarness();
+        var thrown = new ArithmeticException();
+        var fails = false;
+        var after = new List<string>();
+        void Throw()
+        {
+            if (fails)
+                throw thrown;
         }
+
+        var state = OahuState.FromNotification(
+            () =>
+            {
+                if (!comparing)
+                    Throw();
+                return new Compared(Throw);
+            },
+            static _ => new Observer(static () => { }));
+        var undone = new StateSource<int>(0);
+        var script = new Script
+        {
+            OnInitialized = component =>
+            {
+                component.ObserveState(state);
+                component.ObserveState(undone);
+            },
+            Text = () => undone.Current.ToString(),
+            OnAfterRender = first => after.Add("sync " + first),
+            OnAfterRenderAsync = first =>
+            {
+                after.Add("async " + first);
+                return Task.CompletedTask;
+            },
+        };
+        harness.Show(script);
+        after.Clear();
+
+        fails = true;
+        undone.Set(1);
+        harness.RenderParent();
+        Assert.Equal(["sync False", "async False"], after);
+        Assert.Empty(harness.Unhandled);
+        fails = false;
+        undone.Set(0);
+        RunUntilEmpty(harness);
+
+        Assert.Same(thrown, Assert.Single(harness.Unhandled));
+        // The other state still has its follow-up.
+        Assert.Equal(["0", "1", "0"], script.Renders);
+        Assert.Empty(harness.Pump.Faults);
     }
 
     [Fact]
@@ -577,6 +775,25 @@ public sealed class ComponentRenderTests
         AssertNothingWrong(harness);
     }
 
+    // A parent that observes the state, and a child that does something each time its parameters are set.
+    private static Script ParentOf(Action onParametersSet, IOahuState<int> state)
+    {
+        var child = new Script { OnParametersSet = onParametersSet };
+        return new Script
+        {
+            OnInitialized = component => component.ObserveState(state),
+            Child = () => child,
+        };
+    }
+
+    // Fails, and does not hang, if the drains never end.
+    private static void RunUntilEmpty(ComponentHarness harness)
+    {
+        for (var drains = 0; drains < 20 && harness.Pump.Waiting > 0; drains++)
+            harness.Pump.RunOne();
+        Assert.Equal(0, harness.Pump.Waiting);
+    }
+
     private static Script Observing(IOahuState<int> state) => new()
     {
         OnInitialized = component => component.ObserveState(state),
@@ -591,8 +808,24 @@ public sealed class ComponentRenderTests
 
     private sealed record Row(string Key) : IOahuKeyed;
 
-    private sealed class Observer(Action onNext) : IObserver<int>
+    private sealed class Compared(Action onEquals)
     {
+        public override bool Equals(object? obj)
+        {
+            onEquals();
+            return obj is Compared;
+        }
+
+        public override int GetHashCode() => 0;
+    }
+
+    // Also what a listen function returns, where nothing is to be stopped.
+    private sealed class Observer(Action onNext) : IObserver<int>, IDisposable
+    {
+        public void Dispose()
+        {
+        }
+
         public void OnNext(int value) => onNext();
 
         public void OnError(Exception error) => throw error;

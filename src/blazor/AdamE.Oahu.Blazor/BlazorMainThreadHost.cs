@@ -76,21 +76,6 @@ internal sealed class BlazorMainThreadHost : IOahuDispatcher, IOahuFaultSink, IO
 
     public bool IsOnThread => Environment.CurrentManagedThreadId == _threadId;
 
-    /// <summary>Whether a posted action is queued, or a drain is running its posted actions.</summary>
-    /// <remarks>
-    /// An Oahu source that has changed and not yet delivered has its delivery in the loop's queue, and the loop then has
-    /// a turn posted or running. So while this is false, no change of an Oahu source is undelivered. A
-    /// state that is not Oahu's own and delivers by other means than this loop is not covered.
-    /// </remarks>
-    internal bool HasPostedWork
-    {
-        get
-        {
-            lock (_lock)
-                return _draining || _actions.Count > 0;
-        }
-    }
-
     /// <remarks>
     /// False, or an exception, only when the pool does not take the drain the action needs: the action is then not
     /// queued and never runs. A page that goes away does not tell the host, so the host never stops taking work by
