@@ -11,15 +11,18 @@ Oahu is under construction. It is being built in a planned sequence of small pul
 You need the .NET 11 SDK, version 11.0.101 or any later 11.0 release; `global.json` enforces this and does not allow preview SDKs. Run these commands from the repository root:
 
 ```sh
+cd -P .
 dotnet build Oahu.slnx -c Release
 dotnet test Oahu.slnx -c Release
 Configuration=Release dotnet format Oahu.slnx --verify-no-changes
 dotnet pack Oahu.slnx -c Release -o artifacts/packages
 ```
 
+`cd -P .` moves to the checkout's physical path: packed through a symbolic link, such as `/tmp` on macOS, a package loses its dependency on `AdamE.Oahu` without a warning. In PowerShell, which has no such option, leave that line out.
+
 Tests live in `tests/<area>/<Project>.Tests`, such as `tests/core/AdamE.Oahu.Tests`, and run on Microsoft.Testing.Platform through xUnit v3, so VSTest options such as `--logger` and `--collect` do not apply. Packages are written to `artifacts/packages`, which git ignores. Each package comes with a `.snupkg` symbol package.
 
-The format check needs the build before it. It compiles the solution in memory and builds nothing, and a test project, `tests/analyzers/AdamE.Oahu.Generated.Tests`, takes the source generator as a project reference. Without the generator's built assembly the check stops on `CS0246` for each generated exporter. It reads the Debug configuration unless the `Configuration` environment variable names another, which is what the third line sets; in PowerShell, run `$env:Configuration = "Release"` first and then the command without its prefix. To fix formatting rather than check it, leave out `--verify-no-changes`.
+The format check needs the build before it. It compiles the solution in memory and builds nothing, and a test project, `tests/analyzers/AdamE.Oahu.Generated.Tests`, takes the source generator as a project reference. Without the generator's built assembly the check stops on `CS0246` for each generated exporter. It reads the Debug configuration unless the `Configuration` environment variable names another, which is what the prefix of the `dotnet format` command sets; in PowerShell, run `$env:Configuration = "Release"` first and then the command without its prefix. To fix formatting rather than check it, leave out `--verify-no-changes`.
 
 CI runs these .NET steps on every pull request. The `Build and test (Linux)`, `Build and test (Windows)` and `Build and test (macOS)` checks build and test on each operating system. On macOS only, pull requests confined to the platform hosts, Swift, Android, their platform tests, samples or documentation skip the build integration and analyzer suites. A change to `docs/contracts.md` runs both because the analyzer tests read it. Linux, Windows and pushes to `main` still run the full solution. The macOS check also runs the Swift steps, such as `Test Swift runtime with the debug build`, `Test Swift runtime` and `Test the Swift emitter's output`, when the pull request changes `src/swift/`, `tests/swift/`, `tests/conformance/` or the CI workflow; they always run on `main` and when the workflow is started by hand. `Format and pack` builds, verifies formatting, packs, and checks that both `AdamE.Oahu` and `AdamE.Oahu.Testing` are present and every package has its symbol package. All four checks must pass.
 
