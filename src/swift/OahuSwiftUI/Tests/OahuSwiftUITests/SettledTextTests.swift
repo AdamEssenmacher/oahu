@@ -597,6 +597,38 @@ struct SettledTextTests {
         #expect(b.input.watching == 1)
     }
 
+    // raf:1ade52497c: code clears A while B's empty field is the first responder, and in the same turn B's field reports
+    // a change SwiftUI does not set. That change and the next should be B's. It is a known limit that they are not (see
+    // "Text fields in SwiftUI" in docs/architecture.md): "y" reaches no model, and "yz" goes to A's. The next change
+    // SwiftUI sets gives B its field back.
+    @available(macOS 14, *)
+    @Test func aClearByCodeLeavesAnotherViewsFocusedEmptyFieldToThatView() {
+        let a = Harness()
+        let b = Harness()
+        b.fieldText = ""
+        b.type("")
+        a.value = "w"
+        a.other = b.input
+        a.set("")
+        b.typeUnset("y")
+        let first = b.value
+        a.endTurn()
+        b.typeUnset("yz")
+        withKnownIssue("A clear by code can take another view's focused field that is empty too") {
+            #expect(first == "y")
+            #expect(a.value == "")
+            #expect(b.value == "yz")
+        }
+        let cleared = a.value
+        b.fieldText = "yzx"
+        b.type("yzx")
+        #expect(b.value == "yzx")
+        b.typeUnset("yzxw")
+        #expect(b.value == "yzxw")
+        #expect(a.value == cleared)
+        #expect(b.input.watching == 1)
+    }
+
     // raf:f947a2d2a7: the user types "x" in A's field, and A's proposal types "y" after the "x" of the field B took,
     // in another window, which sets and reports before A's field reports. Each view keeps its own field.
     @available(macOS 14, *)
