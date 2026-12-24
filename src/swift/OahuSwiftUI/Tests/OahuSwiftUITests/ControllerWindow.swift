@@ -38,10 +38,11 @@ final class ControllerWindow {
         #endif
     }
 
-    /// Lets the platform and SwiftUI draw until `done` holds, for up to `seconds`. Returns whether it holds.
+    /// Lets the platform and SwiftUI draw until `done` holds, for up to `seconds`. Returns whether it holds. It counts
+    /// its passes, one each 10 ms, and not the time: the tests share the main thread, and what blocks it for seconds, as
+    /// happens on a hosted runner, also stops the drawing and the transitions this waits for.
     func settle(for seconds: Double = 2, until done: @MainActor () -> Bool) async -> Bool {
-        let end = Date(timeIntervalSinceNow: seconds)
-        while Date() < end {
+        for _ in 0..<Int((seconds * 100).rounded(.up)) {
             render()
             if done() { return true }
             try? await Task.sleep(for: .milliseconds(10))
