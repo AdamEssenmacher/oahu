@@ -441,6 +441,68 @@ public sealed class ComponentCallbackTests
         Assert.Null(harness.Initializer.Loop!.GetFirstFault());
     }
 
+    // Whichever callback asked for the render, the state that the one that throws leaves cannot be rendered.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void What_a_callback_threw_reaches_the_error_boundary_before_a_render_that_would_throw(int throwing)
+    {
+        using var harness = new ComponentHarness();
+        var events = new EventSource<int>();
+        var thrown = new ArithmeticException();
+        var item = "a";
+        var renders = 0;
+        harness.Show(inErrorBoundary: true, new Script
+        {
+            OnInitialized = component => component.ObserveEvents(events, value =>
+            {
+                if (value != throwing)
+                    return;
+                item = null!;
+                throw thrown;
+            }),
+            Text = () =>
+            {
+                renders++;
+                return item.Length.ToString();
+            },
+        });
+        using var console = new ConsoleOutput();
+
+        events.Publish(1);
+        events.Publish(2);
+        harness.Pump.RunAll();
+
+        Assert.Same(thrown, Assert.Single(harness.Caught));
+        Assert.Equal(1, renders);
+        Assert.Equal("", console.Error);
+        AssertNothingWrong(harness);
+    }
+
+    [Fact]
+    public void A_component_that_survives_what_its_callback_threw_renders_once_after_it()
+    {
+        using var harness = new ComponentHarness();
+        var events = new EventSource<int>();
+        var script = new Script
+        {
+            OnInitialized = component => component.ObserveEvents(events, static value =>
+            {
+                if (value == 2)
+                    throw new ArithmeticException();
+            }),
+            Text = () => harness.Unhandled.Count.ToString(),
+        };
+        harness.Show(script);
+
+        events.Publish(1);
+        events.Publish(2);
+        harness.Pump.RunAll();
+
+        Assert.Equal(["0", "1"], script.Renders);
+        Assert.Empty(harness.Pump.Faults);
+    }
+
     [Fact]
     public void A_state_callback_that_throws_goes_to_the_error_boundary()
     {

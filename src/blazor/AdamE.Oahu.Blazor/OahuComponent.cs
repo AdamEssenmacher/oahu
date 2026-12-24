@@ -82,18 +82,21 @@ namespace AdamE.Oahu;
 /// nothing checks for it.
 /// </para>
 /// <para>
-/// <b>What throws.</b> What the component throws as it renders, or in a callback, goes to the enclosing error
-/// boundary, or to Blazor's handling of an unhandled exception if there is none, as for any component. It is not an
-/// Oahu fault, and other components go on. If the component has closed before Blazor could be told what a callback
-/// threw, the exception's type is written to standard error, for which Blazor shows its error UI.
+/// <b>What throws.</b> What the component throws as it renders, or in a callback, goes to the enclosing error boundary,
+/// or to Blazor's handling of an unhandled exception if there is none, as for any component. It is not an Oahu fault,
+/// and other components go on. What a callback throws goes there before the component's own render. If the component
+/// has closed before Blazor could be told what a callback threw, the exception's type is written to standard error, for
+/// which Blazor shows its error UI.
 /// </para>
 /// </remarks>
 public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncDisposable
 {
     private static long s_created;
 
-    // The place of the component's render among those at the end of a drain. Blazor creates a parent before its children.
-    private readonly long _order = Interlocked.Increment(ref s_created);
+    // The component's place at the end of a drain, of two: its exceptions are at this one and its render at the next, so
+    // that Blazor has a callback's exception before a render can throw another for the state it left. Blazor creates a
+    // parent before its children, so an ancestor's are before both.
+    private readonly long _order = Interlocked.Add(ref s_created, 2);
 
     // In the order observed. Holds a source while it is being subscribed to as well.
     private readonly List<Observation> _observations = [];
@@ -605,7 +608,7 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
             return;
 
         var request = ++_renderRequests;
-        if (TryRunAfterDrain(() => RenderPending(request)))
+        if (TryRunAfterDrain(_order + 1, () => RenderPending(request)))
         {
             _pendingRender = request;
             _pendingSince = Initializer.Host!.Ending;
@@ -660,7 +663,7 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     // Blazor shows the error by rendering an error boundary, so it is not told inside the observer's call.
     private void RequestDispatch(Exception error)
     {
-        if (!TryRunAfterDrain(Dispatch))
+        if (!TryRunAfterDrain(_order, Dispatch))
             Dispatch();
 
         void Dispatch()
@@ -674,12 +677,12 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     }
 
     // An observation exists only once Initializer has started, so there is a host.
-    private bool TryRunAfterDrain(Action action)
+    private bool TryRunAfterDrain(long order, Action action)
     {
         Exception refusal;
         try
         {
-            if (Initializer.Host!.TryRunAfterDrain(_order, action))
+            if (Initializer.Host!.TryRunAfterDrain(order, action))
                 return true;
             refusal = new InvalidOperationException("The .NET thread pool did not take the component's work.");
         }
@@ -805,8 +808,6 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
             if (!_isSubscribed || IsStopped)
                 return;
 
-            // First, so that the render asked for after it shows the error boundary, if there is one, and not this
-            // component.
             try
             {
                 if (callback is not null)
