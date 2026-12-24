@@ -151,6 +151,50 @@ jobs:
         shell: bash
         run: if [ -n "${GRADLE_USER_HOME-}" ]; then rm -rf "$GRADLE_USER_HOME/caches" "$GRADLE_USER_HOME/wrapper"; fi
 
+  android-scripts:
+    name: Test the Android smoke runner and the Gradle runs
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    # Apart from the Android smoke job, which takes nothing from these steps. They take about six minutes.
+    timeout-minutes: 15
+    env:
+      # A Gradle home of this job's own, for the reason the Android smoke job gives. It holds only the distribution.
+      GRADLE_USER_HOME: /home/runner/gradle-home-android-scripts
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test the smoke runner
+        run: bash tests/android/test-run-smoke.sh
+
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        if: ${{ !cancelled() }}
+        with:
+          cache-provider: basic
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        if: ${{ !cancelled() }}
+        with:
+          global-json-file: global.json
+
+      - name: Download Gradle
+        id: gradle
+        if: ${{ !cancelled() }}
+        run: JAVA_HOME="$JAVA_HOME_21_X64" src/android/gradlew -p src/android --no-daemon --version
+
+      # The init script's build folders, and a Gradle run on every build that Gradle keeps up to date, from real Gradle
+      # runs of plain Gradle builds, which need no Android workload. The tests take Gradle 9.9.2 from this job's Gradle
+      # home, where the step above puts it, and skip on a machine without it, so here a skip fails the step.
+      - name: Check the Gradle runs with real Gradle
+        if: ${{ !cancelled() && steps.gradle.outcome == 'success' }}
+        run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet test tests/build/AdamE.Oahu.Build.Integration.Tests -c Release -- --filter-class AdamE.Oahu.Build.Integration.Tests.GradleBuildFolderTests --filter-class AdamE.Oahu.Build.Integration.Tests.GradleUpToDateTests --fail-skips on
+
+      # A home without the whole distribution is not saved, as the Android smoke job explains.
+      - name: Keep a run that did not download Gradle from saving the Gradle cache
+        if: ${{ !cancelled() && steps.gradle.outcome != 'success' }}
+        run: if [ -n "${GRADLE_USER_HOME-}" ]; then rm -rf "$GRADLE_USER_HOME/caches" "$GRADLE_USER_HOME/wrapper"; fi
+
   android:
     name: Run the Android JNI smoke APK
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -168,9 +212,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Test the smoke runner
-        run: bash tests/android/test-run-smoke.sh
 
       # The Android package's NuGet dependencies must carry the versions its Kotlin is compiled against.
       - name: Check the Android package's NuGet versions against the Gradle catalog
@@ -340,14 +381,6 @@ jobs:
       - name: Build Android apps with the build targets and a stand-in Gradle build
         if: ${{ !cancelled() && steps.workload.outcome == 'success' }}
         run: JAVA_HOME="$JAVA_HOME_21_X64" JavaSdkDirectory="$JAVA_HOME_21_X64" dotnet test tests/build/AdamE.Oahu.Build.Integration.Tests -c Release -- --filter-class AdamE.Oahu.Build.Integration.Tests.AndroidBuildTests --fail-skips on
-      # The init script's build folders, and a Gradle run on every build that Gradle keeps up to date, from real Gradle
-      # runs of plain Gradle builds. The tests take Gradle 9.9.2 from this job's Gradle home, where the wrapper puts it if
-      # no step before did, and skip on a machine without it, so here a skip fails the step.
-      - name: Check the Gradle runs with real Gradle
-        if: ${{ !cancelled() }}
-        run: |
-          JAVA_HOME="$JAVA_HOME_21_X64" src/android/gradlew -p src/android --no-daemon --version
-          JAVA_HOME="$JAVA_HOME_21_X64" dotnet test tests/build/AdamE.Oahu.Build.Integration.Tests -c Release -- --filter-class AdamE.Oahu.Build.Integration.Tests.GradleBuildFolderTests --filter-class AdamE.Oahu.Build.Integration.Tests.GradleUpToDateTests --fail-skips on
 
       # An app with its own Gradle module, built from the packages packed above with real Gradle: a cold build whose
       # APK holds the module's screen, the generated model and the preview catalog, a build with nothing changed whose Gradle tasks are up to date, a changed screen, a renamed
