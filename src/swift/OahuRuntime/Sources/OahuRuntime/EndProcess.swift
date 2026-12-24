@@ -7,7 +7,7 @@ import os
 /// In the log the line can be read afterwards on a device with no console: at fault level, under the subsystem
 /// `com.adamessenmacher.oahu` and the category `stop`. The log cuts an entry after about 1 KB; standard error gets the
 /// whole line. Whatever standard error is, the process ends by `abort()`: a pipe there that has no reader loses the line,
-/// and one that is full holds the stop up for a second at most, or until it is drained if no thread can be started for
+/// and one that is full holds the stop up for a second at most. The line is also lost if no thread can be started for
 /// the write. The log comes first, so it has the line in each case.
 ///
 /// Every stop this module makes on purpose goes through it, and none through `fatalError`, `precondition` or another
@@ -33,7 +33,8 @@ func endProcess(_ message: String, file: StaticString = #fileID, line: UInt = #l
 private let standardErrorTimeLimit = 1.0
 
 /// Writes `line` to standard error on a thread of its own, and returns when it is written or the time limit is over. The
-/// caller stays the thread that aborts, so a crash report shows the stop's own stack.
+/// caller stays the thread that aborts, so a crash report shows the stop's own stack. If no thread can be started, it
+/// writes nothing: a write on the caller's thread has no time limit, and the unified log has the line.
 private func writeToStandardError(_ line: String) {
     let write = StandardErrorWrite(line)
     var attributes = pthread_attr_t()
@@ -42,16 +43,16 @@ private func writeToStandardError(_ line: String) {
     // The caller can be the main thread, and it waits for this one.
     pthread_attr_set_qos_class_np(&attributes, QOS_CLASS_USER_INTERACTIVE, 0)
     var thread: pthread_t?
+    let context = Unmanaged.passRetained(write)
     let failure = pthread_create(&thread, &attributes, { context in
         Unmanaged<StandardErrorWrite>.fromOpaque(context).takeRetainedValue().run()
         return nil
-    }, Unmanaged.passRetained(write).toOpaque())
-    if failure == 0 {
-        _ = write.done.wait(timeout: .now() + standardErrorTimeLimit)
-    } else {
-        // With no thread to be had, the line is written here, and a full pipe holds the stop up until it is drained.
-        write.run()
+    }, context.toOpaque())
+    guard failure == 0 else {
+        context.release()
+        return
     }
+    _ = write.done.wait(timeout: .now() + standardErrorTimeLimit)
 }
 
 private final class StandardErrorWrite: Sendable {
