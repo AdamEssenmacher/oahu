@@ -396,24 +396,18 @@ public sealed class OahuTestLoopScopeTests
         Assert.Equal(0, owned.Disposals);
     }
 
-    // The drain that ends screen creation delivers a change whose observer faults the loop. Registration then refuses,
-    // and the screen, which owns the scope, closes in teardown order, the scope last, before the exception leaves. What the scope throws then is one of the screen's teardown failures.
+    // The test loop issues mount IDs from long.MaxValue, so registration throws, and the screen, which owns the scope,
+    // closes in teardown order, the scope last, before the exception leaves. What the scope throws then is one of the
+    // screen's teardown failures.
     [Fact]
     public void A_registration_that_fails_closes_the_scope_with_the_screen_and_reports_what_it_threw()
     {
-        using var test = new OahuTestLoop();
-        var source = new StateSource<int>(0);
-        source.Subscribe(new Observer<int>(value =>
-        {
-            if (value == 1)
-                throw new FormatException("The observer broke.");
-        }));
-        source.Set(1);
+        using var test = new OahuTestLoop(long.MaxValue);
         var child = new Child();
         var broke = new ArgumentException("The scope's resource broke.");
         var disposals = 0;
 
-        Assert.Throws<InvalidOperationException>(() => test.Mount<IChild>(scope =>
+        Assert.Throws<OverflowException>(() => test.Mount<IChild>(scope =>
         {
             scope.Add(new Owned(() =>
             {
@@ -426,7 +420,7 @@ public sealed class OahuTestLoopScopeTests
         Assert.Equal(1, disposals);
         var failure = Assert.IsType<AggregateException>(Assert.Single(test.TakeFailures()).Exception);
         Assert.Same(broke, Assert.Single(failure.InnerExceptions));
-        Assert.IsType<FormatException>(Assert.Throws<OahuFaultException>(test.Finish).InnerException);
+        test.Finish();
     }
 
     [Fact]
