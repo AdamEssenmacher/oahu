@@ -56,7 +56,7 @@ struct EndProcessTests {
             guard pipe(&ends) == 0, dup2(ends[1], STDERR_FILENO) >= 0 else { return }
             close(ends[0])
             // The signal goes to the process, so off the main thread `abort()` can come before it.
-            await MainActor.run { endProcess("Logged \(token).", file: "Module/File.swift", line: 12) }
+            await stopOnTheMainThread(holding: token)
         }
         let output = String(decoding: result?.standardOutputContent ?? [], as: UTF8.self)
         let token = try #require(output.firstMatch(of: /Token ([0-9A-F-]+)\./)).1
@@ -90,6 +90,13 @@ struct EndProcessTests {
     private static func output(_ result: ExitTest.Result?) -> String {
         String(decoding: result?.standardErrorContent ?? [], as: UTF8.self)
     }
+}
+
+/// Stops through `endProcess` on the main thread. It is a function that returns nothing, and not a closure given to
+/// `MainActor.run`, whose result would be `Never`: the Swift of some Xcodes then reports the rest of an exit test's body
+/// as never executed, which a build with warnings as errors refuses.
+@MainActor private func stopOnTheMainThread(holding token: String) {
+    endProcess("Logged \(token).", file: "Module/File.swift", line: 12)
 }
 
 /// What `log show` found of this library's stops.
