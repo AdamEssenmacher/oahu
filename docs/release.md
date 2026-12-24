@@ -20,9 +20,10 @@ The script copies the files linked by each setup guide into an empty folder, wri
 
 ## Follow a setup guide before publication
 
-Until the packages are on NuGet.org, pack them from a checkout. Set `FEED` to the absolute path of an empty folder and run these commands from the repository root. The first three packages need only the .NET 11 SDK, and the [testing guide](getting-started-testing.md) needs no others.
+Until the packages are on NuGet.org, pack them from a checkout. Set `FEED` to the absolute path of an empty folder and run these commands from the repository root. The first three packages need only the .NET 11 SDK, and the [testing guide](getting-started-testing.md) needs no others. `cd -P .` moves to the checkout's physical path: packed through a symbolic link, such as `/tmp` on macOS, a package loses its dependency on `AdamE.Oahu` without a warning.
 
 ```sh
+cd -P .
 for package in core/AdamE.Oahu testing/AdamE.Oahu.Testing build/AdamE.Oahu.Build; do
     dotnet pack "src/$package" -c Release -o "$FEED" -p:Version=0.1.0-preview.1
 done
@@ -31,6 +32,7 @@ done
 For the [iOS guide](getting-started-ios.md), add the host package on a Mac with that guide's prerequisites. Set `XC` to the absolute path of a second folder, which receives the two runtime frameworks.
 
 ```sh
+cd -P .
 bash src/swift/build-xcframeworks.sh "$XC" 0.1.0-preview.1
 dotnet pack src/ios/AdamE.Oahu.iOS -c Release -o "$FEED" -p:Version=0.1.0-preview.1 "-p:OahuXCFrameworksFolder=$XC"
 ```
@@ -38,6 +40,7 @@ dotnet pack src/ios/AdamE.Oahu.iOS -c Release -o "$FEED" -p:Version=0.1.0-previe
 For the [Android guide](getting-started-android.md), add its host package with that guide's prerequisites, `JAVA_HOME` and `ANDROID_HOME` included.
 
 ```sh
+cd -P .
 dotnet pack src/android/AdamE.Oahu.Android -c Release -o "$FEED" -p:Version=0.1.0-preview.1
 ```
 

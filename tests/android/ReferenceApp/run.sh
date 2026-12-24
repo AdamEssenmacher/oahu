@@ -11,7 +11,8 @@ case "$(adb shell getprop ro.product.cpu.abi | tr -d '\r')" in
     x86_64) rid=android-x64 ;;
     *) echo 'Start an arm64 or x86_64 Android emulator first.' >&2; exit 1 ;;
 esac
-repo=$(cd "$(dirname "$0")/../../.." && pwd)
+# A checkout reached through a symbolic link packs a package without its dependency on the core.
+repo=$(cd "$(dirname "$0")/../../.." && pwd -P)
 work=$(mktemp -d)
 work=$(cd "$work" && pwd -P)
 echo "Reference app workspace: $work"

@@ -2,7 +2,8 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-repo=$(cd "$here/../../.." && pwd)
+# A checkout reached through a symbolic link packs a package without its dependency on the core.
+repo=$(cd "$here/../../.." && pwd -P)
 work=$(mktemp -d)
 work=$(cd "$work" && pwd -P)
 echo "Reference app workspace: $work"
