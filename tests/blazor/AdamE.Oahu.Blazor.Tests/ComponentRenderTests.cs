@@ -345,6 +345,73 @@ public sealed class ComponentRenderTests
     }
 
     [Fact]
+    public void A_follow_up_that_ShouldRender_skips_is_not_the_one_that_corrects_a_later_render()
+    {
+        using var harness = new ComponentHarness();
+        var first = new StateSource<int>(0);
+        var second = new StateSource<int>(0);
+        var renders = true;
+        var script = new Script
+        {
+            OnInitialized = component =>
+            {
+                component.ObserveState(first);
+                component.ObserveState(second);
+            },
+            Text = () => (first.Current + second.Current).ToString(),
+            ShouldRender = () => renders,
+        };
+        harness.Show(script);
+
+        first.Set(1);
+        harness.RenderParent();
+        first.Set(0);
+        renders = false;
+        RunUntilEmpty(harness);
+        Assert.Equal(["0", "1"], script.Renders);
+
+        renders = true;
+        second.Set(2);
+        harness.RenderParent();
+        second.Set(0);
+        RunUntilEmpty(harness);
+
+        Assert.Equal(["0", "1", "2", "0"], script.Renders);
+        AssertNothingWrong(harness);
+    }
+
+    // The other system changes the value without a signal, so the state stays unlike what it delivered.
+    [Fact]
+    public void A_follow_up_that_ShouldRender_skips_is_not_asked_for_again()
+    {
+        using var harness = new ComponentHarness();
+        var value = 0;
+        var renders = true;
+        var asked = 0;
+        var state = OahuState.FromNotification(() => value, static _ => new Observer(static () => { }));
+        var script = new Script
+        {
+            OnInitialized = component => component.ObserveState(state),
+            ShouldRender = () =>
+            {
+                asked++;
+                return renders;
+            },
+        };
+        harness.Show(script);
+        value = 1;
+        harness.RenderParent();
+        asked = 0;
+
+        renders = false;
+        RunUntilEmpty(harness);
+
+        Assert.Equal(1, asked);
+        Assert.Equal(2, script.Renders.Count);
+        AssertNothingWrong(harness);
+    }
+
+    [Fact]
     public void Each_undone_change_is_corrected_once_every_state_is_as_delivered_again()
     {
         using var harness = new ComponentHarness();

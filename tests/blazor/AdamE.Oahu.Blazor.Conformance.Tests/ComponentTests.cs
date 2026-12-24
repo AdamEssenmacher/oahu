@@ -19,6 +19,16 @@ public sealed class ComponentTests(ConformanceBrowser browser) : IClassFixture<C
     });
 
     [Fact]
+    public Task States_a_child_sets_in_turn_and_resets_give_one_render_that_corrects() => ProbeAsync("turns", async loaded =>
+    {
+        await loaded.ClickAsync("take-turns");
+        await WaitForTextAsync(loaded, "turns", "[0 0][1 0][0 0]");
+        await SettleAsync(loaded);
+
+        Assert.Equal("[0 0][1 0][0 0]", await loaded.TextAsync("turns"));
+    });
+
+    [Fact]
     public Task A_change_from_a_timer_renders() => ProbeAsync("timer", SettleAsync);
 
     [Fact]
