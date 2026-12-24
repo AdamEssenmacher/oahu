@@ -209,8 +209,9 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     /// </para>
     /// <para>
     /// One follow-up renders, and no other until a source delivers or every state has the value it delivered, so that
-    /// follow-ups cannot go on for good. One that <see cref="ComponentBase.ShouldRender"/> skips does not count. While one state never compares equal to what it delivered, the component thus
-    /// gets no further follow-up for its other states until a delivery.
+    /// follow-ups cannot go on for good. One that <see cref="ComponentBase.ShouldRender"/> skips does not count. While
+    /// one state never compares equal to what it delivered, the component thus gets no further follow-up for its other
+    /// states until a delivery.
     /// </para>
     /// </remarks>
     Task IHandleAfterRender.OnAfterRenderAsync()
