@@ -114,7 +114,7 @@
     <Target Name="_OahuRecordSwiftFrameworks" Condition="'$(_OahuRemoveSwiftFrameworksHere)' == 'true'">
         <ItemGroup>
             <_OahuCopiedFramework Remove="@(_OahuCopiedFramework)" />
-            <!-- The SDK lists each framework twice, first as it was before it gave each a stamp. -->
+            <!-- The SDK lists each framework without a stamp, then again with it, and may list one more than once. -->
             <_OahuCopiedFramework Include="@(_DirectoriesToPublish)"
                                   Condition="'%(_DirectoriesToPublish.OahuSwiftFramework)' != '' and '%(_DirectoriesToPublish.StampLocation)' != ''" />
             <_OahuCopiedFile Include="@(_OahuCopiedFramework)" />
