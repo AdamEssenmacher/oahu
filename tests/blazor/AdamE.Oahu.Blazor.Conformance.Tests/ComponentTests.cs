@@ -1,0 +1,167 @@
+using System.Globalization;
+using Xunit;
+
+namespace AdamE.Oahu.Blazor.Conformance.Tests;
+
+/// <summary>
+/// Razor components derived from OahuComponent, worked as a user would. Each probe loads the app's components anew.
+/// </summary>
+public sealed class ComponentTests(ConformanceBrowser browser) : IClassFixture<ConformanceBrowser>
+{
+    [Fact]
+    public Task Two_states_changed_together_give_one_render() => ProbeAsync("two-states", async loaded =>
+    {
+        await loaded.ClickAsync("change-both");
+        await WaitForTextAsync(loaded, "two-states", "[0 0][1 1]");
+        await SettleAsync(loaded);
+
+        Assert.Equal("[0 0][1 1]", await loaded.TextAsync("two-states"));
+    });
+
+    [Fact]
+    public Task States_a_child_sets_in_turn_and_resets_give_one_render_that_corrects() => ProbeAsync("turns", async loaded =>
+    {
+        await loaded.ClickAsync("take-turns");
+        await WaitForTextAsync(loaded, "turns", "[0 0][1 0][0 0]");
+        await SettleAsync(loaded);
+
+        Assert.Equal("[0 0][1 0][0 0]", await loaded.TextAsync("turns"));
+    });
+
+    [Fact]
+    public Task A_change_from_a_timer_renders() => ProbeAsync("timer", SettleAsync);
+
+    [Fact]
+    public Task A_bound_input_shows_what_the_edit_settled_on() => ProbeAsync("bound-input", async loaded =>
+    {
+        Assert.Equal("ada", await ValueAsync(loaded, "name"));
+
+        // Another value than the proposed one.
+        await EditAsync("  grete  ", "grete");
+        // Refused: the value stays, so no delivery follows.
+        await EditAsync("grete!", "grete");
+        // Trimmed back to the value it had.
+        await EditAsync("grete ", "grete");
+        // The view model's own change, with no event of the input's component.
+        await loaded.ClickAsync("rename");
+        await WaitForValueAsync("grace");
+
+        async Task EditAsync(string typed, string settled)
+        {
+            await loaded.FillAsync("name", typed);
+            Assert.Equal(typed, await ValueAsync(loaded, "name"));
+            await loaded.BlurAsync("name");
+            await WaitForValueAsync(settled);
+            await SettleAsync(loaded);
+            Assert.Equal(settled, await ValueAsync(loaded, "name"));
+        }
+
+        Task WaitForValueAsync(string value) =>
+            loaded.WaitForAsync($"() => document.getElementById('name').value === '{value}'");
+    });
+
+    [Fact]
+    public Task A_keyed_list_adds_moves_and_removes_rows_and_keeps_their_elements() => ProbeAsync("keyed-list", async loaded =>
+    {
+        await WaitForRowsAsync("ABC");
+        await loaded.FillAsync("input-b", "typed");
+        await loaded.EvaluateAsync<bool>("() => { window.rowB = document.getElementById('row-b'); return true; }");
+
+        await loaded.ClickAsync("add-row");
+        await WaitForRowsAsync("ADBC");
+        await loaded.ClickAsync("move-row");
+        await WaitForRowsAsync("BADC");
+        await loaded.ClickAsync("remove-row");
+        await WaitForRowsAsync("BDC");
+
+        Assert.True(await loaded.EvaluateAsync<bool>("() => window.rowB === document.getElementById('row-b')"));
+        Assert.Equal("typed", await ValueAsync(loaded, "input-b"));
+
+        Task WaitForRowsAsync(string rows) => loaded.WaitForAsync(
+            "() => [...document.querySelectorAll('#rows li')].map(row => row.textContent).join('') === '" + rows + "'");
+    });
+
+    [Fact]
+    public Task A_removed_component_is_unsubscribed_and_then_closed() => ProbeAsync("removed-component", async loaded =>
+    {
+        await loaded.ClickAsync("change-removable");
+        await WaitForTextAsync(loaded, "removable", "1, render 2");
+
+        await loaded.ClickAsync("remove");
+        await loaded.ClickAsync("change-removable");
+        await SettleAsync(loaded);
+        await loaded.ClickAsync("count");
+
+        Assert.Null(await loaded.FindTextAsync("removable"));
+        await WaitForTextAsync(loaded, "counts", "observers 0, renders 2, observers at close 0");
+    });
+
+    [Fact]
+    public Task A_render_that_throws_shows_the_error_UI_and_the_app_goes_on() => ProbeAsync("failing-render", async loaded =>
+    {
+        Assert.Equal("none", await loaded.ErrorUiAsync());
+
+        await loaded.ClickAsync("fail");
+        await loaded.WaitForAsync(
+            "() => getComputedStyle(document.getElementById('blazor-error-ui')).display !== 'none'");
+
+        // The runtime is alive and the other components update.
+        await SettleAsync(loaded);
+        await loaded.ClickAsync("change-both");
+        await WaitForTextAsync(loaded, "two-states", "[0 0][1 1]");
+        await loaded.ClickAsync("recover");
+        await WaitForTextAsync(loaded, "failing", "2");
+        Assert.Contains(
+            loaded.ConsoleErrors,
+            static text => text.Contains("System.TimeZoneNotFoundException: The render threw.", StringComparison.Ordinal));
+        Assert.DoesNotContain(
+            loaded.ConsoleTexts, static text => text.Contains("Oahu fault", StringComparison.Ordinal));
+    }, showsError: true);
+
+    // Loads the page, which writes RUNNING and the probe's name to its console, and writes its pass there after it. A
+    // question the page does not answer in time throws with all the page wrote, so with the name.
+    private async Task ProbeAsync(string probe, Func<LoadedPage, Task> work, bool showsError = false)
+    {
+        // Less than the CI job's limit, so that the job names the probe that hangs.
+        await using var loaded = await browser.LoadAsync("?components=" + probe, TimeSpan.FromMinutes(1));
+        try
+        {
+            await loaded.WaitForAsync("() => document.getElementById('ticking') !== null");
+            Assert.Single(loaded.ConsoleLogs, text => text.TrimEnd(' ') == $"RUNNING {probe}:");
+            await work(loaded);
+            Assert.Empty(loaded.PageErrors);
+            if (!showsError)
+            {
+                Assert.Empty(loaded.ConsoleErrors);
+                Assert.Equal("none", await loaded.ErrorUiAsync());
+            }
+
+            await loaded.EvaluateAsync<bool>($"() => {{ console.log('PASS {probe}'); return true; }}");
+        }
+        catch (Exception exception)
+        {
+            Output($"FAIL {probe}: {exception.Message}");
+            throw;
+        }
+        finally
+        {
+            Output(loaded.Describe());
+        }
+    }
+
+    // Three more of the timer's changes, each shown by a component whose event handlers never ran. A render that should
+    // not come would have come by then, and the runtime is alive.
+    private static async Task SettleAsync(LoadedPage loaded)
+    {
+        var ticks = int.Parse(await loaded.TextAsync("ticking"), CultureInfo.InvariantCulture) + 3;
+        await loaded.WaitForAsync($"() => Number(document.getElementById('ticking').textContent) >= {ticks}");
+    }
+
+    private static Task WaitForTextAsync(LoadedPage loaded, string id, string text) =>
+        loaded.WaitForAsync($"() => document.getElementById('{id}').textContent === '{text}'");
+
+    private static Task<string> ValueAsync(LoadedPage loaded, string id) =>
+        loaded.EvaluateAsync<string>($"() => document.getElementById('{id}').value");
+
+    private static void Output(string report) => TestContext.Current.TestOutputHelper?.WriteLine(report);
+}

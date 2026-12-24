@@ -1,0 +1,23 @@
+@* Once started, each render of the parent sets one of the states, and the next render the other. Both are reset after it,
+   when the parent's own after-render call has seen the one that was set. *@
+@code {
+    private int _turn;
+
+    [Parameter, EditorRequired]
+    public required StateSource<int>[] States { get; set; }
+
+    [Parameter]
+    public bool Started { get; set; }
+
+    protected override void OnParametersSet()
+    {
+        if (Started)
+            States[_turn++ % 2].Set(1);
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        States[0].Set(0);
+        States[1].Set(0);
+    }
+}

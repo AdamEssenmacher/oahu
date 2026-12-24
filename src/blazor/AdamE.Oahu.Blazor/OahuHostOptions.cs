@@ -32,7 +32,8 @@ public sealed class OahuHostOptions
     /// <remarks>
     /// <para>
     /// The default is not standard error, because a failure is something the app survives, and the error UI that a
-    /// Blazor page shows for standard error is the sign this host keeps for a fault, after which nothing runs.
+    /// Blazor page shows for standard error is the sign this host gives of a fault, after which nothing runs. Blazor shows
+    /// the same UI for an exception of a component that no error boundary caught.
     /// </para>
     /// <para>
     /// It runs on the browser's thread, once for each failure, and is given the failure as

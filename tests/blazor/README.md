@@ -1,6 +1,6 @@
 # Blazor host browser check
 
-[AdamE.Oahu.Blazor.Tests](AdamE.Oahu.Blazor.Tests) tests the Blazor host on desktop .NET, with its queued work run by hand. This check runs the host in a browser. From the repository root:
+[AdamE.Oahu.Blazor.Tests](AdamE.Oahu.Blazor.Tests) tests the Blazor host on desktop .NET, with its queued work run by hand and its components in a minimal renderer. This check runs the host in a browser. From the repository root:
 
 ```sh
 bash tests/blazor/run-conformance.sh
@@ -12,16 +12,28 @@ CI runs the script in the `Run the Blazor conformance app in headless Chrome` jo
 
 ## What it checks
 
-The app uses only the public API of the core and the host. Its page runs the [probes](AdamE.Oahu.Blazor.Conformance/Probes.cs) and writes a line for each, which the driver prints:
+The app uses only the public API of the core and the host. Its first page runs the [probes](AdamE.Oahu.Blazor.Conformance/Probes.cs) and writes a line for each, which the driver prints:
 
 - `OahuScreens.Initialize` succeeds, does nothing the second time, throws when a later call passes options, and installs no `SynchronizationContext`.
 - An observer does not hear a change inside the call that made it, or, when JavaScript calls the C# that makes the change, in the microtasks after that call. It then hears it in a later browser task.
 - Several changes before the turn are one delivery, and two sources deliver in the order they first changed.
 - A change made in a delivery turn is delivered after its observer returns. Posted work runs in the order it was posted, and work posted during a drain waits for the next drain.
 - A change made after `Task.Yield`, `Task.Delay`, an `HttpClient` fetch, or work on the thread pool awaited without a context is delivered and raises no fault.
-- The default `OnFailure` writes a failing method to the console as a plain log, not as an error, and the app goes on. `#blazor-error-ui`, Blazor's error banner, stays hidden, so that it means a fault only.
+- The default `OnFailure` writes a failing method to the console as a plain log, not as an error, and the app goes on. `#blazor-error-ui`, Blazor's error banner, stays hidden: the host leaves it for a fault, and Blazor shows it for an exception that nothing handled.
 
 The page also writes each probe's name to the console before it runs it, so a probe that ends the app, or never gives the browser's one thread back, is named. The driver fails if a probe fails, if the app ends or stops answering within two minutes, or if the probe page has any page error or console error.
+
+With `?components=` and the name of a probe the app shows [Razor components](AdamE.Oahu.Blazor.Conformance/Components) that derive from `OahuComponent`, and the driver [clicks and types in them](AdamE.Oahu.Blazor.Conformance.Tests/ComponentTests.cs). Each probe loads the page anew:
+
+- Two states changed together give one render, which shows both.
+- A state that was shown and then changed back undelivered is corrected by one more render, and the renders stop there although a child sets one of two states in turn at each.
+- A change made by a timer renders, with no event handler involved.
+- An input bound with `@bind:get` and `@bind:set` to an editable shows the value the edit settled on: a trimmed one, or the old one when the view model refuses the edit or trims it back to the old value.
+- A keyed list drawn with `@key` adds, moves and removes rows, and a row that moves keeps its element and what was typed in it.
+- A component its parent removes has unsubscribed when its `OnClosed` runs, and renders no more.
+- A render that throws shows `#blazor-error-ui` and raises no fault. The .NET runtime stays alive, the other components go on, and so does the one that threw once it can render.
+
+Only the probe whose render throws may write a console error or show the banner. The page writes the probe's name to the console as it starts, and the driver writes its pass there once the checks have passed, so a probe that hangs is named here too.
 
 With `?fault` or `?fault=defaults` the app raises a fault when the driver clicks one of two buttons: in a delivery turn, or inside the click itself. `?fault` sets `OnFault` and `?fault=defaults` does not. In each of the four cases the driver checks that:
 

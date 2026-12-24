@@ -51,9 +51,9 @@ public sealed class ConformanceTests(ConformanceBrowser browser) : IClassFixture
         Assert.Empty(loaded.PageErrors);
         Assert.Empty(loaded.ConsoleErrors);
         // The default of OnFailure, for the probe whose method throws. It writes to standard output, because the app
-        // goes on, and Blazor's error UI must mean a fault.
+        // goes on, and Blazor's error UI must not show for a failure.
         Assert.Single(loaded.ConsoleLogs, "Probe.0 failed: System.InvalidOperationException");
-        Assert.True(errorUi == "none", "Blazor showed #blazor-error-ui, though no fault was raised.");
+        Assert.True(errorUi == "none", "Blazor showed #blazor-error-ui, though no fault was raised and no exception was left unhandled.");
     }
 
     [Theory]

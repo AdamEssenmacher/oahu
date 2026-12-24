@@ -1,0 +1,172 @@
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Rendering;
+using Microsoft.AspNetCore.Components.RenderTree;
+using Microsoft.Extensions.Logging.Abstractions;
+
+// Blazor advises against its render tree's types because they can change. A renderer cannot be written without them.
+#pragma warning disable BL0006
+
+namespace AdamE.Oahu.Blazor.Tests;
+
+/// <summary>
+/// A real loop on the Blazor host, with its drains run by hand, and a minimal Blazor renderer. It shows
+/// <see cref="ScriptedComponent"/>s under one parent, which can remove them.
+/// </summary>
+internal sealed class ComponentHarness : IDisposable
+{
+    private readonly TestRenderer _renderer;
+    private Parent? _parent;
+
+    internal ComponentHarness()
+    {
+        Initializer = new LoopInitializer(isBrowser: true, isMultithreaded: false, Pump.CreateHost);
+        _renderer = new TestRenderer(Initializer);
+    }
+
+    internal ManualPump Pump { get; } = new();
+
+    /// <summary>Not started: the first component that observes a source starts it.</summary>
+    internal LoopInitializer Initializer { get; }
+
+    /// <summary>What reached Blazor's handling of an unhandled exception.</summary>
+    internal List<Exception> Unhandled => _renderer.Unhandled;
+
+    /// <summary>What Blazor's handling of an unhandled exception throws, if set.</summary>
+    internal Exception? HandlingFailure { set => _renderer.HandlingFailure = value; }
+
+    /// <summary>What reached the error boundary, if the components are shown in one.</summary>
+    internal List<Exception> Caught { get; } = [];
+
+    internal void Show(params Script[] scripts) => Show(inErrorBoundary: false, scripts);
+
+    internal void Show(bool inErrorBoundary, params Script[] scripts)
+    {
+        _parent = new Parent(this, inErrorBoundary, [.. scripts]);
+        _renderer.Show(_parent);
+    }
+
+    /// <summary>Renders the parent again, which renders its components again.</summary>
+    internal void RenderParent() => _parent!.Render();
+
+    /// <summary>Has the parent render without the component, so that Blazor disposes it.</summary>
+    internal void Remove(Script script)
+    {
+        _parent!.Scripts.Remove(script);
+        _parent.Render();
+    }
+
+    public void Dispose()
+    {
+        _renderer.Dispose();
+        Initializer.Loop?.Dispose();
+    }
+
+    private sealed class Parent(ComponentHarness harness, bool inErrorBoundary, List<Script> scripts) : ComponentBase
+    {
+        internal List<Script> Scripts => scripts;
+
+        internal void Render() => StateHasChanged();
+
+        protected override void BuildRenderTree(RenderTreeBuilder builder)
+        {
+            foreach (var script in scripts)
+            {
+                if (inErrorBoundary)
+                {
+                    builder.OpenComponent<Boundary>(0);
+                    builder.SetKey(script);
+                    builder.AddAttribute(1, nameof(Boundary.Caught), harness.Caught);
+                    builder.AddAttribute(2, nameof(Boundary.ChildContent), (RenderFragment)(inner => Add(inner, script)));
+                    builder.CloseComponent();
+                }
+                else
+                {
+                    Add(builder, script);
+                }
+            }
+        }
+
+        private static void Add(RenderTreeBuilder builder, Script script)
+        {
+            builder.OpenComponent<ScriptedComponent>(3);
+            builder.SetKey(script);
+            builder.AddAttribute(4, nameof(ScriptedComponent.Script), script);
+            builder.CloseComponent();
+        }
+    }
+
+    private sealed class Boundary : ErrorBoundaryBase
+    {
+        [Parameter]
+        public required List<Exception> Caught { get; set; }
+
+        protected override Task OnErrorAsync(Exception exception)
+        {
+            Caught.Add(exception);
+            return Task.CompletedTask;
+        }
+
+        protected override void BuildRenderTree(RenderTreeBuilder builder)
+        {
+            if (CurrentException is null)
+                builder.AddContent(0, ChildContent);
+        }
+    }
+
+    // Renders on the calling thread, as Blazor WebAssembly does, and shows nothing.
+    private sealed class TestRenderer(LoopInitializer initializer)
+        : Renderer(new NoServices(), NullLoggerFactory.Instance, new Activator(initializer))
+    {
+        internal List<Exception> Unhandled { get; } = [];
+
+        internal Exception? HandlingFailure { get; set; }
+
+        public override Dispatcher Dispatcher { get; } = new InlineDispatcher();
+
+        internal void Show(IComponent root)
+        {
+            var shown = RenderRootComponentAsync(AssignRootComponentId(root));
+            if (!shown.IsCompletedSuccessfully)
+                throw new InvalidOperationException("The first render did not end.", shown.Exception);
+        }
+
+        protected override void HandleException(Exception exception)
+        {
+            Unhandled.Add(exception);
+            if (HandlingFailure is { } failure)
+                throw failure;
+        }
+
+        protected override Task UpdateDisplayAsync(in RenderBatch renderBatch) => Task.CompletedTask;
+    }
+
+    private sealed class Activator(LoopInitializer initializer) : IComponentActivator
+    {
+        public IComponent CreateInstance(Type componentType) =>
+            componentType == typeof(ScriptedComponent)
+                ? new ScriptedComponent { Initializer = initializer }
+                : (IComponent)System.Activator.CreateInstance(componentType)!;
+    }
+
+    private sealed class NoServices : IServiceProvider
+    {
+        public object? GetService(Type serviceType) => null;
+    }
+
+    private sealed class InlineDispatcher : Dispatcher
+    {
+        public override bool CheckAccess() => true;
+
+        public override Task InvokeAsync(Action workItem)
+        {
+            workItem();
+            return Task.CompletedTask;
+        }
+
+        public override Task InvokeAsync(Func<Task> workItem) => workItem();
+
+        public override Task<TResult> InvokeAsync<TResult>(Func<TResult> workItem) => Task.FromResult(workItem());
+
+        public override Task<TResult> InvokeAsync<TResult>(Func<Task<TResult>> workItem) => workItem();
+    }
+}

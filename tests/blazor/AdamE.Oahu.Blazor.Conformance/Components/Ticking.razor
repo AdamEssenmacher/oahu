@@ -1,0 +1,10 @@
+@inherits OahuComponent
+
+<p id="ticking">@Model.Ticks.Current</p>
+
+@code {
+    [Parameter, EditorRequired]
+    public required ComponentsModel Model { get; set; }
+
+    protected override void OnInitialized() => Observe(Model.Ticks);
+}

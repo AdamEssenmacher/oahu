@@ -15,6 +15,9 @@ internal sealed class LoopInitializer(
     /// <summary>The loop, once <see cref="Start"/> has created it.</summary>
     internal OahuLoop? Loop { get; private set; }
 
+    /// <summary>The host of <see cref="Loop"/>, once <see cref="Start"/> has created it.</summary>
+    internal BlazorMainThreadHost? Host { get; private set; }
+
     /// <summary>Creates the loop; if it exists already, does nothing without options and throws with them.</summary>
     internal void Start(OahuHostOptions? options)
     {
@@ -47,5 +50,6 @@ internal sealed class LoopInitializer(
         var host = createHost(options);
         // Throws if code on this thread created a loop of its own: a thread has at most one.
         Loop = new OahuLoop(host, host, host) { OnTrace = options?.OnTrace };
+        Host = host;
     }
 }

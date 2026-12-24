@@ -1,0 +1,17 @@
+@inherits OahuComponent
+
+@* Each render adds what it shows, so one that showed a half-made change stays visible. *@
+<p id="two-states">@(_renders += $"[{Model.First.Current} {Model.Second.Current}]")</p>
+
+@code {
+    private string _renders = "";
+
+    [Parameter, EditorRequired]
+    public required ComponentsModel Model { get; set; }
+
+    protected override void OnInitialized()
+    {
+        Observe(Model.First);
+        Observe(Model.Second);
+    }
+}

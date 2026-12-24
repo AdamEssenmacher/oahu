@@ -59,6 +59,14 @@ internal sealed class LoadedPage : IAsyncDisposable
     internal async Task ClickAsync(string id) => await AskAsync(
         AnswerAsync(_page.ClickAsync("#" + id)), "to take a click on #" + id);
 
+    /// <summary>Puts the text in the input, as typing does, and leaves the focus there.</summary>
+    internal async Task FillAsync(string id, string text) => await AskAsync(
+        AnswerAsync(_page.FillAsync("#" + id, text)), "to take text in #" + id);
+
+    /// <summary>Takes the focus from the input, for which the browser raises its change event.</summary>
+    internal async Task BlurAsync(string id) => await AskAsync(
+        AnswerAsync(_page.Locator("#" + id).BlurAsync()), "to take the focus from #" + id);
+
     internal async Task WaitForAsync(string condition) =>
         await AskAsync(_page.WaitForFunctionAsync(condition), "for " + condition);
 

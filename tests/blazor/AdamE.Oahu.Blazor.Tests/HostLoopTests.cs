@@ -173,6 +173,30 @@ public sealed class HostLoopTests
         Assert.Equal(ArithmeticFaultLine, console.Error);
     }
 
+    [Fact]
+    public void An_exception_that_Blazor_cannot_handle_is_written_to_standard_error_and_is_no_fault()
+    {
+        using var harness = new ComponentHarness { HandlingFailure = new NotSupportedException("private") };
+        var state = new StateSource<int>(0);
+        harness.Show(new Script
+        {
+            OnInitialized = component => component.ObserveState(state),
+            ShouldRender = () => state.Current == 0 ? true : throw new ArithmeticException("private"),
+        });
+        using var console = new ConsoleOutput();
+
+        state.Set(1);
+        harness.Pump.RunAll();
+
+        Assert.IsType<ArithmeticException>(Assert.Single(harness.Unhandled));
+        Assert.Empty(harness.Pump.Faults);
+        Assert.Equal(
+            "Blazor could not handle an exception of an Oahu component, System.ArithmeticException: " +
+            "System.NotSupportedException" + Environment.NewLine,
+            console.Error);
+        Assert.Equal("", console.Out);
+    }
+
     private static void NoFailFast(string message) =>
         throw new InvalidOperationException("Unexpected fail-fast: " + message);
 

@@ -10,8 +10,20 @@ namespace AdamE.Oahu;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Call <see cref="Initialize()"/> once before any view model uses Oahu, typically at the start of <c>Program.cs</c>.
-/// It creates the app's <see cref="OahuLoop"/>. The loop lives as long as the page and is never disposed.
+/// Call <see cref="Initialize()"/> once, at the start of <c>Program.cs</c>, which is always right. It creates the app's
+/// <see cref="OahuLoop"/>, which lives as long as the page and is never disposed.
+/// </para>
+/// <para>
+/// An app that uses the defaults may leave the call out only if nothing needs the loop before a component calls its
+/// first <c>Observe</c>, which creates the loop if there is none. Two things need it: subscribing to a source, also to a
+/// derived state, and <see cref="IOahuEditable{T}.Edit"/> of an Oahu editable. Without a loop they throw an
+/// <see cref="InvalidOperationException"/>. So call <see cref="Initialize()"/> first if a view model does either in its
+/// constructor, or before a component observes, as one built in <c>Program.cs</c> or by a container can.
+/// </para>
+/// <para>
+/// Making a source, reading it, and changing a state or a keyed list need no loop: the value changes, and the source is
+/// bound to the loop later. <see cref="EventSource{T}.Publish"/> without a loop does not throw, but drops the
+/// occurrence, unless the source was made to hold those published before its first observer.
 /// </para>
 /// <para>
 /// The loop posts its work to the .NET thread pool, which single-threaded WebAssembly runs on its one thread, and never
@@ -25,6 +37,9 @@ public static class OahuScreens
         OperatingSystem.IsBrowser(),
         RuntimeFeature.IsMultithreadingSupported,
         static options => new BlazorMainThreadHost(options));
+
+    /// <summary>The app's one initializer, for <see cref="OahuComponent"/>.</summary>
+    internal static LoopInitializer Initializer => s_initializer;
 
     /// <summary>
     /// Creates the app's Oahu loop, with failures written to standard output and faults to standard error, both of which
