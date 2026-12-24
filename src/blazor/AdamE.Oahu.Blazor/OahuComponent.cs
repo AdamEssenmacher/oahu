@@ -118,10 +118,11 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     private long _pendingSince;
     private bool _hasRendered;
 
-    // Of a follow-up render: whether the pending render is one, and whether one has run since a source last delivered or
-    // every state had the value it delivered. Of the component and not of each state: a child can set another state at
-    // each render, and one of them is always as delivered then.
+    // Of a follow-up render: whether the pending render is one, whether one is being rendered, and whether one has
+    // rendered since a source last delivered or every state had the value it delivered. Of the component and not of each
+    // state: a child can set another state at each render, and one of them is always as delivered then.
     private bool _followUpAsked;
+    private bool _followUpRenders;
     private bool _followUpHasRun;
 
     // Null until Closed is first read, and never disposed: it owns no timer, and a method that is still running may
@@ -463,9 +464,10 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     /// back undelivered, as the first is, the component shows it until its next render.
     /// </para>
     /// <para>
-    /// One follow-up runs, and no other until a source delivers or every state has the value it delivered, so that
-    /// follow-ups cannot go on for good. While one state never compares equal to what it delivered, the component thus
-    /// gets no further follow-up for its other states until a delivery.
+    /// One follow-up renders, and no other until a source delivers or every state has the value it delivered, so that
+    /// follow-ups cannot go on for good. One that <see cref="ComponentBase.ShouldRender"/> skips does not count. While
+    /// one state never compares equal to what it delivered, the component thus gets no further follow-up for its other
+    /// states until a delivery.
     /// </para>
     /// </remarks>
     Task IHandleAfterRender.OnAfterRenderAsync()
@@ -490,6 +492,7 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     // asks for nothing, and is not known to have the value it delivered.
     private bool NeedsFollowUp()
     {
+        _followUpHasRun |= _followUpRenders;
         var undelivered = false;
         var failed = false;
         for (var i = 0; i < _observations.Count; i++)
@@ -643,9 +646,14 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
             return;
 
         _pendingRender = 0;
-        _followUpHasRun |= _followUpAsked;
-        _followUpAsked = false;
 
+        // Only a follow-up that renders counts, not one that ShouldRender skips. The after-render call, which counts it,
+        // comes inside StateHasChanged. The end of a drain is a browser task of its own, so it is in no batch and in no
+        // call that Blazor's WebAssemblyCallQueue runs, and the queue then runs the batch before it returns. If the
+        // batch itself queues a call from JavaScript, Blazor puts its after-render calls behind that one, but still in
+        // the queue.
+        _followUpRenders = _followUpAsked;
+        _followUpAsked = false;
         try
         {
             StateHasChanged();
@@ -653,6 +661,10 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
         catch (Exception exception)
         {
             _ = DispatchAsync(exception);
+        }
+        finally
+        {
+            _followUpRenders = false;
         }
     }
 

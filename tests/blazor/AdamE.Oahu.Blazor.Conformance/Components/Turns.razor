@@ -1,0 +1,27 @@
+@inherits OahuComponent
+
+@* The click renders the component with the first state changed, and the child undoes the change before it is delivered.
+   Each render adds what it shows. *@
+<button id="take-turns" @onclick="Start">Take turns</button>
+<p id="turns">@(_renders += $"[{Model.Turns[0].Current} {Model.Turns[1].Current}]")</p>
+<TurnsChild States="Model.Turns" Started="_started" />
+
+@code {
+    private string _renders = "";
+    private bool _started;
+
+    [Parameter, EditorRequired]
+    public required ComponentsModel Model { get; set; }
+
+    protected override void OnInitialized()
+    {
+        Observe(Model.Turns[0]);
+        Observe(Model.Turns[1]);
+    }
+
+    private void Start()
+    {
+        _started = true;
+        Model.Turns[0].Set(1);
+    }
+}
