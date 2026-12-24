@@ -11,6 +11,9 @@ private func list() -> OahuKeyedList<TaskRow> {
 /// How many items `items` has in `bounds`, read as any collection is.
 private func count<Items: Collection>(_ items: Items, _ bounds: Range<Items.Index>) -> Int { items[bounds].count }
 
+/// How many items `items` has up to and with the one at `last`, read as any collection is.
+private func count<Items: Collection>(_ items: Items, through last: Items.Index) -> Int { items[...last].count }
+
 // Reads of a keyed list by index and by range: inside the list they give its rows, and outside it they end the process
 // with a message.
 struct KeyedListRangeTests {
@@ -41,6 +44,44 @@ struct KeyedListRangeTests {
         #expect(list.suffix(2).map(\.key) == ["b", "c"])
         #expect(list.dropFirst().map(\.key) == ["b", "c"])
         #expect(list.dropFirst(9).isEmpty)
+    }
+
+    @Test func closedRangesInsideTheListGiveTheirRows() {
+        let list = list()
+
+        #expect(list[0...0].map(\.key) == ["a"])
+        #expect(list[1...2].map(\.key) == ["b", "c"])
+        #expect(list[...2].map(\.key) == ["a", "b", "c"])
+        #expect(list.prefix(through: 1).map(\.key) == ["a", "b"])
+        #expect(count(list, through: 2) == 3)
+    }
+
+    @Test func stepsVisitEachRowInBothDirections() {
+        let list = list()
+
+        #expect(list.index(after: 0) == 1)
+        #expect(list.index(after: 2) == list.count)
+        #expect(list.index(before: list.endIndex) == 2)
+        #expect(list.index(before: 1) == 0)
+
+        var forwards: [String] = []
+        var index = list.startIndex
+        while index < list.endIndex, forwards.count < 9 {
+            forwards.append(list[index].key)
+            list.formIndex(after: &index)
+        }
+        #expect(forwards == ["a", "b", "c"])
+        #expect(index == 3)
+
+        var backwards: [String] = []
+        while index > list.startIndex, backwards.count < 9 {
+            list.formIndex(before: &index)
+            backwards.append(list[index].key)
+        }
+        #expect(backwards == ["c", "b", "a"])
+        #expect(index == 0)
+        #expect(list.reversed().map(\.key) == ["c", "b", "a"])
+        #expect(list.lastIndex { $0.key == "a" } == 0)
     }
 
     @Test func theEmptyRangeIsValidAnywhereInTheListAndAtItsEnd() {
@@ -80,6 +121,49 @@ struct KeyedListRangeTests {
     @Test func aRangeStartingBelowZeroEndsTheProcess() async {
         let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             _ = list()[-1..<2]
+        }
+        expectStop(result, "Row range -1..<2 is out of range for a keyed list of size 3.")
+    }
+
+    // Swift turns a closed range into a half-open one with the step after its upper bound, and the message names that.
+    @Test func aClosedRangeWithTheCountAsItsEndEndsTheProcess() async {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
+            _ = list()[...3]
+        }
+        expectStop(result, "Row range 0..<4 is out of range for a keyed list of size 3.")
+    }
+
+    @Test func aClosedRangePastTheEndEndsTheProcess() async {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
+            _ = list()[...9]
+        }
+        expectStop(result, "Row range 0..<10 is out of range for a keyed list of size 3.")
+    }
+
+    @Test func aClosedRangeFromARowPastTheEndEndsTheProcess() async {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
+            _ = list()[1...9]
+        }
+        expectStop(result, "Row range 1..<10 is out of range for a keyed list of size 3.")
+    }
+
+    @Test func aPrefixThroughAnIndexPastTheEndEndsTheProcess() async {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
+            _ = list().prefix(through: 9)
+        }
+        expectStop(result, "Row range 0..<10 is out of range for a keyed list of size 3.")
+    }
+
+    @Test func aClosedRangePastTheEndInGenericCodeEndsTheProcess() async {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
+            _ = count(list(), through: 9)
+        }
+        expectStop(result, "Row range 0..<10 is out of range for a keyed list of size 3.")
+    }
+
+    @Test func aClosedRangeStartingBelowZeroEndsTheProcess() async {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
+            _ = list()[(-1)...1]
         }
         expectStop(result, "Row range -1..<2 is out of range for a keyed list of size 3.")
     }

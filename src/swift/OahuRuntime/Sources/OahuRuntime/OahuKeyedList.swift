@@ -22,6 +22,13 @@ public struct OahuKeyedList<Row: OahuKeyedRow>: RandomAccessCollection {
     public var count: Int { rows.count }
     public var isEmpty: Bool { rows.isEmpty }
 
+    /// The position after `i`, unchecked, as an array's is: a read checks the position it is given, not the step to it.
+    /// Swift takes this step from a closed range's upper bound, so `list[0...9]` reaches the check of the range below.
+    public func index(after i: Int) -> Int { i + 1 }
+
+    /// The position before `i`, unchecked, as `index(after:)` is.
+    public func index(before i: Int) -> Int { i - 1 }
+
     /// The row at `position`, counted from 0. A position outside `indices` is a programming error and ends the process
     /// with a message.
     public subscript(position: Int) -> Row {
@@ -35,9 +42,8 @@ public struct OahuKeyedList<Row: OahuKeyedRow>: RandomAccessCollection {
     /// The rows at `bounds`, as a slice that keeps the list's positions. The empty range at the end is a valid one. A
     /// range that reaches outside the list is a programming error and ends the process with a message.
     ///
-    /// Swift's own trap stops some ranges before they get here: one written with `...` whose upper bound is outside
-    /// `indices`, as `list[0...9]`, and one that starts after the end, as `list[4...]` of three rows. It also stops an
-    /// index outside the slice this returns.
+    /// A closed range arrives as a half-open one, so the message for `list[0...9]` names `0..<10`. Swift's own trap
+    /// stops a range it cannot form, as `list[4...]` of three rows, and an index outside the slice this returns.
     public subscript(bounds: Range<Int>) -> Slice<OahuKeyedList> {
         let size = rows.count
         guard (0...size).contains(bounds.lowerBound), (0...size).contains(bounds.upperBound) else {
