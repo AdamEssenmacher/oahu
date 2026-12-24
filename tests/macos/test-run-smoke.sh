@@ -77,7 +77,8 @@ fi
 case ${STAND_IN_LOG_MODE-} in
     late) if (( $(wc -l < "$STAND_IN_READS") < 3 )); then echo '{"count":0,"finished":1}'; exit; fi ;;
     fail) echo 'log: Stand-in failure.' >&2; exit 77 ;;
-    hang) echo $$ > "$STAND_IN_PID"; exec sleep 120 ;;
+    # Twice the limit of the run that uses it, so a read with a longer limit than the app's ends and fails the case.
+    hang) echo $$ > "$STAND_IN_PID"; exec sleep 30 ;;
 esac
 jq -c --argjson pid "${BASH_REMATCH[1]}" --arg subsystem "${BASH_REMATCH[2]}" --arg category "${BASH_REMATCH[3]}" \
     'select(.processID == $pid and .subsystem == $subsystem and .category == $category)' "$STAND_IN_LOG"
