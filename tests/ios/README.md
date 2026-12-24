@@ -94,8 +94,10 @@ Packing `AdamE.Oahu.iOS` needs the XCFrameworks, stamped with the package's vers
 [check_package.py](package/check_package.py) then reads the package: the host's assembly and documentation, the dependency on `AdamE.Oahu` at the same version without build metadata, both XCFrameworks with a device slice of arm64 and a simulator slice of arm64 and x86_64, each framework's binary, module interfaces, dSYM, bundle identifier and version, the Swift sources of both packages without their tests or what tools leave in their folders, and nothing else.
 It reads the package alone, so it runs on any system with Python 3; with `dotnet` on the path it also extracts the package and has MSBuild evaluate its props, which must give `OahuSwiftRuntimeFolder` as the package's `xcframeworks` folder.
 The [Swift package app](#swift-package-app) is then built from it, with `AdamE.Oahu` and `AdamE.Oahu.Build` packed at its version.
+`cd -P .` moves to the checkout's physical path: packed through a symbolic link, such as `/tmp` on macOS, a package loses its dependency on `AdamE.Oahu` without a warning.
 
 ```sh
+cd -P .
 xcframeworks=$(mktemp -d)
 version=$(dotnet msbuild src/ios/AdamE.Oahu.iOS -getProperty:Version)
 bash src/swift/build-xcframeworks.sh "$xcframeworks" "$version"

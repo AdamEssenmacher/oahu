@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Build the sample's native screens in place, so the IDE opens the files in this checkout.
 set -euo pipefail
-cd "$(dirname "$0")/../.."
+# A checkout reached through a symbolic link packs a package without its dependency on the core.
+cd -P "$(dirname "$0")/../.."
 if [[ $# -gt 2 || ( $# -eq 2 && ( $1 != ios || $2 != --run ) ) ]]; then
     echo "Usage: bash tests/ReferenceApp/preview.sh ios [--run] | android" >&2
     exit 2

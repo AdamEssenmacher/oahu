@@ -11,11 +11,14 @@ Oahu is under construction. It is being built in a planned sequence of small pul
 You need the .NET 11 SDK, version 11.0.101 or any later 11.0 release; `global.json` enforces this and does not allow preview SDKs. Run these commands from the repository root:
 
 ```sh
+cd -P .
 dotnet build Oahu.slnx -c Release
 dotnet test Oahu.slnx -c Release
 Configuration=Release dotnet format Oahu.slnx --verify-no-changes
 dotnet pack Oahu.slnx -c Release -o artifacts/packages
 ```
+
+`cd -P .` moves to the checkout's physical path: packed through a symbolic link, such as `/tmp` on macOS, a package loses its dependency on `AdamE.Oahu` without a warning. In PowerShell, which has no such option, leave that line out.
 
 Tests live in `tests/<area>/<Project>.Tests`, such as `tests/core/AdamE.Oahu.Tests`, and run on Microsoft.Testing.Platform through xUnit v3, so VSTest options such as `--logger` and `--collect` do not apply. Packages are written to `artifacts/packages`, which git ignores. Each package comes with a `.snupkg` symbol package.
 
