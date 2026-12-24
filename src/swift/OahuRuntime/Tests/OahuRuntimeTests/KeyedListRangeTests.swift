@@ -111,6 +111,15 @@ struct KeyedListRangeTests {
         expectStop(result, "Row index -1 is out of range for a keyed list of size 3.")
     }
 
+    /// A step out of the list is not a stop. The read of the position it gives is.
+    @Test func aReadAStepBeforeTheFirstRowEndsTheProcess() async {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
+            let list = list()
+            _ = list[list.index(before: 0)]
+        }
+        expectStop(result, "Row index -1 is out of range for a keyed list of size 3.")
+    }
+
     @Test func aRangePastTheEndEndsTheProcess() async {
         let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             _ = list()[2..<4]
