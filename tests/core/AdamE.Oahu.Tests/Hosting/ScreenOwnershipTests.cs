@@ -735,6 +735,50 @@ public sealed class ScreenOwnershipTests
         Assert.Empty(host.Sink.Faults);
     }
 
+    // The change waiting is made after the screen was created, so only the presentation could deliver it early. What
+    // changes as the platform presents the screen waits behind it.
+    [Theory]
+    [InlineData("mount")]
+    [InlineData("container")]
+    public void A_presentation_with_a_change_waiting_delivers_nothing_before_the_next_turn(string presentation)
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var earlier = new StateSource<int>(0);
+        using var subscription = earlier.Subscribe(new RecordingObserver<int>(then: value => log.Add($"earlier {value}")));
+        var exporter = new Exporter();
+        var provider = new Provider();
+        var screen = exporter.CreateOwnedScreen(provider, _ => { });
+        exporter.Subscribe(1);
+        provider.OnReceive = () => log.Add($"screen {provider.Values[^1]}");
+        log.Clear();
+
+        earlier.Set(1);
+        if (presentation == "mount")
+        {
+            screen.RegisterMount(_ =>
+            {
+                exporter.State.Set(2);
+                return 9;
+            }, _ => { });
+        }
+        else
+        {
+            screen.CreateContainer(_ =>
+            {
+                exporter.State.Set(2);
+                return new object();
+            }, _ => { });
+        }
+
+        Assert.Empty(log);
+        host.Dispatcher.RunPosted();
+        Assert.Equal(["earlier 1", "screen 2"], log);
+        screen.Dispose();
+        Assert.Empty(host.Failures.Failures);
+        Assert.Empty(host.Sink.Faults);
+    }
+
     // A close requested in the drain that ends presentation, inside the native call, removes a mount at once. A
     // container's unreturned controller is still released when the close runs, just before the native close.
     [Theory]

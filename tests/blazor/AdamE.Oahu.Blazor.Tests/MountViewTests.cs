@@ -328,10 +328,10 @@ public sealed class MountViewTests : IDisposable
         Assert.Empty(_harness.Unhandled);
     }
 
-    // A child's lifecycle method changes what the parent shows and mounts a book. The mount is an outermost creation of a
-    // screen, so it delivers at once: after the parent's render was built, and before its after-render call.
+    // A child's lifecycle method changes what the parent shows and mounts a book, after the parent's render was built.
+    // The mount leaves the change to the next turn, which runs after the render batch.
     [Fact]
-    public void A_delivery_inside_a_render_batch_renders_the_parent()
+    public void A_change_made_before_a_mount_inside_a_render_batch_renders_the_parent()
     {
         var state = new StateSource<int>(0);
         var child = new Script

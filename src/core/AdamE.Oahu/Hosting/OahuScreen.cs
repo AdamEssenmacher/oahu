@@ -118,7 +118,7 @@ public sealed partial class OahuScreen<TScreen> : IOahuMountedScreen where TScre
         try
         {
             TResult result;
-            var outermost = _loop.EnterNativeCall();
+            var drain = _loop.EnterScreenCreation();
             try
             {
                 result = create(handle);
@@ -131,7 +131,7 @@ public sealed partial class OahuScreen<TScreen> : IOahuMountedScreen where TScre
             }
             finally
             {
-                _loop.ExitNativeCall(outermost);
+                _loop.ExitNativeCall(drain);
             }
 
             // Both the adapter and the outermost delivery can request close.

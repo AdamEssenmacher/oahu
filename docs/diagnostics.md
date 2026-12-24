@@ -146,6 +146,8 @@ Either language's emitter can report these as it plans its output. Each message 
 
 ## Previews, the Gradle module's src, app extensions, and WebAssembly threads: `OAHU260` to `OAHU267`
 
+[App extensions](app-extensions.md) says how to add an extension without meeting the ones about extensions.
+
 | ID | What it reports | Explained in |
 | --- | --- | --- |
 | `OAHU260` | The previews could not be captured: a fixture failed; the preview project is not built, or has no dependencies file; two preview projects build an assembly of one name; or the capture exited with no error of its own, wrote nothing, or was ended after `OahuPreviewTimeout`. | [When a fixture fails](previews.md#when-a-fixture-fails), [In an app's build](architecture.md#in-an-apps-build) |

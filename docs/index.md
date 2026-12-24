@@ -20,6 +20,7 @@ The counter isolates the connection between a native control and C# state. Build
 
 - [Adapters](adapters.md): mapping an existing view model, or a store of one's own, to a contract, and testing the adapter.
 - [A stack of child screens](child-screens.md): an example of a view model that pushes screens, drawn by the app's own navigation control.
+- [App extensions](app-extensions.md): showing an Oahu screen in an iOS app extension, which kinds are tested, and the limits.
 - [Previews](previews.md): preview fixtures written in C#, and the capture of what each one's screen first receives.
 
 ## Reference
