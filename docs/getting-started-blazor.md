@@ -8,9 +8,10 @@ The host runs in a standalone Blazor WebAssembly app on the single-threaded runt
 
 ## Pack the host
 
-`AdamE.Oahu.Blazor` is not on NuGet.org, and it is not among the packages of the first previews. The [roadmap](roadmap.md#browser) says when it follows. Until then, pack it from a checkout. Set `FEED` to the absolute path of an empty folder and run these commands from the repository root.
+`AdamE.Oahu.Blazor` is not on NuGet.org, and it is not among the packages of the first previews. The [roadmap](roadmap.md#browser) says when it follows. Until then, pack it from a checkout. Set `FEED` to the absolute path of an empty folder and run these commands from the repository root. The first one leaves any symbolic link on the way there, because a checkout reached through one packs the host without its dependency on the core.
 
 ```sh
+cd -P .
 dotnet pack src/core/AdamE.Oahu -c Release -o "$FEED"
 dotnet pack src/blazor/AdamE.Oahu.Blazor -c Release -o "$FEED"
 ```

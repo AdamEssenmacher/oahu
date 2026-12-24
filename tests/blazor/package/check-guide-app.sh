@@ -10,7 +10,8 @@ set -euo pipefail
 # FEED is a folder that holds the two packages at the version a checkout packs, which is the one the guide gives.
 # Without it the script packs them. OAHU_CHROME names another Chromium executable, as for run-conformance.sh. Needs
 # Python 3.
-repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
+# The physical path: a checkout reached through a symbolic link packs the host without its dependency on the core.
+repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd -P)
 cd "$repo"
 work=$(mktemp -d)
 work=$(cd "$work" && pwd -P)
