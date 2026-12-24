@@ -4,10 +4,10 @@ import Foundation
 /// from another thread.
 ///
 /// The check is the entry point's own: a main-actor `@objc` method would trap in its thunk with a message that names
-/// no Oahu rule. Nothing can be thrown across to .NET, so a broken rule stops the process with `fatalError`, as the
-/// runtime's faults do.
+/// no Oahu rule. Nothing can be thrown across to .NET, so a broken rule ends the process with
+/// ``endProcess(_:file:line:)``, as the runtime's faults do.
 func onMainThread<T>(_ message: @autoclosure () -> String, _ body: @MainActor () -> T) -> T {
-    guard Thread.isMainThread else { fatalError(message()) }
+    guard Thread.isMainThread else { endProcess(message()) }
     // The result stays on the main thread, where the caller already is, so it need not be Sendable.
     nonisolated(unsafe) var result: T?
     MainActor.assumeIsolated { result = body() }

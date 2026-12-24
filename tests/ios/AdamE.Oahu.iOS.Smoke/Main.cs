@@ -6,7 +6,8 @@ namespace AdamE.Oahu.iOS.Smoke;
 /// <summary>
 /// Runs the host's checks once the app has launched, prints a line for each and a last line for the runner, and
 /// exits. Launched with the argument <c>disposed-port</c>, it instead calls a port after its host disposed it, and with
-/// <c>rejected-batch</c> it has a keyed list send a batch Swift rejects under an app's host; each must end the process.
+/// <c>rejected-batch</c> it has a keyed list send a batch Swift rejects under an app's host, and with <c>swift-stop</c>
+/// it registers an object that is not a screen as a mount; each must end the process.
 /// </summary>
 [Register("AppDelegate")]
 public sealed class AppDelegate : UIApplicationDelegate
@@ -39,6 +40,10 @@ public sealed class AppDelegate : UIApplicationDelegate
             else if (NSProcessInfo.ProcessInfo.Arguments.Contains("rejected-batch"))
             {
                 PortChecks.RejectBatchInApp();
+            }
+            else if (NSProcessInfo.ProcessInfo.Arguments.Contains("swift-stop"))
+            {
+                MountChecks.RegisterForeignHandle();
             }
             else
             {

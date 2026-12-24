@@ -19,7 +19,7 @@ private func errorOutput(_ result: ExitTest.Result?) -> String {
 
 struct StopTests {
     @Test func registeringOffTheMainThreadStops() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             let screen = await MainActor.run { OahuScreen(onClose: {}) { EmptyView() } }
             _ = OahuMounts.register(screen)
         }
@@ -27,14 +27,14 @@ struct StopTests {
     }
 
     @Test func unregisteringOffTheMainThreadStops() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             OahuMounts.unregister(1)
         }
         #expect(errorOutput(result).contains("Unregister a mount on the main thread."))
     }
 
     @Test func closingOffTheMainThreadStops() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             let screen = await MainActor.run { OahuScreen(onClose: {}) { EmptyView() } }
             screen.close()
         }
@@ -42,14 +42,14 @@ struct StopTests {
     }
 
     @Test func registeringAForeignHandleStops() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run { _ = OahuMounts.register(ForeignHandle()) }
         }
         #expect(errorOutput(result).contains("The screen handle is not an OahuScreen, so it has no SwiftUI content to mount."))
     }
 
     @Test func registeringAScreenTwiceStops() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let screen = OahuScreen(onClose: {}) { EmptyView() }
                 _ = OahuMounts.register(screen)
@@ -60,7 +60,7 @@ struct StopTests {
     }
 
     @Test func registeringAClosedScreenStops() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let screen = OahuScreen(onClose: {}) { EmptyView() }
                 screen.close()
@@ -71,7 +71,7 @@ struct StopTests {
     }
 
     @Test func readingTheContainerOffTheMainThreadStops() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             let screen = await MainActor.run { OahuScreen(onClose: {}) { EmptyView() } }
             _ = screen.viewController
         }
@@ -79,7 +79,7 @@ struct StopTests {
     }
 
     @Test func readingTheContainerOfAMountedScreenStops() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let screen = OahuScreen(onClose: {}) { EmptyView() }
                 _ = OahuMounts.register(screen)
@@ -90,7 +90,7 @@ struct StopTests {
     }
 
     @Test func mountingAScreenWithAContainerStops() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let screen = OahuScreen(onClose: {}) { EmptyView() }
                 _ = screen.viewController
@@ -101,7 +101,7 @@ struct StopTests {
     }
 
     @Test func readingTheContainerAfterCloseStops() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let screen = OahuScreen(onClose: {}) { EmptyView() }
                 _ = screen.viewController

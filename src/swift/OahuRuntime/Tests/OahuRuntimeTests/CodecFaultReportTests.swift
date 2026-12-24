@@ -4,35 +4,36 @@ import Testing
 
 #if compiler(>=6.2) && os(macOS)
 /// A fault a codec stops on while a connection runs it is reported through that connection's port once, then the
-/// connection's stop runs, and the codec traps after a stop that returns. Each case runs in a process of its own,
-/// which writes what the port and the stop saw to standard error.
+/// connection's stop runs, and the codec ends the process after a stop that returns. Each case runs in a process of
+/// its own, which writes what the port and the stop saw to standard error.
 struct CodecFaultReportTests {
-    /// What the port reported and the stop received, in order, and whether the trap followed with the message.
+    /// What the port reported and the stop received, in order, and whether the codec then ended the process with the
+    /// message.
     struct Seen {
         let lines: [String]
-        let trapped: Bool
+        let ended: Bool
         let output: String
     }
 
-    /// Reads a child's standard error: its own lines, and whether `fatalError` stopped it with `message`.
+    /// Reads a child's standard error: its own lines, and whether a stop ended it with `message`.
     private static func seen(_ result: ExitTest.Result?, message: String) -> Seen {
         let output = String(decoding: result?.standardErrorContent ?? [], as: UTF8.self)
         let lines = output.split(separator: "\n").map(String.init).filter {
             $0.hasPrefix("port ") || $0.hasPrefix("stop ") || $0 == "returned"
         }
-        return Seen(lines: lines, trapped: output.contains("Fatal error: \(message)\n"), output: output)
+        return Seen(lines: lines, ended: output.contains("Fatal error: \(message)\n"), output: output)
     }
 
     private static func expectReportedThenStopped(_ result: ExitTest.Result?, port: String = "A", _ message: String) {
         let seen = Self.seen(result, message: message)
         #expect(seen.lines == ["port \(port) reported: \(message)", "stop \(port): \(message)"])
-        #expect(seen.trapped, "\(seen.output)")
+        #expect(seen.ended, "\(seen.output)")
     }
 
     // MARK: Decoding
 
     @Test func aDecoderThatReadsAnIndexOfATypeWithNoValuesIsReportedThenStopped() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let (port, connection) = Self.connect("A")
                 Self.open(connection, 4) { reader throws(OahuFormatError) in _ = try reader.readIndex(count: 0) }
@@ -47,7 +48,7 @@ struct CodecFaultReportTests {
     }
 
     @Test func aListItemThatReadsNothingIsReportedThenStopped() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let (port, connection) = Self.connect("A")
                 Self.open(connection, 4) { reader throws(OahuFormatError) in
@@ -64,7 +65,7 @@ struct CodecFaultReportTests {
     }
 
     @Test func aBatchRowThatReadsNothingIsReportedThenStopped() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let (port, connection) = Self.connect("A")
                 Self.open(connection, 4) { reader throws(OahuFormatError) in
@@ -84,7 +85,7 @@ struct CodecFaultReportTests {
     // MARK: Encoding
 
     @Test func anArgumentWithAnIndexOutOfRangeIsReportedThenStopped() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let (port, connection) = Self.connect("A")
                 connection.run(7) { writer throws(OahuWriteError) in writer.writeIndex(3, count: 3) }
@@ -98,7 +99,7 @@ struct CodecFaultReportTests {
     }
 
     @Test func anArgumentWithAListItemThatWritesNothingIsReportedThenStopped() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let (port, connection) = Self.connect("A")
                 connection.run(7) { writer throws(OahuWriteError) in
@@ -114,7 +115,7 @@ struct CodecFaultReportTests {
     }
 
     @Test func anArgumentWithABatchRowThatWritesNothingIsReportedThenStopped() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let (port, connection) = Self.connect("A")
                 connection.run(7) { writer throws(OahuWriteError) in
@@ -134,7 +135,7 @@ struct CodecFaultReportTests {
     // MARK: Nesting
 
     @Test func aFaultInAnotherConnectionsArgumentInsideADecodeIsThatConnectionsAlone() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let (portA, a) = Self.connect("A")
                 let (portB, b) = Self.connect("B")
@@ -153,7 +154,7 @@ struct CodecFaultReportTests {
     }
 
     @Test func aFaultInADecodeAfterAnotherConnectionsRunReturnsIsTheDecodersConnections() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let (portA, a) = Self.connect("A")
                 let (portB, b) = Self.connect("B")
@@ -172,7 +173,7 @@ struct CodecFaultReportTests {
     }
 
     @Test func aDecodeThatADecoderCausesOnTheSameConnectionNamesItsOwnStream() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let (port, connection) = Self.connect("A")
                 Self.open(connection, 5) { reader throws(OahuFormatError) in _ = try reader.readIndex(count: 0) }
@@ -192,7 +193,7 @@ struct CodecFaultReportTests {
 
     @Test func aCodecRunOnItsOwnAfterAConnectionsRunIsNotReported() async {
         let message = "An index must be below the number of values or cases."
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let (port, connection) = Self.connect("A")
                 connection.run(7) { writer throws(OahuWriteError) in writer.writeBool(true) }
@@ -203,7 +204,7 @@ struct CodecFaultReportTests {
         }
         let seen = Self.seen(result, message: message)
         #expect(seen.lines.isEmpty)
-        #expect(seen.trapped, "\(seen.output)")
+        #expect(seen.ended, "\(seen.output)")
         let output = String(decoding: result?.standardErrorContent ?? [], as: UTF8.self)
         #expect(!output.contains("Member 7"))
     }
@@ -211,7 +212,7 @@ struct CodecFaultReportTests {
     // The report is the port's code, which runs with no mark: the fault in it stops with the rule alone.
     @Test func aCodecFaultDuringTheReportIsNotReportedAgainAndStopsThere() async {
         let inner = "A list item must consume at least one byte."
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let (port, connection) = Self.connect("A")
                 // The report runs a codec that faults. The connection latched the fault before reporting it.
@@ -229,14 +230,14 @@ struct CodecFaultReportTests {
             "port A reported: Member 7 failed while writing its argument: An index must be below the number of "
                 + "values or cases.",
         ])
-        #expect(seen.trapped, "\(seen.output)")
+        #expect(seen.ended, "\(seen.output)")
     }
 
     // MARK: Code the connection calls out to
 
     @Test func aFaultInAPortsRunInsideADecodeIsNotTheDecodersStream() async {
         let rule = "A list item must consume at least one byte."
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let (portA, a) = Self.connect("A")
                 let (portB, b) = Self.connect("B")
@@ -256,14 +257,14 @@ struct CodecFaultReportTests {
         }
         let seen = Self.seen(result, message: rule)
         #expect(seen.lines.isEmpty)
-        #expect(seen.trapped, "\(seen.output)")
+        #expect(seen.ended, "\(seen.output)")
     }
 
     // A preview port's member reader is the preview's code, not the screen's codec. The connection's `run` calls the
     // port with no mark, so this holds through the connection's own scope.
     @Test func aPreviewPortsMemberReaderFaultInsideADecodeIsNotReportedAsTheStream() async {
         let rule = "A list item must consume at least one byte."
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let port = OahuPreviewPort(stop: { StderrLine.write("stop preview: \($0)") })
                 let connection = OahuConnection(port: port, stop: { StderrLine.write("stop A: \($0)") })
@@ -283,14 +284,14 @@ struct CodecFaultReportTests {
         }
         let seen = Self.seen(result, message: rule)
         #expect(seen.lines.isEmpty)
-        #expect(seen.trapped, "\(seen.output)")
+        #expect(seen.ended, "\(seen.output)")
         #expect(!seen.output.contains("Stream 4"))
     }
 
     // The decoder calls the preview port itself, so only the port's own scope clears the decoder's mark.
     @Test func aPreviewPortsWriterFaultInsideADecodeIsNotReportedAsTheStream() async {
         let rule = "A list item must occupy at least one byte."
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let port = OahuPreviewPort(stop: { StderrLine.write("stop preview: \($0)") })
                 let connection = OahuConnection(port: port, stop: { StderrLine.write("stop A: \($0)") })
@@ -306,7 +307,7 @@ struct CodecFaultReportTests {
         }
         let seen = Self.seen(result, message: rule)
         #expect(seen.lines.isEmpty)
-        #expect(seen.trapped, "\(seen.output)")
+        #expect(seen.ended, "\(seen.output)")
         #expect(!seen.output.contains("Stream 4"))
     }
 
@@ -315,7 +316,7 @@ struct CodecFaultReportTests {
     // The port's run would write a line, so the lines show that the member did not run, and the call never returns:
     // the trap follows the stop, as for run.
     @Test func anAwaitedArgumentWithAnIndexOutOfRangeIsReportedThenStopped() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await Self.runAwaitedAlone()
         }
         Self.expectReportedThenStopped(
@@ -326,7 +327,7 @@ struct CodecFaultReportTests {
     // A completion is an entry from the sink, as a message is: it puts back the mark it found, so a decode that a
     // completion arrives in faults through its own stream after it.
     @Test func aCompletionInsideADecodeLeavesTheDecodersMark() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await Self.completeInsideADecode()
         }
         Self.expectReportedThenStopped(
@@ -338,7 +339,7 @@ struct CodecFaultReportTests {
     // marks itself. It needs macOS 26: an older system reports them skipped.
     @available(macOS 26.0, *)
     @Test func aFaultInAnotherConnectionsAwaitedArgumentInsideADecodeIsThatConnectionsAlone() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let (portA, a) = Self.connect("A")
                 let (portB, b) = Self.connect("B")
@@ -362,7 +363,7 @@ struct CodecFaultReportTests {
     @available(macOS 26.0, *)
     @Test func aFaultInAPortsAwaitedRunInsideADecodeIsNotTheDecodersStream() async {
         let rule = "A list item must consume at least one byte."
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let (portA, a) = Self.connect("A")
                 let (portB, b) = Self.connect("B")
@@ -384,14 +385,14 @@ struct CodecFaultReportTests {
         }
         let seen = Self.seen(result, message: rule)
         #expect(seen.lines.isEmpty)
-        #expect(seen.trapped, "\(seen.output)")
+        #expect(seen.ended, "\(seen.output)")
     }
 
     // The port's cancel runs unmarked, in a turn of its own after the task's cancel, so a fault in the port's own
     // codec there is not the awaited member's: it stops with the rule alone.
     @Test func aFaultInAPortsCancelIsNotTheAwaitedMembers() async {
         let rule = "A list item must consume at least one byte."
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await Self.cancelAWaitingCall(insideADecode: false)
         }
         Self.expectStoppedWithTheRuleAlone(result, rule)
@@ -402,7 +403,7 @@ struct CodecFaultReportTests {
     // that entry inside a decode: a fault in the port's own codec is not the decoder's stream's either.
     @Test func aFaultInAPortsCancelInsideADecodeIsNotTheDecodersStream() async {
         let rule = "A list item must consume at least one byte."
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await Self.cancelAWaitingCall(insideADecode: true)
         }
         Self.expectStoppedWithTheRuleAlone(result, rule)
@@ -411,7 +412,7 @@ struct CodecFaultReportTests {
     // MARK: A reader or writer dropped inside a value
 
     @Test func aReaderADecoderDropsInsideAValueIsReportedThenStopped() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let (port, connection) = Self.connect("A")
                 Self.open(connection, 4) { reader throws(OahuFormatError) in
@@ -426,7 +427,7 @@ struct CodecFaultReportTests {
     }
 
     @Test func aWriterAnArgumentsWriterDropsInsideAValueIsReportedThenStopped() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let (port, connection) = Self.connect("A")
                 connection.run(7) { writer throws(OahuWriteError) in
@@ -504,7 +505,7 @@ struct CodecFaultReportTests {
     private static func expectStoppedWithTheRuleAlone(_ result: ExitTest.Result?, _ rule: String) {
         let seen = Self.seen(result, message: rule)
         #expect(seen.lines.isEmpty)
-        #expect(seen.trapped, "\(seen.output)")
+        #expect(seen.ended, "\(seen.output)")
         #expect(seen.output.contains("cancelling in port A\n"), "\(seen.output)")
         #expect(!seen.output.contains("Stream 4"))
         #expect(!seen.output.contains("Member 7"))

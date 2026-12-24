@@ -4,8 +4,8 @@ import Foundation
 /// previews were captured, each as the base64 of its bytes, decoded with the generated codecs.
 ///
 /// Generated code calls it, and an app does not: its leading underscore keeps it out of an app's completions, and any
-/// release can change it. A value that does not decode stops the process with `fatalError`, so the preview shows the
-/// message: the catalog was generated from the contract its codecs read, so this is a capture that does not match it.
+/// release can change it. A value that does not decode ends the process with a message that says why: the catalog was
+/// generated from the contract its codecs read, so this is a capture that does not match it.
 @frozen
 public enum _OahuCaptured {
     /// The whole message of a state's or an editable's replay, read with `read`.
@@ -15,7 +15,7 @@ public enum _OahuCaptured {
         do throws(CapturedValueError) {
             return try decodeValue(base64, read: read)
         } catch {
-            fatalError(error.message)
+            endProcess(error.message)
         }
     }
 
@@ -26,7 +26,7 @@ public enum _OahuCaptured {
         do throws(CapturedValueError) {
             return try decodeRows(base64, readRow: readRow)
         } catch {
-            fatalError(error.message)
+            endProcess(error.message)
         }
     }
 
