@@ -2,7 +2,7 @@
 
 This page gives you the model behind Oahu in a few minutes: the pieces, how a change travels between them and the words the reference pages use. Each section ends with a link to the page that holds the rules.
 
-If you have not seen Oahu run yet, start with the [README](../README.md) or build the counter on [iOS](getting-started-ios.md) or [Android](getting-started-android.md).
+If you have not seen Oahu run yet, start with the [README](../README.md) or build the counter on [iOS](getting-started-ios.md) or [Android](getting-started-android.md), or in a browser with [Blazor](getting-started-blazor.md).
 
 ## The six pieces
 
@@ -20,6 +20,8 @@ Every Oahu screen has the same six pieces. You write three of them, and Oahu sup
 | Host | The package for one platform, `AdamE.Oahu.iOS` or `AdamE.Oahu.Android`. It connects a view model to its screen inside a .NET app. | Oahu |
 
 The exporter and the model are the two halves of the **seam**. The view model and the screen never meet directly.
+
+[In a browser](#in-a-browser) there are fewer pieces, because the screen is C# too.
 
 [Architecture](architecture.md#the-central-idea) describes each piece in full.
 
@@ -93,6 +95,16 @@ A view model that opens child screens holds their mounts in a **scope**. The sco
 
 [Other operations](architecture.md#other-operations) covers containers, mounts and teardown. [A stack of child screens](child-screens.md) and the [tabs guide](../samples/ReferenceApp/Guides/tabs.md) show mounts in use.
 
+## In a browser
+
+The package `AdamE.Oahu.Blazor` is a host for a standalone Blazor WebAssembly app. A screen there is a Razor component, which is C#, so it takes the contract as a parameter and uses the view model itself. No model is generated, and no bytes cross a seam. The view model is the same class that a phone shows.
+
+- **Reading.** A component derives from `OahuComponent` and observes the sources that its markup reads. It renders once after a delivery, however many of them changed. After a click, Blazor renders the component that handled it at once, with the values the method left. The other components follow with the delivery.
+- **Talking back.** The component calls a contract's methods, and proposes an edit with `Edit`. What a method throws goes to the component and to Blazor, not to `OnFailure`.
+- **Showing and ending.** There is no container. The app's page gives a component its view model, or mounts one and shows it with `OahuMountView`, by its ID.
+
+The host needs the single-threaded WebAssembly runtime. [Show a C# counter in Blazor](getting-started-blazor.md) builds a first screen, and [Architecture](architecture.md#packages) has the host's rules.
+
 ## When something goes wrong
 
 Oahu separates two kinds of problem.
@@ -145,7 +157,7 @@ The reference pages use these terms without stopping to define them.
 
 | You want to | Read |
 | --- | --- |
-| Build a first screen | The [iOS](getting-started-ios.md) or [Android](getting-started-android.md) guide |
+| Build a first screen | The [iOS](getting-started-ios.md), [Android](getting-started-android.md) or [Blazor](getting-started-blazor.md) guide |
 | See a whole app | [How the planner works](../samples/ReferenceApp/Guides/architecture.md) |
 | Solve one problem | The reference app's [guides](../samples/ReferenceApp/README.md#planner-guides) and [examples](../samples/ReferenceApp/README.md#explore-one-technique) |
 | Reuse an existing view model | [Adapters](adapters.md) |

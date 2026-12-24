@@ -1093,6 +1093,11 @@ jobs:
       - name: Verify packages
         run: python3 tests/release/check_packages.py artifacts/packages
 
+      # Apart from the check above, which a release candidate runs too: no candidate holds the Blazor package yet. The
+      # Blazor conformance workflow builds and runs an app from the packed packages.
+      - name: Check the Blazor package's layout
+        run: python3 -B tests/blazor/package/check_package.py artifacts/packages/AdamE.Oahu.Blazor.*.nupkg
+
       - name: Exercise the shared planner against the packed core and test loop
         run: |
           version=$(dotnet msbuild src/core/AdamE.Oahu/AdamE.Oahu.csproj -getProperty:PackageVersion)

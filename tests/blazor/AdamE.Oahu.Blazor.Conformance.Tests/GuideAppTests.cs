@@ -1,0 +1,98 @@
+using Xunit;
+
+namespace AdamE.Oahu.Blazor.Conformance.Tests;
+
+/// <summary>
+/// The app of docs/getting-started-blazor.md, built from the packed packages. The tests are explicit, because the
+/// published app is another one than the other tests': tests/blazor/package/check-guide-app.sh runs them alone.
+/// </summary>
+public sealed class GuideAppTests(ConformanceBrowser browser) : IClassFixture<ConformanceBrowser>
+{
+    private static readonly TimeSpan s_limit = TimeSpan.FromMinutes(2);
+
+    [Fact(Explicit = true)]
+    public async Task The_counter_increments_and_resets()
+    {
+        await using var loaded = await browser.LoadAsync("", s_limit);
+
+        await WaitForPageTextAsync(loaded, "Count: 41");
+        await loaded.ClickButtonAsync("Increment");
+        await WaitForPageTextAsync(loaded, "Count: 42");
+        await loaded.ClickButtonAsync("Reset");
+        await WaitForPageTextAsync(loaded, "Count: 41");
+
+        await AssertNoErrorAsync(loaded);
+    }
+
+    // From the mounted screen: the mount found the exporter that the packed generator wrote, in the trimmed app.
+    [Fact(Explicit = true)]
+    public async Task The_shopping_list_adds_what_the_edit_settled_on_and_shows_the_message_for_a_while()
+    {
+        await using var loaded = await LoadShoppingListAsync();
+
+        await loaded.FillAsync("new-item", "  Tea ");
+        await loaded.ClickButtonAsync("Add");
+        await WaitForRowsAsync(loaded, "Tea");
+        await WaitForPageTextAsync(loaded, "Tea was added.");
+        Assert.Equal("", await loaded.EvaluateAsync<string>("() => document.getElementById('new-item').value"));
+
+        await loaded.ClickButtonAsync("Load the usual");
+        await WaitForRowsAsync(loaded, "Milk,Bread,Tea");
+        await loaded.WaitForAsync("() => document.querySelector('[role=status]').textContent === ''");
+
+        await AssertNoErrorAsync(loaded);
+    }
+
+    // Leaving cancels the load and the message's delay, and neither is an error.
+    [Fact(Explicit = true)]
+    public async Task Leaving_the_shopping_list_while_it_loads_reports_nothing()
+    {
+        await using var loaded = await LoadShoppingListAsync();
+
+        await loaded.FillAsync("new-item", "Tea");
+        await loaded.ClickButtonAsync("Add");
+        await WaitForRowsAsync(loaded, "Tea");
+        await loaded.ClickButtonAsync("Load the usual");
+        await FollowAsync(loaded, "Counter");
+        await WaitForPageTextAsync(loaded, "Count: 41");
+        await loaded.ClickButtonAsync("Increment");
+        await WaitForPageTextAsync(loaded, "Count: 42");
+
+        await AssertNoErrorAsync(loaded);
+    }
+
+    private async Task<LoadedPage> LoadShoppingListAsync()
+    {
+        var loaded = await browser.LoadAsync("", s_limit);
+        try
+        {
+            await WaitForPageTextAsync(loaded, "Count: 41");
+            await FollowAsync(loaded, "Shopping list");
+            await loaded.WaitForAsync("() => document.getElementById('new-item') !== null");
+            return loaded;
+        }
+        catch
+        {
+            await loaded.DisposeAsync();
+            throw;
+        }
+    }
+
+    private static Task FollowAsync(LoadedPage loaded, string link) => loaded.EvaluateAsync<bool>(
+        $"() => {{ [...document.querySelectorAll('a')].find(a => a.textContent === '{link}').click(); return true; }}");
+
+    private static Task WaitForPageTextAsync(LoadedPage loaded, string text) =>
+        loaded.WaitForAsync($"() => document.getElementById('app').innerText.includes('{text}')");
+
+    private static Task WaitForRowsAsync(LoadedPage loaded, string rows) => loaded.WaitForAsync(
+        $"() => [...document.querySelectorAll('li')].map(row => row.textContent).join(',') === '{rows}'");
+
+    private static async Task AssertNoErrorAsync(LoadedPage loaded)
+    {
+        Assert.Equal("none", await loaded.ErrorUiAsync());
+        Assert.True(loaded.PageErrors.Length == 0 && loaded.ConsoleErrors.Length == 0, loaded.Describe());
+        // A failure, such as what closing the mount threw, shows no error bar. The guide's OnFailure writes it to
+        // standard output with these words, as the host does without one.
+        Assert.DoesNotContain(loaded.ConsoleLogs, static text => text.Contains(" failed: ", StringComparison.Ordinal));
+    }
+}

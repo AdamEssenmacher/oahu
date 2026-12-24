@@ -59,6 +59,11 @@ internal sealed class LoadedPage : IAsyncDisposable
     internal async Task ClickAsync(string id) => await AskAsync(
         AnswerAsync(_page.ClickAsync("#" + id)), "to take a click on #" + id);
 
+    /// <summary>Clicks the button of this name, which its text gives it.</summary>
+    internal async Task ClickButtonAsync(string name) => await AskAsync(
+        AnswerAsync(_page.GetByRole(AriaRole.Button, new() { Name = name, Exact = true }).ClickAsync()),
+        "to take a click on the button " + name);
+
     /// <summary>Puts the text in the input, as typing does, and leaves the focus there.</summary>
     internal async Task FillAsync(string id, string text) => await AskAsync(
         AnswerAsync(_page.FillAsync("#" + id, text)), "to take text in #" + id);
