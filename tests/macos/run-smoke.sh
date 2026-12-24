@@ -20,6 +20,13 @@ if (( $# < 2 )) || [[ -z $1 || -z $2 || $2 == *$'\n'* ]]; then
     echo "$usage" >&2
     exit 2
 fi
+# Perl's alarm, which holds the limit below, sets none for 0, 0.5, a word or more than 100,000,000 seconds, and the
+# app would then run without a limit.
+timeout=${SMOKE_TIMEOUT_SECONDS:-300}
+if [[ ! $timeout =~ ^[1-9][0-9]{0,5}$ ]]; then
+    echo "SMOKE_TIMEOUT_SECONDS must be a whole number of seconds from 1 to 999999; it is '$timeout'." >&2
+    exit 2
+fi
 app=$1 pass_line=$2
 shift 2
 if [[ ! -d $app ]]; then
@@ -51,7 +58,6 @@ bounded() {
 
 # After a run that crashed, as the ones with --ends-the-process do, AppKit can ask whether to reopen the app's windows
 # and wait for the answer; the argument turns that off.
-timeout=${SMOKE_TIMEOUT_SECONDS:-300}
 bounded "$timeout" "$app/Contents/MacOS/$executable" -ApplePersistenceIgnoreState YES "$@" > "$work/output.txt" 2>&1
 cat "$work/output.txt"
 ended=$(< "$work/ended")

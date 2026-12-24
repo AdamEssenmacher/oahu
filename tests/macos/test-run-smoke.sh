@@ -82,6 +82,14 @@ expect 'an empty pass line' 2 "$usage" "$app" '' pass
 expect 'a pass line with a line break' 2 "$usage" "$app" "$line"$'\n' pass
 expect 'an app that is not there' 2 "No app bundle at $work/None.app." "$work/None.app" "$line" pass
 
+# Each would leave the app without a limit, or is not a plain number. The app would pass if it were run.
+for limit in 0 0.5 typo -1 +5 ' 5' '5 ' 007 1000000 4294967296; do
+    SMOKE_TIMEOUT_SECONDS=$limit expect "the limit '$limit'" 2 \
+        "SMOKE_TIMEOUT_SECONDS must be a whole number of seconds from 1 to 999999; it is '$limit'." "$app" "$line" pass
+done
+SMOKE_TIMEOUT_SECONDS='' expect 'an empty limit, which is the default' 0 'StandIn.app passed (exit 0).' "$app" "$line" pass
+SMOKE_TIMEOUT_SECONDS=999999 expect 'the longest limit' 0 'StandIn.app passed (exit 0).' "$app" "$line" pass
+
 expect 'the line once' 0 'StandIn.app passed (exit 0).' "$app" "$line" pass
 expect 'the line inside longer lines' 1 "printed the line '$line' 0 times, not once (exit 0)." "$app" "$line" longer
 expect 'the line twice' 1 "printed the line '$line' 2 times, not once (exit 0)." "$app" "$line" twice
