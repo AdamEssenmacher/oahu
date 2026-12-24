@@ -29,6 +29,9 @@ internal sealed class ManualPump
         return true;
     }
 
+    /// <summary>How many scheduled drains have not run.</summary>
+    internal int Waiting => _drains.Count;
+
     /// <summary>Runs the oldest scheduled drain.</summary>
     internal void RunOne() => _drains.Dequeue().Execute();
 
