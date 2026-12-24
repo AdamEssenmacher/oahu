@@ -44,24 +44,50 @@ struct EndProcessTests {
         #expect(read.entries == [LogRead.Entry(eventMessage: line, messageType: "Fault")], "\(read.errors)")
     }
 
-    /// A standard error that is a pipe with no reader can end the process by SIGPIPE, before `abort()`, and the unified
-    /// log has the line by then. The child gives its token on standard output, because standard error is lost.
-    @Test func itLogsTheLineBeforeAPipeWithNoReaderEndsIt() async throws {
-        let result = await #expect(processExitsWith: .signal(SIGPIPE), observing: [\.standardOutputContent]) {
-            let token = UUID().uuidString
-            print("Token \(token).")
-            fflush(stdout)
-            signal(SIGPIPE, SIG_DFL)
-            var ends: [Int32] = [0, 0]
-            guard pipe(&ends) == 0, dup2(ends[1], STDERR_FILENO) >= 0 else { return }
-            close(ends[0])
-            // The signal goes to the process, so off the main thread `abort()` can come before it.
+    /// A standard error that is a pipe with no reader loses the line, and the process still ends by `abort()`, not by
+    /// SIGPIPE. The unified log has the line.
+    @Test func itAbortsOnAPipeWithNoReader() async throws {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardOutputContent]) {
+            let token = printToken()
+            guard breakStandardError() else { return }
             await stopOnTheMainThread(holding: token)
         }
+        try await Self.expectLogged(result)
+    }
+
+    /// The system sends SIGPIPE to the process, not to the thread that writes, so a stop on another thread is its own
+    /// case.
+    @Test func itAbortsOnAPipeWithNoReaderOffTheMainThread() async throws {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardOutputContent]) {
+            let token = printToken()
+            guard breakStandardError() else { return }
+            endProcess("Logged \(token).", file: "Module/File.swift", line: 12)
+        }
+        try await Self.expectLogged(result)
+    }
+
+    /// A standard error that is a full pipe, which its reader holds open and does not read, holds the stop up for a
+    /// second and no longer. The bound here is wider, for a busy machine.
+    @Test(.timeLimit(.minutes(1))) func itAbortsOnAFullPipe() async throws {
+        let start = ContinuousClock.now
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardOutputContent]) {
+            let token = printToken()
+            guard fillStandardError() else { return }
+            await stopOnTheMainThread(holding: token)
+        }
+        let elapsed = start.duration(to: .now)
+
+        #expect(elapsed < .seconds(10))
+        print("A stop with a full pipe as standard error took \(elapsed).")
+        try await Self.expectLogged(result)
+    }
+
+    /// The unified log holds the stop whose token the child gave on standard output, because standard error is lost.
+    private static func expectLogged(_ result: ExitTest.Result?) async throws {
         let output = String(decoding: result?.standardOutputContent ?? [], as: UTF8.self)
         let token = try #require(output.firstMatch(of: /Token ([0-9A-F-]+)\./)).1
 
-        let read = try await Self.logged(token)
+        let read = try await logged(token)
         let line = "Module/File.swift:12: Fatal error: Logged \(token)."
         #expect(read.entries == [LogRead.Entry(eventMessage: line, messageType: "Fault")], "\(read.errors)")
     }
@@ -90,6 +116,32 @@ struct EndProcessTests {
     private static func output(_ result: ExitTest.Result?) -> String {
         String(decoding: result?.standardErrorContent ?? [], as: UTF8.self)
     }
+}
+
+/// A new token, which the parent reads from standard output.
+private func printToken() -> String {
+    let token = UUID().uuidString
+    print("Token \(token).")
+    fflush(stdout)
+    return token
+}
+
+/// Makes standard error a pipe with no reader, with SIGPIPE's default action, which ends the process.
+private func breakStandardError() -> Bool {
+    signal(SIGPIPE, SIG_DFL)
+    var ends: [Int32] = [0, 0]
+    return pipe(&ends) == 0 && dup2(ends[1], STDERR_FILENO) >= 0 && close(ends[0]) == 0
+}
+
+/// Makes standard error a pipe that has a reader and takes not one byte more, so a write to it waits.
+private func fillStandardError() -> Bool {
+    var ends: [Int32] = [0, 0]
+    guard pipe(&ends) == 0, dup2(ends[1], STDERR_FILENO) >= 0 else { return false }
+    let flags = fcntl(STDERR_FILENO, F_GETFL)
+    guard fcntl(STDERR_FILENO, F_SETFL, flags | O_NONBLOCK) == 0 else { return false }
+    var byte: UInt8 = 0
+    while write(STDERR_FILENO, &byte, 1) == 1 {}
+    return errno == EAGAIN && fcntl(STDERR_FILENO, F_SETFL, flags) == 0
 }
 
 /// Stops through `endProcess` on the main thread. It is a function that returns nothing, and not a closure given to
