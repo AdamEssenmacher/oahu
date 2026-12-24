@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net11.0-ios</TargetFramework>
+        <OutputType>Library</OutputType>
+        <IsAppExtension>true</IsAppExtension>
+        <SupportedOSPlatformVersion>17.0</SupportedOSPlatformVersion>
+        <!-- An extension's identifier starts with its app's. -->
+        <ApplicationId>com.adamessenmacher.oahu.referenceapp.share</ApplicationId>
+        <ApplicationVersion>1</ApplicationVersion>
+        <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
+        <PublishAot Condition="'$(RuntimeIdentifier)' == 'ios-arm64' and '$(Configuration)' == 'Release'">true</PublishAot>
+        <TrimMode Condition="'$(Configuration)' == 'Release' and '$(PublishAot)' != 'true'">full</TrimMode>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageReference Include="AdamE.Oahu.iOS" Version="$(OahuVersion)" />
+        <PackageReference Include="AdamE.Oahu.Build" Version="$(OahuVersion)" PrivateAssets="all" />
+        <ProjectReference Include="../ShareContracts/ShareContracts.csproj" />
+        <OahuSwiftPackage Include="ShareScreens" />
+    </ItemGroup>
+</Project>

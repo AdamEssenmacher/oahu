@@ -36,7 +36,11 @@ struct ColorTests {
         // A transparent color keeps its own red, green and blue: they are not multiplied by the alpha.
         let clear = resolved(OahuColor(red: 255, green: 255, blue: 255, alpha: 0))
         #expect(clear.converted == clear.expected)
-        #expect(clear.converted.red == 1)
+        // SwiftUI stores the components linear, where white is exactly 1. `red` is computed from that on each read, and
+        // iOS 17.5 computes 0.99999994 for every white, `Color.white` too.
+        #expect(clear.converted.linearRed == 1)
+        #expect(clear.converted.linearGreen == 1)
+        #expect(clear.converted.linearBlue == 1)
         #expect(clear.converted.opacity == 0)
     }
 }
