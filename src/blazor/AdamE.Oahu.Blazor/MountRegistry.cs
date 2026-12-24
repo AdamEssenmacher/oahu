@@ -66,8 +66,8 @@ internal sealed class MountRegistry(LoopInitializer initializer)
         }
         catch
         {
-            // The core has closed the screen already, unless it refused the call, as after a fault in the delivery that
-            // ends the screen's creation.
+            // The core has closed the screen already, unless it refused the call, as after a fault in the trace handler
+            // when the screen opened.
             screen.Dispose();
             throw;
         }

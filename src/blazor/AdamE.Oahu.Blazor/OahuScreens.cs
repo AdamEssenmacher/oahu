@@ -98,8 +98,9 @@ public static class OahuScreens
     /// screens can take this method as a <c>Func&lt;TChild, OahuMount&gt;</c>, and stay free of Blazor types.
     /// </para>
     /// <para>
-    /// As any creation of a screen does, a call that no delivery is running around delivers the changes made before it
-    /// to their observers before it returns.
+    /// As any creation of a screen does, a call leaves the changes already waiting to the delivery turn that is posted
+    /// or running, and does not deliver them before it returns. So a method can change a state and then mount a child
+    /// screen, and the mount runs no observer in the middle of it.
     /// </para>
     /// <para>
     /// The contract is <typeparamref name="TContract"/>, so name it when the view model's type is a class:

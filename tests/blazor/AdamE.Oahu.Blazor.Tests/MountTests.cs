@@ -155,21 +155,26 @@ public sealed class MountTests : IDisposable
         Assert.Equal((closing, "WithoutExporter"), (failure.Exception, failure.ContractName));
     }
 
-    // The delivery that ends the screen's creation runs an observer that throws, which is a fault, and the loop then
-    // refuses the registration.
+    // The trace handler throws as the screen opens, which is a fault. The loop has then ended before the registration,
+    // which the core refuses without closing the screen, so Mount closes it.
     [Fact]
     public void A_registration_that_throws_closes_the_screen_and_disposes_owned()
     {
         using var console = new ConsoleOutput();
-        Start();
-        var state = new StateSource<int>(0);
-        using var subscription = state.Subscribe(new ThrowingObserver());
-        state.Set(1);
+        var thrown = new ArithmeticException();
+        _initializer.Start(new OahuHostOptions
+        {
+            OnTrace = traced =>
+            {
+                if (traced.Kind == OahuTraceKind.ScreenOpened)
+                    throw thrown;
+            },
+        });
 
         Assert.Throws<InvalidOperationException>(
             () => Mounts.Mount<IBookViewModel>(new Book("Emma"), new LoggedResource("owned", _log)));
 
-        Assert.Single(_pump.Faults);
+        Assert.Same(thrown, Assert.Single(_pump.Faults));
         Assert.Equal(["disposed owned"], _log);
         Assert.Empty(_initializer.Loop!.OpenScreens);
     }
@@ -211,10 +216,10 @@ public sealed class MountTests : IDisposable
         Assert.Equal(["disposed owned"], _log);
     }
 
-    // The core drains the loop as an outermost creation of a screen ends. A phone's screen calls the view model inside a
-    // native call, so there a mount made by its method is never outermost.
+    // A component calls the view model's method directly, so its mount is an outermost creation of a screen. No observer
+    // may run in the middle of the method.
     [Fact]
-    public void A_mount_delivers_the_changes_made_before_it()
+    public void A_mount_leaves_the_changes_made_before_it_to_the_next_turn()
     {
         Start();
         var state = new StateSource<int>(0);
@@ -224,6 +229,9 @@ public sealed class MountTests : IDisposable
         state.Set(1);
         Assert.Empty(_log);
         using var mount = Mounts.Mount<IBookViewModel>(new Book("Emma"), null);
+        Assert.Empty(_log);
+
+        _pump.RunOne();
 
         Assert.Equal(["1"], _log);
     }
@@ -249,21 +257,6 @@ public sealed class MountTests : IDisposable
     private class LoggingObserver(List<string> log) : IObserver<int>
     {
         public void OnNext(int value) => log.Add(value.ToString(System.Globalization.CultureInfo.InvariantCulture));
-
-        public void OnError(Exception error) => throw error;
-
-        public void OnCompleted()
-        {
-        }
-    }
-
-    private sealed class ThrowingObserver : IObserver<int>
-    {
-        public void OnNext(int value)
-        {
-            if (value == 1)
-                throw new ArithmeticException();
-        }
 
         public void OnError(Exception error) => throw error;
 
