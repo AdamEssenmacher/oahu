@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- The share extension's contract, apart from the app's: each Swift package has a screen for every contract it is built with. -->
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageReference Include="AdamE.Oahu" Version="$(OahuVersion)" />
+    </ItemGroup>
+</Project>

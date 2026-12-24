@@ -128,9 +128,11 @@ struct MountViewTests {
         let stage = Stage(mounted.id, filler: 60)
         #expect(await stage.settle { mounted.log.last == "A" })
         OahuMounts.unregister(mounted.id)
-        stage.state.scrollTarget = 59
-        await stage.settle()
-        stage.state.scrollTarget = 0
+        #expect(stage.scroll(toRow: 60))
+        #expect(await stage.settle { mounted.log.events.last == DrawLog.left })
+        // Back to the placement's own row, not the one below it: that one at the top leaves the placement above the
+        // list's edge, in view only where a safe area insets the list, as on an iPhone and not on an iPad.
+        #expect(stage.scroll(toRow: 0))
         await stage.settle()
         mounted.preview.setTitle("B")
         #expect(await stage.settle { mounted.log.last == "B" })
