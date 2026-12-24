@@ -178,7 +178,7 @@ public final class OahuEvents<Element: Sendable>: AsyncSequence, Sendable {
         switch outcome {
         case .resume(let next): continuation.resume(returning: next)
         case .parked(let parked): parked()
-        case .usedTwice: fatalError("An OahuEvents iterator was used by two tasks at once.")
+        case .usedTwice: endProcess("An OahuEvents iterator was used by two tasks at once.")
         case nil: break
         }
     }

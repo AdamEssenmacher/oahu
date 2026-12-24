@@ -700,7 +700,7 @@ struct PreviewPortTests {
 
     #if compiler(>=6.2) && os(macOS)
     @Test func aPreviewFaultStopsWithItsMessageAfterThePortKeepsIt() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let port = OahuPreviewPort()
                 port.setState(0) { writer throws(OahuWriteError) in try writer.writeString("Inbox") }

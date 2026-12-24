@@ -34,12 +34,12 @@ import Foundation
 /// preview handle calls each stream only by its kind, so neither can happen through one.
 ///
 /// A fault the connection detects is reported here: the port keeps the first report in ``reportedFault`` and
-/// returns, and the connection then stops with `fatalError`, so the preview shows the message rather than going
-/// on without a value. A broken rule the port detects in what the preview gives it, such as a keyed-list batch that
-/// breaks a batch rule or a value the wire format refuses, goes through the connection's fault path once the port
-/// is connected, so the connection is stopped too, and is reported and stops the same way. A preview writer, row key
-/// or member reader that calls the port, through any method but ``reportFault(_:)``, is a fault, and nothing it
-/// wrote is used. After a fault of its screen the port does nothing more.
+/// returns, and the connection then ends the process with the fault as its message, rather than going on without a
+/// value. A broken rule the port detects in what the preview gives it, such as a keyed-list batch that breaks a batch
+/// rule or a value the wire format refuses, goes through the connection's fault path once the port is connected, so the
+/// connection is stopped too, and is reported and stops the same way. A preview writer, row key or member reader that
+/// calls the port, through any method but ``reportFault(_:)``, is a fault, and nothing it wrote is used. After a fault
+/// of its screen the port does nothing more.
 ///
 /// A second screen connecting is that screen's fault: its connection is stopped, and the rejection is kept in
 /// ``reportedFault`` if it is the first report, but the port goes on serving the screen it belongs to. A screen's
@@ -69,9 +69,9 @@ public final class OahuPreviewPort: NSObject, @preconcurrency OahuPort {
     /// with ``OahuConnection/init(previewPort:)``.
     nonisolated let stop: @Sendable (String) -> Void
 
-    /// A port that holds nothing yet. A fault stops the process with `fatalError`.
+    /// A port that holds nothing yet. A fault ends the process with its message.
     public convenience override init() {
-        self.init(stop: { message in fatalError(message) })
+        self.init(stop: { message in endProcess(message) })
     }
 
     /// `stop` runs after a fault has been reported. A test passes one that returns; the port stays faulted.

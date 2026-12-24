@@ -8,7 +8,8 @@ namespace AdamE.Oahu.iOS.Smoke;
 /// <remarks>
 /// They run after <see cref="ContainerChecks"/>, on the process's loop. A mount is drawn by a placement the fixture
 /// builds, <c>OahuMountView(id:)</c> in a window of its own on the app's scene, whose greeting screen reports what it
-/// drew. The registry's broken rules end the process with Swift's <c>fatalError</c>, so no check here breaks one.
+/// drew. The registry's broken rules end the process, so no check here breaks one; <see cref="RegisterForeignHandle"/>,
+/// a launch of its own, does.
 /// </remarks>
 internal static class MountChecks
 {
@@ -36,6 +37,20 @@ internal static class MountChecks
         passed &= await HostLoopChecks.Check("a child mount disposed inside a native call is unregistered at once and closes later", VerifyChildDisposedInsideNativeCallAsync);
         passed &= await HostLoopChecks.Check("a factory that fails inside a native call leaves its child closing until a later pass", VerifyFailingFactoryInsideNativeCallAsync);
         return passed;
+    }
+
+    /// <summary>
+    /// A separate launch: the mount registry is given an object that is not a screen, a rule that only Swift checks and
+    /// that no host handler hears of, so Swift's own stop must end the process with its message. The runner requires
+    /// that message, not a PASS.
+    /// </summary>
+    internal static void RegisterForeignHandle()
+    {
+        using var plain = new NSObject();
+        Console.WriteLine("Registering an object that is not a screen.");
+        ObjectiveC.SendPointerReturnInt64(
+            ObjectiveC.Class(IosScreen.MountsClassName), ObjectiveC.Selector("registerScreen:"), plain.Handle);
+        Console.WriteLine("FAIL the registry took an object that is not a screen");
     }
 
     // A null argument or the wrong thread throws before anything is taken: owned stays the caller's, and no exporter

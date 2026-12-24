@@ -50,8 +50,8 @@ public final class OahuScreen: NSObject, OahuScreenHandle {
     }
 
     private func claimContainer() -> AnyView {
-        guard let content else { fatalError("This screen is closed.") }
-        guard mountID == nil else { fatalError("This screen already has a mount.") }
+        guard let content else { endProcess("This screen is closed.") }
+        guard mountID == nil else { endProcess("This screen already has a mount.") }
         hasContainer = true
         return content
     }
@@ -92,9 +92,9 @@ public final class OahuScreen: NSObject, OahuScreenHandle {
 
     /// Gives the content to the mount registry under `id`. A screen is presented once.
     func claimMount(_ id: Int64) -> AnyView {
-        guard let content else { fatalError("This screen is closed.") }
-        guard mountID == nil else { fatalError("This screen already has a mount.") }
-        guard !hasContainer else { fatalError("This screen already has a container.") }
+        guard let content else { endProcess("This screen is closed.") }
+        guard mountID == nil else { endProcess("This screen already has a mount.") }
+        guard !hasContainer else { endProcess("This screen already has a container.") }
         mountID = id
         return content
     }
