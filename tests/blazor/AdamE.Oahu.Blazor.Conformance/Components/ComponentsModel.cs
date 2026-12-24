@@ -20,6 +20,9 @@ public sealed class ComponentsModel : IDisposable
 
     internal StateSource<int> Second { get; } = new(0);
 
+    /// <summary>Two states that <see cref="TurnsChild"/> sets in turn and resets.</summary>
+    internal StateSource<int>[] Turns { get; } = [new(0), new(0)];
+
     /// <summary>The timer adds one every 100 milliseconds.</summary>
     internal IOahuState<int> Ticks => _ticks;
 

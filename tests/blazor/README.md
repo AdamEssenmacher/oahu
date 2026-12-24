@@ -26,6 +26,7 @@ The page also writes each probe's name to the console before it runs it, so a pr
 With `?components=` and the name of a probe the app shows [Razor components](AdamE.Oahu.Blazor.Conformance/Components) that derive from `OahuComponent`, and the driver [clicks and types in them](AdamE.Oahu.Blazor.Conformance.Tests/ComponentTests.cs). Each probe loads the page anew:
 
 - Two states changed together give one render, which shows both.
+- A state that was shown and then changed back undelivered is corrected by one more render, and the renders stop there although a child sets one of two states in turn at each.
 - A change made by a timer renders, with no event handler involved.
 - An input bound with `@bind:get` and `@bind:set` to an editable shows the value the edit settled on: a trimmed one, or the old one when the view model refuses the edit or trims it back to the old value.
 - A keyed list drawn with `@key` adds, moves and removes rows, and a row that moves keeps its element and what was typed in it.

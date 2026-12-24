@@ -1,8 +1,9 @@
 @implements IDisposable
 
 @* Shown for "?components=" and the name of the driver's probe. The driver works these by their ids. The buttons are in components of their own, so a click renders none of the
-   components that observe the model. *@
+   components that observe the model, but for Turns, whose click has to render it. *@
 <TwoStates Model="_model" />
+<Turns Model="_model" />
 <Ticking Model="_model" />
 <NameField Model="_model" />
 <Rows Model="_model" />
