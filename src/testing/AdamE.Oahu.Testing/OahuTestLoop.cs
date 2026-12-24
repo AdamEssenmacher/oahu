@@ -417,10 +417,10 @@ public sealed partial class OahuTestLoop : IDisposable
     /// <paramref name="owned"/>, so a registration that fails disposes it with the screen, last in teardown order. What
     /// <paramref name="owned"/> throws then is recorded as a failure for <see cref="TakeFailures"/>, and the creation's
     /// exception is the one thrown. No mount is recorded as open. Outside a native call, a stand-in screen it created
-    /// is closed at once, which disposes its exporter, as when the drain that ends screen creation faults the loop.
-    /// Inside a native call its close waits for a later pass, and if the test loop ends first, as a fault ends it, its
-    /// end closes the screen. If the core refuses the call, as from code that reads or writes a value, the stand-in's
-    /// exporter may be left undisposed; it holds the view model and nothing of a screen.
+    /// is closed at once, which disposes its exporter. Inside a native call its close waits for a later pass, and if
+    /// the test loop ends first, as a fault ends it, its end closes the screen. If the core refuses the call, as from
+    /// code that reads or writes a value, the stand-in's exporter may be left undisposed; it holds the view model and
+    /// nothing of a screen.
     /// </para>
     /// </remarks>
     /// <typeparam name="TContract">
@@ -594,8 +594,8 @@ public sealed partial class OahuTestLoop : IDisposable
         }
         catch
         {
-            // Such as a loop that ended in the drain that ended screen creation: nothing is left open. A close the
-            // core already ran or queued is not run again.
+            // Such as a registry that has no ID left: nothing is left open. A close the core already ran or queued is
+            // not run again.
             screen.Dispose();
             if (!handle.IsClosed)
                 _closing.Add(screen);
