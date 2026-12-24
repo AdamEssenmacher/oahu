@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Xunit;
 
 namespace AdamE.Oahu.Blazor.Tests;
@@ -308,6 +309,125 @@ public sealed class ComponentRenderTests
         RunUntilEmpty(harness);
 
         Assert.Equal(2, parent.Renders.Count);
+    }
+
+    // At each check of the parent, one of the two states has the value it delivered, and the other does not.
+    [Fact]
+    public void States_that_a_child_sets_in_turn_and_resets_give_the_parent_one_more_render()
+    {
+        using var harness = new ComponentHarness();
+        StateSource<int>[] states = [new(0), new(0)];
+        var turn = 0;
+        var child = new Script
+        {
+            OnParametersSet = () => states[turn++ % 2].Set(1),
+            OnAfterRender = _ =>
+            {
+                states[0].Set(0);
+                states[1].Set(0);
+            },
+        };
+        var parent = new Script
+        {
+            OnInitialized = component =>
+            {
+                component.ObserveState(states[0]);
+                component.ObserveState(states[1]);
+            },
+            Child = () => child,
+        };
+        harness.Show(parent);
+
+        RunUntilEmpty(harness);
+
+        Assert.Equal(2, parent.Renders.Count);
+        AssertNothingWrong(harness);
+    }
+
+    [Fact]
+    public void Each_undone_change_is_corrected_once_every_state_is_as_delivered_again()
+    {
+        using var harness = new ComponentHarness();
+        var first = new StateSource<int>(0);
+        var second = new StateSource<int>(0);
+        var script = new Script
+        {
+            OnInitialized = component =>
+            {
+                component.ObserveState(first);
+                component.ObserveState(second);
+            },
+            Text = () => $"{first.Current}{second.Current}",
+        };
+        harness.Show(script);
+
+        foreach (var state in new[] { first, second, second })
+        {
+            state.Set(1);
+            harness.RenderParent();
+            state.Set(0);
+            RunUntilEmpty(harness);
+        }
+
+        Assert.Equal(["00", "10", "00", "01", "00", "01", "00"], script.Renders);
+        AssertNothingWrong(harness);
+    }
+
+    // The other system changes its value without a signal, so that state stays unlike what it delivered.
+    [Fact]
+    public void A_delivery_of_another_source_allows_one_more_render_again()
+    {
+        using var harness = new ComponentHarness();
+        var value = 0;
+        var differing = OahuState.FromNotification(() => value, static _ => new Observer(static () => { }));
+        var list = new KeyedListSource<Row>();
+        var script = new Script
+        {
+            OnInitialized = component =>
+            {
+                component.ObserveState(differing);
+                component.ObserveList(list);
+            },
+        };
+        harness.Show(script);
+        value = 1;
+        harness.RenderParent();
+        RunUntilEmpty(harness);
+        Assert.Equal(3, script.Renders.Count);
+
+        list.Apply([new ListOp<Row>.Insert(0, new Row("x"))]);
+        RunUntilEmpty(harness);
+
+        // The delivery's, and the one more.
+        Assert.Equal(5, script.Renders.Count);
+        AssertNothingWrong(harness);
+    }
+
+    [Fact]
+    public void A_row_that_left_the_list_is_not_kept()
+    {
+        using var harness = new ComponentHarness();
+        var list = new KeyedListSource<Row>();
+        harness.Show(new Script { OnInitialized = component => component.ObserveList(list) });
+
+        var row = InsertAndRemove(list);
+        harness.Pump.RunAll();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.False(row.IsAlive);
+        Assert.Empty(list.Items);
+        AssertNothingWrong(harness);
+    }
+
+    // A method of its own, so that no local of the test keeps the row.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference InsertAndRemove(KeyedListSource<Row> list)
+    {
+        var row = new Row("x");
+        list.Apply([new ListOp<Row>.Insert(0, row), new ListOp<Row>.Remove(0)]);
+        return new WeakReference(row);
     }
 
     // The other system changes the value without a signal.

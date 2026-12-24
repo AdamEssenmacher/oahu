@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Xunit;
 
 namespace AdamE.Oahu.Blazor.Tests;
@@ -349,6 +350,34 @@ public sealed class ComponentCallbackTests
         Assert.Equal(2, parent.Renders.Count);
         Assert.Equal(2, child.Renders.Count);
         Assert.Equal(1, harness.Pump.Scheduled);
+    }
+
+    [Fact]
+    public void An_occurrence_that_was_heard_is_not_kept()
+    {
+        using var harness = new ComponentHarness();
+        var events = new EventSource<object>();
+        var heard = 0;
+        harness.Show(new Script { OnInitialized = component => component.ObserveEvents(events, _ => heard++) });
+
+        var occurrence = PublishNew(events);
+        harness.Pump.RunAll();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.Equal(1, heard);
+        Assert.False(occurrence.IsAlive);
+        AssertNothingWrong(harness);
+    }
+
+    // A method of its own, so that no local of the test keeps the occurrence.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference PublishNew(EventSource<object> events)
+    {
+        var occurrence = new object();
+        events.Publish(occurrence);
+        return new WeakReference(occurrence);
     }
 
     // The callback removes its own component, or another observer does before the drain ends.
