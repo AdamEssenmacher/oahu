@@ -8,9 +8,9 @@ import AppKit
 #endif
 
 /// What the stage shows: one mount view for each ID, in order, and a counter that redraws the stage itself. A
-/// scrolling stage puts them in a list, above `filler` tall rows, and scrolls to the row `scrollTarget` names. A bare
-/// stage places the mount view's placement itself, without the mount view's identity, so a new ID at a position is a
-/// later evaluation of the same placement.
+/// scrolling stage puts them in a list, above `filler` tall rows, and scrolls to the row `scrollTarget` names: a mount
+/// view's by its ID, a filler row by its number. A bare stage places the mount view's placement
+/// itself, without the mount view's identity, so a new ID at a position is a later evaluation of the same placement.
 @available(macOS 14, iOS 17, *)
 @Observable
 @MainActor
@@ -19,7 +19,7 @@ final class StageState {
     var redraws = 0
     let filler: Int
     let bare: Bool
-    var scrollTarget: Int?
+    var scrollTarget: AnyHashable?
 
     init(ids: [Int64], filler: Int = 0, bare: Bool = false) {
         self.ids = ids
