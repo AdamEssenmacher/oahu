@@ -985,8 +985,10 @@ final class ReferenceAppTests: XCTestCase {
         let handles = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Reorder"))
         XCTAssertEqual(handles.count, 3)
         let target = handles.element(boundBy: 2).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
+        // If the app stalls until the finger has lifted, the row drops back where it was and SwiftUI never calls
+        // onMove. The hold at the target gives a slow app time to follow the drag first.
         handles.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .press(forDuration: 0.5, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.5)
+            .press(forDuration: 0.5, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 2)
         XCTAssertGreaterThan(proof.frame.minY, app.buttons["Update references"].frame.minY)
         app.buttons["Done"].tap()
 
