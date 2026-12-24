@@ -180,7 +180,7 @@ struct KeyedListTests {
 
     @Test func aMissingReplayIsAFault() async {
         #if compiler(>=6.2) && os(macOS)
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let port = StderrPort()
                 let connection = OahuConnection(port: port, stop: { StderrPort.write("stopped: \($0)\n") })
@@ -282,7 +282,7 @@ struct KeyedListTests {
 
     #if compiler(>=6.2) && os(macOS)
     @Test func unsubscribingDuringTheReplaysReadIsReportedAsAStreamThatEnded() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run { endDuringReplay { connection in connection.unsubscribe(4) } }
         }
         let output = String(decoding: result?.standardErrorContent ?? [], as: UTF8.self)
@@ -292,7 +292,7 @@ struct KeyedListTests {
     }
 
     @Test func closingDuringTheReplaysReadIsReportedAsAScreenThatClosed() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run { endDuringReplay { connection in connection.close() } }
         }
         let output = String(decoding: result?.standardErrorContent ?? [], as: UTF8.self)
@@ -302,7 +302,7 @@ struct KeyedListTests {
     }
 
     @Test func unsubscribingAndReopeningDuringTheReplaysReadIsReportedAsAStreamThatEnded() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run {
                 endDuringReplay { connection in
                     connection.unsubscribe(4)
@@ -322,7 +322,7 @@ struct KeyedListTests {
     /// change, and the port receives one report, naming the second operation and the size after the first, before
     /// the shipped stop ends the process.
     @Test func aRejectedBatchIsReportedOnceAndThenTheProcessStopsWithTheScreenUnchanged() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let port = ConnectionPort(ConnectionLog())
                 port.replayRows([TaskRow("a")])

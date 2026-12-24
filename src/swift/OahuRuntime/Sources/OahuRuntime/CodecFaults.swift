@@ -10,14 +10,14 @@ import Foundation
 // argument, and the stop reads the mark:
 //
 // - Under a mark, the fault goes through that connection's fault path, the one every fault of the connection takes:
-//   latched, reported to its port once, then stopped by the connection's stop, which in an app is a `fatalError`. The
+//   latched, reported to its port once, then stopped by the connection's stop, which in an app is `endProcess`. The
 //   report is synchronous, on the main thread where the codec runs, as the port's contract asks. A stop that returns,
-//   as the one a test gives with `onStop` does, is followed by a trap here, so these functions never return: the
+//   as the one a test gives with `onStop` does, is followed by `endProcess` here, so these functions never return: the
 //   test sees one report, then its stop, then the process ends. A connection that has already faulted reports nothing
-//   more and the trap follows at once.
+//   more and the end follows at once.
 // - With no mark, as for a codec a test or tool runs on its own, the process stops with the rule alone.
 //
-// Either way the stop is a `fatalError`, which keeps its message in every build, where a `preconditionFailure` loses
+// Either way the stop is `endProcess`, which writes its message in every build, where a `preconditionFailure` loses
 // it in an optimized one. Under a mark the message names the stream or member, in the form Kotlin's connection
 // reports a codec misuse in a decode, `Stream 4 failed during delivery: A list item must consume at least one byte.`
 //
@@ -92,7 +92,7 @@ enum CodecRun {
 @inline(never)
 private func stopOnCodecFault(_ fault: String) -> Never {
     let message = Thread.isMainThread ? MainActor.assumeIsolated { CodecRun.raise(fault) } : fault
-    fatalError(message)
+    endProcess(message)
 }
 
 /// Stops for a reader or writer dropped inside a value. Only its deinit can see the drop, so the fault belongs to the

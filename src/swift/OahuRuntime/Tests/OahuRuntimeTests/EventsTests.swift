@@ -618,7 +618,7 @@ struct EventsTests {
 
     #if compiler(>=6.2) && os(macOS)
     @Test func oneIteratorUsedByTwoTasksAtOnceTraps() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             let events = OahuEvents<Int32>()
             let parked = Tally()
             events.onPark { parked.add() }

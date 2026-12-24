@@ -656,6 +656,14 @@ jobs:
         run: |
           bash tests/ios/run-probe.sh --ends-the-process "$SMOKE/bin/Release/net11.0-ios/iossimulator-arm64/AdamE.Oahu.iOS.Smoke.app" com.adamessenmacher.oahu.iossmoke 'An Oahu fault ended the app: AdamE.Oahu.OahuFaultException: Stream 4 refused a message: Batch operation at position 1 failed with list size 2. Remove index 2 is out of range.' rejected-batch
 
+      # A launch of its own, because it ends the app: the mount registry is given an object that is not a screen, a rule
+      # only Swift checks, and Swift's own stop must end the process and leave its message in the unified log. A stop that traps hangs here instead, because
+      # CoreCLR on arm64 does not end the process for it, and the script then fails at its time limit.
+      - name: Check that a stop in Oahu's Swift ends the iOS app and is logged
+        if: ${{ !cancelled() && steps.smoke-app.outcome == 'success' && steps.simulator.outcome == 'success' }}
+        run: |
+          bash tests/ios/run-probe.sh --logs-its-stop "$SMOKE/bin/Release/net11.0-ios/iossimulator-arm64/AdamE.Oahu.iOS.Smoke.app" com.adamessenmacher.oahu.iossmoke 'Fatal error: The screen handle is not an OahuScreen, so it has no SwiftUI content to mount.' swift-stop
+
       - name: Install the packaged consumer on the simulator
         id: reference-install
         if: ${{ !cancelled() && steps.reference-app.outcome == 'success' && steps.simulator.outcome == 'success' }}

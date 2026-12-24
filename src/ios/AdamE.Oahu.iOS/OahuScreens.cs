@@ -198,8 +198,8 @@ public static partial class OahuScreens
     /// </para>
     /// <para>
     /// The registry cannot throw to .NET. A handle it refuses, as one that a hand-written provider returns that is not
-    /// an <c>OahuScreen</c>, or that already has a mount or a container, or is closed, ends the process with Swift's
-    /// <c>fatalError</c> and a message that names the rule. A generated provider never returns such a handle.
+    /// an <c>OahuScreen</c>, or that already has a mount or a container, or is closed, ends the process from Swift,
+    /// with <c>abort()</c> and a message that names the rule. A generated provider never returns such a handle.
     /// </para>
     /// </remarks>
     /// <typeparam name="TContract">The contract interface to present.</typeparam>

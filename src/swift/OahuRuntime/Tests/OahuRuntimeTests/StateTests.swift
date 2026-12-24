@@ -231,10 +231,10 @@ struct StateTests {
 
     #if compiler(>=6.2) && os(macOS)
     @Test func aMissingReplayIsReportedAndThenTheOpenerTraps() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let port = StderrPort()
-                // A stop that returns, as in a test, so the opener must trap itself.
+                // A stop that returns, as in a test, so the opener must end the process itself.
                 let connection = OahuConnection(port: port, stop: { StderrPort.write("stopped: \($0)\n") })
                 _ = connection.openIntState(5)
                 StderrPort.write("returned\n")
@@ -249,7 +249,7 @@ struct StateTests {
     }
 
     @Test func registeringASecondChangeTraps() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let port = ConnectionPort(ConnectionLog())
                 port.replay = { stream in port.sendInt(stream, 1) }

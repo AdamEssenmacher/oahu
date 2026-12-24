@@ -49,7 +49,7 @@ internal sealed class IosScreen
     /// </summary>
     /// <remarks>
     /// The registry cannot throw to .NET: a handle it refuses, one that is not an <c>OahuScreen</c>, already has a
-    /// mount or a container, or is closed, stops the process with Swift's <c>fatalError</c>.
+    /// mount or a container, or is closed, ends the process from Swift, with a message that names the rule.
     /// </remarks>
     /// <exception cref="InvalidOperationException">The app has no <c>OAHUMounts</c> class.</exception>
     internal long Register() => ObjectiveC.SendPointerReturnInt64(Mounts, RegisterSelector, _handle);

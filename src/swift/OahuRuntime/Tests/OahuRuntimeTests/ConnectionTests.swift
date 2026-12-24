@@ -804,7 +804,7 @@ struct ConnectionFaultTests {
 
     #if compiler(>=6.2) && os(macOS)
     @Test func theShippedStopEndsTheProcessAfterTheReport() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             await MainActor.run {
                 let port = StderrPort()
                 let connection = OahuConnection(port: port)
@@ -819,7 +819,7 @@ struct ConnectionFaultTests {
     }
 
     @Test func aReportFromAnotherThreadIsMadeThereBeforeTheStop() async {
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             let port = StderrPort()
             let connection = await MainActor.run { OahuConnection(port: port) }
             let thread = Thread {
