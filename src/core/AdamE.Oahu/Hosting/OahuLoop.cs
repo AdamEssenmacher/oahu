@@ -556,12 +556,13 @@ public sealed partial class OahuLoop : IDisposable
     }
 
     /// <summary>
-    /// Marks the start of screen creation, a call from the native side into an exporter, or a message handed
-    /// to the native side. The loop's thread only. Each is ended with <see cref="ExitNativeCall"/>.
+    /// Marks the start of a call from the native side into an exporter, or a message handed to the native side. The
+    /// loop's thread only. Each is ended with <see cref="ExitNativeCall"/>. Screen creation counts as one too, through
+    /// <see cref="EnterScreenCreation"/>.
     /// </summary>
     /// <returns>
-    /// Whether no other native call is in progress, in either direction. Screen creation and calls from the native
-    /// side pass this to <see cref="ExitNativeCall"/>. A drain during a run leaves delivery to the running turn.
+    /// Whether no other native call is in progress, in either direction. Calls from the native side pass this to
+    /// <see cref="ExitNativeCall"/>. A drain during a run leaves delivery to the running turn.
     /// </returns>
     internal bool EnterNativeCall()
     {
@@ -578,8 +579,20 @@ public sealed partial class OahuLoop : IDisposable
     }
 
     /// <summary>
-    /// Ends a native call. When screen creation or a call from the native side is outermost, it runs a delivery
-    /// turn first, so the screen has received the changes when the call returns.
+    /// Marks the start of a screen's creation or presentation, as <see cref="EnterNativeCall"/> marks a native call's.
+    /// The loop's thread only. Each is ended with <see cref="ExitNativeCall"/>.
+    /// </summary>
+    /// <remarks>
+    /// C# code starts it, often a view model method in the middle of its own changes, and a drain delivers everything
+    /// queued. So it drains only if nothing was queued when it began: then all it delivers was changed during the
+    /// creation. Otherwise the turn already posted delivers the earlier changes, and the creation's own behind them.
+    /// </remarks>
+    /// <returns>Whether to drain at its end: no other native call is in progress, and nothing is queued.</returns>
+    internal bool EnterScreenCreation() => EnterNativeCall() && _queue.Count == 0;
+
+    /// <summary>
+    /// Ends a native call. When a call from the native side is outermost, or screen creation is and nothing was queued
+    /// when it began, it runs a delivery turn first, so the screen has received the changes when the call returns.
     /// </summary>
     /// <remarks>
     /// When an outermost call drains outside a run, the actions given to
@@ -587,7 +600,7 @@ public sealed partial class OahuLoop : IDisposable
     /// ends outside a run, work the dispatcher reached during it is posted again, to run in a later pass: none of it
     /// ran inside the call. A turn is posted too, if entries are still queued.
     /// </remarks>
-    /// <param name="drain">What <see cref="EnterNativeCall"/> returned, or false for a message handed out.</param>
+    /// <param name="drain">What the method that marked the start returned, or false for a message handed out.</param>
     internal void ExitNativeCall(bool drain)
     {
         try
