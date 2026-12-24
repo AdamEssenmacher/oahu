@@ -4,7 +4,8 @@ set -euo pipefail
 # Builds the app of docs/getting-started-blazor.md from the packed packages alone, as a reader does, and runs it:
 # - the packages are AdamE.Oahu and AdamE.Oahu.Blazor, and the app references only the second;
 # - the app builds with warnings as errors, and the core's generator has written the exporters of its contracts;
-# - a build with WasmEnableThreads=true is OAHU267, and nothing is compiled;
+# - a build with WasmEnableThreads=true is OAHU267, and nothing is compiled, while a Razor class library that references
+#   the package builds with it, for the app's runtime identifier too;
 # - the app is published, trimmed, and its two pages are worked in headless Google Chrome.
 # FEED is a folder that holds the two packages at the version a checkout packs, which is the one the guide gives.
 # Without it the script packs them. OAHU_CHROME names another Chromium executable, as for run-conformance.sh. Needs
@@ -66,6 +67,10 @@ fi
 # Off, and in an IDE's design-time build, the check says nothing.
 guide_dotnet msbuild -t:_OahuCheckWebAssemblyThreads -p:WasmEnableThreads=false -v:q
 guide_dotnet msbuild -t:_OahuCheckWebAssemblyThreads -p:WasmEnableThreads=true -p:DesignTimeBuild=true -v:q
+# A library does not choose the runtime, so its build is not refused, whatever runtime identifier it is given.
+guide_dotnet new razorclasslib -n Library -o "$work/guide/Library"
+guide_dotnet add "$work/guide/Library" package AdamE.Oahu.Blazor --version "$version"
+guide_dotnet build "$work/guide/Library" -c Release -warnaserror -p:RuntimeIdentifier=browser-wasm -p:WasmEnableThreads=true
 
 guide_dotnet build -c Release -warnaserror -p:EmitCompilerGeneratedFiles=true
 for contract in CounterViewModel ShoppingListViewModel; do

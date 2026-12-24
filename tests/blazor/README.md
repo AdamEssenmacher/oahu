@@ -60,7 +60,7 @@ It packs `AdamE.Oahu` and `AdamE.Oahu.Blazor`, or takes them from the folder giv
 
 The app is the one of [Show a C# counter in Blazor](../../docs/getting-started-blazor.md). [guide_app.py](package/guide_app.py) makes it as a reader does: it runs the guide's commands that create the project, copies the files the guide links to, and writes each block of code to the file the guide names. So every block of code in the guide is compiled. The script then checks that:
 
-- a build with `WasmEnableThreads` set to `true` stops with `OAHU267` before the compiler;
+- a build with `WasmEnableThreads` set to `true` stops with `OAHU267` before the compiler, and a Razor class library that references the package builds with it;
 - the app builds with warnings as errors, and the packed generator has written the exporters of its contracts;
 - the published, trimmed app works in Chrome. The driver's [explicit tests](AdamE.Oahu.Blazor.Conformance.Tests/GuideAppTests.cs) count, edit, add rows, wait for the message to go, and leave a page while it loads.
 
