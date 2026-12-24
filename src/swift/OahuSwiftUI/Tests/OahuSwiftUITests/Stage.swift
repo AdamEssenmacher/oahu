@@ -8,9 +8,8 @@ import AppKit
 #endif
 
 /// What the stage shows: one mount view for each ID, in order, and a counter that redraws the stage itself. A
-/// scrolling stage puts them in a list, above `filler` tall rows, and scrolls to the row `scrollTarget` names. A bare
-/// stage places the mount view's placement itself, without the mount view's identity, so a new ID at a position is a
-/// later evaluation of the same placement.
+/// scrolling stage puts them in a list, above `filler` tall rows. A bare stage places the mount view's placement
+/// itself, without the mount view's identity, so a new ID at a position is a later evaluation of the same placement.
 @available(macOS 14, iOS 17, *)
 @Observable
 @MainActor
@@ -19,7 +18,6 @@ final class StageState {
     var redraws = 0
     let filler: Int
     let bare: Bool
-    var scrollTarget: Int?
 
     init(ids: [Int64], filler: Int = 0, bare: Bool = false) {
         self.ids = ids
@@ -50,17 +48,12 @@ struct StageView: View {
                 Text("\(state.redraws)")
             }
         } else {
-            ScrollViewReader { proxy in
-                List {
-                    ForEach(state.ids, id: \.self) { id in
-                        OahuMountView(id: id)
-                    }
-                    ForEach(0..<state.filler, id: \.self) { row in
-                        Text("Row \(row)").frame(height: 120).id(row)
-                    }
+            List {
+                ForEach(state.ids, id: \.self) { id in
+                    OahuMountView(id: id)
                 }
-                .onChange(of: state.scrollTarget) { _, target in
-                    if let target { proxy.scrollTo(target, anchor: .top) }
+                ForEach(0..<state.filler, id: \.self) { row in
+                    Text("Row \(row)").frame(height: 120)
                 }
             }
         }
@@ -105,6 +98,34 @@ final class Stage {
         view.needsLayout = true
         view.layoutSubtreeIfNeeded()
         #endif
+    }
+
+    /// Scrolls the list so that the row at `position`, counted over the mount views and then the filler rows, is in
+    /// view. Returns false when the window holds no list. It moves the platform's own list: in this window a
+    /// `ScrollViewReader` does not move the list on macOS 27.
+    func scroll(toRow position: Int) -> Bool {
+        #if canImport(UIKit)
+        guard let list = Self.find(UICollectionView.self, in: controller.view) else { return false }
+        list.scrollToItem(at: IndexPath(item: position, section: 0), at: .top, animated: false)
+        #else
+        guard let list = Self.find(NSTableView.self, in: view) else { return false }
+        list.scrollRowToVisible(position)
+        #endif
+        return true
+    }
+
+    #if canImport(UIKit)
+    private typealias PlatformView = UIView
+    #else
+    private typealias PlatformView = NSView
+    #endif
+
+    private static func find<T: PlatformView>(_ type: T.Type, in view: PlatformView) -> T? {
+        if let found = view as? T { return found }
+        for child in view.subviews {
+            if let found = find(type, in: child) { return found }
+        }
+        return nil
     }
 
     /// Lets SwiftUI draw until `done` holds, for up to two seconds. Returns whether it holds.

@@ -299,6 +299,9 @@ final class SettledText {
             guard let self, let input, let candidate = self.candidate, candidate.input === input else { return }
             candidate.stop()
             self.candidate = nil
+            // A known limit: after a set by code of the text another view's focused field already holds, a change of
+            // that field that SwiftUI did not set, in the same turn, passes for this view's own edit and is taken
+            // here (see "Text fields in SwiftUI" in docs/architecture.md).
             take(input)
         }
         candidate = (input, stop)

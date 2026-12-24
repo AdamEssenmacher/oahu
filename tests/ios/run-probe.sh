@@ -67,6 +67,13 @@ if [[ $mode == run ]]; then
         echo "No app bundle at $app." >&2
         exit 2
     fi
+    # Perl's alarm, which holds this limit below, sets none for 0, 0.5, a word or more than 100,000,000 seconds, and
+    # a stalled launch would then never end. An empty value is refused too: only an unset one is the default.
+    timeout=${PROBE_TIMEOUT_SECONDS-300}
+    if [[ ! $timeout =~ ^[1-9][0-9]{0,5}$ ]]; then
+        echo "PROBE_TIMEOUT_SECONDS must be a whole number of seconds from 1 to 999999; it is '$timeout'." >&2
+        exit 2
+    fi
 fi
 
 # Runs a command and kills it once the limit passes. simctl forwards the signals it receives to the app, so a
@@ -238,7 +245,6 @@ timed "Installing $bundle_id"
 
 # The console carries the app's own stdout and stderr for this launch only, and simctl returns when the app
 # exits. Output after the launch limit is not read.
-timeout=${PROBE_TIMEOUT_SECONDS:-300}
 status=0
 bounded "$timeout" xcrun simctl launch --console-pty "$device" "$bundle_id" "$@" > "$work/console.txt" 2>&1 || status=$?
 # The pseudo-terminal ends each line with a carriage return. .NET for iOS writes the console through NSLog,

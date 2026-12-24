@@ -177,6 +177,11 @@ struct NoteScreen: View {
             }
             .accessibilityIdentifier("select13")
             Button("Paste xy") { paste("xy") }.accessibilityIdentifier("pasteXY")
+            // In this row, not in one of its own below the others: there, on an iPhone 15, its centre was 4 points
+            // above the keyboard, behind the app's bottom inset, and iOS 18.6 gives a touch there to the app's
+            // root hosting view, not to the button (iOS 17.5 gives it to the button; on iOS 27.3 XCUITest scrolls the
+            // button clear first).
+            Button("Apply edit") { editInsideAnApply() }.accessibilityIdentifier("applyEdit")
         }
         HStack {
             // Stand in for an IME: XCUITest cannot compose with a real one. They give the focused field marked
@@ -212,7 +217,6 @@ struct NoteScreen: View {
             }
             .accessibilityIdentifier("replaceA")
         }
-        Button("Edit inside an apply") { editInsideAnApply() }.accessibilityIdentifier("applyEdit")
         Text(verbatim: state).accessibilityIdentifier("state")
         Text(verbatim: proposals).accessibilityIdentifier("proposals")
         Text(verbatim: subtitleState).accessibilityIdentifier("subtitleState")
