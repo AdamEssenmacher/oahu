@@ -33,6 +33,11 @@ selects "$BASE" MacPullRequest.slnx
 [[ $(grep -c '\.Tests.csproj' MacPullRequest.slnx) -eq $(($(grep -c '\.Tests.csproj' Oahu.slnx) - 2)) ]] ||
     { echo 'MacPullRequest.slnx does not leave out two test projects.' >&2; exit 1; }
 if grep -Eq 'Build\.Integration\.Tests|Analyzers\.Tests' MacPullRequest.slnx; then exit 1; fi
+mkdir -p src/macos tests/macos
+touch src/macos/Host.cs tests/macos/run-smoke.sh
+git add src/macos tests/macos
+git commit -qm macos
+selects HEAD^1 MacPullRequest.slnx
 echo changed > docs/contracts.md
 git commit -qam contracts
 selects HEAD^1 Oahu.slnx

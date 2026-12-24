@@ -782,7 +782,7 @@ The layers, in the order they are built. Each builds only on layers above it, th
 | Android host | C# | The binding of the fixed interface, the port, screen lookup, and showing a container or a mount in a .NET Android app |
 | macOS host | C# | The iOS host's code, built for a .NET macOS app, whose containers are `NSViewController`s |
 
-The first release targets iOS 17 and later. The iOS host carries no code for other Apple platforms; the SwiftUI library also has a container for macOS. Support for iOS 16, which an app opts in to, follows as a step of its own. On Android it targets Android 9, API level 28, and later. Android has the same three native layers as iOS: the Kotlin runtime, the Kotlin emitter and the Android host. The [Kotlin wire codecs](../src/android/oahu-runtime) depend only on the wire format and can be built in parallel with the other layers.
+The first release targets iOS 17 and later. The macOS host, which targets macOS 14 and later, is built from the same C# and the same SwiftUI library, which has a container for each. Support for iOS 16, which an app opts in to, follows as a step of its own. On Android it targets Android 9, API level 28, and later. Android has the same three native layers as iOS: the Kotlin runtime, the Kotlin emitter and the Android host. The [Kotlin wire codecs](../src/android/oahu-runtime) depend only on the wire format and can be built in parallel with the other layers.
 
 Four properties hold across the layers:
 

@@ -4,8 +4,8 @@ import ObjectiveC
 import OahuSwiftUI
 import SwiftUI
 
-// A test-only fixture for the iOS host's smoke app. It is a framework of its own over the Swift runtime and Oahu's
-// SwiftUI library as the AdamE.Oahu.iOS package ships them, as an app's Swift is, and imports the runtime's
+// A test-only fixture for the smoke apps of the iOS and macOS hosts. It is a framework of its own over the Swift runtime
+// and Oahu's SwiftUI library as build-xcframeworks.sh builds them, as an app's Swift is, and imports the runtime's
 // `OahuTesting` SPI, so it can open streams with each step logged apart and log a fault's stop rather than end the
 // process. The smoke finds its classes by their
 // Objective-C names and reads back what happened from its log.
