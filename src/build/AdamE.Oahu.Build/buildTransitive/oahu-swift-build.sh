@@ -1,12 +1,12 @@
 #!/bin/bash
 # Builds the app's Swift package into <module>.xcframework, for AdamE.Oahu.Build.Swift.targets: one xcodebuild archive
-# of the package's dynamic library product for the one destination and architecture given, then an XCFramework of it.
+# of the package's dynamic library product for the one platform and architecture given, then an XCFramework of it.
 #
-# Usage: oahu-swift-build.sh PACKAGE MODULE PLATFORM DESTINATION ARCH CONFIGURATION MINIMUM_OS WORK BUNDLE_ID
-#                            SHORT_VERSION VERSION
+# Usage: oahu-swift-build.sh PACKAGE MODULE PLATFORM ARCH CONFIGURATION MINIMUM_OS WORK BUNDLE_ID SHORT_VERSION
+#                            VERSION
 #
-# PLATFORM is the SDK's name, iphoneos, iphonesimulator or macosx, and any other is a failure. DESTINATION is
-# xcodebuild's destination for that platform, and MINIMUM_OS the platform's lowest version that the framework runs on.
+# PLATFORM is the SDK's name, iphoneos, iphonesimulator or macosx, and any other is a failure. It alone
+# decides xcodebuild's destination. MINIMUM_OS is the platform's lowest version that the framework runs on.
 #
 # Everything goes in WORK: xcodebuild's derived data and package cache, the archive, the log, xcodebuild.log, and the
 # XCFramework, which replaces the one there only once it is made. When the archive fails, it prints each error that
@@ -23,12 +23,11 @@
 # Errors are not left to set -e: each command that can fail is checked where it runs, and says what failed, so that
 # any failure is a nonzero exit, which the targets make OAHU223.
 set -uo pipefail
-if (( $# != 11 )); then
-    echo 'Usage: oahu-swift-build.sh PACKAGE MODULE PLATFORM DESTINATION ARCH CONFIGURATION MINIMUM_OS WORK BUNDLE_ID SHORT_VERSION VERSION' >&2
+if (( $# != 10 )); then
+    echo 'Usage: oahu-swift-build.sh PACKAGE MODULE PLATFORM ARCH CONFIGURATION MINIMUM_OS WORK BUNDLE_ID SHORT_VERSION VERSION' >&2
     exit 2
 fi
-package=$1 module=$2 platform=$3 destination=$4 arch=$5 configuration=$6 minimum_os=$7 work=$8 bundle_id=$9
-short_version=${10} version=${11}
+package=$1 module=$2 platform=$3 arch=$4 configuration=$5 minimum_os=$6 work=$7 bundle_id=$8 short_version=$9 version=${10}
 log=$work/xcodebuild.log
 archive=$work/archive.xcarchive
 
@@ -38,16 +37,20 @@ fail() {
 }
 
 # What differs between the platforms:
+# - destination: xcodebuild's destination;
 # - products_folder: the build's folder of products, which has no platform in its name on macOS;
 # - deployment_setting: the build setting that takes MINIMUM_OS;
 # - resources: a framework's resource folder within it, which holds its Info.plist too;
 # - bundle_plist: a resource bundle's Info.plist within it.
 case $platform in
     iphoneos | iphonesimulator)
+        destination='generic/platform=iOS'
+        [[ $platform == iphonesimulator ]] && destination='generic/platform=iOS Simulator'
         products_folder=$configuration-$platform deployment_setting=IPHONEOS_DEPLOYMENT_TARGET
         resources='' bundle_plist=Info.plist
         ;;
     macosx)
+        destination='generic/platform=macOS'
         products_folder=$configuration deployment_setting=MACOSX_DEPLOYMENT_TARGET
         resources=Versions/A/Resources/ bundle_plist=Contents/Info.plist
         ;;

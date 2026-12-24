@@ -70,15 +70,13 @@
         <Error Code="OAHU221" Condition="'$(SupportedOSPlatformVersion)' == '' or $([MSBuild]::VersionLessThan('$(SupportedOSPlatformVersion)', '17.0'))"
                Text="The app supports iOS $(SupportedOSPlatformVersion), and the Oahu runtime needs iOS 17 or later. Set SupportedOSPlatformVersion to 17.0 or later." />
         <PropertyGroup>
-            <_OahuSwiftDestination Condition="'$(RuntimeIdentifier)' == 'iossimulator-arm64' or '$(RuntimeIdentifier)' == 'iossimulator-x64'">generic/platform=iOS Simulator</_OahuSwiftDestination>
-            <_OahuSwiftDestination Condition="'$(RuntimeIdentifier)' == 'ios-arm64'">generic/platform=iOS</_OahuSwiftDestination>
-            <!-- The SDK of the destination, which the script is given to know where xcodebuild puts what it builds. -->
+            <!-- The platform by its SDK's name, from which the script has xcodebuild's destination. -->
             <_OahuSwiftPlatform Condition="'$(RuntimeIdentifier)' == 'iossimulator-arm64' or '$(RuntimeIdentifier)' == 'iossimulator-x64'">iphonesimulator</_OahuSwiftPlatform>
             <_OahuSwiftPlatform Condition="'$(RuntimeIdentifier)' == 'ios-arm64'">iphoneos</_OahuSwiftPlatform>
             <_OahuSwiftArchitecture Condition="'$(RuntimeIdentifier)' == 'iossimulator-x64'">x86_64</_OahuSwiftArchitecture>
             <_OahuSwiftArchitecture Condition="'$(_OahuSwiftArchitecture)' == ''">arm64</_OahuSwiftArchitecture>
         </PropertyGroup>
-        <Error Code="OAHU222" Condition="'$(RuntimeIdentifier)' != '' and '$(_OahuSwiftDestination)' == ''"
+        <Error Code="OAHU222" Condition="'$(RuntimeIdentifier)' != '' and '$(_OahuSwiftPlatform)' == ''"
                Text="The app is built for $(RuntimeIdentifier), and Oahu builds its Swift package for iossimulator-arm64, iossimulator-x64 and ios-arm64." />
         <Error Code="OAHU263" Condition="'$(_OahuIosRemovesSwiftFrameworks)' != 'true'"
                Text="$(MSBuildProjectName) builds a Swift package without the build targets of AdamE.Oahu.iOS, or with those of a version older than its AdamE.Oahu.Build, so the app's copy of the package's framework would not be removed before the SDK copies it in. Reference AdamE.Oahu.iOS and AdamE.Oahu.Build at one version." />
@@ -140,8 +138,8 @@ let package = Package(
         - the OahuSwiftInput items, as a local package the app's package depends on;
         - the Xcode in use, by its version.plist and its path;
         - this file and the scripts it runs;
-        - and the settings the script is given, which settings.txt holds: the runtime identifier, so the platform,
-          the destination and the architecture, the configuration, the minimum system version, the module, the bundle
+        - and the settings the script is given, which settings.txt holds: the runtime identifier, so the platform
+          and the architecture, the configuration, the minimum system version, the module, the bundle
           identifier and versions, the runtime's folder, and the path of every input, so that a file added, removed or
           renamed is a change too.
         A remote package the app's package depends on is its Package.resolved's pin, and a package's own cache is in
@@ -200,8 +198,8 @@ let package = Package(
             Inputs="@(_OahuSwiftInput);$(_OahuSwiftWork)settings.txt"
             Outputs="$(_OahuSwiftFramework)/Info.plist">
         <!-- Each argument is an environment variable, which the shell does not parse, as AdamE.Oahu.Build.targets says. -->
-        <Exec Command="/bin/bash &quot;$OAHU_SCRIPT&quot; &quot;$OAHU_PACKAGE&quot; &quot;$OAHU_MODULE&quot; &quot;$OAHU_PLATFORM&quot; &quot;$OAHU_DESTINATION&quot; &quot;$OAHU_ARCH&quot; &quot;$OAHU_CONFIGURATION&quot; &quot;$OAHU_MINIMUM_OS&quot; &quot;$OAHU_WORK&quot; &quot;$OAHU_BUNDLE_ID&quot; &quot;$OAHU_SHORT_VERSION&quot; &quot;$OAHU_VERSION&quot;"
-              EnvironmentVariables="OAHU_SCRIPT=$([MSBuild]::Escape('$(MSBuildThisFileDirectory)oahu-swift-build.sh'));OAHU_PACKAGE=$([MSBuild]::Escape('$(_OahuSwiftPackageFolder)'));OAHU_MODULE=$([MSBuild]::Escape('$(OahuSwiftModule)'));OAHU_PLATFORM=$([MSBuild]::Escape('$(_OahuSwiftPlatform)'));OAHU_DESTINATION=$([MSBuild]::Escape('$(_OahuSwiftDestination)'));OAHU_ARCH=$([MSBuild]::Escape('$(_OahuSwiftArchitecture)'));OAHU_CONFIGURATION=$([MSBuild]::Escape('$(_OahuSwiftConfiguration)'));OAHU_MINIMUM_OS=$([MSBuild]::Escape('$(SupportedOSPlatformVersion)'));OAHU_WORK=$([MSBuild]::Escape('$(_OahuSwiftWork)'));OAHU_BUNDLE_ID=$([MSBuild]::Escape('$(_OahuSwiftBundleId)'));OAHU_SHORT_VERSION=$([MSBuild]::Escape('$(ApplicationDisplayVersion)'));OAHU_VERSION=$([MSBuild]::Escape('$(ApplicationVersion)'))"
+        <Exec Command="/bin/bash &quot;$OAHU_SCRIPT&quot; &quot;$OAHU_PACKAGE&quot; &quot;$OAHU_MODULE&quot; &quot;$OAHU_PLATFORM&quot; &quot;$OAHU_ARCH&quot; &quot;$OAHU_CONFIGURATION&quot; &quot;$OAHU_MINIMUM_OS&quot; &quot;$OAHU_WORK&quot; &quot;$OAHU_BUNDLE_ID&quot; &quot;$OAHU_SHORT_VERSION&quot; &quot;$OAHU_VERSION&quot;"
+              EnvironmentVariables="OAHU_SCRIPT=$([MSBuild]::Escape('$(MSBuildThisFileDirectory)oahu-swift-build.sh'));OAHU_PACKAGE=$([MSBuild]::Escape('$(_OahuSwiftPackageFolder)'));OAHU_MODULE=$([MSBuild]::Escape('$(OahuSwiftModule)'));OAHU_PLATFORM=$([MSBuild]::Escape('$(_OahuSwiftPlatform)'));OAHU_ARCH=$([MSBuild]::Escape('$(_OahuSwiftArchitecture)'));OAHU_CONFIGURATION=$([MSBuild]::Escape('$(_OahuSwiftConfiguration)'));OAHU_MINIMUM_OS=$([MSBuild]::Escape('$(SupportedOSPlatformVersion)'));OAHU_WORK=$([MSBuild]::Escape('$(_OahuSwiftWork)'));OAHU_BUNDLE_ID=$([MSBuild]::Escape('$(_OahuSwiftBundleId)'));OAHU_SHORT_VERSION=$([MSBuild]::Escape('$(ApplicationDisplayVersion)'));OAHU_VERSION=$([MSBuild]::Escape('$(ApplicationVersion)'))"
               StandardOutputImportance="high"
               IgnoreExitCode="true">
             <Output TaskParameter="ExitCode" PropertyName="_OahuSwiftExitCode" />

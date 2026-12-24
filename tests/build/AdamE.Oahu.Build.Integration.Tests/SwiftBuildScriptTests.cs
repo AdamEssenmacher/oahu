@@ -112,14 +112,13 @@ public sealed class SwiftBuildScriptTests : IDisposable
         ? [.. File.ReadAllLines(Path.Combine(Tools, "plutil.log")).Where(line => line.StartsWith("-convert xml1 ", StringComparison.Ordinal))]
         : [];
 
-    private (int ExitCode, string Output) Run(
-        string platform = "iphonesimulator", string destination = "generic/platform=iOS Simulator", string minimum = "17.0")
+    private (int ExitCode, string Output) Run(string platform = "iphonesimulator", string minimum = "17.0")
     {
         var start = new ProcessStartInfo("/bin/bash") { RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var argument in new[]
         {
             Path.Combine(AppContext.BaseDirectory, "BuildTargets", "oahu-swift-build.sh"), Package, "Screens",
-            platform, destination, "arm64", "Release", minimum, Work, "com.example.app.Screens", "1.0", "1",
+            platform, "arm64", "Release", minimum, Work, "com.example.app.Screens", "1.0", "1",
         })
         {
             start.ArgumentList.Add(argument);
@@ -132,7 +131,7 @@ public sealed class SwiftBuildScriptTests : IDisposable
         return (run.ExitCode, output);
     }
 
-    private (int ExitCode, string Output) RunForMac() => Run("macosx", "generic/platform=macOS", "14.0");
+    private (int ExitCode, string Output) RunForMac() => Run("macosx", "14.0");
 
     [Fact]
     public void A_run_puts_the_XCFramework_in_place_and_leaves_no_staging_folder()
@@ -202,7 +201,7 @@ public sealed class SwiftBuildScriptTests : IDisposable
         Assert.SkipWhen(OperatingSystem.IsWindows(), "The script runs on macOS.");
         Bundles("Screens_Screens note.txt");
 
-        var (exitCode, output) = Run("iphoneos", "generic/platform=iOS");
+        var (exitCode, output) = Run("iphoneos");
 
         Assert.True(exitCode == 0, output);
         Assert.True(Directory.Exists(Products("iphoneos")));
@@ -310,12 +309,12 @@ public sealed class SwiftBuildScriptTests : IDisposable
     [InlineData("iphoneos", "generic/platform=iOS", "17.2", "IPHONEOS_DEPLOYMENT_TARGET=17.2")]
     [InlineData("iphonesimulator", "generic/platform=iOS Simulator", "17.2", "IPHONEOS_DEPLOYMENT_TARGET=17.2")]
     [InlineData("macosx", "generic/platform=macOS", "14.2", "MACOSX_DEPLOYMENT_TARGET=14.2")]
-    public void The_minimum_system_version_is_the_deployment_target_of_the_platform_alone(
+    public void Each_platform_archives_with_its_destination_and_the_minimum_system_version_as_its_deployment_target(
         string platform, string destination, string minimum, string setting)
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "The script runs on macOS.");
 
-        var (exitCode, output) = Run(platform, destination, minimum);
+        var (exitCode, output) = Run(platform, minimum);
 
         Assert.True(exitCode == 0, output);
         var arguments = File.ReadAllLines(Path.Combine(Tools, "arguments.log"));

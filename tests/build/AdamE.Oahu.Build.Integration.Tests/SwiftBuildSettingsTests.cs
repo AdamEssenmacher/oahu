@@ -323,36 +323,92 @@ public sealed class SwiftBuildSettingsTests : IDisposable
     }
 
     // The outer build of an app built for several runtime identifiers has none of its own, and builds no Swift, on any
-    // system: no destination, no archive, no native reference. The SDK marks an app or extension with its own
+    // system: no platform, no archive, no native reference. The SDK marks an app or extension with its own
     // _CanOutputAppBundle, which this app without the iOS SDK is given.
     [Fact]
     public void The_outer_build_of_an_app_for_several_runtime_identifiers_builds_no_Swift_and_gives_no_error()
     {
         var run = Settings(
             "-p:RuntimeIdentifier=", "-p:RuntimeIdentifiers=iossimulator-arm64%3Biossimulator-x64", "-p:_CanOutputAppBundle=true",
-            "-getProperty:_OahuSwiftDestination").Succeeded();
+            "-getProperty:_OahuSwiftPlatform").Succeeded();
 
         using var json = Json(run.Output);
         Assert.Equal("", json.RootElement.GetProperty("Properties").GetProperty("_OahuSwiftBuildHere").GetString());
-        Assert.Equal("", json.RootElement.GetProperty("Properties").GetProperty("_OahuSwiftDestination").GetString());
+        Assert.Equal("", json.RootElement.GetProperty("Properties").GetProperty("_OahuSwiftPlatform").GetString());
     }
 
     // The targets run their script with stand-ins for xcodebuild and plutil: xcodebuild writes its arguments and makes a
     // framework, and a resource bundle where Xcode builds one for the platform of its destination. So the bundle is in
-    // the XCFramework only when the targets gave the script the platform of the destination.
+    // the XCFramework only when the script took it from the folder of the platform the targets gave it.
     [Theory]
-    [InlineData("iossimulator-arm64", "generic/platform=iOS Simulator", "arm64")]
-    [InlineData("iossimulator-x64", "generic/platform=iOS Simulator", "x86_64")]
-    [InlineData("ios-arm64", "generic/platform=iOS", "arm64")]
-    public void The_script_is_given_the_platform_destination_architecture_and_versions_of_the_build(
-        string runtimeIdentifier, string destination, string architecture)
+    [InlineData("iossimulator-arm64", "iphonesimulator", "generic/platform=iOS Simulator", "arm64")]
+    [InlineData("iossimulator-x64", "iphonesimulator", "generic/platform=iOS Simulator", "x86_64")]
+    [InlineData("ios-arm64", "iphoneos", "generic/platform=iOS", "arm64")]
+    public void The_script_is_given_the_platform_architecture_and_versions_of_the_build(
+        string runtimeIdentifier, string platform, string destination, string architecture)
     {
         Assert.SkipUnless(OperatingSystem.IsMacOS(), "Only macOS builds the Swift package.");
-        var tools = Path.Combine(_app.Root, "tools");
-        Directory.CreateDirectory(tools);
+        StandIns();
+
+        var run = Archive(runtimeIdentifier, "-getProperty:_OahuSwiftPlatform").Succeeded();
+
+        Assert.Equal(platform, run.Output.Trim());
+
+        var arguments = File.ReadAllLines(Path.Combine(Tools, "arguments.log"));
+        Assert.Equal(destination, arguments[Array.IndexOf(arguments, "-destination") + 1]);
+        Assert.Equal("Debug", arguments[Array.IndexOf(arguments, "-configuration") + 1]);
+        Assert.Contains("ARCHS=" + architecture, arguments);
+        Assert.Contains("IPHONEOS_DEPLOYMENT_TARGET=17.2", arguments);
+        var archive = arguments[Array.IndexOf(arguments, "-archivePath") + 1];
+        var plist = Path.Combine(archive, "Products", "usr", "local", "lib", "Screens.framework", "Info.plist");
+        Assert.Equal(
+            [
+                "-replace CFBundleIdentifier -string com.example.app.Screens " + plist,
+                "-replace CFBundleShortVersionString -string 2.3 " + plist,
+                "-replace CFBundleVersion -string 45 " + plist,
+                "-convert xml1 " + plist,
+            ],
+            File.ReadAllLines(Path.Combine(Tools, "plutil.log")));
+        var work = Path.GetDirectoryName(archive)!;
+        Assert.True(Directory.Exists(Path.Combine(work, "Screens.xcframework", "Screens.framework", "Screens_Screens.bundle")));
+        Assert.Contains("minimum system version: 17.2", File.ReadAllLines(Path.Combine(work, "settings.txt")));
+    }
+
+    // In one intermediate folder, so that only the settings differ: the build again archives nothing, and the build for
+    // another platform archives.
+    [Fact]
+    public void A_build_for_another_platform_archives_again()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Only macOS builds the Swift package.");
+        StandIns();
+        const string intermediate = "-p:IntermediateOutputPath=obj/one/";
+        string[] Destinations() =>
+            [.. File.ReadAllLines(Path.Combine(Tools, "arguments.log")).Where(argument => argument.StartsWith("generic/", StringComparison.Ordinal))];
+
+        Archive("iossimulator-arm64", intermediate).Succeeded();
+        Archive("iossimulator-arm64", intermediate).Succeeded();
+        Assert.Equal(["generic/platform=iOS Simulator"], Destinations());
+
+        Archive("ios-arm64", intermediate).Succeeded();
+        Assert.Equal(["generic/platform=iOS Simulator", "generic/platform=iOS"], Destinations());
+    }
+
+    private string Tools => Path.Combine(_app.Root, "tools");
+
+    // The archive's target, with the settings of an iOS app for the runtime identifier given.
+    private BuildRun Archive(string runtimeIdentifier, params string[] arguments) => _app.MSBuild(
+    [
+        "-t:_OahuSwiftSettings;_OahuArchiveSwiftPackage", "-p:TargetPlatformIdentifier=ios", $"-p:RuntimeIdentifier={runtimeIdentifier}",
+        "-p:SupportedOSPlatformVersion=17.2", $"-p:OahuSwiftRuntimeFolder={Runtime}", "-p:ApplicationId=com.example.app",
+        "-p:ApplicationDisplayVersion=2.3", "-p:ApplicationVersion=45", .. arguments,
+    ]);
+
+    private void StandIns()
+    {
+        Directory.CreateDirectory(Tools);
         Tool("xcodebuild", """
             if [[ $1 == archive ]]; then
-                printf '%s\n' "$@" > "$(dirname "$0")/arguments.log"
+                printf '%s\n' "$@" >> "$(dirname "$0")/arguments.log"
                 while (( $# )); do
                     case $1 in
                         -archivePath) archive=$2 ;;
@@ -369,35 +425,11 @@ public sealed class SwiftBuildSettingsTests : IDisposable
             fi
             """);
         Tool("plutil", """printf '%s\n' "$*" >> "$(dirname "$0")/plutil.log" """);
-        _app.Variables["PATH"] = $"{tools}:{Environment.GetEnvironmentVariable("PATH")}";
-
-        _app.MSBuild(
-            "-t:_OahuSwiftSettings;_OahuArchiveSwiftPackage", "-p:TargetPlatformIdentifier=ios", $"-p:RuntimeIdentifier={runtimeIdentifier}",
-            "-p:SupportedOSPlatformVersion=17.2", $"-p:OahuSwiftRuntimeFolder={Runtime}", "-p:ApplicationId=com.example.app",
-            "-p:ApplicationDisplayVersion=2.3", "-p:ApplicationVersion=45").Succeeded();
-
-        var arguments = File.ReadAllLines(Path.Combine(tools, "arguments.log"));
-        Assert.Equal(destination, arguments[Array.IndexOf(arguments, "-destination") + 1]);
-        Assert.Equal("Debug", arguments[Array.IndexOf(arguments, "-configuration") + 1]);
-        Assert.Contains("ARCHS=" + architecture, arguments);
-        Assert.Contains("IPHONEOS_DEPLOYMENT_TARGET=17.2", arguments);
-        var archive = arguments[Array.IndexOf(arguments, "-archivePath") + 1];
-        var plist = Path.Combine(archive, "Products", "usr", "local", "lib", "Screens.framework", "Info.plist");
-        Assert.Equal(
-            [
-                "-replace CFBundleIdentifier -string com.example.app.Screens " + plist,
-                "-replace CFBundleShortVersionString -string 2.3 " + plist,
-                "-replace CFBundleVersion -string 45 " + plist,
-                "-convert xml1 " + plist,
-            ],
-            File.ReadAllLines(Path.Combine(tools, "plutil.log")));
-        var work = Path.GetDirectoryName(archive)!;
-        Assert.True(Directory.Exists(Path.Combine(work, "Screens.xcframework", "Screens.framework", "Screens_Screens.bundle")));
-        Assert.Contains("minimum system version: 17.2", File.ReadAllLines(Path.Combine(work, "settings.txt")));
+        _app.Variables["PATH"] = $"{Tools}:{Environment.GetEnvironmentVariable("PATH")}";
 
         void Tool(string name, string body)
         {
-            var file = Path.Combine(tools, name);
+            var file = Path.Combine(Tools, name);
             File.WriteAllText(file, "#!/bin/bash\n" + body + "\n");
             if (!OperatingSystem.IsWindows())
                 File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
