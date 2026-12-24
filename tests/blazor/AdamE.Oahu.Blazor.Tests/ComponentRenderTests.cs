@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Xunit;
 
 namespace AdamE.Oahu.Blazor.Tests;
@@ -400,6 +401,33 @@ public sealed class ComponentRenderTests
         // The delivery's, and the one more.
         Assert.Equal(5, script.Renders.Count);
         AssertNothingWrong(harness);
+    }
+
+    [Fact]
+    public void A_row_that_left_the_list_is_not_kept()
+    {
+        using var harness = new ComponentHarness();
+        var list = new KeyedListSource<Row>();
+        harness.Show(new Script { OnInitialized = component => component.ObserveList(list) });
+
+        var row = InsertAndRemove(list);
+        harness.Pump.RunAll();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.False(row.IsAlive);
+        Assert.Empty(list.Items);
+        AssertNothingWrong(harness);
+    }
+
+    // A method of its own, so that no local of the test keeps the row.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference InsertAndRemove(KeyedListSource<Row> list)
+    {
+        var row = new Row("x");
+        list.Apply([new ListOp<Row>.Insert(0, row), new ListOp<Row>.Remove(0)]);
+        return new WeakReference(row);
     }
 
     // The other system changes the value without a signal.

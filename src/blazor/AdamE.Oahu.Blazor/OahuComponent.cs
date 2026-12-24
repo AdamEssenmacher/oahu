@@ -454,7 +454,8 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
         // Null for a keyed list. It delivers every operation, also one that undoes another, so it needs no follow-up.
         private readonly IOahuState<TValue>? _state = source as IOahuState<TValue>;
 
-        // What the source replayed or delivered last. The source delivers nothing if its value goes back to it.
+        // What the state replayed or delivered last. The state delivers nothing if its value goes back to it. Any other
+        // source leaves it unset, so that what the source sent is not kept in memory.
         private TValue _delivered = default!;
 
         public void Subscribe()
@@ -479,7 +480,8 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
 
         public void OnNext(TValue value)
         {
-            _delivered = value;
+            if (_state is not null)
+                _delivered = value;
             if (!_isSubscribed || IsStopped)
                 return;
 
