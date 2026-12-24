@@ -5,7 +5,8 @@ namespace AdamE.Oahu;
 
 /// <summary>
 /// The base class of a Razor component that shows a view model: it renders again after a state, an editable or a keyed
-/// list it observes has changed, and stops observing when Blazor disposes it.
+/// list it observes has changed, runs a callback for each event it observes, and stops observing when Blazor disposes
+/// it.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -15,6 +16,18 @@ namespace AdamE.Oahu;
 /// <see cref="IOahuKeyedList{T}.Items"/>, propose an edit with <see cref="IOahuEditable{T}.Edit"/>, and call the
 /// contract's methods. Nothing is copied, so a render always shows the values of that moment.
 /// </para>
+/// <para>
+/// An event has no value to read, so <see cref="Observe{T}(IOahuEvents{T}, Action{T})"/> takes a callback, which runs
+/// for each occurrence. <see cref="Observe{T}(IOahuState{T}, Action{T})"/> takes one for a state, for a component that
+/// must do something when the state changes. Either callback can be <see langword="async"/>:
+/// </para>
+/// <code>
+/// Observe(Model.Saved, async name =&gt;
+/// {
+///     await Model.Refresh(Closed);
+///     _message = $"{name} was saved.";
+/// });
+/// </code>
 /// <code>
 /// @inherits OahuComponent
 ///
@@ -23,15 +36,23 @@ namespace AdamE.Oahu;
 /// {
 ///     &lt;p @key="row.Key"&gt;@row.Text&lt;/p&gt;
 /// }
+/// &lt;button @onclick="Refresh"&gt;Refresh&lt;/button&gt;
+/// &lt;p&gt;@_message&lt;/p&gt;
 ///
 /// @code {
+///     private string? _message;
+///
 ///     [Parameter, EditorRequired] public required ITasksViewModel Model { get; set; }
 ///
 ///     protected override void OnInitialized()
 ///     {
 ///         Observe(Model.Title);
 ///         Observe(Model.Rows);
+///         Observe(Model.Saved, name =&gt; _message = $"{name} was saved.");
+///         Observe(Model.Filter, filter =&gt; _message = $"Showing {filter}.");
 ///     }
+///
+///     private async Task Refresh() =&gt; await Model.Refresh(Closed);
 /// }
 /// </code>
 /// <para>
@@ -54,28 +75,38 @@ namespace AdamE.Oahu;
 /// </para>
 /// <para>
 /// <b>When it closes.</b> Blazor disposes the component when its parent no longer renders it. The component first stops
-/// observing every source, and then calls <see cref="OnClosedAsync"/>, which calls <see cref="OnClosed"/>. Override one
-/// of the two to clean up, and to dispose a view model that the component created itself. Do not implement
-/// <see cref="IDisposable"/> in a subclass: Blazor would never call it, so the constructor throws. Do not implement
-/// <see cref="IAsyncDisposable"/> again either: that replaces this class's disposal, and nothing checks for it.
+/// observing every source, then cancels <see cref="Closed"/>, and then calls <see cref="OnClosedAsync"/>, which calls
+/// <see cref="OnClosed"/>. Override one of the two to clean up, and to dispose a view model that the component created
+/// itself. Do not implement <see cref="IDisposable"/> in a subclass: Blazor would never call it, so the constructor
+/// throws. Do not implement <see cref="IAsyncDisposable"/> again either: that replaces this class's disposal, and
+/// nothing checks for it.
 /// </para>
 /// <para>
-/// <b>What throws.</b> What the component throws as it renders goes to the enclosing error boundary, or to Blazor's
-/// handling of an unhandled exception if there is none, as for any component. It is not an Oahu fault, and other
-/// components go on.
+/// <b>What throws.</b> What the component throws as it renders, or in a callback, goes to the enclosing error boundary,
+/// or to Blazor's handling of an unhandled exception if there is none, as for any component. It is not an Oahu fault,
+/// and other components go on. What callbacks throw goes there before the renders that Oahu has queued for the
+/// delivery. A render that Blazor or the app starts while an earlier exception is handled is not held back. If the
+/// component has closed before Blazor could be told what a callback threw, the exception's type is written to standard
+/// error, for which Blazor shows its error UI.
 /// </para>
 /// </remarks>
 public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncDisposable
 {
     private static long s_created;
 
-    // The place of the component's render among those at the end of a drain. Blazor creates a parent before its children.
+    // The place of the component's render at the end of a drain. Blazor creates a parent before its children, so an
+    // ancestor's is before it.
     private readonly long _order = Interlocked.Increment(ref s_created);
+
+    // The place of its exceptions there: before the render of every component, and in the same order among themselves. A
+    // render can throw for the state that a callback left as it threw, also the render of an ancestor, which renders this
+    // component too, and Blazor would then have that exception in place of the callback's.
+    private long ExceptionOrder => long.MinValue + _order;
 
     // In the order observed. Holds a source while it is being subscribed to as well.
     private readonly List<Observation> _observations = [];
 
-    // What the unsubscribes and the hook threw.
+    // What the unsubscribes, the token's callbacks and the hook threw.
     private readonly List<Exception> _closeErrors = [];
 
     // Completes when the component has closed. Not null once its disposal has begun.
@@ -87,6 +118,9 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     // The number of the last render asked for, and of the one that is still to come, or 0.
     private long _renderRequests;
     private long _pendingRender;
+
+    // The host's Ending when the pending render was asked for.
+    private long _pendingSince;
     private bool _hasRendered;
 
     // Of a follow-up render: whether the pending render is one, whether one is being rendered, and whether one has
@@ -95,6 +129,10 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     private bool _followUpAsked;
     private bool _followUpRenders;
     private bool _followUpHasRun;
+
+    // Null until Closed is first read, and never disposed: it owns no timer, and a method that is still running may
+    // register on the token after the component has closed.
+    private CancellationTokenSource? _closed;
 
     /// <summary>Creates the component. Blazor calls it.</summary>
     /// <exception cref="InvalidOperationException">
@@ -113,6 +151,51 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
 
     /// <summary>The app's initializer. Only a test gives a component another one, before it observes anything.</summary>
     internal LoopInitializer Initializer { get; set; } = OahuScreens.Initializer;
+
+    /// <summary>
+    /// Cancelled when Blazor disposes the component. Pass it to a contract method that takes a token and whose work is
+    /// only for this component.
+    /// </summary>
+    /// <remarks>
+    /// <code>
+    /// private async Task Search() =&gt; await Model.Search(_text, Closed);
+    /// </code>
+    /// <para>
+    /// It is cancelled after the component has stopped observing every source, and before <see cref="OnClosedAsync"/>
+    /// is called. What is registered on it runs then, inside the disposal. Read after the disposal, it is a cancelled
+    /// token.
+    /// </para>
+    /// <para>
+    /// It says only that this component is gone. The view model may live on, and another call of the same method does
+    /// not cancel it.
+    /// </para>
+    /// <para>
+    /// Code after an <see langword="await"/> can run during the disposal or after it. Check
+    /// <see cref="CancellationToken.IsCancellationRequested"/> there before using what <see cref="OnClosed"/> releases.
+    /// An <see cref="OperationCanceledException"/> of a call cancelled this way can simply leave an
+    /// <see langword="async"/> event handler that returns a <see cref="Task"/>: Blazor ignores a cancelled task. It
+    /// does not ignore the exception when a handler that is not <see langword="async"/> throws it. The same holds for a
+    /// callback given to <c>Observe</c>.
+    /// </para>
+    /// <para>
+    /// The component does not wait for its running callbacks, so <see cref="OnClosedAsync"/> can run while one is still
+    /// awaiting. A callback passes this token to what it awaits, or checks it afterwards.
+    /// </para>
+    /// </remarks>
+    protected CancellationToken Closed
+    {
+        get
+        {
+            if (_closed is null)
+            {
+                if (_closing is not null)
+                    return new CancellationToken(canceled: true);
+                _closed = new CancellationTokenSource();
+            }
+
+            return _closed.Token;
+        }
+    }
 
     /// <summary>Renders the component again after each delivery of a change to a state or an editable.</summary>
     /// <remarks>
@@ -134,7 +217,7 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     protected void Observe<T>(IOahuState<T> state)
     {
         ArgumentNullException.ThrowIfNull(state);
-        ObserveSource(state);
+        ObserveSource(state, null);
     }
 
     /// <summary>Renders the component again after each delivery of changes to a keyed list.</summary>
@@ -159,7 +242,185 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
         where T : IOahuKeyed
     {
         ArgumentNullException.ThrowIfNull(list);
-        ObserveSource(list);
+        ObserveSource(list, null);
+    }
+
+    /// <summary>Runs a callback for each change to a state or an editable, and renders after each delivery.</summary>
+    /// <remarks>
+    /// <para>
+    /// Use it in place of <see cref="Observe{T}(IOahuState{T})"/> when the component must do something as the state
+    /// changes, and not only show it, such as move the focus, announce the value or start a timer. Call it in
+    /// <see cref="ComponentBase.OnInitialized"/>, once for each source.
+    /// </para>
+    /// <para>
+    /// The callback does not run for the value the state has when the component starts observing it: read
+    /// <see cref="IOahuState{T}.Current"/> for that. It then runs for each change delivered, with the value delivered.
+    /// Several changes before a delivery are one, with the last value.
+    /// </para>
+    /// <code>
+    /// Observe(Model.Step, step =&gt; _announcement = $"Step {step}");
+    /// </code>
+    /// <para>
+    /// The remarks on <see cref="Observe{T}(IOahuEvents{T}, Action{T})"/> say what a callback may do. An
+    /// <see langword="async"/> lambda uses <see cref="Observe{T}(IOahuState{T}, Func{T, Task})"/>.
+    /// </para>
+    /// </remarks>
+    /// <typeparam name="T">The type of the state's value.</typeparam>
+    /// <param name="state">The state, or the editable, to observe.</param>
+    /// <param name="onChange">Runs for each change delivered, with the value.</param>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="state"/> or <paramref name="onChange"/> is null.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The component has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The component observes this source already; or the thread has a loop that <see cref="OahuScreens"/> did not
+    /// create.
+    /// </exception>
+    /// <exception cref="PlatformNotSupportedException">
+    /// The app does not run in a browser, or runs there on the multithreaded WebAssembly runtime.
+    /// </exception>
+    protected void Observe<T>(IOahuState<T> state, Action<T> onChange)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        ArgumentNullException.ThrowIfNull(onChange);
+        ObserveSource(state, Returning(onChange));
+    }
+
+    /// <summary>
+    /// Runs a callback that can await for each change to a state or an editable, and renders after each delivery and
+    /// when the callback has ended.
+    /// </summary>
+    /// <remarks>
+    /// The remarks on <see cref="Observe{T}(IOahuState{T}, Action{T})"/> say when it runs, and those on
+    /// <see cref="Observe{T}(IOahuEvents{T}, Func{T, Task})"/> what holds for a callback that awaits.
+    /// </remarks>
+    /// <typeparam name="T">The type of the state's value.</typeparam>
+    /// <param name="state">The state, or the editable, to observe.</param>
+    /// <param name="onChange">Runs for each change delivered, with the value.</param>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="state"/> or <paramref name="onChange"/> is null.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The component has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The component observes this source already; or the thread has a loop that <see cref="OahuScreens"/> did not
+    /// create.
+    /// </exception>
+    /// <exception cref="PlatformNotSupportedException">
+    /// The app does not run in a browser, or runs there on the multithreaded WebAssembly runtime.
+    /// </exception>
+    protected void Observe<T>(IOahuState<T> state, Func<T, Task> onChange)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        ArgumentNullException.ThrowIfNull(onChange);
+        ObserveSource(state, onChange);
+    }
+
+    /// <summary>Runs a callback for each occurrence of an event, and renders after each delivery.</summary>
+    /// <remarks>
+    /// <para>
+    /// Call it in <see cref="ComponentBase.OnInitialized"/>, once for each source. The callback runs once for each
+    /// occurrence, in the order they are delivered. An event published before the component observes the source is not
+    /// delivered to it, unless the view model made the source hold events for its first observer, as
+    /// <see cref="EventSource{T}(int)"/> says.
+    /// </para>
+    /// <code>
+    /// Observe(Model.Saved, name =&gt; _message = $"{name} was saved.");
+    /// </code>
+    /// <para>
+    /// A callback runs inside the delivery, in order with the other changes and events the loop delivers. The component
+    /// renders once after the delivery, so what the callback set is shown. The callback may use the view model, observe
+    /// another source, or have the parent remove the component, after which no callback of the component runs.
+    /// </para>
+    /// <para>
+    /// What a callback throws goes to the enclosing error boundary, or to Blazor's handling of an unhandled exception,
+    /// as what a render throws does. If the component is still shown, the next occurrence runs the callback again.
+    /// </para>
+    /// <para>
+    /// An <see langword="async"/> lambda, and a method that returns a <see cref="Task"/>, use
+    /// <see cref="Observe{T}(IOahuEvents{T}, Func{T, Task})"/>. Do not pass an <see langword="async"/>
+    /// <see langword="void"/> method by its name. It returns no task to follow, so what it throws reaches neither an
+    /// error boundary nor Blazor: it ends the app's .NET runtime. Nor does a lambda whose body is a call that returns a
+    /// <see cref="ValueTask"/> give it to the component: await the call in an <see langword="async"/> lambda.
+    /// </para>
+    /// </remarks>
+    /// <typeparam name="T">The type of an occurrence's value.</typeparam>
+    /// <param name="events">The events to observe.</param>
+    /// <param name="onEvent">Runs for each occurrence, with its value.</param>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="events"/> or <paramref name="onEvent"/> is null.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The component has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The component observes this source already; or the thread has a loop that <see cref="OahuScreens"/> did not
+    /// create.
+    /// </exception>
+    /// <exception cref="PlatformNotSupportedException">
+    /// The app does not run in a browser, or runs there on the multithreaded WebAssembly runtime.
+    /// </exception>
+    protected void Observe<T>(IOahuEvents<T> events, Action<T> onEvent)
+    {
+        ArgumentNullException.ThrowIfNull(events);
+        ArgumentNullException.ThrowIfNull(onEvent);
+        ObserveSource(events, Returning(onEvent));
+    }
+
+    /// <summary>
+    /// Runs a callback that can await for each occurrence of an event, and renders after each delivery and when the
+    /// callback has ended.
+    /// </summary>
+    /// <remarks>
+    /// <code>
+    /// Observe(Model.Saved, async name =&gt;
+    /// {
+    ///     var number = ++_saves;
+    ///     _message = $"{name} was saved.";
+    ///     await Task.Delay(3000, Closed);
+    ///     if (number == _saves)
+    ///         _message = null;
+    /// });
+    /// </code>
+    /// <para>
+    /// The remarks on <see cref="Observe{T}(IOahuEvents{T}, Action{T})"/> hold for the part before the callback's first
+    /// <see langword="await"/> that waits: it runs inside the delivery, in order with the rest.
+    /// </para>
+    /// <para>
+    /// <b>The rest has no order.</b> The component neither waits for a callback before it runs the next, nor cancels
+    /// one, so the callbacks of two occurrences can overlap, and the later one can end first. A callback that must not
+    /// overlap guards itself, for example with a flag, or with a counter as above, where an earlier
+    /// callback leaves the message of a later one alone.
+    /// </para>
+    /// <para>
+    /// The component renders after the delivery, and again when the task ends. To show something in between, call
+    /// <see cref="ComponentBase.StateHasChanged"/>.
+    /// </para>
+    /// <para>
+    /// What the task fails with is handled as what a callback throws. A cancelled task is ignored, as Blazor ignores that
+    /// of an event handler. An <see cref="OperationCanceledException"/> that a callback throws in place of returning a
+    /// task is not ignored.
+    /// </para>
+    /// <para>
+    /// The disposal of the component does not wait for a callback that is still running: <see cref="Closed"/> tells it.
+    /// </para>
+    /// </remarks>
+    /// <typeparam name="T">The type of an occurrence's value.</typeparam>
+    /// <param name="events">The events to observe.</param>
+    /// <param name="onEvent">Runs for each occurrence, with its value.</param>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="events"/> or <paramref name="onEvent"/> is null.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The component has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The component observes this source already; or the thread has a loop that <see cref="OahuScreens"/> did not
+    /// create.
+    /// </exception>
+    /// <exception cref="PlatformNotSupportedException">
+    /// The app does not run in a browser, or runs there on the multithreaded WebAssembly runtime.
+    /// </exception>
+    protected void Observe<T>(IOahuEvents<T> events, Func<T, Task> onEvent)
+    {
+        ArgumentNullException.ThrowIfNull(events);
+        ArgumentNullException.ThrowIfNull(onEvent);
+        ObserveSource(events, onEvent);
     }
 
     /// <summary>Called once when Blazor has disposed the component, after it stopped observing every source.</summary>
@@ -178,8 +439,8 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     }
 
     /// <summary>
-    /// Called once when Blazor has disposed the component, after it stopped observing every source. Calls
-    /// <see cref="OnClosed"/> unless overridden.
+    /// Called once when Blazor has disposed the component, after it stopped observing every source and cancelled
+    /// <see cref="Closed"/>. Calls <see cref="OnClosed"/> unless overridden.
     /// </summary>
     /// <remarks>
     /// Override it in place of <see cref="OnClosed"/> when the work must be awaited. The remarks on
@@ -218,9 +479,10 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     {
         if (_closing is null && _observations.Count > 0)
         {
-            // This render read the values of now, so one asked for earlier has nothing more to show, as when the
-            // parent's render at the end of a drain renders the component too. What can still change asks anew.
-            _pendingRender = 0;
+            // As when the parent's render at the end of a drain renders the component too. Any other pending render is
+            // kept: it can have been asked for after this one was built, as by a callback whose task ended in its batch.
+            if (IsPendingFromBeforeTheEnd)
+                _pendingRender = 0;
             if (NeedsFollowUp())
                 RequestRender();
         }
@@ -258,8 +520,8 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     }
 
     /// <summary>
-    /// Stops observing every source, and then calls <see cref="OnClosedAsync"/>. Blazor calls it. A later call returns
-    /// the outcome of the first.
+    /// Stops observing every source, cancels <see cref="Closed"/>, and then calls <see cref="OnClosedAsync"/>. Blazor
+    /// calls it. A later call returns the outcome of the first.
     /// </summary>
     ValueTask IAsyncDisposable.DisposeAsync()
     {
@@ -274,18 +536,26 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
         return new ValueTask(_closing.Task);
     }
 
-    private void ObserveSource<TValue>(IObservable<TValue> source)
+    // A callback that has ended when it returns.
+    private static Func<TValue, Task> Returning<TValue>(Action<TValue> callback) => value =>
+    {
+        callback(value);
+        return Task.CompletedTask;
+    };
+
+    private void ObserveSource<TValue>(IObservable<TValue> source, Func<TValue, Task>? callback)
     {
         ObjectDisposedException.ThrowIf(_closing is not null, this);
         Initializer.Start(null);
         if (_observations.Exists(observation => ReferenceEquals(observation.Source, source)))
         {
             throw new InvalidOperationException(
-                "The component observes this source already. Call Observe once for each source, in OnInitialized. If " +
-                "the parent can replace the model, set a @key that changes with it where the component is used.");
+                "The component observes this source already. Call Observe once for each source, with a callback or " +
+                "without one, in OnInitialized. If the parent can replace the model, set a @key that changes with it " +
+                "where the component is used.");
         }
 
-        var added = new Observation<TValue>(this, source);
+        var added = new Observation<TValue>(this, source, callback);
         _observations.Add(added);
         _subscribing++;
         try
@@ -331,6 +601,16 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     {
         try
         {
+            _closed?.Cancel();
+        }
+        catch (AggregateException exception)
+        {
+            // Every callback on the token ran, and this has what each of them threw.
+            _closeErrors.AddRange(exception.InnerExceptions);
+        }
+
+        try
+        {
             await OnClosedAsync();
         }
         catch (Exception exception)
@@ -347,13 +627,22 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     // An observer calls it, where an exception is an Oahu fault, so neither this nor what it calls may throw.
     private void RequestRender()
     {
-        if (_pendingRender != 0)
+        // One from before this drain's end may be dropped once the component has rendered, so it cannot stand for this.
+        if (_pendingRender != 0 && !IsPendingFromBeforeTheEnd)
             return;
 
         var request = ++_renderRequests;
-        if (TryRunAfterDrain(() => RenderPending(request)))
+        if (TryRunAfterDrain(_order, () => RenderPending(request)))
+        {
             _pendingRender = request;
+            _pendingSince = Initializer.Host!.Ending;
+        }
     }
+
+    // Whether the end of a drain runs, and the pending render was asked for before it began. A batch of renders is built
+    // and completed within that end, so one completed there was built after the request, and shows what it asked for.
+    private bool IsPendingFromBeforeTheEnd =>
+        Initializer.Host!.Ending is not 0 and var ending && _pendingSince != ending;
 
     private void RenderPending(long request)
     {
@@ -384,28 +673,51 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
         }
     }
 
+    // Never throws, and observes what the task fails with. The code after the await runs where the task ends, with no
+    // SynchronizationContext to bring it back: single-threaded WebAssembly has only the loop's thread.
+    private async Task FollowAsync(Task running)
+    {
+        try
+        {
+            await running;
+        }
+        catch (Exception exception)
+        {
+            if (!running.IsCanceled)
+                RequestDispatch(exception);
+        }
+
+        if (_closing is null)
+            RequestRender();
+    }
+
+    // For what a callback threw or its task failed with, and for a source that failed. Its caller is an observer, as
+    // RequestRender's can be, or has no one to throw to.
     // Blazor shows the error by rendering an error boundary, so it is not told inside the observer's call.
     private void RequestDispatch(Exception error)
     {
-        if (!TryRunAfterDrain(Dispatch))
+        if (!TryRunAfterDrain(ExceptionOrder, Dispatch))
             Dispatch();
 
         void Dispatch()
         {
+            // Blazor shows an exception only for a component it still has.
             if (_closing is null)
                 _ = DispatchAsync(error);
+            else
+                WriteUnhandled("Blazor was not given an exception of an Oahu component that had closed", error);
         }
     }
 
     // An observation exists only once Initializer has started, so there is a host.
-    private bool TryRunAfterDrain(Action action)
+    private bool TryRunAfterDrain(long order, Action action)
     {
         Exception refusal;
         try
         {
-            if (Initializer.Host!.TryRunAfterDrain(_order, action))
+            if (Initializer.Host!.TryRunAfterDrain(order, action))
                 return true;
-            refusal = new InvalidOperationException("The .NET thread pool did not take the component's render.");
+            refusal = new InvalidOperationException("The .NET thread pool did not take the component's work.");
         }
         catch (Exception exception)
         {
@@ -416,8 +728,7 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
         return false;
     }
 
-    // Never throws. If Blazor's own handling throws, neither an error boundary nor Blazor has shown the exception. So it
-    // goes to standard error, for which Blazor shows its error UI, as it does for any exception that nothing handled.
+    // Never throws. If Blazor's own handling throws, neither an error boundary nor Blazor has shown the exception.
     private async Task DispatchAsync(Exception exception)
     {
         try
@@ -426,11 +737,16 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
         }
         catch (Exception failure)
         {
-            Console.Error.WriteLine(
+            WriteUnhandled(
                 "Blazor could not handle an exception of an Oahu component, " +
-                OahuExceptionDescription.TypeName(exception) + ": " + OahuExceptionDescription.TypeName(failure));
+                OahuExceptionDescription.TypeName(exception),
+                failure);
         }
     }
+
+    // To standard error, for which Blazor shows its error UI, as it does for any exception that nothing handled.
+    private static void WriteUnhandled(string what, Exception exception) =>
+        Console.Error.WriteLine(what + ": " + OahuExceptionDescription.TypeName(exception));
 
     // One source, from just before its Subscribe call.
     private abstract class Observation(object source)
@@ -452,7 +768,8 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
         public abstract bool HasUndeliveredValue();
     }
 
-    private sealed class Observation<TValue>(OahuComponent component, IObservable<TValue> source)
+    private sealed class Observation<TValue>(
+        OahuComponent component, IObservable<TValue> source, Func<TValue, Task>? callback)
         : Observation(source), IObserver<TValue>
     {
         private IDisposable? _handle;
@@ -460,10 +777,12 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
         // The error of a source that failed during Subscribe.
         private Exception? _earlyError;
 
-        // Until Subscribe has returned, what the source sends is its replay, and the component's first render follows.
+        // Until Subscribe has returned, what the source sends is its replay, and the component's first render follows. A
+        // stream of events sends nothing then.
         private bool _isSubscribed;
 
-        // Null for a keyed list. It delivers every operation, also one that undoes another, so it needs no follow-up.
+        // Null for a keyed list, which delivers every operation, also one that undoes another, and for events, which are
+        // never undone. Neither needs a follow-up.
         private readonly IOahuState<TValue>? _state = source as IOahuState<TValue>;
 
         // What the state replayed or delivered last. The state delivers nothing if its value goes back to it. Any other
@@ -499,6 +818,21 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
 
             component._followUpAsked = false;
             component._followUpHasRun = false;
+
+            try
+            {
+                if (callback is not null)
+                {
+                    var running = callback(value)
+                        ?? throw new InvalidOperationException("A callback given to Observe returned a null task.");
+                    _ = component.FollowAsync(running);
+                }
+            }
+            catch (Exception exception)
+            {
+                component.RequestDispatch(exception);
+            }
+
             component.RequestRender();
         }
 

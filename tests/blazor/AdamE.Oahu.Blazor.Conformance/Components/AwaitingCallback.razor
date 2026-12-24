@@ -1,0 +1,20 @@
+@inherits OahuComponent
+
+<p id="awaiting">@_status</p>
+
+@code {
+    private string _status = "";
+
+    [Parameter, EditorRequired]
+    public required ComponentsModel Model { get; set; }
+
+    // Nothing else renders this component, so the end of the callback shows only because the component renders for it.
+    protected override void OnInitialized() => Observe(Model.AwaitedEvents, async value =>
+    {
+        _status = "awaiting " + value;
+        await Task.Delay(300, Closed);
+        if (value == 1)
+            throw new TimeZoneNotFoundException("The callback threw after an await.");
+        _status = "ended " + value;
+    });
+}

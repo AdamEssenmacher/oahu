@@ -46,6 +46,7 @@ internal sealed class BlazorMainThreadHost : IOahuDispatcher, IOahuFaultSink, IO
     // Under _lock.
     private readonly List<(long Order, Action Action)> _afterDrain = [];
     private bool _draining;
+    private long _drains;
 
     internal BlazorMainThreadHost(OahuHostOptions? options)
         : this(options, OahuLoop.EndProcess, Environment.FailFast)
@@ -74,6 +75,12 @@ internal sealed class BlazorMainThreadHost : IOahuDispatcher, IOahuFaultSink, IO
     }
 
     public bool IsOnThread => Environment.CurrentManagedThreadId == _threadId;
+
+    /// <summary>
+    /// The number of the drain whose end runs, or 0 while none does: what <see cref="TryRunAfterDrain"/> was given is run
+    /// then. The loop's thread only.
+    /// </summary>
+    internal long Ending { get; private set; }
 
     /// <remarks>
     /// False, or an exception, only when the pool does not take the drain the action needs: the action is then not
@@ -145,8 +152,10 @@ internal sealed class BlazorMainThreadHost : IOahuDispatcher, IOahuFaultSink, IO
             _afterDrain.Clear();
         }
 
+        Ending = ++_drains;
         foreach (var (_, action) in ending)
             Run(action);
+        Ending = 0;
     }
 
     private void Run(Action action)

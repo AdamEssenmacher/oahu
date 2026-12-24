@@ -1,12 +1,18 @@
-@* The parent of a component it can remove. *@
+@* The parent of two components it can remove. *@
 <button id="remove" @onclick="() => _removed = true">Remove the component</button>
 @if (!_removed)
 {
     <RemovableChild State="Model.Removable" />
 }
+<button id="remove-search" @onclick="() => _searchRemoved = true">Remove the component that searches</button>
+@if (!_searchRemoved)
+{
+    <Search Model="Model" />
+}
 
 @code {
     private bool _removed;
+    private bool _searchRemoved;
 
     [Parameter, EditorRequired]
     public required ComponentsModel Model { get; set; }

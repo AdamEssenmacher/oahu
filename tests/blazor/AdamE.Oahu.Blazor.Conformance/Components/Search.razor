@@ -1,0 +1,21 @@
+@inherits OahuComponent
+
+<button id="start-search" @onclick="Start">Search</button>
+
+@code {
+    [Parameter, EditorRequired]
+    public required ComponentsModel Model { get; set; }
+
+    // The exception of the cancelled call leaves the handler.
+    private async Task Start()
+    {
+        try
+        {
+            await Model.Search(Closed);
+        }
+        finally
+        {
+            Model.SearchHandlerEnds(Closed.IsCancellationRequested ? "the handler ends closed" : "the handler ends open");
+        }
+    }
+}

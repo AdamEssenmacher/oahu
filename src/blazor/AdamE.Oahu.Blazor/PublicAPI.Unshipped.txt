@@ -1,8 +1,13 @@
 #nullable enable
 AdamE.Oahu.OahuComponent
+AdamE.Oahu.OahuComponent.Closed.get -> System.Threading.CancellationToken
 AdamE.Oahu.OahuComponent.OahuComponent() -> void
+AdamE.Oahu.OahuComponent.Observe<T>(AdamE.Oahu.IOahuEvents<T>! events, System.Action<T>! onEvent) -> void
+AdamE.Oahu.OahuComponent.Observe<T>(AdamE.Oahu.IOahuEvents<T>! events, System.Func<T, System.Threading.Tasks.Task!>! onEvent) -> void
 AdamE.Oahu.OahuComponent.Observe<T>(AdamE.Oahu.IOahuKeyedList<T>! list) -> void
 AdamE.Oahu.OahuComponent.Observe<T>(AdamE.Oahu.IOahuState<T>! state) -> void
+AdamE.Oahu.OahuComponent.Observe<T>(AdamE.Oahu.IOahuState<T>! state, System.Action<T>! onChange) -> void
+AdamE.Oahu.OahuComponent.Observe<T>(AdamE.Oahu.IOahuState<T>! state, System.Func<T, System.Threading.Tasks.Task!>! onChange) -> void
 AdamE.Oahu.OahuHostOptions
 AdamE.Oahu.OahuHostOptions.OahuHostOptions() -> void
 AdamE.Oahu.OahuHostOptions.OnFailure.get -> System.Action<AdamE.Oahu.Hosting.OahuFailure!>?
