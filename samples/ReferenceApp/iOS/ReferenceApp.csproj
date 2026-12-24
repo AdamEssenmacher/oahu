@@ -17,6 +17,9 @@
         <!-- The standalone counter guide copies only Contracts and Shared. -->
         <ProjectReference Include="../Previews/Previews.csproj" OahuPreview="true" ReferenceOutputAssembly="false"
                           Condition="'$(Configuration)' == 'Debug' and Exists('../Previews/Previews.csproj')" />
+        <!-- Without ExcludeAssets, the app would generate Swift for the extension's contracts too. A copy of the app alone has no extension. -->
+        <ProjectReference Include="../ShareExtension/ShareExtension.csproj" IsAppExtension="true" ExcludeAssets="compile;runtime"
+                          Condition="Exists('../ShareExtension/ShareExtension.csproj')" />
         <OahuSwiftPackage Include="Screens" />
     </ItemGroup>
 </Project>

@@ -835,6 +835,59 @@ final class ReferenceAppTests: XCTestCase {
         XCTAssertTrue(app.buttons["Share task link"].waitForExistence(timeout: 5))
     }
 
+    // The share sheet runs the extension in a process of its own, where OahuSettled finds its field from UIKit's
+    // editing notifications and not from the application. The caret is what tells: a field it did not find still shows
+    // the settled text, with the caret at the end.
+    @MainActor
+    func testShareExtension() {
+        continueAfterFailure = false
+        let app = sampleApp()
+        app.launch()
+        defer { app.terminate() }
+        app.buttons["Projects"].firstMatch.tap()
+        app.buttons["Field guide"].tap()
+        app.buttons["Check the proof"].tap()
+        let share = app.buttons["Share task link"]
+        XCTAssertTrue(share.waitForExistence(timeout: 5))
+        share.tap()
+        // The sheet names an extension's cell after the app that holds it.
+        let cell = app.cells["ReferenceApp"].firstMatch
+        XCTAssertTrue(cell.waitForExistence(timeout: 15))
+        cell.tap()
+
+        let link = app.staticTexts["share.link"]
+        XCTAssertTrue(link.waitForExistence(timeout: 30))
+        XCTAssertTrue(link.wait(for: \.label, toEqual: "oahu-reference://task/studio-proof", timeout: 5))
+
+        func shows(_ field: XCUIElement, _ text: String, line: UInt = #line) {
+            let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", text), object: field)
+            XCTAssertEqual(XCTWaiter().wait(for: [shown], timeout: 5), .completed,
+                           "\(String(describing: field.value))", line: line)
+        }
+        let note = app.descendants(matching: .any)["share.note"].firstMatch
+        note.tap()
+        note.typeText("Read this")
+        shows(note, "Read this")
+
+        let label = app.textFields["Label"]
+        label.tap()
+        label.typeText("ab1c")
+        shows(label, "ABC")
+        let managed = app.staticTexts["share.managed"]
+        XCTAssertTrue(managed.wait(for: \.label, toEqual: "Managed: ABC", timeout: 5))
+        // The simulator can drop an arrow key, in a plain TextField too. More of them than letters reach the start.
+        for _ in 0..<8 { label.typeKey(.leftArrow, modifierFlags: []) }
+        label.typeText("x")
+        shows(label, "XABC")
+        label.typeText("y")
+        shows(label, "XYABC")
+        XCTAssertTrue(managed.wait(for: \.label, toEqual: "Managed: XYABC", timeout: 5))
+
+        app.buttons["Done"].tap()
+        XCTAssertTrue(link.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(share.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    }
+
     @MainActor
     func testWorkspaceDrawer() {
         continueAfterFailure = false
