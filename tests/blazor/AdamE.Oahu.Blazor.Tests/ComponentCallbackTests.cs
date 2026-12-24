@@ -508,6 +508,124 @@ public sealed class ComponentCallbackTests
         AssertNothingWrong(harness);
     }
 
+    // Each ancestor observes the event too, so it has a render of its own to come, which would render the child.
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    public void What_a_child_s_callback_threw_reaches_the_error_boundary_before_an_ancestor_renders(
+        int ancestors, bool returnsTask)
+    {
+        using var harness = new ComponentHarness();
+        var events = new EventSource<int>();
+        var thrown = new ArithmeticException();
+        var item = "a";
+        var renders = 0;
+        void Fail()
+        {
+            item = null!;
+            throw thrown;
+        }
+
+        var child = new Script
+        {
+            OnInitialized = component =>
+            {
+                if (returnsTask)
+                {
+                    component.ObserveEvents(events, async _ =>
+                    {
+                        Fail();
+                        await Task.Yield();
+                    });
+                }
+                else
+                {
+                    component.ObserveEvents(events, _ => Fail());
+                }
+            },
+            Text = () =>
+            {
+                renders++;
+                return item.Length.ToString();
+            },
+        };
+        var shown = child;
+        for (var i = 0; i < ancestors; i++)
+        {
+            var inner = shown;
+            shown = new Script
+            {
+                OnInitialized = component => component.ObserveEvents(events, static _ => { }),
+                Child = () => inner,
+            };
+        }
+
+        harness.Show(inErrorBoundary: true, shown);
+        using var console = new ConsoleOutput();
+
+        events.Publish(1);
+        harness.Pump.RunAll();
+
+        Assert.Same(thrown, Assert.Single(harness.Caught));
+        Assert.Equal(1, renders);
+        Assert.Single(shown.Renders);
+        Assert.Equal("", console.Error);
+        AssertNothingWrong(harness);
+    }
+
+    [Fact]
+    public void What_the_callbacks_of_two_siblings_threw_reaches_Blazor_in_their_order_and_before_either_renders()
+    {
+        using var harness = new ComponentHarness();
+        Exception[] thrown = [new ArithmeticException(), new TimeoutException()];
+        EventSource<int>[] events = [new(), new()];
+        Script Throwing(int index) => new()
+        {
+            OnInitialized = component => component.ObserveEvents(events[index], _ => throw thrown[index]),
+            Text = () => harness.Unhandled.Count.ToString(),
+        };
+        Script[] siblings = [Throwing(0), Throwing(1)];
+        harness.Show(siblings);
+
+        // The later sibling's callback throws first.
+        events[1].Publish(1);
+        events[0].Publish(1);
+        harness.Pump.RunAll();
+
+        Assert.Equal(thrown, harness.Unhandled);
+        Assert.All(siblings, static sibling => Assert.Equal(["0", "2"], sibling.Renders));
+        Assert.Empty(harness.Pump.Faults);
+    }
+
+    // As an app does that shows elsewhere on the page what its error boundary caught.
+    [Fact]
+    public void A_component_that_is_rendered_as_an_error_boundary_catches_does_not_render_again()
+    {
+        using var harness = new ComponentHarness();
+        var events = new EventSource<int>();
+        var state = new StateSource<int>(0);
+        var failing = new Script
+        {
+            OnInitialized = component => component.ObserveEvents(events, static _ => throw new ArithmeticException()),
+        };
+        var other = new Script
+        {
+            OnInitialized = component => component.ObserveState(state),
+            Text = () => $"{state.Current} {harness.Caught.Count}",
+        };
+        harness.OnCaught = harness.RenderParent;
+        harness.Show(inErrorBoundary: true, other, failing);
+
+        state.Set(1);
+        events.Publish(1);
+        harness.Pump.RunAll();
+
+        Assert.Single(harness.Caught);
+        Assert.Equal(["0 0", "1 1"], other.Renders);
+        AssertNothingWrong(harness);
+    }
+
     [Fact]
     public void A_component_that_survives_what_its_callback_threw_renders_once_after_it()
     {
