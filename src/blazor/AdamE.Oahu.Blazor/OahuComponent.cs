@@ -118,6 +118,12 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     private long _pendingSince;
     private bool _hasRendered;
 
+    // Of a follow-up render: whether the pending render is one, and whether one has run since a source last delivered or
+    // every state had the value it delivered. Of the component and not of each state: a child can set another state at
+    // each render, and one of them is always as delivered then.
+    private bool _followUpAsked;
+    private bool _followUpHasRun;
+
     // Null until Closed is first read, and never disposed: it owns no timer, and a method that is still running may
     // register on the token after the component has closed.
     private CancellationTokenSource? _closed;
@@ -456,6 +462,11 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     /// Nor does a value set again by the time the follow-up has rendered, which that render shows. If it is then changed
     /// back undelivered, as the first is, the component shows it until its next render.
     /// </para>
+    /// <para>
+    /// One follow-up runs, and no other until a source delivers or every state has the value it delivered, so that
+    /// follow-ups cannot go on for good. While one state never compares equal to what it delivered, the component thus
+    /// gets no further follow-up for its other states until a delivery.
+    /// </para>
     /// </remarks>
     Task IHandleAfterRender.OnAfterRenderAsync()
     {
@@ -475,24 +486,29 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
         return OnAfterRenderAsync(firstRender);
     }
 
-    // Every observation is asked, since each notes its own answer. An exception of a state's Current, or of its value's
-    // Equals, goes to Blazor as a source's OnError does, and that state asks for nothing.
+    // An exception of a state's Current, or of its value's Equals, goes to Blazor as a source's OnError does. That state
+    // asks for nothing, and is not known to have the value it delivered.
     private bool NeedsFollowUp()
     {
-        var needed = false;
+        var undelivered = false;
+        var failed = false;
         for (var i = 0; i < _observations.Count; i++)
         {
             try
             {
-                needed |= _observations[i].AskFollowUp();
+                undelivered |= _observations[i].HasUndeliveredValue();
             }
             catch (Exception exception)
             {
+                failed = true;
                 RequestDispatch(exception);
             }
         }
 
-        return needed;
+        if (!undelivered && !failed)
+            _followUpHasRun = false;
+        _followUpAsked = undelivered && !_followUpHasRun;
+        return _followUpAsked;
     }
 
     /// <summary>
@@ -627,8 +643,8 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
             return;
 
         _pendingRender = 0;
-        foreach (var observation in _observations)
-            observation.FollowUpRuns();
+        _followUpHasRun |= _followUpAsked;
+        _followUpAsked = false;
 
         try
         {
@@ -730,13 +746,9 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
         public abstract void Stop();
 
         /// <summary>
-        /// Whether the source has a value it has not delivered, and no follow-up render has run for that yet. Throws
-        /// what reading or comparing the value throws.
+        /// Whether the source has a value it has not delivered. Throws what reading or comparing the value throws.
         /// </summary>
-        public abstract bool AskFollowUp();
-
-        /// <summary>The render that was asked for runs now, so a follow-up asked for here has run.</summary>
-        public abstract void FollowUpRuns();
+        public abstract bool HasUndeliveredValue();
     }
 
     private sealed class Observation<TValue>(
@@ -756,13 +768,9 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
         // never undone. Neither needs a follow-up.
         private readonly IOahuState<TValue>? _state = source as IOahuState<TValue>;
 
-        // What the source replayed or delivered last. The source delivers nothing if its value goes back to it.
+        // What the state replayed or delivered last. The state delivers nothing if its value goes back to it. Any other
+        // source leaves it unset, so that what the source sent is not kept in memory.
         private TValue _delivered = default!;
-
-        // Of one follow-up. It runs once until the next delivery, or until the value is again the one delivered, so a
-        // state whose value never compares equal to what it delivered cannot keep the component rendering.
-        private bool _followUpAsked;
-        private bool _followUpHasRun;
 
         public void Subscribe()
         {
@@ -780,33 +788,19 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
             handle?.Dispose();
         }
 
-        public override bool AskFollowUp()
-        {
-            _followUpAsked = false;
-            if (_state is null)
-                return false;
-
-            // As an Oahu source compares the value with the one an observer received last.
-            if (EqualityComparer<TValue>.Default.Equals(_delivered, _state.Current))
-                _followUpHasRun = false;
-            else
-                _followUpAsked = !_followUpHasRun;
-            return _followUpAsked;
-        }
-
-        public override void FollowUpRuns()
-        {
-            _followUpHasRun |= _followUpAsked;
-            _followUpAsked = false;
-        }
+        // As an Oahu source compares the value with the one an observer received last.
+        public override bool HasUndeliveredValue() =>
+            _state is not null && !EqualityComparer<TValue>.Default.Equals(_delivered, _state.Current);
 
         public void OnNext(TValue value)
         {
-            _delivered = value;
-            _followUpAsked = false;
-            _followUpHasRun = false;
+            if (_state is not null)
+                _delivered = value;
             if (!_isSubscribed || IsStopped)
                 return;
+
+            component._followUpAsked = false;
+            component._followUpHasRun = false;
 
             try
             {
