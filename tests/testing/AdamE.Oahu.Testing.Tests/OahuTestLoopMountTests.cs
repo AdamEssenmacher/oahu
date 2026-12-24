@@ -283,29 +283,25 @@ public sealed class OahuTestLoopMountTests
         Assert.Throws<OahuFaultException>(test.Finish);
     }
 
-    // The drain that ends screen creation delivers a change whose observer faults the loop. Registration then refuses,
-    // and Mount closes the screen it created, which disposes the exporter and then owned. No mount is left open.
+    // The test loop issues mount IDs from long.MaxValue, so registration throws. Outside a native call Mount closes the
+    // screen it created at once, which disposes the exporter and then owned. No mount is left open.
     [Fact]
-    public void Mount_whose_screen_creation_faults_the_loop_disposes_owned_and_leaves_nothing_open()
+    public void Mount_whose_registration_fails_outside_a_native_call_disposes_owned_at_once_and_leaves_nothing_open()
     {
-        using var test = new OahuTestLoop();
-        var source = new StateSource<int>(0);
-        source.Subscribe(new Observer<int>(value =>
-        {
-            if (value == 1)
-                throw new FormatException("The observer broke.");
-        }));
-        source.Set(1);
+        using var test = new OahuTestLoop(long.MaxValue);
         var child = new Child();
         var owned = new Owned();
 
-        Assert.Throws<InvalidOperationException>(() => test.Mount<IChild>(child, owned));
+        Assert.Throws<OverflowException>(() => test.Mount<IChild>(child, owned));
 
         Assert.Equal(1, owned.Disposals);
+        Assert.Empty(test.Loop.OpenScreens);
+        test.RunPosted();
+        // The exporter is disposed: it reports the call as a fault and does not run the member, which would fail.
         child.Exporter!.Run(Child.Fails, []);
         Assert.Empty(test.TakeFailures());
         var fault = Assert.Throws<OahuFaultException>(test.Finish);
-        Assert.IsType<FormatException>(fault.InnerException);
+        Assert.Contains("after the exporter was disposed", fault.Message, StringComparison.Ordinal);
     }
 
     // The test loop issues mount IDs from long.MaxValue, so registration throws. Inside a native call the stand-in
@@ -367,6 +363,27 @@ public sealed class OahuTestLoopMountTests
         Assert.Equal(ChildExporter.ContractNativeName, taken.ContractName);
         Assert.Null(taken.MemberName);
         Assert.Equal(OahuMountState.Closed, mount.State);
+        test.Finish();
+    }
+
+    // The observer watches a state unrelated to the mount, and must not run inside the code that changed the state.
+    [Fact]
+    public void Mount_outside_a_native_call_does_not_deliver_the_changes_its_caller_made_before_it()
+    {
+        using var test = new OahuTestLoop();
+        var log = new List<string>();
+        var state = new StateSource<int>(0);
+        using var subscription = state.Subscribe(new Observer<int>(value => log.Add($"delivered {value}")));
+        log.Clear();
+
+        state.Set(1);
+        log.Add("set returned");
+        var mount = test.Mount<IChild>(new Child());
+        log.Add("mount returned");
+        test.RunPosted();
+
+        Assert.Equal(["set returned", "mount returned", "delivered 1"], log);
+        mount.Dispose();
         test.Finish();
     }
 
