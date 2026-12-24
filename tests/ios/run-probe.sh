@@ -288,10 +288,12 @@ if [[ -n $logs_its_stop ]]; then
     fi
     # The app hands the entry to the log daemon and does not wait for it, so the entry may not be in the log yet when
     # the app has ended. A read without it is therefore repeated for a while; a read that fails, or whose
-    # output is not JSON, is not.
+    # output is not JSON, is not. One read can take longer than the whole wait, so the wait is over only when a read that
+    # started after it has not found the entry.
     log_wait=30
     log_deadline=$((SECONDS + log_wait))
     while true; do
+        read_started=$SECONDS
         if ! bounded 120 xcrun simctl spawn "$device" log show --last 15m --style ndjson \
             --predicate "processID == $pid AND subsystem == \"com.adamessenmacher.oahu\" AND category == \"stop\"" \
             > "$work/log.txt" 2> "$work/log-errors.txt"; then
@@ -307,7 +309,7 @@ if [[ -n $logs_its_stop ]]; then
         if grep -qFx -e "$pass_line" <<< "$messages"; then
             break
         fi
-        if (( SECONDS >= log_deadline )); then
+        if (( read_started >= log_deadline )); then
             echo "$bundle_id ended with $pass_line, but after $log_wait seconds the unified log has no such entry from process $pid:" >&2
             cat "$work/log.txt" >&2
             exit 1
