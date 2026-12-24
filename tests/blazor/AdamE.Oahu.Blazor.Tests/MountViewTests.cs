@@ -328,6 +328,30 @@ public sealed class MountViewTests : IDisposable
         Assert.Empty(_harness.Unhandled);
     }
 
+    // The state is a stub that delivers inside the child's lifecycle method: after the parent's render was built, and
+    // before its after-render call.
+    [Fact]
+    public void A_delivery_inside_a_render_batch_renders_the_parent()
+    {
+        var state = new StubState();
+        var child = new Script { OnInitialized = _ => state.Observer!.OnNext(1) };
+        var parent = new Script
+        {
+            OnInitialized = component => component.ObserveState(state, value => _log.Add($"delivered {value}")),
+            OnAfterRender = _ => _log.Add("after render"),
+            Text = () => $"{state.Current}",
+            Child = () => child,
+        };
+
+        _harness.Show(parent);
+        Assert.Equal(["delivered 1", "after render"], Taken());
+        Assert.Equal(["0"], parent.Renders);
+
+        _harness.Pump.RunAll();
+        Assert.Equal(["after render"], Taken());
+        Assert.Equal(["0", "1"], parent.Renders);
+    }
+
     // A child's lifecycle method changes what the parent shows and mounts a book, after the parent's render was built.
     // The mount leaves the change to the next turn, which runs after the render batch.
     [Fact]
@@ -344,14 +368,16 @@ public sealed class MountViewTests : IDisposable
         };
         var parent = new Script
         {
-            OnInitialized = component => component.ObserveState(state),
+            OnInitialized = component => component.ObserveState(state, value => _log.Add($"delivered {value}")),
             Text = () => $"{state.Current}",
             Child = () => child,
         };
 
         _harness.Show(parent);
-        _harness.Pump.RunAll();
+        Assert.Empty(Taken());
 
+        _harness.Pump.RunAll();
+        Assert.Equal(["delivered 1"], Taken());
         Assert.Equal(["0", "1"], parent.Renders);
     }
 
