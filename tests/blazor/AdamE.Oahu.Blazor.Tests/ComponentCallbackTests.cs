@@ -328,6 +328,29 @@ public sealed class ComponentCallbackTests
         Assert.Equal(["0", "1", "0"], script.Renders);
     }
 
+    [Fact]
+    public void A_child_that_its_parent_s_render_shows_does_not_render_again_for_its_callback()
+    {
+        using var harness = new ComponentHarness();
+        var events = new EventSource<int>();
+        var heard = new List<int>();
+        var child = Hearing(events, heard);
+        var parent = new Script
+        {
+            OnInitialized = component => component.ObserveEvents(events, heard.Add),
+            Child = () => child,
+        };
+        harness.Show(parent);
+
+        events.Publish(1);
+        harness.Pump.RunAll();
+
+        Assert.Equal([1, 1], heard);
+        Assert.Equal(2, parent.Renders.Count);
+        Assert.Equal(2, child.Renders.Count);
+        Assert.Equal(1, harness.Pump.Scheduled);
+    }
+
     // The callback removes its own component, or another observer does before the drain ends.
     [Theory]
     [InlineData(false)]

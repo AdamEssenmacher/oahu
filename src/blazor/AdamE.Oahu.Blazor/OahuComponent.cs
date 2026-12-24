@@ -110,6 +110,9 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     // The number of the last render asked for, and of the one that is still to come, or 0.
     private long _renderRequests;
     private long _pendingRender;
+
+    // The host's Ending when the pending render was asked for.
+    private long _pendingSince;
     private bool _hasRendered;
 
     // Null until Closed is first read, and never disposed: it owns no timer, and a method that is still running may
@@ -455,9 +458,10 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     {
         if (_closing is null && _observations.Count > 0)
         {
-            // This render read the values of now, so one asked for earlier has nothing more to show, as when the
-            // parent's render at the end of a drain renders the component too. What can still change asks anew.
-            _pendingRender = 0;
+            // As when the parent's render at the end of a drain renders the component too. Any other pending render is
+            // kept: it can have been asked for after this one was built, as by a callback whose task ended in its batch.
+            if (IsPendingFromBeforeTheEnd)
+                _pendingRender = 0;
             if (NeedsFollowUp())
                 RequestRender();
         }
@@ -596,13 +600,22 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     // An observer calls it, where an exception is an Oahu fault, so neither this nor what it calls may throw.
     private void RequestRender()
     {
-        if (_pendingRender != 0)
+        // One from before this drain's end may be dropped once the component has rendered, so it cannot stand for this.
+        if (_pendingRender != 0 && !IsPendingFromBeforeTheEnd)
             return;
 
         var request = ++_renderRequests;
         if (TryRunAfterDrain(() => RenderPending(request)))
+        {
             _pendingRender = request;
+            _pendingSince = Initializer.Host!.Ending;
+        }
     }
+
+    // Whether the end of a drain runs, and the pending render was asked for before it began. A batch of renders is built
+    // and completed within that end, so one completed there was built after the request, and shows what it asked for.
+    private bool IsPendingFromBeforeTheEnd =>
+        Initializer.Host!.Ending is not 0 and var ending && _pendingSince != ending;
 
     private void RenderPending(long request)
     {
