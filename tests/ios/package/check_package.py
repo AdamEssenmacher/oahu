@@ -23,6 +23,8 @@ from xml.etree import ElementTree
 MODULES = ("OahuRuntime", "OahuSwiftUI")
 PROPS = "buildTransitive/AdamE.Oahu.iOS.props"
 TARGETS = "buildTransitive/AdamE.Oahu.iOS.targets"
+# What TARGETS imports from beside itself: the part the macOS host shares.
+SHARED_TARGETS = "buildTransitive/AdamE.Oahu.Apple.targets"
 # Each XCFramework's libraries: identifier, architectures and platform variant.
 SLICES = {
     "ios-arm64": (("arm64",), None),
@@ -177,8 +179,12 @@ def check(package_path):
 
         if TARGETS not in names:
             errors.append(f"Missing {TARGETS}.")
-        elif 'Name="_OahuRemoveEmbeddedSwiftFramework"' not in package.read(TARGETS).decode():
-            errors.append(f"{TARGETS} does not remove the app's copies of the Swift frameworks.")
+        elif "$(MSBuildThisFileDirectory)AdamE.Oahu.Apple.targets" not in package.read(TARGETS).decode():
+            errors.append(f"{TARGETS} does not import {SHARED_TARGETS}.")
+        if SHARED_TARGETS not in names:
+            errors.append(f"Missing {SHARED_TARGETS}.")
+        elif 'Name="_OahuRemoveEmbeddedSwiftFramework"' not in package.read(SHARED_TARGETS).decode():
+            errors.append(f"{SHARED_TARGETS} does not remove the app's copies of the Swift frameworks.")
 
         for module in MODULES:
             errors += check_framework(package, names, module, bundle_version)
