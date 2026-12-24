@@ -9,8 +9,8 @@ namespace AdamE.Oahu;
 /// <remarks>
 /// <para>
 /// Call <see cref="Initialize()"/> once on the main thread before any view model on that thread uses Oahu, typically
-/// in the app delegate's <c>FinishedLaunching</c> on iOS. It creates this process's <see cref="OahuLoop"/> for the main
-/// thread. The loop lives as long as the process and is never disposed.
+/// in the app delegate's <c>FinishedLaunching</c> on iOS, or its <c>DidFinishLaunching</c> on macOS. It creates this
+/// process's <see cref="OahuLoop"/> for the main thread. The loop lives as long as the process and is never disposed.
 /// </para>
 /// <para>
 /// The loop posts its work to the main dispatch queue, and never runs it inside the call that posts it. The host
@@ -45,7 +45,7 @@ public static partial class OahuScreens
     /// <remarks>
     /// Only one call may supply options, and it must be the one that creates the loop: the handlers are fixed for the
     /// life of the process. To make sure no earlier code created the loop with the defaults, call this first, in the
-    /// app delegate's <c>FinishedLaunching</c> on iOS.
+    /// app delegate's <c>FinishedLaunching</c> on iOS, or its <c>DidFinishLaunching</c> on macOS.
     /// </remarks>
     /// <param name="options">What the host does with failures and faults.</param>
     /// <exception cref="ArgumentNullException"><paramref name="options"/> is null.</exception>

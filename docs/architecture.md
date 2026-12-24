@@ -234,6 +234,20 @@ The scope's close disposes the view model first, if it is `IDisposable`, and the
 If the factory throws or returns null, the host closes the scope before the exception leaves, and what the close throws goes to `OnFailure`, with the name of the contract that was asked for.
 Otherwise the owner is the screen's `owned`, and the rules of the overload that takes `owned` apply.
 
+The [macOS host](../src/macos/AdamE.Oahu.macOS) is for AppKit apps, `net11.0-macos` on macOS 14 and later, and not for Mac Catalyst.
+Its C# is the iOS host's: both projects compile the files in [src/hosts/apple](../src/hosts/apple), which hold no conditional code, and each adds one file of its own, `ApplePlatform.cs`, with the platform's name and launch callback for messages and an alias for its view controller type.
+So the loop, the port, the provider lookup, containers, mounts, scopes and the rules for arguments, threads and ownership are as described above, and the public API differs in one type: `OahuContainer.ViewController` is an `NSViewController`, the screen's `NSHostingController`.
+No package ships it yet.
+What differs for an app is AppKit's:
+
+- **Launch.** The app calls `OahuScreens.Initialize` in its app delegate's `DidFinishLaunching`, after `NSApplication.Init`. The synchronization context that .NET for macOS gives the main thread stays, as on iOS.
+- **The window is the app's.** The host has no window type. The app makes an `NSWindow` from the container's view controller, shows it and closes it.
+- **Size.** The host sets no size. A window made from the controller opens at the content's minimum size, so for flexible content the app sets the window's content size, and the window keeps it. For content of a fixed size the window takes the content's size, whatever the app sets.
+- **Closing.** Closing the window does not close the screen: the app disposes the container. It can do so in its handler of the window's `willCloseNotification`, after the window has closed, or while it is open, with the same result. Within `Dispose` the native screen closes once, the port and the handle are released, subscriptions and running calls end, and `owned` is disposed last. The view controller lets go of the Swift model on a later pass of the main queue, though the app still holds the container and the window. Disposing the container does not close the window, which then shows nothing.
+- **Faults.** AppKit can catch an exception that leaves a callback of the main run loop, and the app then goes on. So the host never ends the process by throwing: a fault, a call to a disposed port and a failure inside the port each end it with `Environment.FailFast`, which aborts and writes the message to standard error.
+
+The [smoke app](../tests/macos/README.md) runs the iOS smoke app's checks on macOS, from the same files, and checks each of these window cases.
+
 ### The Swift fixed interface
 
 The [Swift package](../src/swift/OahuRuntime/Sources/OahuRuntime/OahuPort.swift) declares the port and the sink as Objective-C protocols. Their Objective-C names are fixed, because the .NET host binds them by those names. Both refine the `NSObject` protocol (`NSObjectProtocol` in Swift). Stream and member numbers are `Int32`; a message's bytes are a pointer and an `Int` length, valid only during the call. The length is never negative, and the pointer may be null only when the length is zero; a null pointer with a nonzero length is a fault. A member run awaited also carries the call's id, an `Int64` the connection gives it. The port answers true when the member's work was over when the call returned, and false when its `Task` is still running; then the sink's `complete` is called once with that id, in a later pass of the run loop, unless the screen's close begins or the loop ends first. The connection may ask the port to cancel such a call with its id while it waits; the port ignores an id that is not waiting, and the completion still follows. The three members are required, as the runtime ships in the iOS host package and the two are always one version.
@@ -768,8 +782,9 @@ The layers, in the order they are built. Each builds only on layers above it, th
 | Kotlin runtime | Kotlin | The Kotlin reader and writer, the fixed interface, the connection, events, keyed lists, awaited calls, the preview port, and the Compose library: the screen handle, the mount registry and `OahuMount`, text fields and colors |
 | Kotlin emitter | C# | The generated Kotlin model, codecs and screen provider for each contract |
 | Android host | C# | The binding of the fixed interface, the port, screen lookup, and showing a container or a mount in a .NET Android app |
+| macOS host | C# | The iOS host's code, built for a .NET macOS app, whose containers are `NSViewController`s |
 
-The first release targets iOS 17 and later. The iOS host carries no code for other Apple platforms; the SwiftUI library also has a container for macOS. Support for iOS 16, which an app opts in to, follows as a step of its own. On Android it targets Android 9, API level 28, and later. Android has the same three native layers as iOS: the Kotlin runtime, the Kotlin emitter and the Android host. The [Kotlin wire codecs](../src/android/oahu-runtime) depend only on the wire format and can be built in parallel with the other layers.
+The first release targets iOS 17 and later. The macOS host, which targets macOS 14 and later, is built from the same C# and the same SwiftUI library, which has a container for each. Support for iOS 16, which an app opts in to, follows as a step of its own. On Android it targets Android 9, API level 28, and later. Android has the same three native layers as iOS: the Kotlin runtime, the Kotlin emitter and the Android host. The [Kotlin wire codecs](../src/android/oahu-runtime) depend only on the wire format and can be built in parallel with the other layers.
 
 Four properties hold across the layers:
 
@@ -825,4 +840,4 @@ A host **must not**:
 
 ## Not part of this design yet
 
-Some things are expected to follow the first preview and are not designed here, among them adapters for Rx and DynamicData, services, and hosts for platforms other than iOS and Android. The [roadmap](roadmap.md#not-scheduled) keeps the list.
+Some things are expected to follow the first preview and are not designed here, among them adapters for Rx and DynamicData, services, and hosts for platforms other than iOS, macOS and Android. The [roadmap](roadmap.md#not-scheduled) keeps the list.

@@ -7,8 +7,8 @@ set -euo pipefail
 # run AdamE.Oahu.iOS.targets, the one file of src/ios that they read.
 # Disabling rename detection catches moves out of a watched directory.
 if git diff --quiet --no-renames "$1" HEAD -- . \
-    ':(exclude)src/android/' ':(exclude)src/hosts/' ':(exclude)src/ios/' ':(exclude)src/swift/' \
-    ':(exclude)tests/android/' ':(exclude)tests/ios/' ':(exclude)tests/swift/' \
+    ':(exclude)src/android/' ':(exclude)src/hosts/' ':(exclude)src/ios/' ':(exclude)src/macos/' ':(exclude)src/swift/' \
+    ':(exclude)tests/android/' ':(exclude)tests/ios/' ':(exclude)tests/macos/' ':(exclude)tests/swift/' \
     ':(exclude)samples/' ':(exclude)docs/' ':(exclude)README.md' ':(exclude)CONTRIBUTING.md' &&
     git diff --quiet --no-renames "$1" HEAD -- docs/contracts.md \
         src/ios/AdamE.Oahu.iOS/buildTransitive/AdamE.Oahu.iOS.targets; then

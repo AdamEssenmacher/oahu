@@ -42,6 +42,7 @@ internal static class HostLoopChecks
         passed &= await Check("TryPost never runs inline and keeps order", () => VerifyPostsAsync(host));
         passed &= await Check("a failure reaches OnFailure on the main thread, and code after await resumes there", () => VerifyFailuresAsync(failures));
         passed &= await ContainerChecks.RunAsync(failures);
+        passed &= await PlatformChecks.RunAsync(failures);
         passed &= await MountChecks.RunAsync(failures);
         return passed;
     }

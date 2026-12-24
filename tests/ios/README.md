@@ -14,6 +14,7 @@ See the [reference app acceptance checks](ReferenceApp/acceptance.md) for the gu
 ## Host smoke app
 
 The [smoke app](AdamE.Oahu.iOS.Smoke) checks the iOS host's port and sink, its main-thread loop, its containers and its mounts, the counterparts of the Android smoke app's checks.
+The [macOS smoke app](../macos/README.md#host-smoke-app) links these checks and most of the fixture, so run it too after changing them.
 
 The port checks run first, against a test-only Swift fixture in [Fixture](AdamE.Oahu.iOS.Smoke/Fixture). The app runs against the Swift runtime and Oahu's SwiftUI library as the `AdamE.Oahu.iOS` package ships them, the XCFrameworks [build-xcframeworks.sh](../../src/swift/build-xcframeworks.sh) builds, from the folder `OahuSwiftRuntimeFolder` names, as the job gives it; without the property, the build makes them under `obj/fixture/runtime`.
 The fixture with its screen providers is a framework of its own, which [build-fixture.sh](AdamE.Oahu.iOS.Smoke/Fixture/build-fixture.sh) compiles with `swiftc` from the frameworks' module interfaces and links against their binaries; it reaches the runtime's stream opener and a fault stop it can log through the runtime's `OahuTesting` SPI, which a client sees only when it imports the group.
