@@ -1,0 +1,62 @@
+@implements IDisposable
+
+@* The driver sees C# run by the ticks of a timer, by a click a component handles and by a callback from JavaScript,
+   then has it raise a fault with one of the two buttons, and looks at what is left. *@
+<button id="click" @onclick="() => _clicks++">Click</button>
+<p id="clicks">@_clicks</p>
+<button id="fault-in-turn" @onclick="FaultInTurn">Raise a fault in a delivery turn</button>
+<button id="fault-in-click" @onclick="FaultInClick">Raise a fault inside the click</button>
+<p id="component-on-fault">@_recorded</p>
+
+@code {
+    private static FaultPage? s_current;
+    private readonly StateSource<int> _source = new(0);
+    private Timer? _timer;
+    private int _clicks;
+    private int _ticks;
+    private int _callbacks;
+    private string? _recorded;
+
+    /// <summary>
+    /// The page's OnFault. It writes to the console, where the driver sees what came before it, to the page directly,
+    /// and then through the component.
+    /// </summary>
+    internal static void Record(Exception fault)
+    {
+        Console.WriteLine("OnFault ran");
+        Page.SetText("on-fault", "OnFault had " + fault.GetType().FullName);
+        if (s_current is { } page)
+        {
+            page._recorded = "OnFault ran";
+            page.StateHasChanged();
+        }
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+        s_current = this;
+        Page.KeepCallback(() => Page.SetText("ticks", "callback " + ++_callbacks));
+        _timer = new Timer(_ => Page.SetText("ticks", "tick " + ++_ticks), null, 0, 50);
+    }
+
+    private void FaultInTurn()
+    {
+        _source.Subscribe(new Observer<int>(static value =>
+        {
+            if (value != 0)
+                throw new TimeZoneNotFoundException("private");
+        }));
+        _source.Set(1);
+    }
+
+    // An observer hears the current value inside Subscribe, so the fault is raised there and nothing after it runs.
+    private void FaultInClick()
+    {
+        _source.Subscribe(new Observer<int>(static _ => throw new TimeZoneNotFoundException("private")));
+        Page.SetText("after-fault", "C# ran after the fault, in the click that raised it");
+    }
+
+    public void Dispose() => _timer?.Dispose();
+}

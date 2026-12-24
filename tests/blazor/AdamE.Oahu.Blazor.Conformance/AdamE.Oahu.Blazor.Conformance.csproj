@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk.BlazorWebAssembly">
+
+    <!-- The app that tests/blazor/run-conformance.sh publishes and loads in a browser. It is not in Oahu.slnx. -->
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <!-- JSImport's generated code needs it. -->
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <OverrideHtmlAssetPlaceholders>true</OverrideHtmlAssetPlaceholders>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="../../../src/blazor/AdamE.Oahu.Blazor/AdamE.Oahu.Blazor.csproj" />
+    </ItemGroup>
+
+</Project>
