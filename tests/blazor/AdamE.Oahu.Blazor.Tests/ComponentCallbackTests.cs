@@ -69,8 +69,7 @@ public sealed class ComponentCallbackTests
 
         Assert.Equal(["a", "b"], first);
         Assert.Empty(second);
-        // The source's release is posted work as both render first, so the second renders again too, with nothing new.
-        Assert.Equal((2, 2), (scripts[0].Renders.Count, scripts[1].Renders.Count));
+        Assert.Equal((2, 1), (scripts[0].Renders.Count, scripts[1].Renders.Count));
     }
 
     [Fact]
@@ -293,6 +292,36 @@ public sealed class ComponentCallbackTests
         state.Set(1);
         harness.RenderParent();
         state.Set(0);
+        harness.Pump.RunAll();
+
+        Assert.Empty(heard);
+        Assert.Equal(["0", "1", "0"], script.Renders);
+    }
+
+    [Fact]
+    public void A_value_that_a_callback_has_rendered_and_then_undoes_is_rendered_again()
+    {
+        using var harness = new ComponentHarness();
+        var events = new EventSource<int>();
+        var state = new StateSource<int>(0);
+        var heard = new List<int>();
+        var script = new Script
+        {
+            OnInitialized = component =>
+            {
+                component.ObserveState(state, heard.Add);
+                component.ObserveEvents(events, _ =>
+                {
+                    state.Set(1);
+                    component.Render();
+                    state.Set(0);
+                });
+            },
+            Text = () => state.Current.ToString(),
+        };
+        harness.Show(script);
+
+        events.Publish(1);
         harness.Pump.RunAll();
 
         Assert.Empty(heard);

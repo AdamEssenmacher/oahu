@@ -8,6 +8,9 @@ internal sealed class Script
 {
     internal Action<ScriptedComponent>? OnInitialized { get; init; }
 
+    /// <summary>Runs as Blazor sets the component's parameters, first and with each render of its parent.</summary>
+    internal Action? OnParametersSet { get; init; }
+
     /// <summary>The text of a render.</summary>
     internal Func<string> Text { get; init; } = static () => "";
 
@@ -93,6 +96,8 @@ internal sealed class ScriptedComponent : OahuComponent
         Script.Component = this;
         Script.OnInitialized?.Invoke(this);
     }
+
+    protected override void OnParametersSet() => Script.OnParametersSet?.Invoke();
 
     protected override bool ShouldRender() => Script.ShouldRender();
 
