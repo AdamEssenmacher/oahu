@@ -44,6 +44,7 @@ Each screen formats the start time in the device’s time zone. Open [Schedule](
 | [Contracts](../Contracts/Contracts.csproj) | Public interfaces and values that cross the seam |
 | [Shared](../Shared/Shared.csproj) | Ordinary .NET planner data, scheduling rules, JSON storage, view models, services and [adapters](adapters.md) |
 | [iOS](../iOS/ReferenceApp.csproj) and [Android](../Android/ReferenceApp.csproj) | Platform entry point, storage location, screen registration, native controls and presentation |
+| [ShareExtension](../ShareExtension/ShareExtension.csproj) and [ShareContracts](../ShareContracts/ShareContracts.csproj) | The iOS app's [share extension](links.md#write-a-note-in-the-ios-share-sheet), with a contract, a view model and a Swift package of its own |
 | [Shared.Tests](../Shared.Tests/Shared.Tests.csproj) | Desktop tests for the same library the mobile apps reference |
 
 Start an existing application at its domain boundary. The records and scheduling algorithm in [Planner.cs](../Shared/Planner/Planner.cs) have no Oahu or mobile dependencies. The view model maps them to editable and observable values. For an object that already raises property changes, see [Digest settings](adapters.md).
