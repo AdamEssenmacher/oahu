@@ -370,6 +370,27 @@ public sealed class OahuTestLoopMountTests
         test.Finish();
     }
 
+    // The observer watches a state unrelated to the mount, and must not run inside the code that changed the state.
+    [Fact]
+    public void Mount_outside_a_native_call_does_not_deliver_the_changes_its_caller_made_before_it()
+    {
+        using var test = new OahuTestLoop();
+        var log = new List<string>();
+        var state = new StateSource<int>(0);
+        using var subscription = state.Subscribe(new Observer<int>(value => log.Add($"delivered {value}")));
+        log.Clear();
+
+        state.Set(1);
+        log.Add("set returned");
+        var mount = test.Mount<IChild>(new Child());
+        log.Add("mount returned");
+        test.RunPosted();
+
+        Assert.Equal(["set returned", "mount returned", "delivered 1"], log);
+        mount.Dispose();
+        test.Finish();
+    }
+
     // RunAsNativeCall.
 
     [Fact]
