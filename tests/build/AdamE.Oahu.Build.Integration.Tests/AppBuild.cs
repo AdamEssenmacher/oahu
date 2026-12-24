@@ -62,9 +62,10 @@ internal sealed class AppBuild : IDisposable
     /// <param name="folder">The start of the name of the folder that holds the projects.</param>
     /// <param name="appFramework">The app's one <c>TargetFramework</c>, in place of <see cref="Framework"/>.</param>
     /// <param name="appProperties">More of the app's properties.</param>
+    /// <param name="macHost">The app has the build targets of AdamE.Oahu.macOS, in place of AdamE.Oahu.iOS's.</param>
     internal AppBuild(
         string contract = Counter, string? appItems = null, string? targetFrameworks = null, string? targetsIn = null,
-        string folder = "oahu-native-build R&D'é-", string? appFramework = null, string? appProperties = null)
+        string folder = "oahu-native-build R&D'é-", string? appFramework = null, string? appProperties = null, bool macHost = false)
     {
         _directory = Directory.CreateTempSubdirectory(folder);
         Directory.CreateDirectory(Path.Combine(Root, "Contracts"));
@@ -125,7 +126,7 @@ internal sealed class AppBuild : IDisposable
                 {appItems ?? """<OahuNativeLanguage Include="swift" Folder="Swift/Generated" Name="$(SwiftModule)" />"""}
               </ItemGroup>
               <Import Project="{Escaped(Beside("BuildTargets", "AdamE.Oahu.Build.targets"))}"{inFramework}/>
-              <Import Project="{Escaped(Beside("IosTargets", "AdamE.Oahu.iOS.targets"))}"{inFramework}/>
+              <Import Project="{Escaped(macHost ? Beside("MacTargets", "AdamE.Oahu.macOS.targets") : Beside("IosTargets", "AdamE.Oahu.iOS.targets"))}"{inFramework}/>
               <Target Name="AfterGeneration" AfterTargets="OahuGenerateNative" Condition="'$(DesignTimeBuild)' != 'true' and '@(OahuNativeLanguage)' != ''">
                 <WriteLinesToFile File="$(IntermediateOutputPath)after-generation" Lines="$([System.IO.File]::Exists('Swift/Generated/.oahu-generated'))" Overwrite="true" />
               </Target>
