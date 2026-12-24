@@ -38,6 +38,9 @@ internal sealed class ComponentHarness : IDisposable
     /// <summary>What reached the error boundary, if the components are shown in one.</summary>
     internal List<Exception> Caught { get; } = [];
 
+    /// <summary>Runs as an error boundary catches an exception, after it is added to <see cref="Caught"/>.</summary>
+    internal Action? OnCaught { get; set; }
+
     internal void Show(params Script[] scripts) => Show(inErrorBoundary: false, scripts);
 
     internal void Show(bool inErrorBoundary, params Script[] scripts)
@@ -83,7 +86,7 @@ internal sealed class ComponentHarness : IDisposable
                 {
                     builder.OpenComponent<Boundary>(0);
                     builder.SetKey(script);
-                    builder.AddAttribute(1, nameof(Boundary.Caught), harness.Caught);
+                    builder.AddAttribute(1, nameof(Boundary.Harness), harness);
                     builder.AddAttribute(2, nameof(Boundary.ChildContent), (RenderFragment)(inner => Add(inner, script)));
                     builder.CloseComponent();
                 }
@@ -106,11 +109,12 @@ internal sealed class ComponentHarness : IDisposable
     private sealed class Boundary : ErrorBoundaryBase
     {
         [Parameter]
-        public required List<Exception> Caught { get; set; }
+        public required ComponentHarness Harness { get; set; }
 
         protected override Task OnErrorAsync(Exception exception)
         {
-            Caught.Add(exception);
+            Harness.Caught.Add(exception);
+            Harness.OnCaught?.Invoke();
             return Task.CompletedTask;
         }
 
