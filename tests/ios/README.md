@@ -7,7 +7,7 @@ To run them locally, use Apple silicon with the .NET 11 SDK, the iOS workload, t
 
 ## Reference app
 
-[The reference app](../../samples/ReferenceApp/README.md) runs as a separate consumer. Run `bash tests/ios/ReferenceApp/check.sh` to build local packages or supply a flat directory of three candidate packages and their normalized version, for example `bash tests/ios/ReferenceApp/check.sh /tmp/candidates 1.2.0-preview.1`. The script uses an isolated copy and fresh package cache, compares the restored packages byte for byte, and checks the three embedded frameworks on simulator and device. XCUITest launches the installed simulator app by bundle ID and taps the real controls. The device publish checks compilation only.
+[The reference app](../../samples/ReferenceApp/README.md) runs as a separate consumer. Run `bash tests/ios/ReferenceApp/check.sh` to build local packages or supply a flat directory of three candidate packages and their normalized version, for example `bash tests/ios/ReferenceApp/check.sh /tmp/candidates 1.2.0-preview.1`. The script uses an isolated copy and fresh package cache, compares the restored packages byte for byte, and checks the four embedded frameworks and the share extension on simulator and device. XCUITest launches the installed simulator app by bundle ID and taps the real controls. The device publish checks compilation only.
 
 See the [reference app acceptance checks](ReferenceApp/acceptance.md) for the guide-to-test map, manual checks and candidate record.
 

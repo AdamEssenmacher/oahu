@@ -16,6 +16,16 @@ xcrun simctl openurl booted oahu-reference://task/studio-proof
 
 Try it with the app closed, then again from Explore. You should land on **Projects → Field guide → Check the proof**. Opening the same link twice should still take just one Back tap to reach Field guide.
 
+## Write a note in the iOS share sheet
+
+On iOS, choose **Share task link** and pick **ReferenceApp** in the row of apps. The sheet names an extension after its app. A sheet titled **Oahu note** opens over the task, in a process of its own. It shows the task’s link.
+
+1. Enter `ab1c` in **Label**. The field and **Managed** should both read `ABC`. C# makes letters capitals and refuses the digit.
+2. Move the caret to the start and enter `xy`. The field should read `XYABC`, with the caret still after the Y.
+3. Tap **Done**. The task is still open. Nothing was saved, and the next note starts empty.
+
+[ShareViewController](../ShareExtension/ShareViewController.cs) creates the screen and reads the link. [ShareNote](../ShareExtension/ShareNote.cs) implements the [contract](../ShareContracts/ShareNote.cs), and [ShareNoteViewModelScreen.swift](../ShareExtension/ShareScreens/Sources/ShareScreens/ShareNoteViewModelScreen.swift) draws it. If the shared item has no link, the screen says so. [Show an Oahu screen in an iOS app extension](../../../docs/app-extensions.md) covers the projects and the limits.
+
 ## Guard an edit
 
 1. Tap **Rename in place**, change the title and tap Back. Choose **Keep editing**. Your draft should still be there.
