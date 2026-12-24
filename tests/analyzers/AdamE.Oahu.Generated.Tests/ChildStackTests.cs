@@ -34,6 +34,24 @@ public sealed class ChildStackTests
         Assert.EndsWith("this file too.\n\n" + example, blazor, StringComparison.Ordinal);
     }
 
+    // The conformance app compiles these files. Only the last block is a part of a component.
+    [Fact]
+    public void Each_Razor_block_of_the_page_is_a_component_of_the_Blazor_conformance_app()
+    {
+        var root = typeof(ChildStackTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .Single(attribute => attribute.Key == "RepositoryRoot").Value!;
+        var blocks = PageBlocks.Of(Normalized(File.ReadAllText(Path.Combine(root, "docs", "child-screens.md"))), "razor");
+
+        Assert.Collection(
+            blocks,
+            block => Assert.Equal(Component("LibraryRoot"), block),
+            block => Assert.Equal(Component("LibraryView"), block),
+            block => Assert.StartsWith(block, Component("MixedPath"), StringComparison.Ordinal));
+
+        string Component(string name) => Normalized(File.ReadAllText(Path.Combine(
+            root, "tests", "blazor", "AdamE.Oahu.Blazor.Conformance", "ChildScreens", name + ".razor")));
+    }
+
     [Fact]
     public void A_pop_of_several_screens_closes_them_top_first_and_keeps_the_rest()
     {

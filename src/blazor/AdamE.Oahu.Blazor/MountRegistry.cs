@@ -24,6 +24,9 @@ internal sealed class MountRegistry(LoopInitializer initializer)
     // The number of the last mount that closed while a mount view used it.
     private long _lastHeld;
 
+    // The uses given back since the last drain ended, each by its mount. EndUses is scheduled while there is any.
+    private readonly List<Mounted> _returned = [];
+
     // Mount has started the loop before anything here needs its host.
     private BlazorMainThreadHost Host => initializer.Host!;
 
@@ -102,6 +105,27 @@ internal sealed class MountRegistry(LoopInitializer initializer)
         return mounted;
     }
 
+    // Runs EndUses at the end of a drain, after every component's render.
+    private void Return(Mounted mounted)
+    {
+        if (_returned.Count == 0 && !Host.TryRunAfterDrain(long.MaxValue, EndUses))
+            throw new InvalidOperationException("The .NET thread pool did not take the mount's work.");
+        _returned.Add(mounted);
+    }
+
+    // Every use ends before anything is disposed. A mount's scope can close a child's mount, and what the child owns is
+    // then disposed there, in its place in the scope, and is not held back for a use that is about to end too. The rest
+    // goes in the order the core closed the mounts, and not in the order Blazor removed their views.
+    private void EndUses()
+    {
+        Mounted[] returned = [.. _returned];
+        _returned.Clear();
+        foreach (var mounted in returned)
+            mounted.EndUse();
+        foreach (var mounted in returned.OrderBy(static mounted => mounted.HeldOrder))
+            mounted.DisposeHeld();
+    }
+
     private long Register(Mounted mounted)
     {
         var id = Interlocked.Increment(ref s_lastId);
@@ -160,30 +184,25 @@ internal sealed class MountRegistry(LoopInitializer initializer)
     /// </remarks>
     internal abstract class Mounted(MountRegistry registry, string contractName, IDisposable? owned) : IDisposable
     {
-        // Places at the end of a drain: after every component's render, and what is held back in the order the core
-        // closed the mounts, not in the order Blazor removed their views.
-        private const long FirstHeldOrder = long.MaxValue / 2;
-
         private IDisposable? _owned = owned;
         private int _uses;
-        private bool _held;
-        private long _order = long.MaxValue;
+
+        /// <summary>
+        /// The mount's place among those the core closed while a mount view used them. 0 if nothing is held back.
+        /// </summary>
+        internal long HeldOrder { get; private set; }
 
         internal void Take() => _uses++;
 
         /// <summary>
-        /// Ends a use at the end of a later drain. A mount view calls it as it lets go of the view model, which is
-        /// inside a render batch, and before Blazor disposes what the view showed.
+        /// Ends a use at the end of the drain that is running, or of the next one. A mount view calls it as it lets go of
+        /// the view model, which is inside a render batch, and before Blazor disposes what the view showed.
         /// </summary>
         /// <remarks>
-        /// Blazor disposes a removed component before its descendants, and all of them within one render batch, which
-        /// never spans two work items of the thread pool. So the batch is over when the drain ends.
+        /// Blazor disposes a removed component before its descendants, and all of them within one render batch. The call
+        /// that started the batch runs it to its end, so it is over before the drain runs its next action.
         /// </remarks>
-        internal void GiveBack()
-        {
-            if (!registry.Host.TryRunAfterDrain(_order, EndUse))
-                throw new InvalidOperationException("The .NET thread pool did not take the mount's work.");
-        }
+        internal void GiveBack() => registry.Return(this);
 
         /// <summary>The core's disposal of what the mount owns, the last step of its close.</summary>
         void IDisposable.Dispose()
@@ -195,16 +214,18 @@ internal sealed class MountRegistry(LoopInitializer initializer)
                 return;
             }
 
-            _held = true;
-            _order = FirstHeldOrder + ++registry._lastHeld;
+            HeldOrder = ++registry._lastHeld;
         }
 
-        private void EndUse()
+        internal void EndUse() => _uses--;
+
+        /// <summary>Disposes what was held back, if there is any and no use is left.</summary>
+        internal void DisposeHeld()
         {
-            if (--_uses > 0 || !_held)
+            if (_uses > 0 || HeldOrder == 0)
                 return;
 
-            _held = false;
+            HeldOrder = 0;
             try
             {
                 DisposeOwned();

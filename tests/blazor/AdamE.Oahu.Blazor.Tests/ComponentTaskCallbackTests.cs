@@ -229,6 +229,137 @@ public sealed class ComponentTaskCallbackTests
         };
     }
 
+    // The dialog's OnClosed ends the task inside the batch that renders the component without it, and before the
+    // component's after-render call. Outside a drain, the component's own code closes it.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_task_that_ends_in_the_batch_of_the_component_s_render_is_rendered(bool outsideDrain)
+    {
+        using var harness = new ComponentHarness();
+        var events = new EventSource<int>();
+        var open = new StateSource<bool>(false);
+        var closed = new TaskCompletionSource();
+        var message = "";
+        var dialog = new Script { OnClosed = closed.SetResult };
+        var script = new Script
+        {
+            OnInitialized = component =>
+            {
+                if (!outsideDrain)
+                    component.ObserveState(open);
+                component.ObserveEvents(events, async _ =>
+                {
+                    open.Set(true);
+                    await closed.Task;
+                    message = "done";
+                });
+            },
+            Text = () => message,
+            Child = () => open.Current ? dialog : null,
+        };
+        harness.Show(script);
+        events.Publish(1);
+        harness.Pump.RunAll();
+        Assert.NotNull(dialog.Component);
+
+        open.Set(false);
+        if (outsideDrain)
+            script.Component!.Render();
+        harness.Pump.RunAll();
+
+        Assert.Equal(["", "", "", "done"], script.Renders);
+        AssertNoFault(harness);
+    }
+
+    [Fact]
+    public void A_task_that_a_sibling_s_after_render_ends_is_rendered()
+    {
+        using var harness = new ComponentHarness();
+        var events = new EventSource<int>();
+        var gate = new TaskCompletionSource();
+        var message = "";
+        var ends = false;
+        var sibling = new Script
+        {
+            OnAfterRender = _ =>
+            {
+                if (ends)
+                    gate.TrySetResult();
+            },
+        };
+        var script = new Script
+        {
+            OnInitialized = component => component.ObserveEvents(events, async _ =>
+            {
+                await gate.Task;
+                message = "done";
+            }),
+            Text = () => message,
+        };
+        harness.Show(sibling, script);
+        events.Publish(1);
+        harness.Pump.RunAll();
+
+        ends = true;
+        harness.RenderParent();
+        harness.Pump.RunAll();
+
+        Assert.Equal(["", "", "", "done"], script.Renders);
+        AssertNoFault(harness);
+    }
+
+    // The child has a render pending from its delivery, which the parent's render makes needless, and then its task ends.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_task_that_ends_while_an_older_render_is_pending_is_rendered(bool fails)
+    {
+        using var harness = new ComponentHarness();
+        var events = new EventSource<int>();
+        var gate = new TaskCompletionSource();
+        var error = new ArithmeticException();
+        var message = "";
+        var child = new Script
+        {
+            OnInitialized = component => component.ObserveEvents(events, async _ =>
+            {
+                try
+                {
+                    await gate.Task;
+                }
+                finally
+                {
+                    message = "done";
+                }
+            }),
+            Text = () => message,
+        };
+        var ends = false;
+        var parent = new Script
+        {
+            OnInitialized = component => component.ObserveEvents(events, _ => ends = true),
+            Child = () => child,
+            OnAfterRender = _ =>
+            {
+                if (!ends)
+                    return;
+                if (fails)
+                    gate.TrySetException(error);
+                else
+                    gate.TrySetResult();
+            },
+        };
+        harness.Show(parent);
+
+        events.Publish(1);
+        harness.Pump.RunAll();
+
+        Assert.Equal(["", "", "done"], child.Renders);
+        Assert.Equal(fails ? [error] : [], harness.Unhandled);
+        AssertNoFault(harness);
+    }
+
     [Fact]
     public void A_task_that_had_ended_as_it_was_returned_gives_one_render()
     {

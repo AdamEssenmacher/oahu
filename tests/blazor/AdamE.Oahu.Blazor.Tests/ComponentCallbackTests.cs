@@ -69,8 +69,7 @@ public sealed class ComponentCallbackTests
 
         Assert.Equal(["a", "b"], first);
         Assert.Empty(second);
-        // The source's release is posted work as both render first, so the second renders again too, with nothing new.
-        Assert.Equal((2, 2), (scripts[0].Renders.Count, scripts[1].Renders.Count));
+        Assert.Equal((2, 1), (scripts[0].Renders.Count, scripts[1].Renders.Count));
     }
 
     [Fact]
@@ -299,6 +298,59 @@ public sealed class ComponentCallbackTests
         Assert.Equal(["0", "1", "0"], script.Renders);
     }
 
+    [Fact]
+    public void A_value_that_a_callback_has_rendered_and_then_undoes_is_rendered_again()
+    {
+        using var harness = new ComponentHarness();
+        var events = new EventSource<int>();
+        var state = new StateSource<int>(0);
+        var heard = new List<int>();
+        var script = new Script
+        {
+            OnInitialized = component =>
+            {
+                component.ObserveState(state, heard.Add);
+                component.ObserveEvents(events, _ =>
+                {
+                    state.Set(1);
+                    component.Render();
+                    state.Set(0);
+                });
+            },
+            Text = () => state.Current.ToString(),
+        };
+        harness.Show(script);
+
+        events.Publish(1);
+        harness.Pump.RunAll();
+
+        Assert.Empty(heard);
+        Assert.Equal(["0", "1", "0"], script.Renders);
+    }
+
+    [Fact]
+    public void A_child_that_its_parent_s_render_shows_does_not_render_again_for_its_callback()
+    {
+        using var harness = new ComponentHarness();
+        var events = new EventSource<int>();
+        var heard = new List<int>();
+        var child = Hearing(events, heard);
+        var parent = new Script
+        {
+            OnInitialized = component => component.ObserveEvents(events, heard.Add),
+            Child = () => child,
+        };
+        harness.Show(parent);
+
+        events.Publish(1);
+        harness.Pump.RunAll();
+
+        Assert.Equal([1, 1], heard);
+        Assert.Equal(2, parent.Renders.Count);
+        Assert.Equal(2, child.Renders.Count);
+        Assert.Equal(1, harness.Pump.Scheduled);
+    }
+
     // The callback removes its own component, or another observer does before the drain ends.
     [Theory]
     [InlineData(false)]
@@ -387,6 +439,68 @@ public sealed class ComponentCallbackTests
         Assert.Equal(2, script.Renders.Count);
         Assert.Empty(harness.Pump.Faults);
         Assert.Null(harness.Initializer.Loop!.GetFirstFault());
+    }
+
+    // Whichever callback asked for the render, the state that the one that throws leaves cannot be rendered.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void What_a_callback_threw_reaches_the_error_boundary_before_a_render_that_would_throw(int throwing)
+    {
+        using var harness = new ComponentHarness();
+        var events = new EventSource<int>();
+        var thrown = new ArithmeticException();
+        var item = "a";
+        var renders = 0;
+        harness.Show(inErrorBoundary: true, new Script
+        {
+            OnInitialized = component => component.ObserveEvents(events, value =>
+            {
+                if (value != throwing)
+                    return;
+                item = null!;
+                throw thrown;
+            }),
+            Text = () =>
+            {
+                renders++;
+                return item.Length.ToString();
+            },
+        });
+        using var console = new ConsoleOutput();
+
+        events.Publish(1);
+        events.Publish(2);
+        harness.Pump.RunAll();
+
+        Assert.Same(thrown, Assert.Single(harness.Caught));
+        Assert.Equal(1, renders);
+        Assert.Equal("", console.Error);
+        AssertNothingWrong(harness);
+    }
+
+    [Fact]
+    public void A_component_that_survives_what_its_callback_threw_renders_once_after_it()
+    {
+        using var harness = new ComponentHarness();
+        var events = new EventSource<int>();
+        var script = new Script
+        {
+            OnInitialized = component => component.ObserveEvents(events, static value =>
+            {
+                if (value == 2)
+                    throw new ArithmeticException();
+            }),
+            Text = () => harness.Unhandled.Count.ToString(),
+        };
+        harness.Show(script);
+
+        events.Publish(1);
+        events.Publish(2);
+        harness.Pump.RunAll();
+
+        Assert.Equal(["0", "1"], script.Renders);
+        Assert.Empty(harness.Pump.Faults);
     }
 
     [Fact]

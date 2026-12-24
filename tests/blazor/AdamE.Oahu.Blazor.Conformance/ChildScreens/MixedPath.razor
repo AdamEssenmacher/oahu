@@ -1,0 +1,15 @@
+@foreach (var id in Model.Path.Current)
+{
+    <div @key="id">
+        <OahuMountView TContract="IBookViewModel" Id="id" Context="book">
+            <BookView Model="book" />
+        </OahuMountView>
+        <OahuMountView TContract="IAuthorViewModel" Id="id" Context="author">
+            <AuthorView Model="author" />
+        </OahuMountView>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public required ILibraryViewModel Model { get; set; }
+}

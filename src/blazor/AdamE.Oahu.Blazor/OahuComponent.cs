@@ -59,10 +59,10 @@ namespace AdamE.Oahu;
 /// <b>When it renders.</b> Sources that change together are delivered together, and the component then renders once,
 /// after the delivery, however many of them it observes. Components that change together render in the order they were
 /// created, so a parent renders before its children, and a child that the parent then leaves out does not render.
-/// Blazor also renders it as it renders any component, such as after one of its own event handlers. If Blazor renders
-/// it while the loop has work waiting, it renders once more when that work has run, because the render can show a value
-/// that is changed back before the delivery, and a change that is undone is not delivered.
-/// <see cref="ComponentBase.ShouldRender"/> applies as usual.
+/// Blazor also renders it as it renders any component, such as after one of its own event handlers. Such a render can
+/// show a value that is not delivered yet. If the value is then changed back, nothing is delivered, so the component
+/// renders once more when the loop has run the work it has waiting. <see cref="ComponentBase.ShouldRender"/> applies as
+/// usual.
 /// </para>
 /// <para>
 /// <b>When the parent changes the model.</b> The component goes on observing the sources it was given first, whatever
@@ -82,18 +82,21 @@ namespace AdamE.Oahu;
 /// nothing checks for it.
 /// </para>
 /// <para>
-/// <b>What throws.</b> What the component throws as it renders, or in a callback, goes to the enclosing error
-/// boundary, or to Blazor's handling of an unhandled exception if there is none, as for any component. It is not an
-/// Oahu fault, and other components go on. If the component has closed before Blazor could be told what a callback
-/// threw, the exception's type is written to standard error, for which Blazor shows its error UI.
+/// <b>What throws.</b> What the component throws as it renders, or in a callback, goes to the enclosing error boundary,
+/// or to Blazor's handling of an unhandled exception if there is none, as for any component. It is not an Oahu fault,
+/// and other components go on. What a callback throws goes there before the component's own render. If the component
+/// has closed before Blazor could be told what a callback threw, the exception's type is written to standard error, for
+/// which Blazor shows its error UI.
 /// </para>
 /// </remarks>
 public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncDisposable
 {
     private static long s_created;
 
-    // The place of the component's render among those at the end of a drain. Blazor creates a parent before its children.
-    private readonly long _order = Interlocked.Increment(ref s_created);
+    // The component's place at the end of a drain, of two: its exceptions are at this one and its render at the next, so
+    // that Blazor has a callback's exception before a render can throw another for the state it left. Blazor creates a
+    // parent before its children, so an ancestor's are before both.
+    private readonly long _order = Interlocked.Add(ref s_created, 2);
 
     // In the order observed. Holds a source while it is being subscribed to as well.
     private readonly List<Observation> _observations = [];
@@ -110,6 +113,9 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     // The number of the last render asked for, and of the one that is still to come, or 0.
     private long _renderRequests;
     private long _pendingRender;
+
+    // The host's Ending when the pending render was asked for.
+    private long _pendingSince;
     private bool _hasRendered;
 
     // Null until Closed is first read, and never disposed: it owns no timer, and a method that is still running may
@@ -436,23 +442,30 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     }
 
     /// <summary>
-    /// Asks for another render if this one can have shown a change that is not delivered yet, and then does what
+    /// Asks for a follow-up render if a state the component observes has a value it has not delivered, and then does what
     /// <see cref="ComponentBase"/> does. Blazor calls it after every render, whatever caused it.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// Implemented here, and not as an override of <see cref="ComponentBase.OnAfterRender"/>, which a subclass can
     /// override without calling the base. The request comes first, so that a method that throws does not lose it.
+    /// </para>
+    /// <para>
+    /// Only the values now and those delivered are known, and not what the render read. So a value that was rendered and
+    /// changed back before this call, as by another component's lifecycle method in the same batch, asks for nothing.
+    /// Nor does a value set again by the time the follow-up has rendered, which that render shows. If it is then changed
+    /// back undelivered, as the first is, the component shows it until its next render.
+    /// </para>
     /// </remarks>
     Task IHandleAfterRender.OnAfterRenderAsync()
     {
-        // The source delivers nothing if the value goes back to the one it delivered last, and this render would stay.
-        // A keyed list delivers every operation, so it needs no correction, but it is not told apart here.
         if (_closing is null && _observations.Count > 0)
         {
-            // This render read the values of now, so one asked for earlier has nothing more to show, as when the
-            // parent's render at the end of a drain renders the component too. What can still change asks anew.
-            _pendingRender = 0;
-            if (Initializer.Host!.HasPostedWork)
+            // As when the parent's render at the end of a drain renders the component too. Any other pending render is
+            // kept: it can have been asked for after this one was built, as by a callback whose task ended in its batch.
+            if (IsPendingFromBeforeTheEnd)
+                _pendingRender = 0;
+            if (NeedsFollowUp())
                 RequestRender();
         }
 
@@ -460,6 +473,26 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
         _hasRendered = true;
         OnAfterRender(firstRender);
         return OnAfterRenderAsync(firstRender);
+    }
+
+    // Every observation is asked, since each notes its own answer. An exception of a state's Current, or of its value's
+    // Equals, goes to Blazor as a source's OnError does, and that state asks for nothing.
+    private bool NeedsFollowUp()
+    {
+        var needed = false;
+        for (var i = 0; i < _observations.Count; i++)
+        {
+            try
+            {
+                needed |= _observations[i].AskFollowUp();
+            }
+            catch (Exception exception)
+            {
+                RequestDispatch(exception);
+            }
+        }
+
+        return needed;
     }
 
     /// <summary>
@@ -570,13 +603,22 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     // An observer calls it, where an exception is an Oahu fault, so neither this nor what it calls may throw.
     private void RequestRender()
     {
-        if (_pendingRender != 0)
+        // One from before this drain's end may be dropped once the component has rendered, so it cannot stand for this.
+        if (_pendingRender != 0 && !IsPendingFromBeforeTheEnd)
             return;
 
         var request = ++_renderRequests;
-        if (TryRunAfterDrain(() => RenderPending(request)))
+        if (TryRunAfterDrain(_order + 1, () => RenderPending(request)))
+        {
             _pendingRender = request;
+            _pendingSince = Initializer.Host!.Ending;
+        }
     }
+
+    // Whether the end of a drain runs, and the pending render was asked for before it began. A batch of renders is built
+    // and completed within that end, so one completed there was built after the request, and shows what it asked for.
+    private bool IsPendingFromBeforeTheEnd =>
+        Initializer.Host!.Ending is not 0 and var ending && _pendingSince != ending;
 
     private void RenderPending(long request)
     {
@@ -585,6 +627,8 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
             return;
 
         _pendingRender = 0;
+        foreach (var observation in _observations)
+            observation.FollowUpRuns();
 
         try
         {
@@ -619,7 +663,7 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     // Blazor shows the error by rendering an error boundary, so it is not told inside the observer's call.
     private void RequestDispatch(Exception error)
     {
-        if (!TryRunAfterDrain(Dispatch))
+        if (!TryRunAfterDrain(_order, Dispatch))
             Dispatch();
 
         void Dispatch()
@@ -633,12 +677,12 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     }
 
     // An observation exists only once Initializer has started, so there is a host.
-    private bool TryRunAfterDrain(Action action)
+    private bool TryRunAfterDrain(long order, Action action)
     {
         Exception refusal;
         try
         {
-            if (Initializer.Host!.TryRunAfterDrain(_order, action))
+            if (Initializer.Host!.TryRunAfterDrain(order, action))
                 return true;
             refusal = new InvalidOperationException("The .NET thread pool did not take the component's work.");
         }
@@ -684,6 +728,15 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
         /// throws.
         /// </summary>
         public abstract void Stop();
+
+        /// <summary>
+        /// Whether the source has a value it has not delivered, and no follow-up render has run for that yet. Throws
+        /// what reading or comparing the value throws.
+        /// </summary>
+        public abstract bool AskFollowUp();
+
+        /// <summary>The render that was asked for runs now, so a follow-up asked for here has run.</summary>
+        public abstract void FollowUpRuns();
     }
 
     private sealed class Observation<TValue>(
@@ -698,6 +751,18 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
         // Until Subscribe has returned, what the source sends is its replay, and the component's first render follows. A
         // stream of events sends nothing then.
         private bool _isSubscribed;
+
+        // Null for a keyed list, which delivers every operation, also one that undoes another, and for events, which are
+        // never undone. Neither needs a follow-up.
+        private readonly IOahuState<TValue>? _state = source as IOahuState<TValue>;
+
+        // What the source replayed or delivered last. The source delivers nothing if its value goes back to it.
+        private TValue _delivered = default!;
+
+        // Of one follow-up. It runs once until the next delivery, or until the value is again the one delivered, so a
+        // state whose value never compares equal to what it delivered cannot keep the component rendering.
+        private bool _followUpAsked;
+        private bool _followUpHasRun;
 
         public void Subscribe()
         {
@@ -715,13 +780,34 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
             handle?.Dispose();
         }
 
+        public override bool AskFollowUp()
+        {
+            _followUpAsked = false;
+            if (_state is null)
+                return false;
+
+            // As an Oahu source compares the value with the one an observer received last.
+            if (EqualityComparer<TValue>.Default.Equals(_delivered, _state.Current))
+                _followUpHasRun = false;
+            else
+                _followUpAsked = !_followUpHasRun;
+            return _followUpAsked;
+        }
+
+        public override void FollowUpRuns()
+        {
+            _followUpHasRun |= _followUpAsked;
+            _followUpAsked = false;
+        }
+
         public void OnNext(TValue value)
         {
+            _delivered = value;
+            _followUpAsked = false;
+            _followUpHasRun = false;
             if (!_isSubscribed || IsStopped)
                 return;
 
-            // First, so that the render asked for after it shows the error boundary, if there is one, and not this
-            // component.
             try
             {
                 if (callback is not null)

@@ -24,14 +24,25 @@ namespace AdamE.Oahu;
 /// <para>
 /// <b>What it finds.</b> It looks the ID up when it is first given it, and again when <see cref="Id"/> changes. If the
 /// ID names no open mount of this page, or a mount of another contract, it renders nothing and throws nothing. So where
-/// the mounts of one path have several contracts, put one mount view for each contract on the same ID: the one whose
-/// contract it is shows it.
+/// the mounts of one path have several contracts, put one mount view for each contract on the same ID, in an element
+/// that has the ID as its key. The view whose contract it is shows it:
 /// </para>
+/// <code>
+/// &lt;div @key="id"&gt;
+///     &lt;OahuMountView TContract="IBookViewModel" Id="id" Context="book"&gt;
+///         &lt;BookView Model="book" /&gt;
+///     &lt;/OahuMountView&gt;
+///     &lt;OahuMountView TContract="IAuthorViewModel" Id="id" Context="author"&gt;
+///         &lt;AuthorView Model="author" /&gt;
+///     &lt;/OahuMountView&gt;
+/// &lt;/div&gt;
+/// </code>
 /// <para>
 /// <b>When the ID changes.</b> The content is keyed by the ID, so Blazor disposes the components that showed the old view
 /// model and creates new ones. The components in the content need no <c>@key</c> of their own for the model. In a loop
-/// from which an entry before the last can be removed, set <c>@key="id"</c> on the mount view, as for any row, so that
-/// the entries after it keep their components.
+/// from which an entry before the last can be removed, set <c>@key="id"</c> once for each entry, as for any row, so
+/// that the entries after it keep their components: on the mount view, or on the element around the views if an entry
+/// has several. Blazor refuses siblings with the same key.
 /// </para>
 /// <para>
 /// <b>When the mount closes.</b> A view that has found its view model goes on showing it, also after the mount has
