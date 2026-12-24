@@ -128,16 +128,11 @@ struct MountViewTests {
         let stage = Stage(mounted.id, filler: 60)
         #expect(await stage.settle { mounted.log.last == "A" })
         OahuMounts.unregister(mounted.id)
-        stage.state.scrollTarget = 59
-        #if canImport(UIKit)
+        #expect(stage.scroll(toRow: 60))
         #expect(await stage.settle { mounted.log.events.last == DrawLog.left })
-        #else
-        // The list in this window does not scroll on macOS, so there the placement never leaves.
-        await stage.settle()
-        #endif
-        // Back to the placement's own row. The first filler row at the top leaves the placement above the list's edge,
-        // in view only where the device's safe area insets the list, as an iPhone's does and an iPad's does not.
-        stage.state.scrollTarget = mounted.id
+        // Back to the placement's own row, not the one below it: that one at the top leaves the placement above the
+        // list's edge, in view only where a safe area insets the list, as on an iPhone and not on an iPad.
+        #expect(stage.scroll(toRow: 0))
         await stage.settle()
         mounted.preview.setTitle("B")
         #expect(await stage.settle { mounted.log.last == "B" })
