@@ -130,7 +130,25 @@ A component observes the path and puts a mount view for each ID on the page. The
 }
 ```
 
-This page draws every open book. To draw only the top one, use one mount view with the last ID: when the ID changes, the mount view makes new components for the new book. A path can mix contracts. Put one mount view for each contract on the same ID, and the one whose contract it is shows it. Where a book can be removed from the middle of the path, set `@key="id"` on the mount view, so that the books after it keep their components. The browser's own back button is not connected to the path: Oahu has no part in the page's address.
+This page draws every open book. To draw only the top one, use one mount view with the last ID: when the ID changes, the mount view makes new components for the new book. Where a book can be removed from the middle of the path, set `@key="id"` on the mount view, so that the books after it keep their components.
+
+A path can mix contracts. Put one mount view for each contract on the same ID, and the one whose contract it is shows it. The key then goes on an element around them, because Blazor refuses siblings with the same key:
+
+```razor
+@foreach (var id in Model.Path.Current)
+{
+    <div @key="id">
+        <OahuMountView TContract="IBookViewModel" Id="id" Context="book">
+            <BookView Model="book" />
+        </OahuMountView>
+        <OahuMountView TContract="IAuthorViewModel" Id="id" Context="author">
+            <AuthorView Model="author" />
+        </OahuMountView>
+    </div>
+}
+```
+
+The browser's own back button is not connected to the path: Oahu has no part in the page's address.
 
 ## How the stack behaves
 

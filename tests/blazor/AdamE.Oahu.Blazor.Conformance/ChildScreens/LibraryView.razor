@@ -1,0 +1,16 @@
+@inherits OahuComponent
+
+<button @onclick="@(() => Model.Open("Emma"))">Open a book</button>
+<button @onclick="() => Model.PopTo(Model.Path.Current.Count - 1)">Go back</button>
+@foreach (var id in Model.Path.Current)
+{
+    <OahuMountView TContract="IBookViewModel" Id="id" Context="book">
+        <BookView Model="book" />
+    </OahuMountView>
+}
+
+@code {
+    [Parameter, EditorRequired] public required ILibraryViewModel Model { get; set; }
+
+    protected override void OnInitialized() => Observe(Model.Path);
+}

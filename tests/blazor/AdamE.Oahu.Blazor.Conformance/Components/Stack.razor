@@ -3,7 +3,7 @@
 
 @* The library of docs/child-screens.md, mounted as a page's first screen, and its stack of books. *@
 <OahuMountView TContract="ILibraryViewModel" Id="_library.Id" Context="library">
-    <LibraryView Model="library" />
+    <StackLibrary Model="library" />
 </OahuMountView>
 <button id="change-title" @onclick="() => _book!.Rename()">Change the book's title</button>
 <button id="stack-log" @onclick="() => { }">@string.Join(", ", _log)</button>

@@ -6,7 +6,7 @@
 @foreach (var id in Model.Path.Current)
 {
     <OahuMountView TContract="IBookViewModel" Id="id" Context="book">
-        <BookView Model="book" />
+        <StackBook Model="book" />
     </OahuMountView>
 }
 

@@ -1,0 +1,12 @@
+@implements IDisposable
+
+<OahuMountView TContract="ILibraryViewModel" Id="_library.Id" Context="library">
+    <LibraryView Model="library" />
+</OahuMountView>
+
+@code {
+    private readonly OahuMount _library = OahuScreens.Mount<ILibraryViewModel>(scope =>
+        new Library(scope, title => OahuScreens.Mount<IBookViewModel>(new Book(title))));
+
+    public void Dispose() => _library.Dispose();
+}
