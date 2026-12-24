@@ -12,7 +12,8 @@ unset PROBE_TIMEOUT_SECONDS
 
 # A launch prints its process ID and the pass line and ends, or, for the app argument stall, does not end within any
 # limit used here. A read of the unified log gives what LOG says: the stop's entry, only from the third read on, another
-# stop's entry, or a failure. It gives an entry only to a read that asks for the launch's process.
+# stop's entry, a failure, or first an entry that is cut short and then the whole one. It gives an entry only to a read
+# that asks for the launch's process.
 cat > "$fixture/xcrun" <<'SH'
 #!/usr/bin/env bash
 echo "$*" >> "$CALLS"
@@ -25,6 +26,7 @@ elif [[ $2 == spawn ]]; then
     case ${LOG-} in
         late) if (( $(grep -c '^simctl spawn' "$CALLS") < 3 )); then message=; fi ;;
         other) message='PASS stand-in, but another' ;;
+        truncated) if (( $(grep -c '^simctl spawn' "$CALLS") < 2 )); then echo '{"eventMessage":"PASS sta'; exit; fi ;;
         fails) echo 'log: no store' >&2; exit 1 ;;
     esac
     if [[ -n $message && $* == *'processID == 4242 AND '* ]]; then echo "{\"eventMessage\":\"$message\"}"; fi
@@ -79,6 +81,8 @@ LOG=late expect 'a stop that reaches the log late' 0 "The unified log has the st
 expect_reads 'a stop that reaches the log late' 3
 LOG=fails expect 'a log that cannot be read' 1 "Could not read the simulator's unified log." yes
 expect_reads 'a log that cannot be read' 1
+LOG=truncated expect 'a log that cannot be parsed' 1 "The simulator's unified log could not be parsed:" yes
+expect_reads 'a log that cannot be parsed' 1
 # This one takes the whole time the runner waits for an entry.
 LOG=other expect 'a log with another stop only' 1 \
     'example.app ended with PASS stand-in, but after 30 seconds the unified log has no such entry from process 4242:' yes

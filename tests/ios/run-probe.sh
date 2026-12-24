@@ -287,7 +287,8 @@ if [[ -n $logs_its_stop ]]; then
         exit 1
     fi
     # The app hands the entry to the log daemon and does not wait for it, so the entry may not be in the log yet when
-    # the app has ended. A read without it is therefore repeated for a while; a read that fails is not.
+    # the app has ended. A read without it is therefore repeated for a while; a read that fails, or whose
+    # output is not JSON, is not.
     log_wait=30
     log_deadline=$((SECONDS + log_wait))
     while true; do
@@ -298,7 +299,12 @@ if [[ -n $logs_its_stop ]]; then
             echo "Could not read the simulator's unified log." >&2
             exit 1
         fi
-        if jq -r '.eventMessage // empty' "$work/log.txt" | sed -E "$swift_location" | grep -Fx -e "$pass_line" > /dev/null; then
+        if ! messages=$(jq -r '.eventMessage // empty' "$work/log.txt" | sed -E "$swift_location"); then
+            echo "The simulator's unified log could not be parsed:" >&2
+            cat "$work/log.txt" >&2
+            exit 1
+        fi
+        if grep -qFx -e "$pass_line" <<< "$messages"; then
             break
         fi
         if (( SECONDS >= log_deadline )); then
