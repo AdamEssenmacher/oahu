@@ -328,6 +328,33 @@ public sealed class MountViewTests : IDisposable
         Assert.Empty(_harness.Unhandled);
     }
 
+    // A child's lifecycle method changes what the parent shows and mounts a book. The mount is an outermost creation of a
+    // screen, so it delivers at once: after the parent's render was built, and before its after-render call.
+    [Fact]
+    public void A_delivery_inside_a_render_batch_renders_the_parent()
+    {
+        var state = new StateSource<int>(0);
+        var child = new Script
+        {
+            OnInitialized = _ =>
+            {
+                state.Set(1);
+                MountBook("Emma");
+            },
+        };
+        var parent = new Script
+        {
+            OnInitialized = component => component.ObserveState(state),
+            Text = () => $"{state.Current}",
+            Child = () => child,
+        };
+
+        _harness.Show(parent);
+        _harness.Pump.RunAll();
+
+        Assert.Equal(["0", "1"], parent.Renders);
+    }
+
     // The view model and the host's call are those of docs/child-screens.md.
     [Fact]
     public void The_library_runs_unchanged_and_pops_several_books_in_one_call()
