@@ -132,8 +132,10 @@ import SwiftUI
 /// then, and the notification comes in the same call as the edit, before any read or check. From then on the view
 /// asks its field, while it is still the first responder, whether it has marked text and what text it shows. A field
 /// elsewhere on the screen, in the same list, the navigation bar, a sheet or another screen, is not this view's
-/// unless its own edit made a set of this view's binding; the one exception is a set of this view's binding by code,
-/// of the very text that field's edit gave it, during the call that reports that edit.
+/// unless its own edit made a set of this view's binding, with two exceptions, both a set of this view's binding by
+/// code: one of the very text that field's edit gave it, during the call that reports that edit; and one of the text
+/// that field already holds, when the field then reports, in the same turn, a change SwiftUI did not set. The second is
+/// a known limit, described in docs/architecture.md under "Text fields in SwiftUI".
 /// In an app the first responder is the one the application answers with. An app extension cannot ask it, so there it
 /// is the text field or text view that last posted UIKit's begin-editing notification and has not ended editing;
 /// `EditingInput` states where that differs: a field returned to in another window, a custom `UITextInput`, and text
