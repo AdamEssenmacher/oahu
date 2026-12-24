@@ -111,6 +111,35 @@ struct KeyedListRangeTests {
         expectStop(result, "Row index -1 is out of range for a keyed list of size 3.")
     }
 
+    // The largest and the smallest integer have no next and no previous one, so the step itself stops.
+    @Test func aClosedRangeToTheLargestIndexEndsTheProcess() async {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
+            _ = list()[...Int.max]
+        }
+        expectStop(result, "Row index \(Int.max) is out of range for a keyed list of size 3.")
+    }
+
+    @Test func aStepAfterTheLargestIndexEndsTheProcess() async {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
+            _ = list().index(after: Int.max)
+        }
+        expectStop(result, "Row index \(Int.max) is out of range for a keyed list of size 3.")
+    }
+
+    @Test func aStepBeforeTheSmallestIndexEndsTheProcess() async {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
+            _ = list().index(before: Int.min)
+        }
+        expectStop(result, "Row index \(Int.min) is out of range for a keyed list of size 3.")
+    }
+
+    @Test func aClosedRangeFromTheSmallestIndexEndsTheProcess() async {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
+            _ = list()[Int.min...0]
+        }
+        expectStop(result, "Row range \(Int.min)..<1 is out of range for a keyed list of size 3.")
+    }
+
     /// A step out of the list is not a stop. The read of the position it gives is.
     @Test func aReadAStepBeforeTheFirstRowEndsTheProcess() async {
         let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {

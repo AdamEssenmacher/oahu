@@ -24,10 +24,22 @@ public struct OahuKeyedList<Row: OahuKeyedRow>: RandomAccessCollection {
 
     /// The position after `i`, unchecked, as an array's is: a read checks the position it is given, not the step to it.
     /// Swift takes this step from a closed range's upper bound, so `list[0...9]` reaches the check of the range below.
-    public func index(after i: Int) -> Int { i + 1 }
+    /// The one position it stops for, with a message, is `Int.max`, which has no next.
+    public func index(after i: Int) -> Int {
+        guard i < .max else {
+            endProcess("Row index \(i) is out of range for a keyed list of size \(rows.count).")
+        }
+        return i + 1
+    }
 
-    /// The position before `i`, unchecked, as `index(after:)` is.
-    public func index(before i: Int) -> Int { i - 1 }
+    /// The position before `i`, unchecked, as `index(after:)` is. The one position it stops for, with a
+    /// message, is `Int.min`, which has no previous.
+    public func index(before i: Int) -> Int {
+        guard i > .min else {
+            endProcess("Row index \(i) is out of range for a keyed list of size \(rows.count).")
+        }
+        return i - 1
+    }
 
     /// The row at `position`, counted from 0. A position outside `indices` is a programming error and ends the process
     /// with a message.
