@@ -79,6 +79,92 @@ public sealed class ExporterEditTests
     }
 
     [Fact]
+    public void Edits_made_while_creating_a_screen_with_a_change_waiting_reach_its_sink_in_the_next_turn_after_that_change()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var earlier = new StateSource<int>(0);
+        using var subscription = earlier.Subscribe(new RecordingObserver<int>(then: value => log.Add($"earlier {value}")));
+        var screen = new Screen(connect: false);
+        using var titles = screen.ViewModel.Title.Subscribe(new RecordingObserver<string>(then: value => log.Add($"title {value}")));
+        var provider = new TestScreenProvider(() => screen.Exporter.ContractHash, exporter =>
+        {
+            exporter.Connect(screen.Sink);
+            exporter.Subscribe(Title);
+            exporter.Run(EditTitle, StringBytes("Plan"));
+            return screen.Sink;
+        });
+        log.Clear();
+
+        earlier.Set(1);
+        screen.Exporter.CreateScreen(provider);
+
+        Assert.Empty(log);
+        Assert.Equal([""], screen.Sink.Strings(Title));
+        host.Dispatcher.RunPosted();
+        Assert.Equal(["earlier 1", "title Plan"], log);
+        Assert.Equal(["", "Plan"], screen.Sink.Strings(Title));
+        AssertNothingWentWrong(host);
+    }
+
+    // Only the drain at the end of the creation is skipped. A provider that runs a nested run loop reaches the posted turn,
+    // which delivers inside the creation; what changes after that waits for another turn.
+    [Fact]
+    public void A_nested_run_loop_during_creation_can_run_the_turn_that_a_waiting_change_posted()
+    {
+        using var host = new LoopHarness();
+        var earlier = new StateSource<int>(0);
+        var observer = new RecordingObserver<int>();
+        using var subscription = earlier.Subscribe(observer);
+        var screen = new Screen(connect: false);
+        int[] duringCreation = [];
+        var provider = new TestScreenProvider(() => screen.Exporter.ContractHash, exporter =>
+        {
+            exporter.Connect(screen.Sink);
+            exporter.Subscribe(Title);
+            host.Dispatcher.RunPosted();
+            duringCreation = [.. observer.Values];
+            exporter.Run(EditTitle, StringBytes("Plan"));
+            return screen.Sink;
+        });
+
+        earlier.Set(1);
+        screen.Exporter.CreateScreen(provider);
+
+        Assert.Equal([0, 1], duringCreation);
+        Assert.Equal([""], screen.Sink.Strings(Title));
+        host.Dispatcher.RunPosted();
+        Assert.Equal(["", "Plan"], screen.Sink.Strings(Title));
+        AssertNothingWentWrong(host);
+    }
+
+    [Fact]
+    [Trait("EditSettlement", "RequiresVerification")]
+    public void An_edit_made_while_creating_a_screen_with_a_change_waiting_is_checked_in_the_next_turn()
+    {
+        using var host = new LoopHarness();
+        var earlier = new StateSource<int>(0);
+        using var subscription = earlier.Subscribe(new RecordingObserver<int>());
+        var screen = new Screen(connect: false);
+        screen.ViewModel.Custom.Delivers = Delivery.Never;
+        var provider = new TestScreenProvider(() => screen.Exporter.ContractHash, exporter =>
+        {
+            exporter.Connect(screen.Sink);
+            exporter.Subscribe(Custom);
+            exporter.Run(EditCustom, IntBytes(5));
+            return screen.Sink;
+        });
+
+        earlier.Set(1);
+        screen.Exporter.CreateScreen(provider);
+
+        Assert.Empty(host.Sink.Faults);
+        host.Dispatcher.RunPosted();
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.StartsWith(LateMessage, fault.Message);
+    }
+
+    [Fact]
     [Trait("EditSettlement", "RequiresVerification")]
     public void An_edit_made_in_nested_screen_creation_is_checked_when_outermost_creation_returns()
     {
