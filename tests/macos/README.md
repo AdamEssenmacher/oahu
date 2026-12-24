@@ -1,6 +1,6 @@
 # macOS host checks
 
-CI runs these checks in the `Build and check the macOS host` job, on `main` and on a pull request that is not a draft, when one of its inputs changed: the macOS host, the source it shares with the iOS host in `src/hosts`, the core, the generator, the Swift packages and the script that builds them with its test, this folder, the files of the iOS smoke app that this one uses, the SDK, the package sources and versions, the build settings or code style, the CI workflow, the script that selects Xcode and the registration probe's project, from which it reads the version, or the scripts in `tests/ci/`. It also runs when the workflow is started by hand. The job installs the macOS workload, selects the Xcode the workload recommends, builds and checks the [macOS XCFrameworks](../../CONTRIBUTING.md#swift-runtime), then builds the smoke app for Apple silicon and for Intel and verifies the signature of each. It runs the checks in both, the Intel app under Rosetta, and the two launches that must end the process in the Apple silicon app alone.
+CI runs these checks in the `Build and check the macOS host` job, on `main` and on a pull request that is not a draft, when one of its inputs changed: the macOS host, the source it shares with the iOS host in `src/hosts`, the core, the generator, the Swift packages and the script that builds them with its test, this folder, the files of the iOS smoke app that this one uses, the SDK, the package sources and versions, the build settings or code style, the CI workflow, the script that selects Xcode and the registration probe's project, from which it reads the version, or the scripts in `tests/ci/`. It also runs when the workflow is started by hand. The job installs the macOS workload, selects the Xcode the workload recommends, builds and checks the [macOS XCFrameworks](../../CONTRIBUTING.md#swift-runtime), then builds the smoke app for Apple silicon and for Intel and verifies the signature of each. It runs the checks and the two launches that must end the process with each app, the Intel one under Rosetta. Before them it runs the [runner's test](#the-runner).
 
 ## Host smoke app
 
@@ -38,3 +38,9 @@ bash tests/macos/run-smoke.sh --ends-the-process "$app" \
 ## The runner
 
 `run-smoke.sh` takes the app bundle and the exact line that means success, and passes any further arguments to the app. It runs the bundle's executable itself, not through `open`, so it reads the app's own output and exit status. It passes `-ApplePersistenceIgnoreState YES`, because after a crash AppKit can ask whether to reopen the app's windows, and wait. It passes only if the app exits with 0, prints the line exactly once and prints no line starting with `FAIL`. With `--ends-the-process` first, a signal must have ended the app instead, as the abort of a fail-fast does. It kills an app that has not ended within 300 seconds, or the number that `SMOKE_TIMEOUT_SECONDS` gives, and fails. Each run that ends the process leaves a crash report in `~/Library/Logs/DiagnosticReports`.
+
+`test-run-smoke.sh` tests the runner with a stand-in app, a bundle whose executable is a shell script, so it builds nothing. It checks that the runner accepts and refuses each of these ends, kills an app that does not end, and refuses wrong arguments. Run it after changing the runner:
+
+```sh
+bash tests/macos/test-run-smoke.sh
+```
