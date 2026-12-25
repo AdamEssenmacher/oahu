@@ -724,8 +724,9 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
             DispatchWaiting();
     }
 
-    // Only what waits now. What is added meanwhile, as by a render of an error boundary, has an action of its own, so
-    // that an error that comes back each time does not keep the drain from ending.
+    // Only what waits now. What is added meanwhile has an action of its own, so that an error that comes back each time
+    // does not keep the drain from ending. With no error boundary, the component stays, and the app's logger, which Blazor
+    // gives the error, can render it again. A state that fails after each render then fails once more.
     private void DispatchWaiting()
     {
         for (var count = _undispatched.Count; count > 0 && _undispatched.TryDequeue(out var error); count--)

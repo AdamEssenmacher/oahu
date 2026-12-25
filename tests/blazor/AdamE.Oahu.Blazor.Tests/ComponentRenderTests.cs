@@ -601,6 +601,35 @@ public sealed class ComponentRenderTests
         Assert.Empty(harness.Pump.Faults);
     }
 
+    // As in an app whose logger shows each error elsewhere on the page: each error Blazor is given renders the component,
+    // whose state then fails again. The state stops failing after ten, so that this fails, and does not hang, if one drain
+    // takes them all.
+    [Fact]
+    public void An_error_that_comes_back_each_time_Blazor_has_it_does_not_keep_the_drain_from_ending()
+    {
+        using var harness = new ComponentHarness();
+        var fails = false;
+        var state = OahuState.FromNotification(
+            () => fails && harness.Unhandled.Count < 10 ? throw new ArithmeticException() : 0,
+            static _ => new Observer(static () => { }));
+        harness.OnUnhandled = harness.RenderParent;
+        harness.Show(new Script { OnInitialized = component => component.ObserveState(state) });
+
+        fails = true;
+        harness.RenderParent();
+        for (var drain = 1; drain <= 3; drain++)
+        {
+            harness.Pump.RunOne();
+            Assert.Equal(drain, harness.Unhandled.Count);
+            Assert.Equal(1, harness.Pump.Waiting);
+        }
+
+        fails = false;
+        RunUntilEmpty(harness);
+        Assert.Equal(4, harness.Unhandled.Count);
+        Assert.Empty(harness.Pump.Faults);
+    }
+
     [Fact]
     public void The_after_render_methods_run_as_ComponentBase_runs_them()
     {
