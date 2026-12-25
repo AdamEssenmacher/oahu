@@ -461,9 +461,11 @@ jobs:
         run: if [ -n "${GRADLE_USER_HOME-}" ]; then rm -rf "$GRADLE_USER_HOME/caches" "$GRADLE_USER_HOME/wrapper"; fi
 
   # The check that merging into main requires, for both Android jobs. It runs whatever they did, also after a
-  # cancellation, because a required check that is skipped counts as passed. On a draft all three are skipped.
+  # cancellation, because a required check that is skipped counts as passed. On a draft all three are skipped, and
+  # this one has another name there: GitHub creates it only when both jobs have ended, so until then a pull request
+  # marked ready would show the draft's skipped check under the required name.
   android-required:
-    name: Run the Android JNI smoke APK
+    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'Android checks (draft)' || 'Run the Android JNI smoke APK' }}
     needs: [android, android-scripts]
     if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
@@ -1119,7 +1121,7 @@ jobs:
       - name: Check iOS reference runner cleanup without a simulator
         run: bash tests/ios/ReferenceApp/test-run.sh
 
-      - name: Check the iOS probe runner's time limit without a simulator
+      - name: Check the iOS probe runner's time limit and log reads without a simulator
         run: bash tests/ios/test-run-probe.sh
 
       - name: Restore
