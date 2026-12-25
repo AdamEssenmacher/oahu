@@ -27,37 +27,11 @@ public sealed class SwiftBuildSettingsTests : IDisposable
 
     private string Runtime => Path.Combine(_app.Root, "runtime");
 
-    // The runtime's two XCFrameworks, each with the Info.plist that xcodebuild writes for one slice of the platform.
+    // The runtime's two XCFrameworks, each with a slice for its platform alone.
     private void WriteRuntime(string runtimePlatform, string swiftUIPlatform)
     {
-        foreach (var (module, platform) in new[] { ("OahuRuntime", runtimePlatform), ("OahuSwiftUI", swiftUIPlatform) })
-        {
-            Directory.CreateDirectory(Path.Combine(Runtime, $"{module}.xcframework"));
-            File.WriteAllText(Path.Combine(Runtime, $"{module}.xcframework", "Info.plist"), $"""
-                <?xml version="1.0" encoding="UTF-8"?>
-                <plist version="1.0">
-                <dict>
-                	<key>AvailableLibraries</key>
-                	<array>
-                		<dict>
-                			<key>LibraryIdentifier</key>
-                			<string>slice</string>
-                			<key>LibraryPath</key>
-                			<string>{module}.framework</string>
-                			<key>SupportedArchitectures</key>
-                			<array>
-                				<string>arm64</string>
-                			</array>
-                			<key>SupportedPlatform</key>
-                			<string>{platform}</string>
-                		</dict>
-                	</array>
-                	<key>CFBundlePackageType</key>
-                	<string>XFWK</string>
-                </dict>
-                </plist>
-                """);
-        }
+        AppBuild.WriteXCFramework(Runtime, "OahuRuntime", runtimePlatform);
+        AppBuild.WriteXCFramework(Runtime, "OahuSwiftUI", swiftUIPlatform);
     }
 
     // The settings target with an iOS build's properties, and those given after them.

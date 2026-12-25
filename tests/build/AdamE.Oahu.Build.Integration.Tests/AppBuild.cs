@@ -182,6 +182,39 @@ internal sealed class AppBuild : IDisposable
         }
     }
 
+    /// <summary>
+    /// Writes a stand-in for one of the runtime's XCFrameworks into the folder: the Info.plist that xcodebuild writes for
+    /// one slice of the platform, <c>ios</c> or <c>macos</c>, which the targets read, and no slice.
+    /// </summary>
+    internal static void WriteXCFramework(string folder, string module, string platform)
+    {
+        var framework = Directory.CreateDirectory(Path.Combine(folder, $"{module}.xcframework")).FullName;
+        File.WriteAllText(Path.Combine(framework, "Info.plist"), $"""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <plist version="1.0">
+            <dict>
+            	<key>AvailableLibraries</key>
+            	<array>
+            		<dict>
+            			<key>LibraryIdentifier</key>
+            			<string>slice</string>
+            			<key>LibraryPath</key>
+            			<string>{module}.framework</string>
+            			<key>SupportedArchitectures</key>
+            			<array>
+            				<string>arm64</string>
+            			</array>
+            			<key>SupportedPlatform</key>
+            			<string>{platform}</string>
+            		</dict>
+            	</array>
+            	<key>CFBundlePackageType</key>
+            	<string>XFWK</string>
+            </dict>
+            </plist>
+            """);
+    }
+
     internal static string Real(string path)
     {
         var root = Path.GetPathRoot(path)!;
