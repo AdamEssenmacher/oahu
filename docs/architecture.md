@@ -45,7 +45,7 @@ The **host** is the Oahu package for one platform, such as `AdamE.Oahu.iOS`. It 
 
 Neither side is bound to the other by hand. Oahu binds one small, fixed interface per platform, once, and the same interface serves every contract.
 
-In a browser a screen is a Razor component, which is C#. It uses the view model through the contract itself, so nothing is generated between them and there is no seam. What this page says of native screens, their models and their calls is about iOS and Android. In a browser only the component that handled an action shows its result at once, and the others show it after the delivery. [Packages](#packages) has the rules of the Blazor host.
+In a browser a screen is a Razor component, which is C#. It uses the view model through the contract itself, so nothing is generated between them and there is no seam. What this page says of native screens, their models and their calls is about iOS and Android. In a browser the component that handled an action shows its result at once, and so does each child that Blazor renders again with it, as it does one that has a view model for a parameter. The others show it after the delivery. [Packages](#packages) has the rules of the Blazor host.
 
 ## Minimize the cost of the seam
 
