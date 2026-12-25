@@ -1,0 +1,18 @@
+@inherits OahuComponent
+
+<p id="loading">@(_loaded is null ? "loading" : $"loaded {_loaded.Current}")</p>
+
+@code {
+    private IOahuState<int>? _loaded;
+
+    [Parameter, EditorRequired]
+    public required ComponentsModel Model { get; set; }
+
+    // As a page that loads its view model, which does not look whether the user has left meanwhile.
+    protected override async Task OnInitializedAsync()
+    {
+        _loaded = await Model.LoadAsync();
+        Observe(_loaded, value => Model.LoadLog.Add($"heard {value}"));
+        Model.LoadLog.Add("Observe returned");
+    }
+}

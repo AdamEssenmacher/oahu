@@ -110,7 +110,7 @@ public sealed class ComponentTests(ConformanceBrowser browser) : IClassFixture<C
         await WaitForTextAsync(loaded, "two-states", "[0 0][1 1]");
         await loaded.ClickAsync("recover");
         await WaitForTextAsync(loaded, "failing", "2");
-        AssertHandledByBlazor(loaded, "System.TimeZoneNotFoundException: The render threw.");
+        await AssertHandledByBlazorAsync(loaded, "System.TimeZoneNotFoundException: The render threw.");
     }, showsError: true);
 
     [Fact]
@@ -142,15 +142,14 @@ public sealed class ComponentTests(ConformanceBrowser browser) : IClassFixture<C
         await SettleAsync(loaded);
         await loaded.ClickAsync("run-callback");
         await WaitForTextAsync(loaded, "callback-runs", "2");
-        AssertHandledByBlazor(loaded, "System.TimeZoneNotFoundException: The callback threw.");
+        await AssertHandledByBlazorAsync(loaded, "System.TimeZoneNotFoundException: The callback threw.");
     }, showsError: true);
 
     [Fact]
     public Task A_callback_that_awaits_shows_its_end() => ProbeAsync("awaiting-callback", async loaded =>
     {
         await loaded.ClickAsync("run-awaiting");
-        await WaitForTextAsync(loaded, "awaiting", "awaiting 2");
-        await WaitForTextAsync(loaded, "awaiting", "ended 2");
+        await WaitForTextAsync(loaded, "awaiting", "[][awaiting 2][ended 2]");
     });
 
     [Fact]
@@ -162,8 +161,10 @@ public sealed class ComponentTests(ConformanceBrowser browser) : IClassFixture<C
 
             await SettleAsync(loaded);
             await loaded.ClickAsync("run-awaiting");
-            await WaitForTextAsync(loaded, "awaiting", "ended 2");
-            AssertHandledByBlazor(loaded, "System.TimeZoneNotFoundException: The callback threw after an await.");
+            // One render after each delivery, and one as each callback ended, also the one that threw.
+            await WaitForTextAsync(loaded, "awaiting", "[][awaiting 1][awaiting 1][awaiting 2][ended 2]");
+            await AssertHandledByBlazorAsync(
+                loaded, "System.TimeZoneNotFoundException: The callback threw after an await.");
         }, showsError: true);
 
     // The probe's own checks are that nothing reached the console as an error and that the error UI is hidden.
@@ -177,6 +178,35 @@ public sealed class ComponentTests(ConformanceBrowser browser) : IClassFixture<C
         await WaitForTextAsync(loaded, "search-status", "cancelled, the handler ends closed");
         await SettleAsync(loaded);
         Assert.Null(await loaded.FindTextAsync("start-search"));
+    });
+
+    [Fact]
+    public Task A_component_that_loads_its_model_observes_it_afterwards() => ProbeAsync("loading", async loaded =>
+    {
+        Assert.Equal("loading", await loaded.TextAsync("loading"));
+        await loaded.ClickAsync("end-load");
+        await WaitForTextAsync(loaded, "loading", "loaded 0");
+
+        await loaded.ClickAsync("change-loaded");
+        await WaitForTextAsync(loaded, "loading", "loaded 1");
+        await loaded.ClickAsync("count");
+        await WaitForTextAsync(loaded, "load-log", "Observe returned, heard 1, observers 1");
+    });
+
+    // The user leaves while the view model loads. The code after the await runs all the same, once the component is gone.
+    // The probe's own checks are that nothing reached the console as an error and that the error UI is hidden.
+    [Fact]
+    public Task A_component_removed_while_it_loads_its_model_does_not_observe_it() => ProbeAsync("left-loading", async loaded =>
+    {
+        Assert.Equal("loading", await loaded.TextAsync("loading"));
+        await loaded.ClickAsync("leave-loading");
+        await loaded.WaitForAsync("() => document.getElementById('loading') === null");
+
+        await loaded.ClickAsync("end-load");
+        await loaded.ClickAsync("change-loaded");
+        await SettleAsync(loaded);
+        await loaded.ClickAsync("count");
+        await WaitForTextAsync(loaded, "load-log", "Observe returned, observers 0");
     });
 
     // The mounts' exporters are generated, and found by an attribute of the trimmed app's assembly.
@@ -240,16 +270,19 @@ public sealed class ComponentTests(ConformanceBrowser browser) : IClassFixture<C
     private static Task WaitForErrorUiAsync(LoadedPage loaded) => loaded.WaitForAsync(
         "() => getComputedStyle(document.getElementById('blazor-error-ui')).display !== 'none'");
 
-    // Blazor wrote the exception, and it was no fault.
-    private static void AssertHandledByBlazor(LoadedPage loaded, string exception)
+    // Blazor wrote the exception once, nothing else went wrong up to now, and it was no fault. The error UI cannot tell,
+    // because it stays shown after the first error.
+    private static async Task AssertHandledByBlazorAsync(LoadedPage loaded, string exception)
     {
-        Assert.Contains(loaded.ConsoleErrors, text => text.Contains(exception, StringComparison.Ordinal));
+        await SettleAsync(loaded);
+        Assert.Contains(exception, Assert.Single(loaded.ConsoleErrors), StringComparison.Ordinal);
         Assert.DoesNotContain(
             loaded.ConsoleTexts, static text => text.Contains("Oahu fault", StringComparison.Ordinal));
     }
 
+    // An element that is not there yet is waited for too. Playwright ends the wait at once if the condition throws.
     private static Task WaitForTextAsync(LoadedPage loaded, string id, string text) =>
-        loaded.WaitForAsync($"() => document.getElementById('{id}').textContent === '{text}'");
+        loaded.WaitForAsync($"() => document.getElementById('{id}')?.textContent === '{text}'");
 
     private static Task<string> ValueAsync(LoadedPage loaded, string id) =>
         loaded.EvaluateAsync<string>($"() => document.getElementById('{id}').value");

@@ -10,6 +10,7 @@ public sealed class ComponentsModel : IDisposable
     private readonly EventSource<string> _notices = new();
     private readonly StateSource<string> _search = new("not started");
     private readonly KeyedListSource<Row> _rows = new();
+    private readonly TaskCompletionSource<CountedState> _load = new();
     private readonly Timer _timer;
 
     internal ComponentsModel()
@@ -51,6 +52,17 @@ public sealed class ComponentsModel : IDisposable
 
     /// <summary>The component that shows it throws at 1.</summary>
     internal StateSource<int> Failing { get; } = new(0);
+
+    /// <summary>What <see cref="LoadAsync"/> gives.</summary>
+    internal CountedState Loaded { get; } = new();
+
+    /// <summary>What the component that loads did after its load.</summary>
+    internal List<string> LoadLog { get; } = [];
+
+    /// <summary>Ends when the driver says so, and takes no token, so it also ends for a component that has left.</summary>
+    internal Task<CountedState> LoadAsync() => _load.Task;
+
+    internal void EndLoad() => _load.TrySetResult(Loaded);
 
     internal void ChangeBoth()
     {
