@@ -498,8 +498,15 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     /// <see cref="Closed"/>. Calls <see cref="OnClosed"/> unless overridden.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// Override it in place of <see cref="OnClosed"/> when the work must be awaited. The remarks on
     /// <see cref="OnClosed"/> apply. An override that does not call the base does not run <see cref="OnClosed"/>.
+    /// </para>
+    /// <para>
+    /// <see cref="Closed"/> is cancelled already, so do not pass it to the cleanup. Blazor does not ignore an
+    /// <see cref="OperationCanceledException"/> that leaves this method: it reports it as an unhandled exception. Catch
+    /// it when you await a call that <see cref="Closed"/> cancelled.
+    /// </para>
     /// </remarks>
     /// <returns>A task that ends when the work has.</returns>
     protected virtual ValueTask OnClosedAsync()
@@ -722,7 +729,7 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
         _dueRender = 0;
 
         // Only a follow-up that renders counts, not one that ShouldRender skips. The after-render call, which counts it,
-        // comes inside StateHasChanged. The end of a drain is a browser task of its own, so it is in no batch and in no
+        // comes inside StateHasChanged. A drain is a work item of the thread pool, so its end is in no batch and in no
         // call that Blazor's WebAssemblyCallQueue runs, and the queue then runs the batch before it returns. If the
         // batch itself queues a call from JavaScript, Blazor puts its after-render calls behind that one, but still in
         // the queue.
