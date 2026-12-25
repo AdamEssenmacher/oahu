@@ -284,6 +284,25 @@ public sealed class AdapterGuideTests
         test.Finish();
     }
 
+    [Fact]
+    public void An_error_of_the_stream_behind_the_latest_value_is_a_fault()
+    {
+        using var test = new OahuTestLoop();
+        var numbers = new Rx.BehaviorSubject<int>(1);
+        var latest = new LatestValue<int>(0);
+        using var connection = numbers.Subscribe(latest);
+        var observer = new Recording<int>();
+        using var subscription = latest.State.Subscribe(observer);
+        test.Run(() => numbers.OnNext(2));
+        var error = new FormatException("The stream failed.");
+
+        var fault = Assert.Throws<OahuFaultException>(() => test.Run(() => numbers.OnError(error)));
+
+        Assert.Same(error, fault.InnerException);
+        Assert.Equal([1, 2], observer.Values);
+        test.Finish();
+    }
+
     private static void AssertAllIn(List<string> blocks, string text)
     {
         Assert.NotEmpty(blocks);

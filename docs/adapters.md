@@ -403,3 +403,26 @@ An item's row state of Oahu's own is changed through its sources, and a set of a
 ## Rx and DynamicData
 
 Oahu provides no adapter for Rx or DynamicData view models; the [roadmap](roadmap.md#not-scheduled) lists them as packages of their own. The [adapter-seam test project](../tests/core/AdamE.Oahu.AdapterSeam.Tests) is the pattern for one. It builds an Rx-style state adapter on `OahuState.FromNotification` and a change-set keyed-list adapter on `KeyedListSource<T>.FromConnection`, with Oahu's public API alone, and the samples of this page are compiled and tested there.
+
+A stream can fail: its `OnError` is its last call. A contract's stream never fails, so an adapter that ignores the error leaves the screen with a value that nothing will change, and no sign of it. The adapter reports the error as a [fault](loop.md#faults) instead. One that sets a source it holds calls the source's `ReportFault`:
+
+```csharp
+// The last value an observable sent, as a state. The app subscribes it to the observable.
+public sealed class LatestValue<T>(T initial) : IObserver<T>
+{
+    private readonly StateSource<T> _state = new(initial);
+
+    public IOahuState<T> State => _state;
+
+    public void OnNext(T value) => _state.Set(value);
+
+    // The host is given the error itself, and the app ends.
+    public void OnError(Exception error) => _state.ReportFault(error);
+
+    public void OnCompleted()
+    {
+    }
+}
+```
+
+`OnError` may arrive on any thread once the source is bound, though each `OnNext` must arrive on the UI thread. An adapter over `OahuState.FromNotification` passes the error to the second action its `listen` is given, and one over `KeyedListSource<T>.FromConnection` calls `ReportFault` of the source it made. An adapter that also throws the error on to the code that caused it reports it once. The rules are in [Reporting a fault through a source](loop.md#reporting-a-fault-through-a-source). An error the screen should show is not a fault: the view model catches it and sets a state.
