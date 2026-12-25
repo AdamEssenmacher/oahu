@@ -27,8 +27,8 @@ internal sealed class LoopInitializer(
         if (!isBrowser)
         {
             throw new PlatformNotSupportedException(
-                "Oahu's Blazor host runs only in a browser, in a standalone Blazor WebAssembly app. Test a component " +
-                "that observes or mounts in a browser, and its view model with OahuTestLoop.");
+                "Oahu's Blazor host runs only in a browser, in a standalone Blazor WebAssembly app. A component " +
+                "that observes or mounts is tested in a browser. Its view model is tested with OahuTestLoop.");
         }
 
         // A loop's work must run on its own thread, and a multithreaded runtime's pool runs it on others.
