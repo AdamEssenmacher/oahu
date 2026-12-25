@@ -874,6 +874,13 @@ jobs:
         run: |
           bash tests/macos/run-smoke.sh --ends-the-process "$APPS/osx-arm64/AdamE.Oahu.macOS.Smoke.app" 'An Oahu fault ended the app: AdamE.Oahu.OahuFaultException: Stream 4 refused a message: Batch operation at position 1 failed with list size 2. Remove index 2 is out of range.' rejected-batch
 
+      # As the iOS job's launch of this kind. A stop that traps hangs here, because CoreCLR on arm64 does not end the
+      # process for it, and the runner then fails at its time limit.
+      - name: Check that a stop in Oahu's Swift ends the macOS app and is logged
+        if: ${{ !cancelled() && steps.smoke-arm64.outcome == 'success' }}
+        run: |
+          bash tests/macos/run-smoke.sh --logs-its-stop "$APPS/osx-arm64/AdamE.Oahu.macOS.Smoke.app" 'Fatal error: The screen handle is not an OahuScreen, so it has no SwiftUI content to mount.' swift-stop
+
       - name: Build the macOS host smoke app for Intel
         id: smoke-x64
         if: ${{ !cancelled() && steps.xcframeworks.outcome == 'success' }}
@@ -898,6 +905,11 @@ jobs:
         if: ${{ !cancelled() && steps.rosetta.outcome == 'success' }}
         run: |
           bash tests/macos/run-smoke.sh --ends-the-process "$APPS/osx-x64/AdamE.Oahu.macOS.Smoke.app" 'An Oahu fault ended the app: AdamE.Oahu.OahuFaultException: Stream 4 refused a message: Batch operation at position 1 failed with list size 2. Remove index 2 is out of range.' rejected-batch
+
+      - name: Check that a stop in Oahu's Swift ends the Intel macOS app and is logged
+        if: ${{ !cancelled() && steps.rosetta.outcome == 'success' }}
+        run: |
+          bash tests/macos/run-smoke.sh --logs-its-stop "$APPS/osx-x64/AdamE.Oahu.macOS.Smoke.app" 'Fatal error: The screen handle is not an OahuScreen, so it has no SwiftUI content to mount.' swift-stop
 
   build:
     name: Build and test (${{ matrix.name }})
