@@ -91,7 +91,7 @@ echo '{"count":1,"finished":1}'
 STANDIN
 chmod +x "$app/Contents/MacOS/stand-in" "$work/log"
 # Only the runs that name these have them.
-unset KILLED_AFTER STAND_IN_LOG_MODE
+unset KILLED_AFTER STAND_IN_LOG_MODE SMOKE_TIMEOUT_SECONDS SMOKE_LOG_WAIT_SECONDS
 export STAND_IN_PID="$work/pid" STAND_IN_LOG="$work/entries" STAND_IN_READS="$work/reads" SMOKE_LOG_COMMAND="$work/log"
 
 # Runs the runner with the arguments after the first three, and expects the exit status and, in its output, the text.
