@@ -228,7 +228,9 @@ internal sealed class MountRegistry(LoopInitializer initializer)
         /// <summary>Whether something is held back and no use is left.</summary>
         internal bool IsDue => HeldOrder != 0 && _uses == 0;
 
-        /// <summary>Takes one more use, which <see cref="GiveBack"/> gives back. Only while there is a use already.</summary>
+        /// <summary>
+        /// Takes one more use, which <see cref="GiveBack"/> gives back. Only while the mount is open or has a use already.
+        /// </summary>
         internal void Take() => _uses++;
 
         /// <summary>
