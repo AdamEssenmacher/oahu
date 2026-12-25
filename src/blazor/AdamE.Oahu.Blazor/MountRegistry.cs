@@ -127,7 +127,9 @@ internal sealed class MountRegistry(LoopInitializer initializer)
     // then disposed there, in its place in the scope, and is not held back for a use that is about to end too. The rest
     // goes in the order the core closed the mounts, and not in the order Blazor removed their views, except that a scope
     // waits for every mount begun after its own. Such a mount can be a child in the scope that was closed after the
-    // parent. The scope would pass over it as closed, and dispose the older resources that the child may still use.
+    // parent. The scope would pass over it as closed, and dispose the older resources that the child may still use. What a
+    // scope waits for goes right before it, by the same rule. An older mount that was closed after the scope still goes
+    // after it, since the scope may use what that mount owns.
     private void EndUses()
     {
         Mounted[] returned = [.. _returned];
@@ -139,8 +141,9 @@ internal sealed class MountRegistry(LoopInitializer initializer)
             [.. returned.Where(static mounted => mounted.IsDue).Distinct().OrderBy(static mounted => mounted.HeldOrder)];
         while (held.Count > 0)
         {
-            var newest = held.Max(static mounted => mounted.Created);
-            var next = held.First(mounted => !mounted.OwnsScope || mounted.Created == newest);
+            var next = held[0];
+            while (next.OwnsScope && held.Find(mounted => mounted.Created > next.Created) is { } newer)
+                next = newer;
             held.Remove(next);
             next.DisposeHeld();
         }
