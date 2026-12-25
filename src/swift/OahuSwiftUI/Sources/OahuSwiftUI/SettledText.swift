@@ -17,7 +17,8 @@ final class SettledText {
     /// on the iOS 17.5, 18.6 and 27.2 simulators: a release one main-queue turn after the edit loses the value on
     /// iOS 17.5 (the field keeps what was typed), and 50 ms shows it on all three, also under fast typing. The
     /// prototype measured the same. Why a turn is not enough is not known, so this is a measured value, not a
-    /// derived one.
+    /// derived one. On macOS a turn is enough, and this is the time from a release to the check after it, and how long
+    /// a field that did not take a release is given its own text (see `SettledRules`).
     static let hold: Duration = .milliseconds(50)
 
     /// How many times a release is made, when the field did not take it, before the view gives up until the next
@@ -64,12 +65,14 @@ final class SettledText {
     /// Whether a check is due.
     var checking: Bool { phase != .idle }
 
-    /// The text input that has focus now, if any: on iOS, UIKit's first responder, or in an app extension the text
-    /// input `EditingInput` tracks; nil on macOS.
+    /// What differs between UIKit and AppKit.
+    @ObservationIgnored private let rules: SettledRules
+    /// The text input that has focus now, if any: UIKit's first responder, or in an app extension the text input
+    /// `EditingInput` tracks. Asked only where `rules` names no `ReportedInput`.
     @ObservationIgnored var focusedInput: @MainActor () -> (any SettledInput)?
     /// The view's field: the input whose own text change made the last such set. It is forgotten when it loses focus
     /// or is freed, and at reset; the next set from it takes it again.
-    @ObservationIgnored private var captured: (any SettledInput)?
+    @ObservationIgnored private var captured: (any SettledField)?
     /// For each input whose text a set in the current main-queue turn was, the view that set: the one thing views
     /// share, so that a report of the input in that turn is known to be that view's. An entry is removed at the next
     /// turn, and one whose view is gone counts for nothing.
@@ -78,6 +81,13 @@ final class SettledText {
     private struct Setter {
         weak var view: SettledText?
     }
+
+    /// Under AppKit's rules, for each input that is a view's field, that view: another view whose set takes the input
+    /// has it forget its field at once. An entry is removed when its view forgets the field, and one whose view is gone
+    /// counts for nothing.
+    private static var fieldHolders: [ObjectIdentifier: Setter] = [:]
+    /// The key of this view's entry in `fieldHolders`: the field may be freed by the time it is forgotten.
+    @ObservationIgnored private var heldField: ObjectIdentifier?
 
     /// Stops watching the view's field for a change of its text that SwiftUI did not set.
     @ObservationIgnored private var stopWatchingField: (@MainActor () -> Void)?
@@ -90,6 +100,10 @@ final class SettledText {
     /// calls its `attributedText` setter), and the selection is set once, after the outermost.
     @ObservationIgnored private var write: (text: String, selection: Range<Int>?)?
     @ObservationIgnored private var writes = 0
+    /// Under AppKit's rules, the text a release took from the field, until SwiftUI has written the value released: the
+    /// field shows it till then, so a key typed in between is a change of this text (see `edit`). Nil once the write
+    /// came, and when the window after the release ends.
+    @ObservationIgnored private var unwritten: String?
     /// The binding a change of the field that SwiftUI did not set is proposed to: how to read the model's value, and
     /// how to propose a text. The view gives it at each evaluation of its body, so it is the binding it shows.
     @ObservationIgnored var binding: (read: @MainActor () -> String, propose: @MainActor (String) -> Void)?
@@ -108,7 +122,9 @@ final class SettledText {
             DispatchQueue.main.asyncAfter(deadline: .now() + interval) { MainActor.assumeIsolated(body) }
         }
 
-    init(inAppExtension: Bool = EditingInput.inAppExtension()) {
+    /// With UIKit's rules unless given others; on macOS `OahuSettled` gives AppKit's.
+    init(inAppExtension: Bool = EditingInput.inAppExtension(), rules: SettledRules = .uiKit) {
+        self.rules = rules
         #if canImport(UIKit)
         focusedInput = FirstResponder.lookup(inAppExtension: inAppExtension)
         #else
@@ -117,14 +133,17 @@ final class SettledText {
     }
 
     /// The view's field while it has focus: its whole text, and whether it has marked text. A field that lost focus
-    /// or was freed is forgotten here.
+    /// or was freed is forgotten here; under AppKit's rules, in the next turn if it does not have focus again by then.
+    /// Where the rules do not wait for compositions, a field that composes is none.
     private func field() -> (text: String, composing: Bool)? {
         guard let captured else { return nil }
         guard captured.isFocused else {
-            forgetField()
+            if rules.reports == nil { forgetField() } else { forgetFieldUnlessFocusedAgain() }
             return nil
         }
-        return (captured.text, captured.composing)
+        let composing = captured.composing
+        if composing, !rules.waitsForCompositions { return nil }
+        return (captured.text, composing)
     }
 
     /// What the field is given: while it composes, its own text, so that nothing is pushed into a composition; while
@@ -168,15 +187,23 @@ final class SettledText {
     /// Either way, when the model's value differs from `typed`, the field goes on showing `typed` until a new hold
     /// ends: the field has just drawn its own edit, so a value given now would not be drawn.
     func set(_ typed: String, read model: () -> String, propose: (String) -> Void) {
+        // What the field showed before the user's change, where that is not the model's value.
+        let shown = held ?? unwritten
         stopWatchingTheWrites()
-        watchForTheTextChange(of: typed)
-        edit(typed, read: model, propose: propose, setBySwiftUI: true)
+        if let reports = rules.reports {
+            takeTheInputThatReported(typed, to: reports)
+        } else {
+            watchForTheTextChange(of: typed)
+        }
+        edit(typed, from: shown, read: model, propose: propose)
     }
 
     /// Runs an edit of the field to `typed`, set by SwiftUI or reported by the field alone, and returns whether it
-    /// told SwiftUI to read the binding again.
+    /// told SwiftUI to read the binding again. `base` is the text a set by SwiftUI changed, where that may not be the
+    /// model's value; nil for a change the field reported.
     ///
-    /// During a hold the field shows the held text B while the model holds another value M, so a key typed then gives B
+    /// During a hold, and under AppKit's rules after it until SwiftUI has written the value released (see
+    /// `unwritten`), the field shows the held text B while the model holds another value M, so a key typed then gives B
     /// with the key, and proposing that whole text would propose B again: after a refusal of B the key would be refused
     /// with it. An edit is a change of the model's value, so the user's change from B to `typed`, found as one
     /// replacement, is made to M, read just before (see `TextDifference.rebase`). `typed` is proposed as it is when it
@@ -199,16 +226,21 @@ final class SettledText {
     /// `readAgainOnceDrawn`), which the value returned does not count.
     @discardableResult
     private func edit(
-        _ typed: String, read model: () -> String, propose: (String) -> Void, setBySwiftUI: Bool
+        _ typed: String, from base: String?, read model: () -> String, propose: (String) -> Void
     ) -> Bool {
         released = 0
         edits &+= 1
         let proposes = typed != proposal
+        let heldBefore = held
+        // SwiftUI updates a `TextEditor` inside the model's own change, so inside the proposal. There it wrote the
+        // value of a release it had not written yet over the key, and then the key back with the caret at the end
+        // (measured on macOS 27.2). The field shows `typed`, so it is given that.
+        if rules.reports != nil { held = typed }
         if proposes {
             var proposed = typed
             let current = model()
             valueBeforeLastEdit = current
-            if setBySwiftUI, let base = held, current != base,
+            if let base, current != base,
                 let rebased = TextDifference.rebase(typed, from: base, onto: current)
             {
                 proposed = rebased
@@ -222,10 +254,10 @@ final class SettledText {
         if settled == typed {
             // The field shows the model's value; a check still due finds nothing held.
             held = nil
-            readAgainOnceDrawn()
+            if rules.readsAgainOnceDrawn { readAgainOnceDrawn() }
             return false
         }
-        let changed = held != typed
+        let changed = (rules.reports == nil ? held : heldBefore) != typed
         held = typed
         hold()
         if changed { revision &+= 1 }
@@ -312,6 +344,20 @@ final class SettledText {
         }
     }
 
+    /// Under AppKit's rules, makes the input that reported a change in this main-queue turn the view's field, if its
+    /// text, without marked text, is the text set and no other view's set took that report. AppKit reports a change
+    /// before SwiftUI's sets for it, so the report has come and nothing is left to wait for. A view that had the input
+    /// as its field forgets it.
+    private func takeTheInputThatReported(_ typed: String, to reports: ReportedInput) {
+        guard let input = reports.claim(typed, by: self), let identity = input.identity else { return }
+        if let captured, captured.identity == identity, captured.isFocused { return }
+        forgetField()
+        if let holder = Self.fieldHolders[identity]?.view { holder.forgetField() }
+        Self.fieldHolders[identity] = Setter(view: self)
+        heldField = identity
+        captured = input
+    }
+
     /// Makes `input` the view's field, and watches it for a change of its text that SwiftUI does not set. The same
     /// input taken again is already watched.
     private func take(_ input: any SettledInput) {
@@ -325,7 +371,20 @@ final class SettledText {
         stopWatchingTheWrites()
         stopWatchingField?()
         stopWatchingField = nil
+        if let heldField { Self.fieldHolders[heldField] = nil }
+        heldField = nil
         captured = nil
+    }
+
+    /// Forgets the view's field in the next main-queue turn, unless it has focus again by then. Return in a macOS text
+    /// field ends its editing and begins it again in one call, with all its text selected, and SwiftUI reads the
+    /// binding in between: a field forgotten then would lose that selection to the write of the settled value, as no
+    /// report makes it the view's again.
+    private func forgetFieldUnlessFocusedAgain() {
+        nextTurn { [weak self] in
+            guard let self, let captured, !captured.isFocused else { return }
+            forgetField()
+        }
     }
 
     /// Watches the view's field, if it has one, for writes of its text by code, so that the write that shows the
@@ -344,13 +403,14 @@ final class SettledText {
         stopWatchingWrites = nil
         write = nil
         writes = 0
+        unwritten = nil
     }
 
     /// Code is about to write the field's text: at the outermost write, its text and selection are recorded.
     private func writeBegins() {
         writes += 1
         guard writes == 1, let captured else { return }
-        write = (captured.text, captured.selection)
+        write = captured.stateBeforeWrite
     }
 
     /// Code wrote the field's text. After the outermost write, if the field still has focus, does not compose, shows
@@ -371,6 +431,7 @@ final class SettledText {
         writes -= 1
         guard writes == 0, let write else { return }
         self.write = nil
+        unwritten = nil
         guard let captured, captured.isFocused, !captured.composing, let selection = write.selection else { return }
         let text = captured.text
         guard text != write.text, text == settledByLastEdit else { return }
@@ -400,19 +461,21 @@ final class SettledText {
             return
         }
         // SwiftUI reads again once, whether the edit told it to or not.
-        if !edit(field.text, read: binding.read, propose: binding.propose, setBySwiftUI: false) { revision &+= 1 }
+        if !edit(field.text, from: nil, read: binding.read, propose: binding.propose) { revision &+= 1 }
     }
 
-    /// Holds for `hold` from now, in place of any check still due.
+    /// Holds for the rules' hold from now, in place of any check still due.
     private func hold() {
-        schedule(.holding)
+        check(.holding, after: rules.hold)
     }
 
-    private func schedule(_ next: Phase) {
+    /// Makes the next check, after `delay`, or in the next main-queue turn if that is nil.
+    private func check(_ next: Phase, after delay: Duration?) {
         generation &+= 1
         phase = next
-        let generation = generation
-        schedule(Self.hold) { [weak self] in self?.checkDue(generation) }
+        let due = generation
+        let body: @MainActor () -> Void = { [weak self] in self?.checkDue(due) }
+        if let delay { schedule(delay, body) } else { nextTurn(body) }
     }
 
     private func checkDue(_ due: Int) {
@@ -434,17 +497,18 @@ final class SettledText {
             // Core Animation's commit (measured on iOS 17.5, 18.6 and 27.2): the field is watched from before the
             // change of `revision` until the check after it.
             watchTheWrites()
+            if rules.reports != nil, stopWatchingWrites != nil { unwritten = held }
             held = nil
             released += 1
             revision &+= 1
-            schedule(.verifying)
+            check(.verifying, after: Self.hold)
         case .verifying:
             if let field, let model, field.text != model, released < Self.releases {
                 // The field did not take the value, as after a commit of the text last marked, which sets nothing:
                 // give it its own text, then the value again, as for an edit.
                 held = field.text
                 revision &+= 1
-                hold()
+                check(.holding, after: Self.hold)
             } else {
                 phase = .idle
             }
@@ -452,28 +516,86 @@ final class SettledText {
     }
 }
 
-/// A text input as the wrapper sees it.
+/// What `SettledText` does differently under UIKit and under AppKit. They are values, so that `swift test` can drive
+/// either on any host.
+@available(macOS 14, iOS 17, *)
 @MainActor
-protocol SettledInput: AnyObject {
+struct SettledRules {
+    /// How long a hold lasts after the last set; nil for until the next main-queue turn.
+    let hold: Duration?
+    /// Whether SwiftUI is told to read the binding again once the field has drawn an edit settled as typed (see
+    /// `SettledText.readAgainOnceDrawn`).
+    let readsAgainOnceDrawn: Bool
+    /// Whether the field is given its own text, and a release waits, while it composes. If not, a field that composes
+    /// is no field: the view holds by its timer alone.
+    let waitsForCompositions: Bool
+    /// Where inputs report a change of their text before SwiftUI sets it, what hears those reports. Nil where they
+    /// report after the sets: then the focused input is watched from the set on.
+    let reports: ReportedInput?
+
+    static let uiKit = SettledRules(
+        hold: SettledText.hold, readsAgainOnceDrawn: true, waitsForCompositions: true, reports: nil)
+
+    /// - The hold: a release in the next main-queue turn showed the settled value for each of 40 keys typed slowly in
+    ///   each of `TextField`, `TextField(axis: .vertical)`, `SecureField`, `TextEditor` and `.searchable`, and lost no
+    ///   letter and no caret with keys 1 to 40 ms apart (macOS 27.2). `.searchable` needs no longer hold: SwiftUI
+    ///   writes it turns after the release, and what that takes is a window for the caret that stays open until then,
+    ///   and `SettledText.unwritten` for the keys.
+    /// - The read again: the five controls drew a style given during their own edit without it (macOS 27.2).
+    /// - Compositions: SwiftUI writes a field's own text over its marked text, which ends the composition (macOS 27.2).
+    static func appKit(_ reports: ReportedInput) -> SettledRules {
+        SettledRules(hold: nil, readsAgainOnceDrawn: false, waitsForCompositions: false, reports: reports)
+    }
+
+    /// The rules of the platform the library is built for.
+    static var platform: SettledRules {
+        #if canImport(UIKit)
+        .uiKit
+        #else
+        .appKit(.shared)
+        #endif
+    }
+}
+
+/// A text input as the wrapper sees the one that is its field.
+@MainActor
+protocol SettledField: AnyObject {
     /// The identity of the input this wraps, or nil once it is freed. Two wrappers of one input have the same.
     var identity: ObjectIdentifier? { get }
     /// Whether it still exists and is the first responder.
     var isFocused: Bool { get }
     /// Its whole text, marked text included.
     var text: String { get }
+    /// Its text without the marked text: what SwiftUI sets the binding with on macOS, where it sets no marked text.
+    var unmarkedText: String { get }
     /// Whether it has marked text.
     var composing: Bool { get }
-    /// Calls `body` each time the input reports a change of its text made by the user or an input method, until the
-    /// returned closure is called.
-    func watchTextChange(_ body: @escaping @MainActor () -> Void) -> @MainActor () -> Void
     /// Its selection in UTF-16 offsets, a caret being an empty range; nil when it has none.
     var selection: Range<Int>? { get }
     /// Sets its selection to `range`, in UTF-16 offsets.
     func select(_ range: Range<Int>)
     /// Calls `before` just before code sets its text, and `after` just after the setter returns, until the returned
-    /// closure is called. A setter that calls another gives a nested pair.
+    /// closure is called. A setter that calls another gives a nested pair. An input that learns of the write only once
+    /// its text has changed calls `before` then, and answers `stateBeforeWrite` with what it had.
     func watchWrites(before: @escaping @MainActor () -> Void, after: @escaping @MainActor () -> Void)
         -> @MainActor () -> Void
+    /// Its text and selection from before the write in progress. Asked for only while `before` runs.
+    var stateBeforeWrite: (text: String, selection: Range<Int>?) { get }
+}
+
+/// A text input that has focus, and reports a change of its text after SwiftUI set it, as UIKit's do: it becomes a
+/// view's field when it reports.
+@MainActor
+protocol SettledInput: SettledField {
+    /// Calls `body` each time the input reports a change of its text made by the user or an input method, until the
+    /// returned closure is called.
+    func watchTextChange(_ body: @escaping @MainActor () -> Void) -> @MainActor () -> Void
+}
+
+extension SettledField {
+    var unmarkedText: String { text }
+    /// The input still holds both where `before` runs before the write.
+    var stateBeforeWrite: (text: String, selection: Range<Int>?) { (text, selection) }
 }
 
 #if canImport(UIKit)

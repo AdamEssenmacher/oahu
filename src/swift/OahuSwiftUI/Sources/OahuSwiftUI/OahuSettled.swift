@@ -18,6 +18,10 @@ import SwiftUI
 /// different value, this view has the field show what was typed for a short hold, then the settled value. Any
 /// binding works; with one that is not an Oahu editable, the settled value is the one the binding gives back.
 ///
+/// What follows is stated for iOS. macOS has the same model with other rules in five places, which the last section
+/// states: how long a hold lasts, the read after an accepted edit, compositions, which field is the view's, and how
+/// the caret is kept.
+///
 /// The model. SwiftUI reads the binding to know what to show, and sets it with the field's text after each change.
 /// The view keeps, in its own state: what the field is given while held, the last proposal while the field is given
 /// that text, and the field it was typed into.
@@ -142,7 +146,7 @@ import SwiftUI
 /// changed by code as a field takes focus.
 /// - A set by code, such as a clear button in the wrapped content or `onSubmit`, writing through this view's
 ///   binding: no input reported a change, so the view takes no field, even when the focused input holds the same
-///   text, and holds by its timer alone, as on macOS. Nothing is needed from the app: such a set is proposed like
+///   text, and holds by its timer alone. Nothing is needed from the app: such a set is proposed like
 ///   any other, and the view keeps the field it had, if it is still focused.
 /// - A set whose text the first responder does not hold: no field is taken, as above.
 /// - The field loses focus or is freed: the view forgets it at its next look, and has no field until the next set
@@ -184,12 +188,57 @@ import SwiftUI
 ///   traces of the text-editing harness, title field and search field, with the main thread kept busy for 45 to 120
 ///   ms after the first key on iOS 27.2, no set followed a report that SwiftUI did not set, so no other record of
 ///   reported texts is kept.
-/// On macOS, where there is no UIKit, the view has no field: nothing composes, and a hold ends by its timer.
+///
+/// On macOS. What is said to be measured here was so on macOS 15.8, 26.7, 27.0 and 27.2, unless a version is named, for
+/// `TextField`, `TextField(axis: .vertical)`, `SecureField`, `TextEditor` and `.searchable`. AppKit edits text in an
+/// `NSTextView`: a `TextEditor`'s own, or for the others a field editor, whose delegate is the control edited, and one
+/// editor edits every `TextField` of the app, in all its windows. A key comes in the reverse order of iOS: the text
+/// view posts its text-did-change notification, and then SwiftUI sets the binding, once for a `TextEditor` and twice
+/// for the others, all in the call that handles the key. SwiftUI's own write of a value into a field posts the
+/// notification as a key does, except into a `TextEditor`. The rules that differ:
+/// - The hold lasts until the next main-queue turn. That is long enough on macOS: the settled value showed at the
+///   first release for all of 200 keys typed 180 ms apart, 40 in each control, 1 to 9 ms after the key, and 5
+///   to 22 ms after it for `.searchable`, which SwiftUI writes in the window's display cycle. Eight keys typed 1 to 40
+///   ms apart into the middle of a text left the text and the caret right in all of 420 runs (both on macOS 27.2). A
+///   release the field did not take is made again after 50 ms, as on iOS, and then the field is given its own text for
+///   50 ms.
+/// - A key can come after a release and before SwiftUI has written the value released. The field still shows the text
+///   the release took from it, so the user's change is found from that text and made to the model's value, as during a
+///   hold. Without this a key sent right after the release of a refused one was refused with it, in all five controls
+///   (macOS 27.2). And while an edit runs the field is given the text typed: SwiftUI updates a `TextEditor` inside the
+///   model's own change, and wrote the earlier release over the key there.
+/// - An edit settled as typed has SwiftUI read nothing again. The controls drew a `foregroundStyle` given during their
+///   own edit, for a key and for a backspace, with the modifier in the content or on this view (macOS 27.2, 12 times
+///   each in each control, by the color of the text storage).
+/// - While the field composes, the view acts as if it had no field: a hold ends by its timer, the field is given the
+///   model's value, and no selection is set. The field's own text is not given to it, as SwiftUI writes that text over
+///   the marked one, which ends the composition (macOS 27.2). So a value settled or changed while the field composes
+///   can end the composition.
+/// - Which field is this view's: the text input that reported a change earlier in the main-queue turn of a set, if it
+///   has focus and its text, without marked text, is the text set (see `ReportedInput`). It is taken at the set, as the
+///   report has come already; there is no candidate that waits for one. A field editor counts as its control, and has
+///   focus while the control names it as its editor and it is its window's first responder. The window need not be
+///   key. The first view that sets takes the report, so a set by code of the same text later in the turn, in another
+///   view, takes nothing; neither does a set with no report, as SwiftUI makes when a field takes focus and before its
+///   first key, with the text from before it. A view whose field another view's set takes forgets it at once, as when
+///   SwiftUI reuses a control that keeps its focus.
+/// - A field that loses focus is forgotten in the next main-queue turn, and not if it has focus again by then: Return
+///   in all but a `TextEditor` ends the editing and begins it again in one call (macOS 27.2).
+/// - A report alone is no edit, and nothing is proposed or held for it: SwiftUI set every change a key made, also for
+///   keys sent as a release was made, read and written (macOS 27.2), and a report with no set was SwiftUI's own write
+///   or marked text, which SwiftUI does not set on macOS.
+/// - The caret is kept by the same mapping, in the same window after a release, and the write is seen another way. A
+///   `TextEditor`'s text view is key-value observed for `string`. For the others the write changes the text storage and
+///   calls no setter, so the view keeps the text and the selection from when the storage is about to process a change
+///   of its whole text, which is after the text changed and before the selection does, and sets the selection when the
+///   text view then reports the change. Return selects the whole text, and that selection is kept in the write that
+///   follows: a "c" that made "ABc" and a Return leave "ABC" selected. Text the view model adds before it is not in it,
+///   by the mapping's rule: "1" and Return, settled as "$1", leave the "1" selected.
 @available(macOS 14, iOS 17, *)
 public struct OahuSettled<Content: View>: View {
     private let text: Binding<String>
     private let content: (Binding<String>) -> Content
-    @State private var settled = SettledText()
+    @State private var settled = SettledText(rules: .platform)
 
     /// Wraps the control `content` makes, which shows `text` through the binding it is given.
     public init(_ text: Binding<String>, @ViewBuilder content: @escaping (Binding<String>) -> Content) {
