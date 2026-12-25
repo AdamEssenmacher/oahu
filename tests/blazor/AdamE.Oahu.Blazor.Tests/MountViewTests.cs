@@ -115,6 +115,60 @@ public sealed class MountViewTests : IDisposable
         Assert.Empty(Taken());
     }
 
+    // Blazor creates the component after the view in the same render, and aborts the batch as that fails. The view has its
+    // new ID then, and its own render, which removes the old content, stays queued until the next batch.
+    [Theory]
+    [InlineData(typeof(ThrowingView))]
+    [InlineData(typeof(InjectedView))]
+    public void Owned_waits_for_the_old_content_when_Blazor_aborts_the_batch_that_changes_the_ID(Type failing)
+    {
+        var first = MountBook("Emma");
+        var second = MountBook("Persuasion");
+        var shown = first.Id;
+        var isShown = true;
+        var fails = false;
+        var page = new Page
+        {
+            Content = builder =>
+            {
+                if (isShown)
+                    AddView(builder, shown);
+                if (!fails)
+                    return;
+                builder.OpenComponent(3, failing);
+                builder.CloseComponent();
+            },
+        };
+        _harness.Show(page);
+        Taken();
+
+        first.Dispose();
+        shown = second.Id;
+        fails = true;
+        page.Render();
+        _harness.Pump.RunAll();
+        Assert.Single(_harness.Unhandled);
+        // Neither unsubscribed nor disposed.
+        Assert.Empty(Taken());
+
+        fails = false;
+        page.Render();
+        Assert.Equal(["unsubscribed Emma", "closed Emma", "created Persuasion"], Taken()[..3]);
+        _harness.Pump.RunAll();
+        Assert.Equal(["disposed Emma"], Taken());
+
+        isShown = false;
+        page.Render();
+        _harness.Pump.RunAll();
+        Taken();
+
+        // No use of the second mount is left either.
+        second.Dispose();
+        Assert.Equal(["disposed Persuasion"], Taken());
+        Assert.Single(_harness.Unhandled);
+        Assert.Empty(_failures);
+    }
+
     [Fact]
     public void Owned_waits_until_the_children_have_unsubscribed_and_closed()
     {
@@ -260,6 +314,52 @@ public sealed class MountViewTests : IDisposable
         Assert.Equal(["unsubscribed Emma", "closed Emma", "disposed Emma", "disposed database"], Taken());
     }
 
+    // The library closes first and then pops its book, so the scope finds the book's mount closed already. The book opens
+    // in the library's factory or after it.
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void A_child_closed_after_its_parent_is_disposed_before_the_parents_older_resources(
+        bool closedBeforeRemoval, bool openedInFactory)
+    {
+        ILibraryViewModel? library = null;
+        var mount = Mounts.Mount<ILibraryViewModel>(scope =>
+        {
+            scope.Add(new LoggedResource("database", _log));
+            library = new Library(scope, title => MountBook(title));
+            if (openedInFactory)
+                library.Open("Emma");
+            return library;
+        });
+        if (!openedInFactory)
+            library!.Open("Emma");
+        var isShown = true;
+        var page = new Page
+        {
+            Content = builder =>
+            {
+                if (isShown)
+                    AddView<ILibraryViewModel>(builder, mount.Id, shown => inner => AddPath(inner, shown));
+            },
+        };
+        _harness.Show(page);
+        Taken();
+
+        isShown = false;
+        if (!closedBeforeRemoval)
+            page.Render();
+        mount.Dispose();
+        library!.PopTo(0);
+        if (closedBeforeRemoval)
+            page.Render();
+        _harness.Pump.RunAll();
+
+        Assert.Equal(["unsubscribed Emma", "closed Emma", "disposed Emma", "disposed database"], Taken());
+        Assert.Empty(_failures);
+    }
+
     [Fact]
     public void Mounts_closed_after_their_views_left_are_disposed_in_the_order_they_closed()
     {
@@ -287,6 +387,84 @@ public sealed class MountViewTests : IDisposable
         _harness.Pump.RunAll();
 
         Assert.Equal(["disposed Persuasion", "disposed Emma"], Taken());
+    }
+
+    // The library's scope may use what the older mount owns. The library closes first, then the older mount, and then the
+    // book, if at all. The scope waits for the book, and the older mount still goes after the scope.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_older_mount_closed_after_a_scope_is_disposed_after_it(bool closesBook)
+    {
+        var older = MountBook("Persuasion");
+        ILibraryViewModel? library = null;
+        var mount = Mounts.Mount<ILibraryViewModel>(scope =>
+        {
+            scope.Add(new LoggedResource("database", _log));
+            return library = new Library(scope, title => MountBook(title));
+        });
+        if (closesBook)
+            library!.Open("Emma");
+        var isShown = true;
+        var page = new Page
+        {
+            Content = builder =>
+            {
+                if (!isShown)
+                    return;
+                AddView(builder, older.Id);
+                AddView<ILibraryViewModel>(builder, mount.Id, shown => inner => AddPath(inner, shown));
+            },
+        };
+        _harness.Show(page);
+        isShown = false;
+        page.Render();
+        Taken();
+
+        mount.Dispose();
+        older.Dispose();
+        library!.PopTo(0);
+        Assert.Empty(Taken());
+        _harness.Pump.RunAll();
+
+        string[] book = closesBook ? ["disposed Emma"] : [];
+        Assert.Equal([.. book, "disposed database", "disposed Persuasion"], Taken());
+        Assert.Empty(_failures);
+    }
+
+    // Each scope waits for every one begun after it, so the oldest waits through all the others. What owns no scope waits
+    // for nothing.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Many_mounts_closed_oldest_first_are_disposed_newest_first_only_if_they_own_scopes(bool ownsScopes)
+    {
+        string[] titles = [.. Enumerable.Range(1, 200).Select(static number => $"Book {number}")];
+        OahuMount[] mounts = [.. titles.Select(title => ownsScopes ? MountScopedBook(title) : MountBook(title))];
+        var isShown = true;
+        var page = new Page
+        {
+            Content = builder =>
+            {
+                if (!isShown)
+                    return;
+                foreach (var mount in mounts)
+                    AddView(builder, mount.Id);
+            },
+        };
+        _harness.Show(page);
+        isShown = false;
+        page.Render();
+        Taken();
+
+        foreach (var mount in mounts)
+            mount.Dispose();
+        Assert.Empty(Taken());
+        _harness.Pump.RunAll();
+
+        var disposed = titles.Select(static title => $"disposed {title}");
+        Assert.Equal(ownsScopes ? disposed.Reverse() : disposed, Taken());
+        Assert.Empty(_failures);
     }
 
     // As docs/child-screens.md shows a path of mixed contracts. Two siblings with one key would throw at the second
@@ -554,6 +732,13 @@ public sealed class MountViewTests : IDisposable
         var book = _books[title] = new LoggedBook(title, _log);
         return Mounts.Mount<IBookViewModel>(book, new LoggedResource(title, _log, failure));
     }
+
+    private OahuMount MountScopedBook(string title) =>
+        Mounts.Mount<IBookViewModel>(scope =>
+        {
+            scope.Add(new LoggedResource(title, _log));
+            return new LoggedBook(title, _log);
+        });
 
     private OahuMount MountLibrary() =>
         Mounts.Mount<ILibraryViewModel>(scope => new Library(scope, title => MountBook(title)));

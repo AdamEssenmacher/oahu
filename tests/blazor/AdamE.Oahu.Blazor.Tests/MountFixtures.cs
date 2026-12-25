@@ -77,6 +77,19 @@ internal sealed class BookView : OahuComponent
     protected override void OnClosed() => Log.Add("closed " + _name);
 }
 
+/// <summary>A component that Blazor cannot create, because its constructor throws.</summary>
+internal sealed class ThrowingView : ComponentBase
+{
+    public ThrowingView() => throw new ArithmeticException();
+}
+
+/// <summary>A component that Blazor cannot create, because the app has no such service.</summary>
+internal sealed class InjectedView : ComponentBase
+{
+    [Inject]
+    public required IWithoutExporter Service { get; set; }
+}
+
 /// <summary>A root component whose content a test gives, and which can observe a state.</summary>
 internal sealed class Page : OahuComponent
 {

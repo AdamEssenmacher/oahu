@@ -601,6 +601,122 @@ public sealed class ComponentRenderTests
         Assert.Empty(harness.Pump.Faults);
     }
 
+    // As in an app whose logger shows each error elsewhere on the page: each error Blazor is given renders the component,
+    // whose state then fails again. So each drain gives Blazor as many errors as waited for it, and as many wait for the
+    // next. The state stops failing after a hundred, so that this fails, and does not hang, if one drain takes them all.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void Errors_that_come_back_each_time_Blazor_has_them_neither_keep_the_drain_from_ending_nor_multiply(int errors)
+    {
+        using var harness = new ComponentHarness();
+        var fails = false;
+        var state = FailingState(harness, () => fails);
+        harness.OnUnhandled = harness.RenderParent;
+        harness.Show(new Script { OnInitialized = component => component.ObserveState(state) });
+
+        fails = true;
+        for (var render = 1; render <= errors; render++)
+            harness.RenderParent();
+        for (var drain = 1; drain <= 3; drain++)
+        {
+            harness.Pump.RunOne();
+            Assert.Equal(drain * errors, harness.Unhandled.Count);
+            Assert.Equal(1, harness.Pump.Waiting);
+        }
+
+        fails = false;
+        RunUntilEmpty(harness);
+        Assert.Equal(4 * errors, harness.Unhandled.Count);
+        Assert.Empty(harness.Pump.Faults);
+    }
+
+    // The second component's first error waits as Blazor is given the first component's, which renders the second one, so
+    // that it fails again. The end of that drain gives Blazor only the error that waited as it began.
+    [Fact]
+    public void An_error_that_comes_as_Blazor_has_another_components_waits_for_the_next_drain()
+    {
+        using var harness = new ComponentHarness();
+        var fails = false;
+        var events = new EventSource<int>();
+        var thrown = new InvalidOperationException();
+        var state = FailingState(harness, () => fails);
+        harness.OnUnhandled = harness.RenderParent;
+        harness.Show(
+            new Script { OnInitialized = component => component.ObserveEvents(events, _ => throw thrown) },
+            new Script { OnInitialized = component => component.ObserveState(state) });
+
+        fails = true;
+        harness.RenderParent();
+        events.Publish(1);
+        harness.Pump.RunOne();
+        Assert.Equal(2, harness.Unhandled.Count);
+        Assert.Same(thrown, harness.Unhandled[0]);
+        Assert.IsType<ArithmeticException>(harness.Unhandled[1]);
+
+        // Two came back: one as Blazor was given the first component's error, and one as it was given the second one's.
+        harness.Pump.RunOne();
+        Assert.Equal(4, harness.Unhandled.Count);
+
+        fails = false;
+        RunUntilEmpty(harness);
+        Assert.Equal(6, harness.Unhandled.Count);
+        Assert.Empty(harness.Pump.Faults);
+    }
+
+    // The second component's task fails while its own render is due, so Blazor is given that error before the render, and
+    // not at the end of the next drain, for which it was queued. The error that comes back meanwhile is given there, and
+    // the one that comes back then is not.
+    [Fact]
+    public void An_error_given_to_Blazor_before_a_render_leaves_its_place_in_the_next_drain_to_no_other()
+    {
+        using var harness = new ComponentHarness();
+        var fails = false;
+        var rendered = new StateSource<int>(0);
+        var gate = new TaskCompletionSource();
+        var thrown = new InvalidOperationException();
+        var state = FailingState(harness, () => fails);
+        harness.OnUnhandled = harness.RenderParent;
+        harness.Show(
+            new Script
+            {
+                OnInitialized = component => component.ObserveState(rendered),
+                OnAfterRender = isFirst =>
+                {
+                    if (!isFirst)
+                        gate.TrySetResult();
+                },
+            },
+            new Script
+            {
+                OnInitialized = component =>
+                {
+                    component.ObserveState(state);
+                    component.ObserveState(rendered, async _ =>
+                    {
+                        await gate.Task;
+                        fails = true;
+                        throw thrown;
+                    });
+                },
+            });
+
+        rendered.Set(1);
+        harness.Pump.RunOne();
+        Assert.Same(thrown, Assert.Single(harness.Unhandled));
+        for (var drain = 2; drain <= 4; drain++)
+        {
+            harness.Pump.RunOne();
+            Assert.Equal(drain, harness.Unhandled.Count);
+            Assert.IsType<ArithmeticException>(harness.Unhandled[^1]);
+        }
+
+        fails = false;
+        RunUntilEmpty(harness);
+        Assert.Equal(5, harness.Unhandled.Count);
+        Assert.Empty(harness.Pump.Faults);
+    }
+
     [Fact]
     public void The_after_render_methods_run_as_ComponentBase_runs_them()
     {
@@ -866,6 +982,48 @@ public sealed class ComponentRenderTests
         Assert.Empty(harness.Pump.Faults);
     }
 
+    // A documented limit. Blazor makes no after-render call for a render that threw, so the child does not learn that its
+    // parent's render has tried it, and its own render is still due. An error boundary removes the child before that.
+    [Theory]
+    [InlineData(false, 2)]
+    [InlineData(true, 1)]
+    public void A_child_that_throws_in_its_parents_render_is_tried_again_unless_a_boundary_removes_it(
+        bool inErrorBoundary, int attempts)
+    {
+        using var harness = new ComponentHarness();
+        var state = new StateSource<int>(0);
+        var thrown = new ArithmeticException();
+        var tried = 0;
+        var child = new Script
+        {
+            OnInitialized = component => component.ObserveState(state),
+            Text = () =>
+            {
+                if (state.Current != 1)
+                    return state.Current.ToString();
+                tried++;
+                throw thrown;
+            },
+        };
+        var parent = new Script
+        {
+            OnInitialized = component => component.ObserveState(state),
+            Child = () => child,
+        };
+        harness.Show(inErrorBoundary, parent);
+
+        state.Set(1);
+        harness.Pump.RunOne();
+
+        Assert.Equal(attempts, tried);
+        var reported = inErrorBoundary ? harness.Caught : harness.Unhandled;
+        Assert.Equal(attempts, reported.Count);
+        Assert.All(reported, exception => Assert.Same(thrown, exception));
+        Assert.Empty(inErrorBoundary ? harness.Unhandled : harness.Caught);
+        Assert.Equal(0, harness.Pump.Waiting);
+        Assert.Empty(harness.Pump.Faults);
+    }
+
     // Blazor catches what BuildRenderTree throws itself. What ShouldRender throws leaves StateHasChanged. Case 8.
     [Theory]
     [InlineData(false)]
@@ -980,6 +1138,12 @@ public sealed class ComponentRenderTests
             harness.Pump.RunOne();
         Assert.Equal(0, harness.Pump.Waiting);
     }
+
+    // Reading it throws while it fails, but not once Blazor has been given a hundred errors.
+    private static IOahuState<int> FailingState(ComponentHarness harness, Func<bool> fails) =>
+        OahuState.FromNotification(
+            () => fails() && harness.Unhandled.Count < 100 ? throw new ArithmeticException() : 0,
+            static _ => new Observer(static () => { }));
 
     private static Script Observing(IOahuState<int> state) => new()
     {

@@ -190,6 +190,10 @@ public static class OahuScreens
     /// first, those added after the factory returned included.
     /// </para>
     /// <para>
+    /// A child mount can be closed after this one while components still show both. If they leave together, what the
+    /// child owns is disposed before the scope closes, so the child can still use the scope's older resources.
+    /// </para>
+    /// <para>
     /// Use it for the app's first screen too, when its view model needs a scope: this host has no container.
     /// </para>
     /// </remarks>

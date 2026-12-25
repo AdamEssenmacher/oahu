@@ -32,6 +32,9 @@ internal sealed class ComponentHarness : IDisposable
     /// <summary>What reached Blazor's handling of an unhandled exception.</summary>
     internal List<Exception> Unhandled => _renderer.Unhandled;
 
+    /// <summary>Runs in Blazor's handling of an unhandled exception, after it is added to <see cref="Unhandled"/>.</summary>
+    internal Action? OnUnhandled { set => _renderer.OnUnhandled = value; }
+
     /// <summary>What Blazor's handling of an unhandled exception throws, if set.</summary>
     internal Exception? HandlingFailure { set => _renderer.HandlingFailure = value; }
 
@@ -131,6 +134,8 @@ internal sealed class ComponentHarness : IDisposable
     {
         internal List<Exception> Unhandled { get; } = [];
 
+        internal Action? OnUnhandled { get; set; }
+
         internal Exception? HandlingFailure { get; set; }
 
         public override Dispatcher Dispatcher { get; } = new InlineDispatcher();
@@ -145,6 +150,7 @@ internal sealed class ComponentHarness : IDisposable
         protected override void HandleException(Exception exception)
         {
             Unhandled.Add(exception);
+            OnUnhandled?.Invoke();
             if (HandlingFailure is { } failure)
                 throw failure;
         }

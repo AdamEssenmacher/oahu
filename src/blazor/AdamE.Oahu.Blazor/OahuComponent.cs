@@ -85,9 +85,13 @@ namespace AdamE.Oahu;
 /// <b>What throws.</b> What the component throws as it renders, or in a callback, goes to the enclosing error boundary,
 /// or to Blazor's handling of an unhandled exception if there is none, as for any component. It is not an Oahu fault,
 /// and other components go on. What callbacks throw goes there before the renders that Oahu has queued for the
-/// delivery. A render that Blazor or the app starts while an earlier exception is handled is not held back. If the
-/// component has closed before Blazor could be told what a callback threw, the exception's type is written to standard
-/// error, for which Blazor shows its error UI.
+/// delivery. If a callback fails while those renders run, its exception goes there before the component's own render.
+/// The render of any other component can come first, and can fail on the state the callback left. If the component has
+/// no render of its own left then, its exception waits until Oahu next runs its queued work. A render that Blazor or
+/// the app starts while an earlier exception is handled is not held back. With no error boundary, a component that
+/// throws as its parent's render renders it is tried again after the same delivery if it observes a changed source
+/// itself, so Blazor can report the exception twice. If the component has closed before Blazor could be told what a
+/// callback threw, the exception's type is written to standard error, for which Blazor shows its error UI.
 /// </para>
 /// </remarks>
 public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncDisposable
@@ -118,6 +122,14 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     // The number of the last render asked for, and of the one that is still to come, or 0.
     private long _renderRequests;
     private long _pendingRender;
+
+    // The number of a render due at the drain's end that runs, when a later one has been asked for during that end, or 0.
+    private long _dueRender;
+
+    // What callbacks threw and sources failed with that Blazor has not been given yet, each with its number, and the
+    // number of the last one. The numbers rise.
+    private readonly Queue<(long Number, Exception Error)> _undispatched = new();
+    private long _errors;
 
     // The host's Ending when the pending render was asked for.
     private long _pendingSince;
@@ -483,6 +495,7 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
             // kept: it can have been asked for after this one was built, as by a callback whose task ended in its batch.
             if (IsPendingFromBeforeTheEnd)
                 _pendingRender = 0;
+            _dueRender = 0;
             if (NeedsFollowUp())
                 RequestRender();
         }
@@ -628,12 +641,14 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     private void RequestRender()
     {
         // One from before this drain's end may be dropped once the component has rendered, so it cannot stand for this.
+        // It stays due beside this one, because the component may not have rendered in this end yet.
         if (_pendingRender != 0 && !IsPendingFromBeforeTheEnd)
             return;
 
         var request = ++_renderRequests;
         if (TryRunAfterDrain(_order, () => RenderPending(request)))
         {
+            _dueRender = _pendingRender;
             _pendingRender = request;
             _pendingSince = Initializer.Host!.Ending;
         }
@@ -646,11 +661,18 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
 
     private void RenderPending(long request)
     {
-        // Another render took its place, or the component is gone, as when its parent's render removed it.
-        if (_pendingRender != request || _closing is not null)
+        if (!IsStillToRender(request))
             return;
 
+        // A callback that failed during this end left its exception for the next one. This render can fail on the state
+        // the callback left, so the exception goes first. An error boundary then removes the component.
+        DispatchWaiting(_errors);
+        if (!IsStillToRender(request))
+            return;
+
+        // This render is built now, so it also shows what a request made earlier in this end asked for.
         _pendingRender = 0;
+        _dueRender = 0;
 
         // Only a follow-up that renders counts, not one that ShouldRender skips. The after-render call, which counts it,
         // comes inside StateHasChanged. The end of a drain is a browser task of its own, so it is in no batch and in no
@@ -672,6 +694,10 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
             _followUpRenders = false;
         }
     }
+
+    // Not if another render took its place, or the component is gone, as when its parent's render removed it.
+    private bool IsStillToRender(long request) =>
+        (_pendingRender == request || _dueRender == request) && _closing is null;
 
     // Never throws, and observes what the task fails with. The code after the await runs where the task ends, with no
     // SynchronizationContext to bring it back: single-threaded WebAssembly has only the loop's thread.
@@ -696,16 +722,26 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     // Blazor shows the error by rendering an error boundary, so it is not told inside the observer's call.
     private void RequestDispatch(Exception error)
     {
-        if (!TryRunAfterDrain(ExceptionOrder, Dispatch))
-            Dispatch();
+        var number = ++_errors;
+        _undispatched.Enqueue((number, error));
+        if (!TryRunAfterDrain(ExceptionOrder, () => DispatchWaiting(number)))
+            DispatchWaiting(number);
+    }
 
-        void Dispatch()
+    // What waits up to that number, in order, which is nothing if the component's own render has had it dispatched first.
+    // A later error is left to its own action. With no error boundary, the component stays, and the app's logger, which
+    // Blazor gives the error, can render it again. A state that fails after each render then fails once more. The
+    // action of that error runs in the next drain, so the drain ends, and the errors do not multiply.
+    private void DispatchWaiting(long last)
+    {
+        while (_undispatched.TryPeek(out var next) && next.Number <= last)
         {
+            _undispatched.Dequeue();
             // Blazor shows an exception only for a component it still has.
             if (_closing is null)
-                _ = DispatchAsync(error);
+                _ = DispatchAsync(next.Error);
             else
-                WriteUnhandled("Blazor was not given an exception of an Oahu component that had closed", error);
+                WriteUnhandled("Blazor was not given an exception of an Oahu component that had closed", next.Error);
         }
     }
 

@@ -360,6 +360,222 @@ public sealed class ComponentTaskCallbackTests
         AssertNoFault(harness);
     }
 
+    // Neither renders the other, so the second one's own render is still due as the first one's after-render call ends its
+    // task. That render follows the end of the task and shows what the task left, so no other is needed.
+    [Fact]
+    public void A_task_that_ends_while_the_components_own_render_is_due_does_not_put_it_off()
+    {
+        using var harness = new ComponentHarness();
+        var state = new StateSource<int>(0);
+        var gate = new TaskCompletionSource();
+        var message = "";
+        var first = new Script
+        {
+            OnInitialized = component => component.ObserveState(state),
+            Text = () => state.Current.ToString(),
+            OnAfterRender = isFirst =>
+            {
+                if (!isFirst)
+                    gate.TrySetResult();
+            },
+        };
+        var second = new Script
+        {
+            OnInitialized = component => component.ObserveState(state, async _ =>
+            {
+                await gate.Task;
+                message = " done";
+            }),
+            Text = () => state.Current + message,
+        };
+        harness.Show(first, second);
+
+        state.Set(1);
+        harness.Pump.RunOne();
+
+        Assert.Equal(["0", "1"], first.Renders);
+        Assert.Equal(["0", "1 done"], second.Renders);
+
+        harness.Pump.RunAll();
+        Assert.Equal(["0", "1"], first.Renders);
+        Assert.Equal(["0", "1 done"], second.Renders);
+        AssertNoFault(harness);
+    }
+
+    // The second one's own render is still due as its task fails, and it fails too, on the state the task left. Blazor has
+    // the task's exception first, and an error boundary then removes the component before that render.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_task_that_fails_while_the_components_own_render_is_due_is_reported_before_that_render(
+        bool inErrorBoundary)
+    {
+        using var harness = new ComponentHarness();
+        using var console = new ConsoleOutput();
+        var state = new StateSource<int>(0);
+        var gate = new TaskCompletionSource();
+        var error = new ArithmeticException();
+        string? row = "row";
+        var first = new Script
+        {
+            OnInitialized = component => component.ObserveState(state),
+            OnAfterRender = isFirst =>
+            {
+                if (!isFirst)
+                    gate.TrySetResult();
+            },
+        };
+        var second = new Script
+        {
+            OnInitialized = component => component.ObserveState(state, async _ =>
+            {
+                await gate.Task;
+                row = null;
+                throw error;
+            }),
+            Text = () => row!.Length.ToString(),
+        };
+        harness.Show(inErrorBoundary, first, second);
+
+        state.Set(1);
+        harness.Pump.RunAll();
+
+        if (inErrorBoundary)
+        {
+            Assert.Same(error, Assert.Single(harness.Caught));
+            Assert.Empty(harness.Unhandled);
+        }
+        else
+        {
+            Assert.Equal(2, harness.Unhandled.Count);
+            Assert.Same(error, harness.Unhandled[0]);
+            Assert.IsType<NullReferenceException>(harness.Unhandled[1]);
+        }
+
+        Assert.Equal("", console.Error);
+        AssertNoFault(harness);
+    }
+
+    // The boundary removes the component as it is given what the task threw, and the component's own render was still due.
+    // Blazor would drop a render asked for then, but first ask the closed component's ShouldRender.
+    [Fact]
+    public void A_component_removed_for_what_its_task_threw_is_not_asked_whether_to_render()
+    {
+        using var harness = new ComponentHarness();
+        var state = new StateSource<int>(0);
+        var gate = new TaskCompletionSource();
+        var error = new ArithmeticException();
+        var calls = new List<string>();
+        var first = new Script
+        {
+            OnInitialized = component => component.ObserveState(state),
+            OnAfterRender = isFirst =>
+            {
+                if (!isFirst)
+                    gate.TrySetResult();
+            },
+        };
+        var second = new Script
+        {
+            OnInitialized = component => component.ObserveState(state, async _ =>
+            {
+                await gate.Task;
+                throw error;
+            }),
+            ShouldRender = () =>
+            {
+                calls.Add("ShouldRender");
+                return true;
+            },
+            OnClosed = () => calls.Add("closed"),
+        };
+        harness.Show(inErrorBoundary: true, first, second);
+
+        state.Set(1);
+        harness.Pump.RunAll();
+
+        Assert.Same(error, Assert.Single(harness.Caught));
+        Assert.Equal(["closed"], calls);
+        Assert.Empty(harness.Unhandled);
+        AssertNoFault(harness);
+    }
+
+    // The parent's render has rendered the child, before the parent's after-render call ends the child's task. So the
+    // child's own render is no longer due, and the one the task asked for waits for the next drain.
+    [Fact]
+    public void A_task_that_ends_once_the_parent_has_rendered_the_component_is_shown_in_the_next_drain()
+    {
+        using var harness = new ComponentHarness();
+        var state = new StateSource<int>(0);
+        var gate = new TaskCompletionSource();
+        var message = "";
+        var child = new Script
+        {
+            OnInitialized = component => component.ObserveState(state, async _ =>
+            {
+                await gate.Task;
+                message = " done";
+            }),
+            Text = () => state.Current + message,
+        };
+        var parent = new Script
+        {
+            OnInitialized = component => component.ObserveState(state),
+            Child = () => child,
+            OnAfterRender = isFirst =>
+            {
+                if (!isFirst)
+                    gate.TrySetResult();
+            },
+        };
+        harness.Show(parent);
+
+        state.Set(1);
+        harness.Pump.RunOne();
+        Assert.Equal(["0", "1"], child.Renders);
+
+        harness.Pump.RunAll();
+        Assert.Equal(["0", "1", "1 done"], child.Renders);
+        AssertNoFault(harness);
+    }
+
+    [Fact]
+    public void Tasks_that_end_at_every_drains_end_do_not_keep_a_component_from_rendering()
+    {
+        using var harness = new ComponentHarness();
+        var state = new StateSource<int>(0);
+        var gate = new TaskCompletionSource();
+        var first = new Script
+        {
+            OnInitialized = component => component.ObserveState(state),
+            OnAfterRender = isFirst =>
+            {
+                if (isFirst)
+                    return;
+                gate.TrySetResult();
+                if (state.Current < 5)
+                    state.Set(state.Current + 1);
+            },
+        };
+        var second = new Script
+        {
+            OnInitialized = component => component.ObserveState(state, _ => (gate = new TaskCompletionSource()).Task),
+            Text = () => state.Current.ToString(),
+        };
+        harness.Show(first, second);
+
+        state.Set(1);
+        for (var drain = 1; drain <= 4; drain++)
+        {
+            harness.Pump.RunOne();
+            Assert.Equal(drain + 1, second.Renders.Count);
+        }
+
+        harness.Pump.RunAll();
+        Assert.Equal("5", second.Renders[^1]);
+        AssertNoFault(harness);
+    }
+
     [Fact]
     public void A_task_that_had_ended_as_it_was_returned_gives_one_render()
     {
