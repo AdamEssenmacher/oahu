@@ -402,6 +402,60 @@ public sealed class ComponentTaskCallbackTests
         AssertNoFault(harness);
     }
 
+    // The second one's own render is still due as its task fails, and it fails too, on the state the task left. Blazor has
+    // the task's exception first, and an error boundary then removes the component before that render.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_task_that_fails_while_the_components_own_render_is_due_is_reported_before_that_render(
+        bool inErrorBoundary)
+    {
+        using var harness = new ComponentHarness();
+        using var console = new ConsoleOutput();
+        var state = new StateSource<int>(0);
+        var gate = new TaskCompletionSource();
+        var error = new ArithmeticException();
+        string? row = "row";
+        var first = new Script
+        {
+            OnInitialized = component => component.ObserveState(state),
+            OnAfterRender = isFirst =>
+            {
+                if (!isFirst)
+                    gate.TrySetResult();
+            },
+        };
+        var second = new Script
+        {
+            OnInitialized = component => component.ObserveState(state, async _ =>
+            {
+                await gate.Task;
+                row = null;
+                throw error;
+            }),
+            Text = () => row!.Length.ToString(),
+        };
+        harness.Show(inErrorBoundary, first, second);
+
+        state.Set(1);
+        harness.Pump.RunAll();
+
+        if (inErrorBoundary)
+        {
+            Assert.Same(error, Assert.Single(harness.Caught));
+            Assert.Empty(harness.Unhandled);
+        }
+        else
+        {
+            Assert.Equal(2, harness.Unhandled.Count);
+            Assert.Same(error, harness.Unhandled[0]);
+            Assert.IsType<NullReferenceException>(harness.Unhandled[1]);
+        }
+
+        Assert.Equal("", console.Error);
+        AssertNoFault(harness);
+    }
+
     // The parent's render has rendered the child, before the parent's after-render call ends the child's task. So the
     // child's own render is no longer due, and the one the task asked for waits for the next drain.
     [Fact]
