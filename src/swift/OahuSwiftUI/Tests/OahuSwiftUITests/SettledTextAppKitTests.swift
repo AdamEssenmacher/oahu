@@ -499,6 +499,7 @@ struct SettledTextAppKitTests {
         screen.answer = { $0.uppercased() }
         screen.focus(caret: 1)
         screen.key("AbC", caret: 2)
+        for _ in 0..<10 { screen.app.endTurn() }
         screen.app.advance(milliseconds: 49)
         #expect(screen.app.editor.watchingWrites == 1)
         screen.write()
