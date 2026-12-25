@@ -85,12 +85,13 @@ namespace AdamE.Oahu;
 /// <b>What throws.</b> What the component throws as it renders, or in a callback, goes to the enclosing error boundary,
 /// or to Blazor's handling of an unhandled exception if there is none, as for any component. It is not an Oahu fault,
 /// and other components go on. What callbacks throw goes there before the renders that Oahu has queued for the
-/// delivery. If a callback fails while those renders run, its exception goes there before the component's own render,
-/// but a parent's render can come first. A render that Blazor or the app starts while an earlier exception is handled
-/// is not held back. With no error boundary, a component that throws as its parent's render renders it is tried again
-/// after the same delivery if it observes a changed source itself, so Blazor can report the exception twice. If the
-/// component has closed before Blazor could be told what a callback threw, the exception's type is written to standard
-/// error, for which Blazor shows its error UI.
+/// delivery. If a callback fails while those renders run, its exception goes there before the component's own render.
+/// The render of any other component can come first, and can fail on the state the callback left. If the component has
+/// no render of its own left then, its exception waits until Oahu next runs its queued work. A render that Blazor or
+/// the app starts while an earlier exception is handled is not held back. With no error boundary, a component that
+/// throws as its parent's render renders it is tried again after the same delivery if it observes a changed source
+/// itself, so Blazor can report the exception twice. If the component has closed before Blazor could be told what a
+/// callback threw, the exception's type is written to standard error, for which Blazor shows its error UI.
 /// </para>
 /// </remarks>
 public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncDisposable
