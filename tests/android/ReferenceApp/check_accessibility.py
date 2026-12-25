@@ -2,7 +2,7 @@
 
 import re
 
-from emulator import adb, button, check_selected, launch, screen, tap, tap_node, wait_for
+from emulator import adb, button, check_selected, launch, screen, showing, tap, tap_node, wait_for
 from search_delivery import wait_for_title_focus
 
 
@@ -73,8 +73,7 @@ def check():
     tap("Hide password")
     adb("shell", "input", "swipe", str(width // 2), str(height * 3 // 4),
         str(width // 2), str(height // 3), "500")
-    wait_for("Submit")
-    button(screen(), "Submit", enabled=False)
+    showing("Submit", "Submit", enabled=False)
     print("PASS 200% text, tab selection, counter, policy reflow, settled Save and secure fields")
 
 

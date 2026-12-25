@@ -297,7 +297,7 @@ The signed API 36 Release APK passed the editing script using the original feed.
 
 The first run on the API 36 Pixel showed `NE` and `TWO` after sending `one`, Enter and `two`. The original test had no trace for Notes. A nearby keyboard timeout alone cannot establish the cause.
 
-[The editing check](check_editing.py) now opens a separate Notes trace before tapping the field. It sends the same events immediately after the tap and checks the focused field before testing a refused deletion. Only edits from that process and field between this run’s markers count. Missing evidence fails the check. An incorrect intermediate result or a field that disagrees with the delivered edits fails as a settlement mismatch. A correctly settled sequence that differs from the requested input fails as a delivery error. Neither result triggers retyping.
+[The editing check](check_editing.py) now opens a separate Notes trace before tapping the field. Once Notes has focus it sends the same events without a pause, and checks the focused field before testing a refused deletion. Only edits from that process and field between this run’s markers count. Missing evidence fails the check. An incorrect intermediate result or a field that disagrees with the delivered edits fails as a settlement mismatch. A correctly settled sequence that differs from the requested input fails as a delivery error. Neither result triggers retyping.
 
 Two temporary controls exercised the installed Release app. Sending `ne` on the first line reproduced the short field and reported delivery loss. Sending both full lines under Accept instead of Uppercase reported incorrect settlement. These controls demonstrate that the harness distinguishes the outcomes. They cannot retrospectively classify the original failure.
 
@@ -332,3 +332,11 @@ On API 36, where checks read the screen with `uiautomator dump`, every read in [
 Run the offline tests with `python3 -B -m unittest discover -s tests/android/ReferenceApp -p test_system_dialog.py`. Only the emulator run shows whether pressing Wait clears the dialog on the hosted runner.
 
 API 28 is not covered. There [check.sh](check.sh) reads the screen with the [instrumentation reader](reader/Snapshot.java), which keeps only the app's nodes. A window of package `android` on top comes back as an empty hierarchy, so the dialog is never seen or pressed there, and a check still waits for its screen and fails with the usual message.
+
+## A key lost between fields, and a dialog that moves · December 24, 2026
+
+Two API 36 checks failed once each on the hosted runner (#1072), in different ways. Both causes are in how the checks drive the emulator.
+
+In [run 51653157805](https://github.com/AdamEssenmacher/oahu/actions/runs/51653157805) [the editing check](check_editing.py) sent `one` right after tapping Notes, and Notes received `ne`. On an arm64 API 36 emulator, sending the text in the same shell command as the tap lost the first key in 8 of 28 bursts. In each, Gboard took the key before it had started on Notes and committed it to Title's connection, which Android had closed (`commitText on inactive InputConnection`). A pause of 0.1, 0.25 or 1 second after the tap lost none in 27 bursts each. The check now waits for Notes to have focus, then sends its keys as before: once, without a pause between them.
+
+In [run 51442969945](https://github.com/AdamEssenmacher/oahu/actions/runs/51442969945/attempts/1) [the task editor check](check_task_editor.py) never found the title again after its last Discard. That dialog opens while the keyboard is up. The keyboard then leaves and the dialog moves down, by 410 px on the emulator, so a tap at the place an earlier read gave lands above the dialog and closes it, which keeps the draft open. The check now waits until two reads in a row place Discard at the same bounds. The timing of the job's log fits this, but the screen it kept was not read, so it is the likely cause rather than a proven one.

@@ -286,18 +286,36 @@ if [[ -n $logs_its_stop ]]; then
         echo "simctl did not print the process ID of $bundle_id, so its log entries cannot be found." >&2
         exit 1
     fi
-    if ! bounded 120 xcrun simctl spawn "$device" log show --last 15m --style ndjson \
-        --predicate "processID == $pid AND subsystem == \"com.adamessenmacher.oahu\" AND category == \"stop\"" \
-        > "$work/log.txt" 2> "$work/log-errors.txt"; then
-        cat "$work/log-errors.txt" >&2
-        echo "Could not read the simulator's unified log." >&2
-        exit 1
-    fi
-    if ! jq -r '.eventMessage // empty' "$work/log.txt" | sed -E "$swift_location" | grep -Fx -e "$pass_line" > /dev/null; then
-        echo "$bundle_id ended with $pass_line, but the unified log has no such entry from process $pid:" >&2
-        cat "$work/log.txt" >&2
-        exit 1
-    fi
+    # The app hands the entry to the log daemon and does not wait for it, so the entry may not be in the log yet when
+    # the app has ended. A read without it is therefore repeated for a while; a read that fails, or whose
+    # output is not JSON, is not. One read can take longer than the whole wait, so the wait is over only when a read that
+    # started after it has not found the entry.
+    log_wait=30
+    log_deadline=$((SECONDS + log_wait))
+    while true; do
+        read_started=$SECONDS
+        if ! bounded 120 xcrun simctl spawn "$device" log show --last 15m --style ndjson \
+            --predicate "processID == $pid AND subsystem == \"com.adamessenmacher.oahu\" AND category == \"stop\"" \
+            > "$work/log.txt" 2> "$work/log-errors.txt"; then
+            cat "$work/log-errors.txt" >&2
+            echo "Could not read the simulator's unified log." >&2
+            exit 1
+        fi
+        if ! messages=$(jq -r '.eventMessage // empty' "$work/log.txt" | sed -E "$swift_location"); then
+            echo "The simulator's unified log could not be parsed:" >&2
+            cat "$work/log.txt" >&2
+            exit 1
+        fi
+        if grep -qFx -e "$pass_line" <<< "$messages"; then
+            break
+        fi
+        if (( read_started >= log_deadline )); then
+            echo "$bundle_id ended with $pass_line, but after $log_wait seconds the unified log has no such entry from process $pid:" >&2
+            cat "$work/log.txt" >&2
+            exit 1
+        fi
+        sleep 1
+    done
     echo "The unified log has the stop's message."
 fi
 echo "$bundle_id passed."
