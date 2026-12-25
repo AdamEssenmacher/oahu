@@ -257,6 +257,7 @@ Open the address that `dotnet run` prints. Increment should change 41 to 42, and
 
 - **Threads.** With `WasmEnableThreads` set to `true` the build stops with [`OAHU267`](diagnostics.md#previews-the-gradle-modules-src-app-extensions-and-webassembly-threads-oahu260-to-oahu267), and the host refuses to start on the multithreaded runtime.
 - **Blazor Server and static server rendering**, where a component is not tied to one thread, and **Blazor Hybrid**. The host starts only in a browser.
+- **Component tests outside a browser.** A component that observes or mounts cannot be rendered in a component test on the desktop: it throws `PlatformNotSupportedException`. [Test the view model](getting-started-testing.md) with the test loop on the desktop, and the component in a browser.
 - **Previews.** [Preview fixtures](previews.md) are for SwiftUI and Compose, and not for Razor components.
 
-Continue with [a stack of child screens](child-screens.md#the-screen-in-blazor) or [test the counter](getting-started-testing.md) on the desktop. For the model behind these pieces, read [How Oahu fits together](concepts.md), and for the host's rules, [Architecture](architecture.md#packages).
+Continue with [a stack of child screens](child-screens.md#the-screen-in-blazor) or [test the counter](getting-started-testing.md) on the desktop. That guide tests the view model, and not a component that observes it, which needs a browser. For the model behind these pieces, read [How Oahu fits together](concepts.md), and for the host's rules, [Architecture](architecture.md#packages).

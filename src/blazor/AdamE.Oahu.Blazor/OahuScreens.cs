@@ -30,6 +30,11 @@ namespace AdamE.Oahu;
 /// runs it inside the call that posts it. The host installs no <see cref="SynchronizationContext"/>: with one thread,
 /// the code after an <see langword="await"/> in a view model's method always resumes on the loop's thread.
 /// </para>
+/// <para>
+/// Outside a browser, as in a component test on the desktop, a component that observes or mounts throws a
+/// <see cref="PlatformNotSupportedException"/>. Test its view model with the test loop of <c>AdamE.Oahu.Testing</c>, and
+/// the component in a browser.
+/// </para>
 /// </remarks>
 public static class OahuScreens
 {
