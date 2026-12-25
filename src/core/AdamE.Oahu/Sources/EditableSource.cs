@@ -6,9 +6,9 @@ namespace AdamE.Oahu;
 /// </summary>
 /// <remarks>
 /// <para>
-/// It is a state source with one more way in. <see cref="Current"/>, <see cref="Set"/> and <see cref="Subscribe"/>
-/// follow every rule of <see cref="StateSource{T}"/>: how it binds to a loop, what it delivers and when, which thread
-/// it is used on, and how it follows its loop.
+/// It is a state source with one more way in. <see cref="Current"/>, <see cref="Set"/>, <see cref="ReportFault"/> and
+/// <see cref="Subscribe"/> follow every rule of <see cref="StateSource{T}"/>: how it binds to a loop, what it delivers
+/// and when, which thread it is used on, and how it follows its loop.
 /// </para>
 /// <para>
 /// An edit is a set of what the accept function returns. <see cref="Edit"/> calls it with the current value and the
@@ -80,6 +80,18 @@ public sealed class EditableSource<T> : IOahuEditable<T>, IOahuWatchedState, IOa
         BindForEdit().CheckThread(EditedOffThreadMessage);
         _state.Set(_accept is null ? value : _accept(_state.Current, value));
     }
+
+    /// <summary>
+    /// Reports <paramref name="cause"/> as a fault of the source's loop: what sets the source has failed for good. In an
+    /// app it does not return. Any thread. As <see cref="StateSource{T}.ReportFault"/>.
+    /// </summary>
+    /// <param name="cause">What failed. It is passed on as it is.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="cause"/> is null. Nothing is reported.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The source is not bound and the calling thread has no loop, so there is no host to report to. Nothing is
+    /// reported or bound.
+    /// </exception>
+    public void ReportFault(Exception cause) => _state.ReportFault(cause);
 
     internal Hosting.OahuLoop BindForEdit() => _state.Bind(NoLoopMessage);
 

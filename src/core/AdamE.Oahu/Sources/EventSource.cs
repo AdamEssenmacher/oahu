@@ -34,12 +34,13 @@ namespace AdamE.Oahu;
 /// </para>
 /// <para>
 /// <b>The loop and threads.</b> The source binds and keeps to its loop as <see cref="StateSource{T}"/> does, with a
-/// publish in place of a change: it binds at its first subscribe or publish on a thread that has a loop, and never
-/// binds to another. <see cref="Subscribe"/> on a thread with no loop, before the source is bound, throws an
-/// <see cref="InvalidOperationException"/> and subscribes nothing. <see cref="Publish"/> there drops the occurrence,
-/// since no one can have subscribed yet, and leaves the source unbound. Once the source is bound, publishing,
-/// subscribing or disposing a subscription on another thread is a fault: it is reported to the loop's host, the caller
-/// is thrown an <see cref="OahuFaultException"/>, and nothing is published, subscribed or disposed.
+/// publish in place of a change: it binds at its first subscribe, publish or reported fault on a thread that has a
+/// loop, and never binds to another. <see cref="Subscribe"/> on a thread with no loop, before the source is bound,
+/// throws an <see cref="InvalidOperationException"/> and subscribes nothing. <see cref="Publish"/> there drops the
+/// occurrence, since no one can have subscribed yet, and leaves the source unbound. Once the source is bound,
+/// publishing, subscribing or disposing a subscription on another thread is a fault: it is reported to the loop's host,
+/// the caller is thrown an <see cref="OahuFaultException"/>, and nothing is published, subscribed or disposed.
+/// <see cref="ReportFault"/>, for when what publishes the events has failed for good, may be called on any thread.
 /// </para>
 /// <para>
 /// <b>A source follows its loop.</b> Once its loop has stopped, faulted or been disposed, <see cref="Publish"/> does
@@ -74,6 +75,10 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry, IOahuExport
         "A subscription to an EventSource was disposed off its loop's thread. A subscription is disposed only on the " +
         "thread of the loop its source is bound to: the UI thread.";
 
+    private const string ReportedNoLoopMessage =
+        "A fault was reported through an EventSource that is not bound to a loop, on a thread that has no Oahu loop. " +
+        "There is no host to report it to: subscribe to the source on the UI thread first, or report there.";
+
     // In the order subscribed. A subscription disposed during a delivery stays here, marked, until the delivery ends,
     // so that the delivery's indexes hold. The loop's thread only. Its monitor is also the binding lock, as in
     // StateSource: taken only while the source is unbound, so the bound path takes no lock.
@@ -83,8 +88,8 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry, IOahuExport
     // allocates nothing once it has grown. The loop's thread only.
     private readonly Queue<(long Number, T Occurrence)> _pending = new();
 
-    // Written once, under the binding lock, by the first subscribe or publish on a thread that has a loop; read on any
-    // thread, with Volatile.Read.
+    // Written once, under the binding lock, by the first subscribe, publish or reported fault on a thread that has a
+    // loop; read on any thread, with Volatile.Read.
     private OahuLoop? _loop;
 
     // The number of the last occurrence queued. A subscription remembers it as it subscribes, and receives only
@@ -119,7 +124,7 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry, IOahuExport
     private Action? _dropAtLoopEnd;
 
     /// <summary>Creates a source of events.</summary>
-    /// <remarks>The source is not bound to a loop yet: it binds at its first subscribe or publish.</remarks>
+    /// <remarks>The source is not bound to a loop yet: it binds at its first subscribe, publish or reported fault.</remarks>
     public EventSource()
     {
     }
@@ -243,6 +248,40 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry, IOahuExport
         loop.Enqueue(this);
     }
 
+    /// <summary>
+    /// Reports <paramref name="cause"/> as a fault of the source's loop: what publishes the events has failed for good.
+    /// In an app it does not return. Any thread. As <see cref="StateSource{T}.ReportFault"/>.
+    /// </summary>
+    /// <remarks>No observer is told. A source that holds occurrences for its first observer drops them.</remarks>
+    /// <param name="cause">What failed. It is passed on as it is.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="cause"/> is null. Nothing is reported.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The source is not bound and the calling thread has no loop, so there is no host to report to. Nothing is
+    /// reported or bound.
+    /// </exception>
+    public void ReportFault(Exception cause)
+    {
+        ArgumentNullException.ThrowIfNull(cause);
+        var loop = Volatile.Read(ref _loop);
+        if (loop is null)
+        {
+            loop = Bind(ReportedNoLoopMessage);
+
+            // What was held before the source was bound goes with the loop, as what a publish held does. Another thread
+            // may have bound the source meanwhile, and then its loop's thread sees to it.
+            if (loop.IsOnThread && _held is { Count: > 0 })
+                DropAtLoopEnd(loop);
+        }
+
+        loop.RaiseFault(cause);
+    }
+
+    // Returns the loop the source is bound to, binding it to this thread's if it is not bound.
+    private OahuLoop Bind(string noLoopMessage) =>
+        Volatile.Read(ref _loop)
+        ?? SourceLoop.Bind(_subscriptions, ref _loop, affectsDerivedReads: false)
+        ?? throw new InvalidOperationException(noLoopMessage);
+
     // A publish to a holding source that found it unbound. Under the binding lock: returns the loop to go on with,
     // the one the source is bound to now or that this publish binds it to, or null when the publish is done, because
     // it was made on a thread with no loop and is held. So such a publish either completes before the first subscribe
@@ -329,9 +368,9 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry, IOahuExport
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The first subscribe on a thread that has a loop binds the source to that loop, unless a publish has bound it
-    /// already. The observer receives nothing during this call, nothing published before it, and never
-    /// <see cref="IObserver{T}.OnCompleted"/> or <see cref="IObserver{T}.OnError"/>. Once the loop has stopped,
+    /// The first subscribe on a thread that has a loop binds the source to that loop, unless a publish or a reported
+    /// fault has bound it already. The observer receives nothing during this call, nothing published before it, and
+    /// never <see cref="IObserver{T}.OnCompleted"/> or <see cref="IObserver{T}.OnError"/>. Once the loop has stopped,
     /// faulted or been disposed, the subscribe succeeds and the observer receives nothing.
     /// </para>
     /// <para>
@@ -360,9 +399,7 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry, IOahuExport
     {
         ArgumentNullException.ThrowIfNull(observer);
 
-        var loop = Volatile.Read(ref _loop)
-            ?? SourceLoop.Bind(_subscriptions, ref _loop, affectsDerivedReads: false)
-            ?? throw new InvalidOperationException(NoLoopMessage);
+        var loop = Bind(NoLoopMessage);
         // Ownership first: a source bound on another thread must fault the screen's loop, not its own.
         stream?.CheckLoop(loop);
         loop.CheckThread(SubscribedOffThreadMessage);

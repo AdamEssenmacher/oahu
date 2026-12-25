@@ -30,12 +30,14 @@ namespace AdamE.Oahu;
 /// </para>
 /// <para>
 /// <b>The loop and threads.</b> On a thread with a loop, the first subscription or the first valid batch
-/// containing an operation binds the source. Clearing an empty list is such an operation. Before binding, a batch on a thread
+/// containing an operation binds the source, and so does the first fault reported through it. Clearing an empty list
+/// is such an operation. Before binding, a batch on a thread
 /// with no loop leaves the source unbound, and a subscribe there throws; once bound, <see cref="Apply"/>, <see cref="Reconcile"/>, <see cref="Update"/>, <see cref="Subscribe"/> or
 /// disposing a subscription on another thread is a fault, whatever the batch holds or the rows are; and once its
 /// loop has stopped, faulted or been disposed, a
 /// batch still changes the rows, and the loop runs no further delivery turn. Reading <see cref="Items"/> or calling
-/// <see cref="IndexOf"/> is not checked; off the loop's thread the answer can be stale.
+/// <see cref="IndexOf"/> is not checked; off the loop's thread the answer can be stale. <see cref="ReportFault"/>, for
+/// when what changes the list has failed for good, may be called on any thread.
 /// </para>
 /// <para>
 /// <b>Observer exceptions.</b> As <see cref="StateSource{T}"/>: an exception an observer throws is a fault of the
@@ -61,6 +63,10 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     private const string DisposedOffThreadMessage =
         "A subscription to a keyed-list source was disposed off its loop's thread. A subscription is disposed only " +
         "on the thread of the loop its source is bound to: the UI thread.";
+
+    private const string ReportedNoLoopMessage =
+        "A fault was reported through a keyed-list source that is not bound to a loop, on a thread that has no Oahu " +
+        "loop. There is no host to report it to: subscribe to the source on the UI thread first, or report there.";
 
     private const string SubscribedWhileConnectingMessage =
         "A keyed-list source made with KeyedListSource<T>.FromConnection was subscribed to by its own read or connect " +
@@ -144,7 +150,9 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     private static List<KeyedListSource<T>>? t_reading;
 
     /// <summary>Creates a keyed list with no rows.</summary>
-    /// <remarks>On a thread with a loop, the first subscription or valid nonempty batch binds the source.</remarks>
+    /// <remarks>
+    /// On a thread with a loop, the first subscription, valid nonempty batch or reported fault binds the source.
+    /// </remarks>
     public KeyedListSource()
     {
     }
@@ -597,6 +605,32 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     }
 
     // A bound source is changed on its loop's thread only, so the thread check comes first. A source made with
+    /// <summary>
+    /// Reports <paramref name="cause"/> as a fault of the source's loop: what changes the list has failed for good. In
+    /// an app it does not return. Any thread. As <see cref="StateSource{T}.ReportFault"/>.
+    /// </summary>
+    /// <remarks>
+    /// The rows stay as they are, and no observer is told. It holds for a source made with <see cref="FromConnection"/>
+    /// too, whether or not the source is connected.
+    /// </remarks>
+    /// <param name="cause">What failed. It is passed on as it is.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="cause"/> is null. Nothing is reported.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The source is not bound and the calling thread has no loop, so there is no host to report to. Nothing is
+    /// reported or bound.
+    /// </exception>
+    public void ReportFault(Exception cause)
+    {
+        ArgumentNullException.ThrowIfNull(cause);
+        Bind(ReportedNoLoopMessage).RaiseFault(cause);
+    }
+
+    // Returns the loop the source is bound to, binding it to this thread's if it is not bound.
+    private OahuLoop Bind(string noLoopMessage) =>
+        Volatile.Read(ref _loop)
+        ?? SourceLoop.Bind(_subscriptions, ref _loop, affectsDerivedReads: false)
+        ?? throw new InvalidOperationException(noLoopMessage);
+
     // FromConnection is changed only through its connection.
     private void CheckCanChange()
     {
@@ -728,14 +762,13 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
     /// Subscribes <paramref name="observer"/> to the current rows and later batches.
     /// </summary>
     /// <remarks>
-    /// The first subscribe on a thread that has a loop binds the source to that loop, unless a batch has bound it
-    /// already. The call replays one clear followed by an insert for each current row before it returns. If the loop has faulted during this turn, or has
-    /// used all 1,000,000 observer deliveries or exceeded its keyed-list operation limit in this turn, the call
-    /// returns the subscription without invoking the observer or scheduling a later replay. A new subscription
-    /// after the turn replays the current rows.
-    /// The observer never receives <see cref="IObserver{T}.OnCompleted"/> or
-    /// <see cref="IObserver{T}.OnError"/>. An exception it throws as it receives the rows is a fault of the loop and is
-    /// not thrown here: the observer stays subscribed.
+    /// The first subscribe on a thread that has a loop binds the source to that loop, unless a batch or a reported
+    /// fault has bound it already. The call replays one clear followed by an insert for each current row before it
+    /// returns. If the loop has faulted during this turn, or has used all 1,000,000 observer deliveries or exceeded its
+    /// keyed-list operation limit in this turn, the call returns the subscription without invoking the observer or
+    /// scheduling a later replay. A new subscription after the turn replays the current rows. The observer never
+    /// receives <see cref="IObserver{T}.OnCompleted"/> or <see cref="IObserver{T}.OnError"/>. An exception it throws as
+    /// it receives the rows is a fault of the loop and is not thrown here: the observer stays subscribed.
     /// </remarks>
     /// <param name="observer">The observer.</param>
     /// <returns>The subscription. Disposing it stops delivery to the observer at once.</returns>
@@ -760,9 +793,7 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
         if (IsBeingReadHere)
             throw new InvalidOperationException(SubscribedWhileConnectingMessage);
 
-        var loop = Volatile.Read(ref _loop)
-            ?? SourceLoop.Bind(_subscriptions, ref _loop, affectsDerivedReads: false)
-            ?? throw new InvalidOperationException(NoLoopMessage);
+        var loop = Bind(NoLoopMessage);
         // Ownership first: a source bound on another thread must fault the screen's loop, not its own.
         stream?.CheckLoop(loop);
         loop.CheckThread(SubscribedOffThreadMessage);

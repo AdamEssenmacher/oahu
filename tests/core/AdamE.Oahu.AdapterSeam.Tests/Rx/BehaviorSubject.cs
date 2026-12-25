@@ -2,7 +2,8 @@ namespace AdamE.Oahu.AdapterSeam.Tests.Rx;
 
 /// <summary>
 /// A stand-in for an Rx behavior subject: it holds a value, gives it to each new observer as it subscribes, and gives
-/// each later value to every observer, on the thread that sends it. No package is needed for the shape of the seam.
+/// each later value, or the error that ends it, to every observer, on the thread that sends it. No package is needed
+/// for the shape of the seam.
 /// </summary>
 public sealed class BehaviorSubject<T>(T value) : IObservable<T>
 {
@@ -32,6 +33,20 @@ public sealed class BehaviorSubject<T>(T value) : IObservable<T>
 
         foreach (var observer in observers)
             observer.OnNext(value);
+    }
+
+    /// <summary>Ends the subject with an error, which each observer receives as its last call.</summary>
+    public void OnError(Exception error)
+    {
+        IObserver<T>[] observers;
+        lock (_gate)
+        {
+            observers = [.. _observers];
+            _observers.Clear();
+        }
+
+        foreach (var observer in observers)
+            observer.OnError(error);
     }
 
     public IDisposable Subscribe(IObserver<T> observer)

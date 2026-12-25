@@ -16,7 +16,8 @@ namespace AdamE.Oahu.Hosting;
 /// needs one, and keeps it for as long as the thread runs Oahu code: in an app, for the life of the app. Creating a
 /// second loop on a thread whose loop is not disposed throws. Disposing a loop frees its thread for another, which is
 /// how a test creates and discards many loops on one thread. There is no loop shared by the process: a source binds
-/// to a loop at its first subscribe, or its first change, on a thread that has one, and never to another.
+/// to a loop at its first subscribe, its first change, or the first fault reported through it, on a thread that has
+/// one, and never to another.
 /// </para>
 /// <para>
 /// <b>Delivery turns.</b> A delivery turn is one drain of the loop's queue: it runs the queued entries in the order
@@ -54,6 +55,8 @@ namespace AdamE.Oahu.Hosting;
 /// sources keep the same rule for their own use. A dispatcher that runs a delivery turn or posted work before
 /// <see cref="IOahuDispatcher.TryPost"/> returns on its own thread, or off its thread, is a fault too, and the turn or
 /// the work does not run. The limits on delivery turns can also raise faults as described above.
+/// Code outside Oahu reports a fault through a source it holds, when what changes the source has failed for good, with
+/// <see cref="StateSource{T}.ReportFault"/> and its like.
 /// The loop hands each fault once to its <see cref="IOahuFaultSink"/>, on the thread where it was raised, by calling
 /// <see cref="IOahuFaultSink.HandleFatalFault"/> with the fault, its stack trace untouched, before it reads anything
 /// of the fault's own. The thread is a foreground thread during that call, so the app's main thread returning does
