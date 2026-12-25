@@ -96,6 +96,8 @@ enum Answer: String, CaseIterable {
     case refuseDigitsOnce
     /// Cuts the text to five characters.
     case cutToFive
+    /// Puts a "$" before the text, if it has none and is not empty.
+    case dollar
     /// Refuses any text shorter than the title, as a backspace or a cut makes: the title stays what it was.
     case refuseDeletions
 
@@ -112,6 +114,7 @@ enum Answer: String, CaseIterable {
         case .refuseDigits: proposed.contains(where: \.isNumber) ? current : proposed
         case .refuseDigitsOnce: refusals == 0 && proposed.contains(where: \.isNumber) ? current : proposed
         case .cutToFive: String(proposed.prefix(5))
+        case .dollar: proposed.isEmpty || proposed.hasPrefix("$") ? proposed : "$" + proposed
         case .refuseDeletions: proposed.count < current.count ? current : proposed
         }
     }

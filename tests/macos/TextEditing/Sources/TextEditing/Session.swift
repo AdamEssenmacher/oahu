@@ -72,8 +72,7 @@ final class Session {
     /// What the control shows, whether it is edited or not.
     var shown: String {
         if let editing = window.editing { return editing.string }
-        let input = window.input(control)
-        return (input as? NSTextView)?.string ?? (input as? NSTextField)?.stringValue ?? "no control"
+        return window.input(control)?.text ?? "no control"
     }
 
     /// The value the model holds.
@@ -87,11 +86,12 @@ final class Session {
     var selection: NSRange? { window.editing?.selectedRange() }
 
     var state: String {
-        let selected = selection.map {
-            $0.length == 0 ? "caret \($0.location)" : "selection \($0.location)+\($0.length)"
-        }
-        return "shows \(Trace.quoted(shown)), \(selected ?? "not focused"), model \(Trace.quoted(title)), "
+        "shows \(Trace.quoted(shown)), \(selection.map(Self.words) ?? "not focused"), model \(Trace.quoted(title)), "
             + "marked \(window.editing?.hasMarkedText() ?? false), proposals \(proposals)"
+    }
+
+    private static func words(_ range: NSRange) -> String {
+        range.length == 0 ? "caret \(range.location)" : "selection \(range.location)+\(range.length)"
     }
 
     // MARK: Focus
@@ -110,6 +110,10 @@ final class Session {
         window.editing?.setSelectedRange(NSRange(location: place, length: 0))
     }
 
+    func select(_ range: Range<Int>) {
+        window.editing?.setSelectedRange(NSRange(range))
+    }
+
     /// Takes the focus from the control, as a click elsewhere in the window does.
     func leave() {
         window.makeFirstResponder(nil)
@@ -118,11 +122,12 @@ final class Session {
     // MARK: Keys
 
     static let backspace: Character = "\u{7f}"
+    static let enter: Character = "\r"
 
     /// The key codes of a US keyboard for the keys the cases type.
     private static let keyCodes: [Character: UInt16] = [
         "a": 0, "b": 11, "c": 8, "d": 2, "e": 14, "f": 3, "g": 5, "h": 4, "x": 7,
-        "1": 18, "2": 19, "3": 20, "4": 21, backspace: 51,
+        "1": 18, "2": 19, "3": 20, "4": 21, backspace: 51, enter: 36,
     ]
 
     private func keyDown(_ key: Character) throws -> NSEvent {
@@ -162,6 +167,36 @@ final class Session {
         try await received()
     }
 
+    /// Types `keys` in one main-queue turn, and `last` right after the release that follows, once the model's value is
+    /// due in the control and before SwiftUI has looked at it. The order is made and not hoped for: the turn blocks the
+    /// main thread until both the release, whose hold is at most 50 ms on any platform, and the block that sends `last`
+    /// are due, and the main queue runs them in the order they fell due, with nothing of the run loop in between.
+    func type(_ keys: String, thenAsTheReleaseIsMade last: Character) async throws {
+        for key in keys { try send(key) }
+        sendLater(last, after: .now() + 0.06)
+        Self.block(seconds: 0.1)
+        try await received()
+    }
+
+    /// Types `keys` in one main-queue turn, and `last` in the turn after SwiftUI wrote the settled value into the
+    /// control.
+    func type(_ keys: String, thenAsTheValueIsWritten last: Character) async throws {
+        for key in keys { try send(key) }
+        let written = Trace.shared.entries.count
+        try await wait("the control shows the model's value") {
+            Trace.shared.entries[written...].contains { $0.kind == .storageChanged }
+        }
+        try send(last)
+    }
+
+    private func sendLater(_ key: Character, after deadline: DispatchTime) {
+        DispatchQueue.main.asyncAfter(deadline: deadline) { MainActor.assumeIsolated { try? self.send(key) } }
+    }
+
+    private static func block(seconds: Double) {
+        Thread.sleep(forTimeInterval: seconds)
+    }
+
     private func received() async throws {
         try await wait("the window received \(keysSent) keys") { window.keysReceived >= keysSent }
     }
@@ -198,13 +233,14 @@ final class Session {
     }
 
     /// Checks that the focused control comes to show `text`, the model to hold `model`, or `text` too if that is nil,
-    /// and the caret to be at `caret`, or at the end; and that all three stay so.
-    func expect(_ text: String, model: String? = nil, caret: Int? = nil) async throws {
+    /// and the caret to be at `caret`, or at the end, or `selected` to be selected; and that all three stay so.
+    func expect(_ text: String, model: String? = nil, caret: Int? = nil, selected: Range<Int>? = nil) async throws {
         let model = model ?? text
-        let range = NSRange(location: caret ?? text.utf16.count, length: 0)
+        let caret = caret ?? text.utf16.count
+        let range = NSRange(selected ?? caret..<caret)
         let holds = { [self] in shown == text && title == model && selection == range }
         let expected =
-            "the focused control shows \(Trace.quoted(text)), caret \(range.location), model \(Trace.quoted(model))"
+            "the focused control shows \(Trace.quoted(text)), \(Self.words(range)), model \(Trace.quoted(model))"
         try await wait(expected, until: holds)
         try await stays(expected, holds)
     }

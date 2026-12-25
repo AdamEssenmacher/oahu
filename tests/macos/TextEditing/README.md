@@ -29,7 +29,7 @@ It prints `PASS` or `FAIL` for each case. A `FAIL` says what was expected and wh
 
 The app posts key events to itself, so it needs no permission. With a key window, `NSApplication` sends a key event there as it does a typed one. An app that is not active has no key window, and `NSApplication` then drops the event (measured on macOS 27.2), so the harness's application sends it to the window itself. From the window on the way is the same: the text view, its input context, `insertText`, the change of the text storage, AppKit's reports and SwiftUI's sets of the binding. A composition is made by calling `setMarkedText` and `insertText` on the text view.
 
-Keys follow each other in one of three ways: each once the control has settled, 5 ms apart, or all in one main-queue turn. A wait for something that must happen ends after 15 seconds, and a state that must last is watched for 300 ms. No case checks how long something took.
+Keys follow each other in one of three ways: each once the control has settled, 5 ms apart, or all in one main-queue turn. Two cases place a key where typing seldom does: `a-key-as-…-is-released` blocks the main thread until the release of a hold and the key are both due, so the main queue runs them in that order and SwiftUI looks at nothing in between, and `a-key-as-a-refusal-is-written` sends the key in the turn after SwiftUI wrote the settled value. A wait for something that must happen ends after 15 seconds, and a state that must last is watched for 300 ms. No case checks how long something took.
 
 ## What the cases check
 
@@ -40,19 +40,32 @@ The numbers are the promises that the iOS tests list at the top of [their file](
 | `accepted-in-the-middle` | 1 | "b" typed into "a\|c" and accepted leaves the caret after the "b" |
 | `slow-answer-in-one-turn` | 1 | four keys in one turn, each accepted after 40 ms, are all kept |
 | `accepted-composition` | 1, 4 | marked text stays marked, and what is committed is accepted; not `secure`, which held no marked text on macOS 27.2 |
+| `composition-after-an-uppercased-key` | 2, 4 | text marked as soon as the settled value of the key before it shows stays marked, only what is committed is proposed, and the caret is after it; not `secure` |
 | `uppercased` | 2 | "ab" shows "AB" |
 | `refused` | 2 | "a1b" with digits refused shows "ab" |
 | `cut` | 2 | "ef" after "abcd", cut to five characters, shows "abcde" |
 | `refused-backspace` | 2 | a refused backspace shows the text as it was |
 | `left-inside-a-hold` | 2 | a control left right after the key shows the settled value |
+| `uppercased-in-the-middle` | 2 | "b" typed into "A\|C" shows "ABC", the caret after the "B" |
+| `refused-in-the-middle` | 2 | "1" typed into "a\|b" and refused leaves the caret between the letters |
+| `refused-backspace-in-the-middle` | 2 | a refused backspace puts the caret back after the character |
+| `cut-at-the-end` | 2 | "f" typed into "ab\|cde", cut to five characters, leaves the caret after the "f" |
+| `dollar-added`, `dollar-added-before-the-caret` | 2 | "1" settled as "$1" leaves the caret after the "1", and "1\|3" settled as "$13" between the digits |
+| `selection-kept` | 2 | two characters selected inside a hold are the ones selected after it |
+| `return-inside-a-hold` | 2 | the text Return selected right after a key is selected still once the settled value shows, and the next key replaces it; not `editor`, where Return breaks the line |
+| `return-inside-a-hold-dollar-added` | 2 | "1" and Return, settled as "$1", leave the "1" selected and not the "$", which the user did not select; not `editor` |
+| `left-for-another-field-inside-a-hold` | 2 | the settled value of the field left does not move the selection in the one gone to, though one text view edits both; `field` only |
 | `refused-in-one-turn`, `refused-5-ms-apart` | 2 | "a1b2c3d4" typed fast with digits refused shows "abcd": no letter is lost |
 | `uppercased-in-one-turn`, `uppercased-5-ms-apart` | 2 | "abcdefgh" typed fast shows "ABCDEFGH" |
+| `uppercased-in-the-middle-5-ms-apart`, `refused-in-the-middle-5-ms-apart` | 2 | the same keys typed between two letters keep every letter and the caret |
+| `a-key-as-a-refusal-is-released`, `a-key-as-an-uppercased-text-is-released` | 2 | a key that comes after a hold ended and before SwiftUI wrote the settled value is made to that value, and the caret is after it |
+| `a-key-as-a-refusal-is-written` | 2 | so is a key that comes right after that write |
 | `changed-by-the-view-model` | 3 | a change of the view model's own shows while editing, and typing goes on from it |
 | `one-edit-per-key`, `one-edit-per-key-in-one-turn` | 5 | three keys are three edits; sets of the text from before a key, which SwiftUI makes as some controls take focus, are not counted |
 | `retried-after-a-refusal` | 5 | the same key typed again after a refusal is proposed again |
 | `styled-by-the-settled-value` | 6 | a `foregroundStyle` that reads the settled value is drawn while editing |
 
-`styled-by-the-settled-value` checks what the user sees and not how it comes about: on macOS 27.2 it also passed with the read that `OahuSettled` asks for after an accepted edit taken out, so it does not show that the read is needed there.
+`styled-by-the-settled-value` checks what the user sees and not how it comes about: `OahuSettled` asks for no read after an accepted edit on macOS, as it does on iOS, and on macOS 27.2 the case passed without one, also with the style on the wrapper. It is the check that no other version needs the read. The color it looks at is the text storage's.
 
 The cases after `plain/` have names that start with `platform-` and check nothing of the library. They record what SwiftUI does with a control bound straight to the model, which is why `OahuSettled` exists: `field`, `vertical` and `secure` go on showing the typed text while the model holds another, a refused key stays there and in `search` and takes the letters after it with it, while `editor` shows the settled value by itself, and so does `search` where the model's value changed. They were measured on macOS 27.2. On another major version of macOS an outcome that differs is printed as `DIFFERS`, with its trace, and does not fail the run.
 
@@ -64,7 +77,7 @@ The cases after `plain/` have names that start with `platform-` and check nothin
 - the order of the change of the text storage, `NSText.didChangeNotification`, `NSControl.textDidChangeNotification` and the sets of the binding, for the first and the second key after the focus;
 - how SwiftUI writes a settled value into the focused control: the processing of the text storage with the Objective-C methods it came through, the setters called, and, in a second run, what key-value observing reports; and where the caret is after it. A method that ends by calling another can be missing from the first list, as `setString:` is for `editor`; the setters show it;
 - the setters called for a change of the view model while the control has no focus;
-- the time from a key to the settled value in the control, for ten keys typed slowly and for the last of ten typed 10 ms apart, or `never`.
+- the time from a key to the settled value in the control, for ten keys typed slowly and for the last of ten typed 10 ms apart, or `never`. With `OahuSettled` about 100 ms, where others take less than 30, says that the control did not take the first release and showed the value at the second: the hold is then too short for that version of macOS.
 
 Then it prints whether two fields of a window, and fields of two windows, are edited by one text view.
 
@@ -74,11 +87,9 @@ The jobs `Test text editing on macOS 15`, `26` and `27` run `run.sh --active` on
 
 ## What it does not check
 
-These are known to be wrong with `OahuSettled` on macOS, where it has no field and holds by its timer alone. The changes that correct them add their cases here:
+These are known to be wrong with `OahuSettled` on macOS. The changes that correct them add their cases here:
 
-- the caret goes to the end after every settled write, wherever the key was typed;
-- a settled value, or a change of the view model, ends a composition;
-- Undo brings back the typed text, which is proposed and settled again, so the user never gets behind it (all but `editor`);
-- Return pressed during a hold loses the selection it makes.
+- a settled value that shows while the control composes, or a change of the view model then, ends the composition;
+- Undo brings back the typed text, which is proposed and settled again, so the user never gets behind it (all but `editor`).
 
 Not covered at all: a real input method, dictation, autocorrection, focus given by a click or by `@FocusState`, rows of a `List`, sheets, an edit in one window while another is key, and a paste.
