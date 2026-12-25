@@ -48,12 +48,18 @@ final class Session {
         note = exporter.makeModel()
         Trace.shared.clear()
         window = ScreenWindow(Screen(note: note, control: control, form: form, styled: styled, other: other))
-        if active {
-            window.makeKeyAndOrderFront(nil)
-        } else {
-            window.orderFrontRegardless()
+        do {
+            if active {
+                window.makeKeyAndOrderFront(nil)
+                try await wait("the window is key") { window.isKeyWindow }
+            } else {
+                window.orderFrontRegardless()
+            }
+            try await wait("the window has the control") { window.input(control) != nil }
+        } catch {
+            close()
+            throw error
         }
-        try await wait("the window has the control") { window.input(control) != nil }
     }
 
     func close() {
