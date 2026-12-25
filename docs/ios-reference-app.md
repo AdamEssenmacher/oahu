@@ -70,7 +70,7 @@ Give every example a stable identifier shared by the guide index, gallery destin
 
 ## Package and test procedure
 
-1. Build the runtime frameworks and pack `AdamE.Oahu`, `AdamE.Oahu.Build` and `AdamE.Oahu.iOS` at one candidate version. Let the runner also accept an already populated candidate feed so milestone 13 can test the exact artifacts it will publish.
+1. Build the runtime frameworks and pack `AdamE.Oahu`, `AdamE.Oahu.Testing`, `AdamE.Oahu.Build` and `AdamE.Oahu.iOS` at one candidate version. Let the runner also accept an already populated candidate feed so milestone 13 can test the exact artifacts it will publish.
 2. Copy only the sample sources to an empty directory outside the checkout. Restore with an empty NuGet cache and source mapping that resolves Oahu packages only from that feed. Verify versions and package hashes against the candidates. No repository imports, checked-in generated Swift, generator paths, runtime folder overrides or manual framework copies. The app can reference its own contracts project.
 3. Build for `iossimulator-arm64` in fully trimmed Release, verify the app's screens and both runtime frameworks are embedded and launch the installed bundle. Drive actual native controls with XCUITest. Compare the visible result with an independent managed outcome such as a saved summary, validation state or reopened record. Avoid sleeps and retries that retype lost input.
 4. Publish the same app for `ios-arm64` with Native AOT, signing and IPA creation disabled. Verify native compilation and linking, inspect the bundle and investigate trim or AOT diagnostics. Record this as a device build. A physical-device run is separate evidence.
