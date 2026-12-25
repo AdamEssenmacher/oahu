@@ -270,7 +270,14 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry, IOahuExport
             // What was held before the source was bound goes with the loop, as what a publish held does. Another thread
             // may have bound the source meanwhile, and then its loop's thread sees to it.
             if (loop.IsOnThread && _held is { Count: > 0 })
-                DropAtLoopEnd(loop);
+            {
+                // A loop that has ended already has visited what was registered with it, and the report below drops
+                // nothing when the cause was raised before. So the source lets go here, as a publish would.
+                if (loop.DropWorkIfEnded())
+                    EndHolding();
+                else
+                    DropAtLoopEnd(loop);
+            }
         }
 
         loop.RaiseFault(cause);

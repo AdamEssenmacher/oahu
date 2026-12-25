@@ -227,6 +227,23 @@ public sealed class ReportedFaultTests
         Assert.Equal(0, events.HeldCount);
     }
 
+    [Fact]
+    public void An_event_source_bound_by_the_report_to_a_loop_that_has_ended_drops_what_it_held()
+    {
+        var events = new EventSource<int>(hold: 2);
+        events.Publish(1);
+        using var host = new LoopHarness();
+        var cause = new UpstreamFailed();
+        new StateSource<int>(0).ReportFault(cause);
+        Assert.False(host.Loop.TakesWork);
+
+        // The same exception again: the loop has it already, so its report runs nothing that would drop for the source.
+        events.ReportFault(cause);
+
+        Assert.Equal(0, events.HeldCount);
+        Assert.Same(cause, Assert.Single(host.Sink.Faults));
+    }
+
     private sealed class UpstreamFailed : Exception;
 
     private sealed class Nothing : IDisposable
