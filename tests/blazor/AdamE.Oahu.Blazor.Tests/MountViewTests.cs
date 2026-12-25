@@ -389,6 +389,49 @@ public sealed class MountViewTests : IDisposable
         Assert.Equal(["disposed Persuasion", "disposed Emma"], Taken());
     }
 
+    // The library's scope may use what the older mount owns. The library closes first, then the older mount, and then the
+    // book, if at all. The scope waits for the book, and the older mount still goes after the scope.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_older_mount_closed_after_a_scope_is_disposed_after_it(bool closesBook)
+    {
+        var older = MountBook("Persuasion");
+        ILibraryViewModel? library = null;
+        var mount = Mounts.Mount<ILibraryViewModel>(scope =>
+        {
+            scope.Add(new LoggedResource("database", _log));
+            return library = new Library(scope, title => MountBook(title));
+        });
+        if (closesBook)
+            library!.Open("Emma");
+        var isShown = true;
+        var page = new Page
+        {
+            Content = builder =>
+            {
+                if (!isShown)
+                    return;
+                AddView(builder, older.Id);
+                AddView<ILibraryViewModel>(builder, mount.Id, shown => inner => AddPath(inner, shown));
+            },
+        };
+        _harness.Show(page);
+        isShown = false;
+        page.Render();
+        Taken();
+
+        mount.Dispose();
+        older.Dispose();
+        library!.PopTo(0);
+        Assert.Empty(Taken());
+        _harness.Pump.RunAll();
+
+        string[] book = closesBook ? ["disposed Emma"] : [];
+        Assert.Equal([.. book, "disposed database", "disposed Persuasion"], Taken());
+        Assert.Empty(_failures);
+    }
+
     // As docs/child-screens.md shows a path of mixed contracts. Two siblings with one key would throw at the second
     // render.
     [Fact]
