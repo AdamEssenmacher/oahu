@@ -21,6 +21,9 @@ internal sealed class MountRegistry(LoopInitializer initializer)
     // The mounts whose close has not been requested.
     private readonly Dictionary<long, Mounted> _open = [];
 
+    // The number of the last mount begun.
+    private long _lastCreated;
+
     // The number of the last mount that closed while a mount view used it.
     private long _lastHeld;
 
@@ -31,7 +34,10 @@ internal sealed class MountRegistry(LoopInitializer initializer)
     private BlazorMainThreadHost Host => initializer.Host!;
 
     /// <summary>Mounts the view model. Once the arguments are checked, <paramref name="owned"/> is the host's.</summary>
-    internal OahuMount Mount<TContract>(TContract viewModel, IDisposable? owned) where TContract : class
+    internal OahuMount Mount<TContract>(TContract viewModel, IDisposable? owned) where TContract : class =>
+        Mount(viewModel, owned, ++_lastCreated);
+
+    private OahuMount Mount<TContract>(TContract viewModel, IDisposable? owned, long created) where TContract : class
     {
         // The contract that was asked for, named as the generator names it until the exporter gives its own name.
         var contractName = NativeName(typeof(TContract).Name);
@@ -41,7 +47,7 @@ internal sealed class MountRegistry(LoopInitializer initializer)
             initializer.Start(null);
             var exporter = CreateExporter(viewModel);
             contractName = exporter.ContractName;
-            var mounted = new Mounted<TContract>(this, viewModel, contractName, owned);
+            var mounted = new Mounted<TContract>(this, viewModel, contractName, owned, created);
             try
             {
                 screen = exporter.CreateOwnedScreen(
@@ -77,6 +83,8 @@ internal sealed class MountRegistry(LoopInitializer initializer)
     internal OahuMount Mount<TContract>(Func<OahuScope, TContract> factory) where TContract : class
     {
         initializer.Start(null);
+        // Before the factory runs, which can mount children.
+        var created = ++_lastCreated;
         var owner = new OahuScopeOwner();
         TContract viewModel;
         try
@@ -89,7 +97,7 @@ internal sealed class MountRegistry(LoopInitializer initializer)
             throw;
         }
 
-        return Mount(viewModel, owner);
+        return Mount(viewModel, owner, created);
     }
 
     /// <summary>
@@ -115,15 +123,25 @@ internal sealed class MountRegistry(LoopInitializer initializer)
 
     // Every use ends before anything is disposed. A mount's scope can close a child's mount, and what the child owns is
     // then disposed there, in its place in the scope, and is not held back for a use that is about to end too. The rest
-    // goes in the order the core closed the mounts, and not in the order Blazor removed their views.
+    // goes in the order the core closed the mounts, and not in the order Blazor removed their views, except that a scope
+    // waits for every mount begun after its own. Such a mount can be a child in the scope that was closed after the
+    // parent. The scope would pass over it as closed, and dispose the older resources that the child may still use.
     private void EndUses()
     {
         Mounted[] returned = [.. _returned];
         _returned.Clear();
         foreach (var mounted in returned)
             mounted.EndUse();
-        foreach (var mounted in returned.OrderBy(static mounted => mounted.HeldOrder))
-            mounted.DisposeHeld();
+
+        List<Mounted> held =
+            [.. returned.Where(static mounted => mounted.IsDue).Distinct().OrderBy(static mounted => mounted.HeldOrder)];
+        while (held.Count > 0)
+        {
+            var newest = held.Max(static mounted => mounted.Created);
+            var next = held.First(mounted => !mounted.OwnsScope || mounted.Created == newest);
+            held.Remove(next);
+            next.DisposeHeld();
+        }
     }
 
     private long Register(Mounted mounted)
@@ -182,7 +200,8 @@ internal sealed class MountRegistry(LoopInitializer initializer)
     /// the components that show it are still subscribed to the view model, and may render once more before their parent
     /// removes them. So while a mount view uses the view model, <c>owned</c> is held back until the last use ends.
     /// </remarks>
-    internal abstract class Mounted(MountRegistry registry, string contractName, IDisposable? owned) : IDisposable
+    internal abstract class Mounted(MountRegistry registry, string contractName, IDisposable? owned, long created)
+        : IDisposable
     {
         private IDisposable? _owned = owned;
         private int _uses;
@@ -191,6 +210,18 @@ internal sealed class MountRegistry(LoopInitializer initializer)
         /// The mount's place among those the core closed while a mount view used them. 0 if nothing is held back.
         /// </summary>
         internal long HeldOrder { get; private set; }
+
+        /// <summary>
+        /// The mount's place among those begun. A mount that a factory makes, or its view model later, comes after the
+        /// factory's own.
+        /// </summary>
+        internal long Created => created;
+
+        /// <summary>Whether the mount owns a scope, which can hold the mounts of children.</summary>
+        internal bool OwnsScope { get; } = owned is OahuScopeOwner;
+
+        /// <summary>Whether something is held back and no use is left.</summary>
+        internal bool IsDue => HeldOrder != 0 && _uses == 0;
 
         internal void Take() => _uses++;
 
@@ -219,12 +250,9 @@ internal sealed class MountRegistry(LoopInitializer initializer)
 
         internal void EndUse() => _uses--;
 
-        /// <summary>Disposes what was held back, if there is any and no use is left.</summary>
+        /// <summary>Disposes what was held back. Only when <see cref="IsDue"/>.</summary>
         internal void DisposeHeld()
         {
-            if (_uses > 0 || HeldOrder == 0)
-                return;
-
             HeldOrder = 0;
             try
             {
@@ -248,8 +276,8 @@ internal sealed class MountRegistry(LoopInitializer initializer)
 
     /// <summary>A mounted view model of a contract. The type tells a mount view whether the contract is its own.</summary>
     internal sealed class Mounted<TContract>(
-        MountRegistry registry, TContract viewModel, string contractName, IDisposable? owned)
-        : Mounted(registry, contractName, owned)
+        MountRegistry registry, TContract viewModel, string contractName, IDisposable? owned, long created)
+        : Mounted(registry, contractName, owned, created)
         where TContract : class
     {
         internal TContract ViewModel => viewModel;

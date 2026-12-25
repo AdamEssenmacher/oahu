@@ -260,6 +260,52 @@ public sealed class MountViewTests : IDisposable
         Assert.Equal(["unsubscribed Emma", "closed Emma", "disposed Emma", "disposed database"], Taken());
     }
 
+    // The library closes first and then pops its book, so the scope finds the book's mount closed already. The book opens
+    // in the library's factory or after it.
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void A_child_closed_after_its_parent_is_disposed_before_the_parents_older_resources(
+        bool closedBeforeRemoval, bool openedInFactory)
+    {
+        ILibraryViewModel? library = null;
+        var mount = Mounts.Mount<ILibraryViewModel>(scope =>
+        {
+            scope.Add(new LoggedResource("database", _log));
+            library = new Library(scope, title => MountBook(title));
+            if (openedInFactory)
+                library.Open("Emma");
+            return library;
+        });
+        if (!openedInFactory)
+            library!.Open("Emma");
+        var isShown = true;
+        var page = new Page
+        {
+            Content = builder =>
+            {
+                if (isShown)
+                    AddView<ILibraryViewModel>(builder, mount.Id, shown => inner => AddPath(inner, shown));
+            },
+        };
+        _harness.Show(page);
+        Taken();
+
+        isShown = false;
+        if (!closedBeforeRemoval)
+            page.Render();
+        mount.Dispose();
+        library!.PopTo(0);
+        if (closedBeforeRemoval)
+            page.Render();
+        _harness.Pump.RunAll();
+
+        Assert.Equal(["unsubscribed Emma", "closed Emma", "disposed Emma", "disposed database"], Taken());
+        Assert.Empty(_failures);
+    }
+
     [Fact]
     public void Mounts_closed_after_their_views_left_are_disposed_in_the_order_they_closed()
     {
