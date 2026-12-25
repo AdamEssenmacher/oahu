@@ -262,3 +262,22 @@ public sealed class BoardViewModel
     }
 }
 // </board>
+
+// <latest-value>
+// The last value an observable sent, as a state. The app subscribes it to the observable.
+public sealed class LatestValue<T>(T initial) : IObserver<T>
+{
+    private readonly StateSource<T> _state = new(initial);
+
+    public IOahuState<T> State => _state;
+
+    public void OnNext(T value) => _state.Set(value);
+
+    // The host is given the error itself, and the app ends.
+    public void OnError(Exception error) => _state.ReportFault(error);
+
+    public void OnCompleted()
+    {
+    }
+}
+// </latest-value>
