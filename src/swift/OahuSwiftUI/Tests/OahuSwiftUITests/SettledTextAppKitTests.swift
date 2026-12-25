@@ -523,7 +523,8 @@ struct SettledTextAppKitTests {
         #expect(screen.app.editor.text == "abc")
     }
 
-    // Once the value is written, a key is typed into it: here the same text typed again, not a change of "ab1".
+    // Once the value is written, a key is typed into it and is no change of the "ab1" released: made to the value the
+    // view model changed to since, that change would give "Qabx".
     @Test func aKeyAfterTheValueReleasedIsWrittenIsProposedAsTyped() {
         let screen = Screen(App(), "ab")
         Self.refuseDigits(screen)
@@ -531,7 +532,7 @@ struct SettledTextAppKitTests {
         screen.key("ab1")
         screen.app.endTurn()
         screen.write()
-        screen.value = "abc"
+        screen.value = "Qab1"
         screen.key("abx")
         #expect(screen.proposals == ["ab1", "abx"])
     }

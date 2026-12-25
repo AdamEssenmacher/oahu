@@ -550,9 +550,9 @@ struct SettledRules {
     /// The rules of the platform the library is built for.
     static var platform: SettledRules {
         #if canImport(UIKit)
-        .uiKit
+        return .uiKit
         #else
-        .appKit(.shared)
+        return .appKit(.shared)
         #endif
     }
 }
