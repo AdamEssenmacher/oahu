@@ -194,6 +194,30 @@ def launch(*extras, planner="memory", expected="Explore"):
     wait_for(expected)
 
 
+def showing(label, control, enabled=True):
+    # One read of a sheet that is opening or expanding can lack a control the next one has (#1082). So once the label
+    # shows, only the reading repeats until one read holds both, and that read decides the control's state.
+    wait_for(label)
+    deadline = time.monotonic() + 45
+    while True:
+        nodes = screen()
+        labelled = any(node.get("text") == label for node in nodes)
+        if labelled and has_button(nodes, control):
+            button(nodes, control, enabled=enabled)
+            return nodes
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.3)
+    if not labelled:
+        sys.exit(f"Expected {label!r} in {package}")
+    raise AssertionError(f"Missing control {control}")
+
+
+def has_button(nodes, label):
+    return any(node.get("clickable") == "true" and any(child.get("text") == label for child in node.iter())
+               for node in nodes)
+
+
 def button(nodes, label, enabled=True):
     for node in nodes:
         if node.get("clickable") == "true" and any(child.get("text") == label for child in node.iter()):
