@@ -223,15 +223,16 @@ internal sealed class MountRegistry(LoopInitializer initializer)
         /// <summary>Whether something is held back and no use is left.</summary>
         internal bool IsDue => HeldOrder != 0 && _uses == 0;
 
+        /// <summary>Takes one more use, which <see cref="GiveBack"/> gives back. Only while there is a use already.</summary>
         internal void Take() => _uses++;
 
         /// <summary>
         /// Ends a use at the end of the drain that is running, or of the next one. A mount view calls it as it lets go of
-        /// the view model, which is inside a render batch, and before Blazor disposes what the view showed.
+        /// the view model, and its content as Blazor disposes it, which is before Blazor disposes the components in it.
         /// </summary>
         /// <remarks>
-        /// Blazor disposes a removed component before its descendants, and all of them within one render batch. The call
-        /// that started the batch runs it to its end, so it is over before the drain runs its next action.
+        /// Blazor disposes a removed component before its descendants, and all of them in one go, which a component that
+        /// throws does not stop. So it is over before the drain runs its next action.
         /// </remarks>
         internal void GiveBack() => registry.Return(this);
 

@@ -92,10 +92,10 @@ public sealed class OahuMountView<TContract> : ComponentBase, IDisposable
         if (_shown is null)
             return;
 
-        // Only a component or an element takes a key.
+        // Only a component or an element takes a key. An ID names one mount for good, so a content keeps its mount.
         builder.OpenComponent<Content>(0);
         builder.SetKey(_shownId);
-        builder.AddComponentParameter(1, nameof(Content.ViewModel), _shown.ViewModel);
+        builder.AddComponentParameter(1, nameof(Content.Mounted), _shown);
         builder.AddComponentParameter(2, nameof(Content.Fragment), ChildContent);
         builder.CloseComponent();
     }
@@ -107,14 +107,33 @@ public sealed class OahuMountView<TContract> : ComponentBase, IDisposable
         outgoing?.GiveBack();
     }
 
-    private sealed class Content : ComponentBase
+    // It has a use of its own beside the view's. The view gives its use back as its parent sets another ID, and the old
+    // content is removed only by the view's next render. Blazor can put that off, as when another component of the batch
+    // cannot be created: it then aborts the batch, and the view's render waits for the next one. Until then the old
+    // components are still subscribed.
+    private sealed class Content : ComponentBase, IDisposable
     {
+        private MountRegistry.Mounted<TContract>? _used;
+
         [Parameter]
-        public required TContract ViewModel { get; set; }
+        public required MountRegistry.Mounted<TContract> Mounted { get; set; }
 
         [Parameter]
         public required RenderFragment<TContract> Fragment { get; set; }
 
-        protected override void BuildRenderTree(RenderTreeBuilder builder) => builder.AddContent(0, Fragment, ViewModel);
+        protected override void OnInitialized()
+        {
+            _used = Mounted;
+            _used.Take();
+        }
+
+        protected override void BuildRenderTree(RenderTreeBuilder builder) =>
+            builder.AddContent(0, Fragment, Mounted.ViewModel);
+
+        void IDisposable.Dispose()
+        {
+            _used?.GiveBack();
+            _used = null;
+        }
     }
 }

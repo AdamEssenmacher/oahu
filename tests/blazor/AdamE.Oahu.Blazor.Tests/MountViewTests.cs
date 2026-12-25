@@ -115,6 +115,60 @@ public sealed class MountViewTests : IDisposable
         Assert.Empty(Taken());
     }
 
+    // Blazor creates the component after the view in the same render, and aborts the batch as that fails. The view has its
+    // new ID then, and its own render, which removes the old content, stays queued until the next batch.
+    [Theory]
+    [InlineData(typeof(ThrowingView))]
+    [InlineData(typeof(InjectedView))]
+    public void Owned_waits_for_the_old_content_when_Blazor_aborts_the_batch_that_changes_the_ID(Type failing)
+    {
+        var first = MountBook("Emma");
+        var second = MountBook("Persuasion");
+        var shown = first.Id;
+        var isShown = true;
+        var fails = false;
+        var page = new Page
+        {
+            Content = builder =>
+            {
+                if (isShown)
+                    AddView(builder, shown);
+                if (!fails)
+                    return;
+                builder.OpenComponent(3, failing);
+                builder.CloseComponent();
+            },
+        };
+        _harness.Show(page);
+        Taken();
+
+        first.Dispose();
+        shown = second.Id;
+        fails = true;
+        page.Render();
+        _harness.Pump.RunAll();
+        Assert.Single(_harness.Unhandled);
+        // Neither unsubscribed nor disposed.
+        Assert.Empty(Taken());
+
+        fails = false;
+        page.Render();
+        Assert.Equal(["unsubscribed Emma", "closed Emma", "created Persuasion"], Taken()[..3]);
+        _harness.Pump.RunAll();
+        Assert.Equal(["disposed Emma"], Taken());
+
+        isShown = false;
+        page.Render();
+        _harness.Pump.RunAll();
+        Taken();
+
+        // No use of the second mount is left either.
+        second.Dispose();
+        Assert.Equal(["disposed Persuasion"], Taken());
+        Assert.Single(_harness.Unhandled);
+        Assert.Empty(_failures);
+    }
+
     [Fact]
     public void Owned_waits_until_the_children_have_unsubscribed_and_closed()
     {
