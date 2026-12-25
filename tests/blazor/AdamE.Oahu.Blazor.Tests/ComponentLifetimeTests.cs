@@ -79,7 +79,85 @@ public sealed class ComponentLifetimeTests
 
         Assert.Single(script.Renders);
         Assert.Empty(harness.Unhandled);
-        Assert.Throws<ObjectDisposedException>(() => script.Component!.ObserveState(new StateSource<int>(0)));
+    }
+
+    // The user leaves the page while its view model loads. The component that rendered it, and an error boundary around
+    // that, stay.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_component_removed_while_it_loads_observes_nothing_afterwards(bool inErrorBoundary)
+    {
+        using var harness = new ComponentHarness();
+        var loaded = new TaskCompletionSource();
+        var state = new StubState();
+        var stream = new CountingStream();
+        var source = new StateSource<int>(0);
+        var heard = 0;
+        var observed = false;
+        var shows = false;
+        var child = new Script
+        {
+            OnInitializedAsync = async component =>
+            {
+                await loaded.Task;
+                component.ObserveState(state);
+                component.ObserveState(state, _ => heard++);
+                component.ObserveState(state, _ => Task.FromResult(heard++));
+                component.ObserveEvents(stream, _ => heard++);
+                component.ObserveEvents(stream, _ => Task.FromResult(heard++));
+                component.ObserveList(stream);
+                component.ObserveState(source, _ => heard++);
+                observed = true;
+            },
+        };
+        harness.Show(inErrorBoundary, new Script { Child = () => shows ? child : null });
+        shows = true;
+        harness.RenderParent();
+        shows = false;
+        harness.RenderParent();
+        Assert.True(child.Component!.Token.IsCancellationRequested);
+
+        loaded.SetResult();
+
+        Assert.True(observed);
+        Assert.Null(state.Observer);
+        Assert.Equal(0, stream.Subscribed);
+        Assert.Null(harness.Initializer.Loop);
+
+        harness.Initializer.Start(null);
+        source.Set(1);
+        harness.Pump.RunAll();
+        Assert.Equal(0, heard);
+        Assert.Empty(harness.Unhandled);
+        Assert.Empty(harness.Caught);
+    }
+
+    [Fact]
+    public void A_closed_component_still_refuses_a_null_source_or_callback()
+    {
+        using var harness = new ComponentHarness();
+        var script = new Script();
+        harness.Show(script);
+        harness.Remove(script);
+        var component = script.Component!;
+        var stream = new CountingStream();
+
+        Action[] calls =
+        [
+            () => component.ObserveState<int>(null!),
+            () => component.ObserveState(null!, (int _) => { }),
+            () => component.ObserveState(new StubState(), (Action<int>)null!),
+            () => component.ObserveState(null!, (int _) => Task.CompletedTask),
+            () => component.ObserveState(new StubState(), (Func<int, Task>)null!),
+            () => component.ObserveEvents(null!, (int _) => { }),
+            () => component.ObserveEvents(stream, (Action<int>)null!),
+            () => component.ObserveEvents(null!, (int _) => Task.CompletedTask),
+            () => component.ObserveEvents(stream, (Func<int, Task>)null!),
+            () => component.ObserveList<Row>(null!),
+        ];
+
+        Assert.All(calls, static call => Assert.Throws<ArgumentNullException>(call));
     }
 
     // Case 7. ShouldRender is the first thing a render asks.
@@ -384,6 +462,26 @@ public sealed class ComponentLifetimeTests
     {
         OnInitialized = component => component.ObserveState(state),
     };
+
+    private sealed record Row(string Key) : IOahuKeyed;
+
+    // Events and a keyed list that count their subscriptions.
+    private sealed class CountingStream : IOahuEvents<int>, IOahuKeyedList<Row>
+    {
+        internal int Subscribed { get; private set; }
+
+        public IReadOnlyList<Row> Items => [];
+
+        public IDisposable Subscribe(IObserver<int> observer) => Count();
+
+        public IDisposable Subscribe(IObserver<IReadOnlyList<ListOp<Row>>> observer) => Count();
+
+        private StringReader Count()
+        {
+            Subscribed++;
+            return new StringReader("");
+        }
+    }
 
     private sealed class Disposable : OahuComponent, IDisposable
     {

@@ -100,6 +100,8 @@ The page makes the view model and gives it to the component. Replace `Pages/Home
 
 A component goes on observing the model it was given first. If a parent can replace the model, set a `@key` on the component that changes with it.
 
+A component can also load its view model in `OnInitializedAsync` and call `Observe` after the `await`. If the user has left the page meanwhile, the component is closed, and `Observe` does nothing: it throws nothing, and its callback never runs. A view model created that late is the component's own to dispose, because `OnClosed` has already run. So check `Closed.IsCancellationRequested` after the `await`, or pass `Closed` to the load.
+
 ## Edit text and draw a list
 
 The second screen has an editable, a keyed list, an event and a method that can be cancelled. Create `Contracts/ShoppingList.cs`:
