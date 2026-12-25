@@ -17,8 +17,8 @@ final class SettledText {
     /// on the iOS 17.5, 18.6 and 27.2 simulators: a release one main-queue turn after the edit loses the value on
     /// iOS 17.5 (the field keeps what was typed), and 50 ms shows it on all three, also under fast typing. The
     /// prototype measured the same. Why a turn is not enough is not known, so this is a measured value, not a
-    /// derived one. On macOS a turn is enough, and this is the time from a release to the check after it, and how long
-    /// a field that did not take a release is given its own text (see `SettledRules`).
+    /// derived one. On macOS a hold is shorter, and this is the time from a release to the check after it, and how
+    /// long a field that did not take a release is given its own text (see `SettledRules`).
     static let hold: Duration = .milliseconds(50)
 
     /// How many times a release is made, when the field did not take it, before the view gives up until the next
@@ -469,13 +469,12 @@ final class SettledText {
         check(.holding, after: rules.hold)
     }
 
-    /// Makes the next check, after `delay`, or in the next main-queue turn if that is nil.
-    private func check(_ next: Phase, after delay: Duration?) {
+    /// Makes the next check, after `delay`.
+    private func check(_ next: Phase, after delay: Duration) {
         generation &+= 1
         phase = next
         let due = generation
-        let body: @MainActor () -> Void = { [weak self] in self?.checkDue(due) }
-        if let delay { schedule(delay, body) } else { nextTurn(body) }
+        schedule(delay) { [weak self] in self?.checkDue(due) }
     }
 
     private func checkDue(_ due: Int) {
@@ -521,8 +520,8 @@ final class SettledText {
 @available(macOS 14, iOS 17, *)
 @MainActor
 struct SettledRules {
-    /// How long a hold lasts after the last set; nil for until the next main-queue turn.
-    let hold: Duration?
+    /// How long a hold lasts after the last set.
+    let hold: Duration
     /// Whether SwiftUI is told to read the binding again once the field has drawn an edit settled as typed (see
     /// `SettledText.readAgainOnceDrawn`).
     let readsAgainOnceDrawn: Bool
@@ -536,15 +535,20 @@ struct SettledRules {
     static let uiKit = SettledRules(
         hold: SettledText.hold, readsAgainOnceDrawn: true, waitsForCompositions: true, reports: nil)
 
-    /// - The hold: a release in the next main-queue turn showed the settled value for each of 40 keys typed slowly in
-    ///   each of `TextField`, `TextField(axis: .vertical)`, `SecureField`, `TextEditor` and `.searchable`, and lost no
-    ///   letter and no caret with keys 1 to 40 ms apart (macOS 27.2). `.searchable` needs no longer hold: SwiftUI
-    ///   writes it turns after the release, and what that takes is a window for the caret that stays open until then,
-    ///   and `SettledText.unwritten` for the keys.
+    /// - The hold, 5 ms, measured on macOS 27.2 in `TextField`, `TextField(axis: .vertical)`, `SecureField`,
+    ///   `TextEditor` and `.searchable`: the first release showed the settled value for all of 1,080 keys, each typed
+    ///   0 to 120 ms after the value of the one before showed, and for all but one of 1,500 with other work on the
+    ///   main thread for 4 to 40 ms after the key. Holds of 10 and 17 ms did no better. A release in the next
+    ///   main-queue turn is too early for a key that comes within about 30 ms of the last write: `TextField` missed 4
+    ///   of 432 of the 1,080 keys, on one line and on several, and `SecureField` 69 of 216, and they showed the value
+    ///   at the second release, about 100 ms after the key. `.searchable` needs no longer hold: SwiftUI writes it
+    ///   turns after the release, and what that takes is a window for the caret that stays open until then, and
+    ///   `SettledText.unwritten` for the keys.
     /// - The read again: the five controls drew a style given during their own edit without it (macOS 27.2).
     /// - Compositions: SwiftUI writes a field's own text over its marked text, which ends the composition (macOS 27.2).
     static func appKit(_ reports: ReportedInput) -> SettledRules {
-        SettledRules(hold: nil, readsAgainOnceDrawn: false, waitsForCompositions: false, reports: reports)
+        SettledRules(
+            hold: .milliseconds(5), readsAgainOnceDrawn: false, waitsForCompositions: false, reports: reports)
     }
 
     /// The rules of the platform the library is built for.

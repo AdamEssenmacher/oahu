@@ -179,14 +179,16 @@ struct SettledTextAppKitTests {
 
     // MARK: The hold
 
-    @Test func aHoldEndsInTheNextTurn() {
+    @Test func aHoldEndsFiveMillisecondsAfterTheKey() {
         let screen = Screen(App())
         screen.answer = { $0.uppercased() }
         screen.focus()
         screen.key("a")
         #expect(screen.shown == "a")
         #expect(screen.proposals == ["a"])
-        screen.app.endTurn()
+        screen.app.advance(milliseconds: 4)
+        #expect(screen.shown == "a")
+        screen.app.advance(milliseconds: 1)
         #expect(screen.shown == "A")
     }
 
@@ -196,7 +198,7 @@ struct SettledTextAppKitTests {
         screen.focus()
         for text in ["a", "a1", "a1b", "a1b2", "a1b2c"] { screen.key(text) }
         #expect(screen.proposals == ["a", "a1", "ab", "ab2", "abc"])
-        screen.app.endTurn()
+        screen.app.advance(milliseconds: 5)
         #expect(screen.shown == "abc")
     }
 
@@ -215,12 +217,12 @@ struct SettledTextAppKitTests {
         screen.answer = { $0.uppercased() }
         screen.focus()
         screen.key("a")
-        screen.app.endTurn()
+        screen.app.advance(milliseconds: 5)
         #expect(screen.shown == "A")
         screen.app.advance(milliseconds: 49)
         #expect(screen.shown == "A")
         screen.app.advance(milliseconds: 1)
-        // The field is given its own text, and long enough for SwiftUI to read it, not just until the next turn.
+        // The field is given its own text for longer than a hold.
         #expect(screen.shown == "a")
         screen.app.advance(milliseconds: 49)
         #expect(screen.shown == "a")
@@ -238,7 +240,7 @@ struct SettledTextAppKitTests {
         screen.answer = { $0.uppercased() }
         screen.focus(caret: 1)
         screen.key("AbC", caret: 2)
-        screen.app.endTurn()
+        screen.app.advance(milliseconds: 5)
         #expect(screen.app.editor.watchingWrites == 1)
     }
 
@@ -248,13 +250,13 @@ struct SettledTextAppKitTests {
         screen.answer = { $0.uppercased() }
         screen.focus()
         screen.set("ab")
-        screen.app.endTurn()
+        screen.app.advance(milliseconds: 5)
         #expect(screen.shown == "AB")
         #expect(screen.app.editor.watchingWrites == 0)
         screen.app.report()
-        screen.app.endTurn()
+        screen.app.advance(milliseconds: 5)
         screen.set("ab")
-        screen.app.endTurn()
+        screen.app.advance(milliseconds: 5)
         #expect(screen.app.editor.watchingWrites == 0)
     }
 
@@ -264,7 +266,7 @@ struct SettledTextAppKitTests {
         screen.focus()
         screen.app.report()
         screen.set("")
-        screen.app.endTurn()
+        screen.app.advance(milliseconds: 5)
         #expect(screen.app.editor.watchingWrites == 0)
     }
 
@@ -277,7 +279,7 @@ struct SettledTextAppKitTests {
         typed.focus(caret: 1)
         typed.key("AbC", caret: 2)
         other.set("AbC")
-        app.endTurn()
+        app.advance(milliseconds: 5)
         #expect(app.editor.watchingWrites == 1)
         typed.write()
         #expect(app.editor.selection == 2..<2)
@@ -292,7 +294,7 @@ struct SettledTextAppKitTests {
         later.answer = { $0.uppercased() }
         earlier.focus()
         earlier.key("Ab")
-        app.endTurn()
+        app.advance(milliseconds: 5)
         #expect(app.editor.watchingWrites == 1)
         app.editor.text = "xy"
         app.report()
@@ -313,14 +315,14 @@ struct SettledTextAppKitTests {
         first.focus(caret: 1)
         first.key("AbC", caret: 2)
         second.focus(caret: 1)
-        app.endTurn()
+        app.advance(milliseconds: 5)
         #expect(first.shown == "ABC")
         app.advance(milliseconds: 50)
         #expect(first.shown == "ABC")
         #expect(!first.settled.checking)
         #expect(app.editor.selects == 0)
         second.key("AxBC", caret: 2)
-        app.endTurn()
+        app.advance(milliseconds: 5)
         second.write()
         #expect(app.editor.selection == 2..<2)
         #expect(first.proposals == ["AbC"])
@@ -337,7 +339,7 @@ struct SettledTextAppKitTests {
         screen.set("ABc")
         screen.app.editor.control = screen.control
         screen.app.editor.selection = 0..<3
-        screen.app.endTurn()
+        screen.app.advance(milliseconds: 5)
         screen.write()
         #expect(screen.app.editor.text == "ABC")
         #expect(screen.app.editor.selection == 0..<3)
@@ -351,11 +353,11 @@ struct SettledTextAppKitTests {
         screen.key("ABc")
         app.editor.control = nil
         _ = screen.shown
-        app.endTurn()
+        app.advance(milliseconds: 5)
         app.editor.control = screen.control
         screen.set("AB")
         screen.set("ABc")
-        app.endTurn()
+        app.advance(milliseconds: 5)
         #expect(screen.shown == "ABC")
         #expect(app.editor.watchingWrites == 0)
     }
@@ -365,7 +367,7 @@ struct SettledTextAppKitTests {
         screen.answer = { $0.uppercased() }
         screen.focus()
         screen.key("a")
-        screen.app.endTurn()
+        screen.app.advance(milliseconds: 5)
         screen.settled.reset()
         #expect(screen.app.editor.watchingWrites == 0)
         screen.app.advance(milliseconds: 500)
@@ -380,7 +382,7 @@ struct SettledTextAppKitTests {
         screen.answer = { $0.uppercased() }
         screen.focus()
         screen.key("a")
-        screen.app.endTurn()
+        screen.app.advance(milliseconds: 5)
         screen.write()
         #expect(screen.app.editor.text == "A")
         screen.app.advance(milliseconds: 100)
@@ -397,7 +399,7 @@ struct SettledTextAppKitTests {
         let screen = Screen(App())
         screen.focus()
         screen.key("a")
-        screen.app.endTurn()
+        screen.app.advance(milliseconds: 5)
         screen.app.editor.text = "old"
         screen.value = "newer"
         screen.app.report()
@@ -410,7 +412,7 @@ struct SettledTextAppKitTests {
         let screen = Screen(App())
         screen.focus()
         screen.key("a")
-        screen.app.endTurn()
+        screen.app.advance(milliseconds: 5)
         screen.app.editor.text = "aに"
         screen.app.editor.marked = 1..<2
         screen.app.report()
@@ -434,7 +436,7 @@ struct SettledTextAppKitTests {
         app.editor.marked = 1..<2
         app.report()
         screen.set("ab")
-        app.endTurn()
+        app.advance(milliseconds: 5)
         #expect(app.editor.watchingWrites == 1)
     }
 
@@ -444,7 +446,7 @@ struct SettledTextAppKitTests {
         screen.answer = { $0.uppercased() }
         screen.focus()
         screen.key("a")
-        screen.app.endTurn()
+        screen.app.advance(milliseconds: 5)
         screen.write()
         screen.app.editor.text = "Aに"
         screen.app.editor.marked = 1..<2
@@ -460,7 +462,7 @@ struct SettledTextAppKitTests {
         screen.answer = { $0.uppercased() }
         screen.focus(caret: 1)
         screen.key("AbC", caret: 2)
-        screen.app.endTurn()
+        screen.app.advance(milliseconds: 5)
         screen.app.editor.marked = 1..<2
         screen.write()
         #expect(screen.app.editor.selects == 0)
@@ -487,7 +489,7 @@ struct SettledTextAppKitTests {
         screen.focus()
         screen.key(typed)
         screen.app.editor.selection = selection
-        screen.app.endTurn()
+        screen.app.advance(milliseconds: 5)
         screen.write()
         #expect(screen.app.editor.text == settled)
         #expect(screen.app.editor.selection == expected)
@@ -499,7 +501,7 @@ struct SettledTextAppKitTests {
         screen.answer = { $0.uppercased() }
         screen.focus(caret: 1)
         screen.key("AbC", caret: 2)
-        for _ in 0..<10 { screen.app.endTurn() }
+        screen.app.advance(milliseconds: 5)
         screen.app.advance(milliseconds: 49)
         #expect(screen.app.editor.watchingWrites == 1)
         screen.write()
@@ -515,11 +517,11 @@ struct SettledTextAppKitTests {
         Self.refuseDigits(screen)
         screen.focus()
         screen.key("ab1")
-        screen.app.endTurn()
+        screen.app.advance(milliseconds: 5)
         #expect(screen.settled.held == nil)
         screen.key("ab1c")
         #expect(screen.proposals == ["ab1", "abc"])
-        screen.app.endTurn()
+        screen.app.advance(milliseconds: 5)
         screen.write()
         #expect(screen.app.editor.text == "abc")
     }
@@ -531,7 +533,7 @@ struct SettledTextAppKitTests {
         Self.refuseDigits(screen)
         screen.focus()
         screen.key("ab1")
-        screen.app.endTurn()
+        screen.app.advance(milliseconds: 5)
         screen.write()
         screen.value = "Qab1"
         screen.key("abx")
@@ -549,7 +551,7 @@ struct SettledTextAppKitTests {
             return text.contains("1") ? "ab" : text
         }
         screen.key("ab1")
-        screen.app.endTurn()
+        screen.app.advance(milliseconds: 5)
         screen.key("ab1c")
         #expect(read == "ab1c")
         #expect(screen.proposals == ["ab1", "abc"])

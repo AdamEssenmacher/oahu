@@ -196,12 +196,12 @@ import SwiftUI
 /// view posts its text-did-change notification, and then SwiftUI sets the binding, once for a `TextEditor` and twice
 /// for the others, all in the call that handles the key. SwiftUI's own write of a value into a field posts the
 /// notification as a key does, except into a `TextEditor`. The rules that differ:
-/// - The hold lasts until the next main-queue turn. That is long enough on macOS: the settled value showed at the
-///   first release for all of 200 keys typed 180 ms apart, 40 in each control, 1 to 9 ms after the key, and 5
-///   to 22 ms after it for `.searchable`, which SwiftUI writes in the window's display cycle. Eight keys typed 1 to 40
-///   ms apart into the middle of a text left the text and the caret right in all of 420 runs (both on macOS 27.2). A
-///   release the field did not take is made again after 50 ms, as on iOS, and then the field is given its own text for
-///   50 ms.
+/// - The hold lasts 5 ms. That is long enough on macOS: the settled value showed at the first release for all of
+///   1,080 keys, 216 in each control, 5 to 10 ms after the key, and up to 25 ms after it for `.searchable`, which
+///   SwiftUI writes in the window's display cycle. Eight keys typed 1 to 40 ms apart into the middle of a text left the
+///   text and the caret right in all of 420 runs (both on macOS 27.2). With a release in the next main-queue turn some
+///   controls missed it for keys that came soon after the last write; `SettledRules` has the numbers. A release the
+///   field did not take is made again as on iOS: 50 ms later the field is given its own text, for 50 ms.
 /// - A key can come after a release and before SwiftUI has written the value released. The field still shows the text
 ///   the release took from it, so the user's change is found from that text and made to the model's value, as during a
 ///   hold. Without this a key sent right after the release of a refused one was refused with it, in all five controls

@@ -77,7 +77,7 @@ The cases after `plain/` have names that start with `platform-` and check nothin
 - the order of the change of the text storage, `NSText.didChangeNotification`, `NSControl.textDidChangeNotification` and the sets of the binding, for the first and the second key after the focus;
 - how SwiftUI writes a settled value into the focused control: the processing of the text storage with the Objective-C methods it came through, the setters called, and, in a second run, what key-value observing reports; and where the caret is after it. A method that ends by calling another can be missing from the first list, as `setString:` is for `editor`; the setters show it;
 - the setters called for a change of the view model while the control has no focus;
-- the time from a key to the settled value in the control, for ten keys typed slowly and for the last of ten typed 10 ms apart, or `never`.
+- the time from a key to the settled value in the control, for ten keys typed slowly and for the last of ten typed 10 ms apart, or `never`. With `OahuSettled` about 100 ms, where others take less than 30, says that the control did not take the first release and showed the value at the second: the hold is then too short for that version of macOS.
 
 Then it prints whether two fields of a window, and fields of two windows, are edited by one text view.
 
