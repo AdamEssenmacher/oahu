@@ -51,10 +51,7 @@ public sealed class ShellPathTests
         File.WriteAllText(Path.Combine(package, "Package.swift"), "// swift-tools-version: 5.9\n");
         var runtime = Path.Combine(app.Root, "runtime " + Awkward);
         foreach (var module in new[] { "OahuRuntime", "OahuSwiftUI" })
-        {
-            Directory.CreateDirectory(Path.Combine(runtime, $"{module}.xcframework"));
-            File.WriteAllText(Path.Combine(runtime, $"{module}.xcframework", "Info.plist"), "");
-        }
+            AppBuild.WriteXCFramework(runtime, module, "ios");
 
         var tools = Directory.CreateDirectory(Path.Combine(app.Root, "stand-ins")).FullName;
         Tool(tools, "plutil", "exit 0");

@@ -4,7 +4,7 @@ namespace AdamE.Oahu.Build.Integration.Tests;
 
 /// <summary>
 /// The settings the Swift build checks before it builds anything, read without building, so on any system: the
-/// runtime's folder, the iOS version, the runtime identifier, and a host that is not macOS, which builds no Swift. As in
+/// runtime's folder, the iOS or macOS version, the runtime identifier, and a host that is not macOS, which builds no Swift. As in
 /// <see cref="SwiftLanguageTests"/>, the target runs alone with the platform given.
 /// </summary>
 public sealed class SwiftBuildSettingsTests : IDisposable
@@ -18,11 +18,7 @@ public sealed class SwiftBuildSettingsTests : IDisposable
     {
         Directory.CreateDirectory(Path.Combine(_app.Root, "App", "Screens"));
         File.WriteAllText(Path.Combine(_app.Root, "App", "Screens", "Package.swift"), "// swift-tools-version: 5.9\n");
-        foreach (var module in new[] { "OahuRuntime", "OahuSwiftUI" })
-        {
-            Directory.CreateDirectory(Path.Combine(Runtime, $"{module}.xcframework"));
-            File.WriteAllText(Path.Combine(Runtime, $"{module}.xcframework", "Info.plist"), "");
-        }
+        WriteRuntime("ios", "ios");
 
         _app.Build("-t:Restore").Succeeded();
     }
@@ -31,6 +27,13 @@ public sealed class SwiftBuildSettingsTests : IDisposable
 
     private string Runtime => Path.Combine(_app.Root, "runtime");
 
+    // The runtime's two XCFrameworks, each with a slice for its platform alone.
+    private void WriteRuntime(string runtimePlatform, string swiftUIPlatform)
+    {
+        AppBuild.WriteXCFramework(Runtime, "OahuRuntime", runtimePlatform);
+        AppBuild.WriteXCFramework(Runtime, "OahuSwiftUI", swiftUIPlatform);
+    }
+
     // The settings target with an iOS build's properties, and those given after them.
     private BuildRun Settings(params string[] properties) => _app.MSBuild(
     [
@@ -38,6 +41,16 @@ public sealed class SwiftBuildSettingsTests : IDisposable
         "-p:SupportedOSPlatformVersion=17.0", $"-p:OahuSwiftRuntimeFolder={Runtime}", "-getProperty:_OahuSwiftBuildHere",
         .. properties,
     ]);
+
+    // The settings target with a macOS build's properties and runtime, and those given after them.
+    private BuildRun MacSettings(params string[] properties)
+    {
+        WriteRuntime("macos", "macos");
+        return Settings([.. MacApp, .. properties]);
+    }
+
+    private static readonly string[] MacApp =
+        ["-p:TargetPlatformIdentifier=macOS", "-p:RuntimeIdentifier=osx-arm64", "-p:SupportedOSPlatformVersion=14.0"];
 
     // The JSON that -getProperty and -getItem print, read alone: a warning of the targets that ran, as OAHU219 off macOS,
     // is printed after it.
@@ -58,8 +71,18 @@ public sealed class SwiftBuildSettingsTests : IDisposable
         Assert.NotEqual(0, run.ExitCode);
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(run.Output, "error OAHU218: "));
         Assert.Contains(
-            "error OAHU218: App is not built for one runtime identifier, so Oahu cannot build its Swift package Screens. Declare the package in the app's project, or build with one",
+            "error OAHU218: App is not built for one runtime identifier, so Oahu cannot build its Swift package Screens. Declare the package in the app's project, or build with one, as with dotnet build -r iossimulator-arm64.",
             run.Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_macOS_project_with_no_runtime_identifier_at_all_is_the_error_with_an_identifier_of_macOS()
+    {
+        var run = MacSettings("-p:RuntimeIdentifier=", "-clp:NoSummary");
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(run.Output, "error OAHU218: "));
+        Assert.Contains("or build with one, as with dotnet build -r osx-arm64.", run.Output, StringComparison.Ordinal);
     }
 
     // As the review ran it: the Swift target alone, which checks the identifier before it generates.
@@ -109,6 +132,28 @@ public sealed class SwiftBuildSettingsTests : IDisposable
         Assert.Contains("error OAHU220: The OahuSwiftRuntimeFolder ", run.Output, StringComparison.Ordinal);
     }
 
+    // Each platform has a pair of XCFrameworks of its own: the other's, or one of each, is the error here, and not a
+    // failure inside xcodebuild.
+    [Theory]
+    [InlineData("iOS", "macos", "macos")]
+    [InlineData("iOS", "ios", "macos")]
+    [InlineData("iOS", "macos", "ios")]
+    [InlineData("macOS", "ios", "ios")]
+    [InlineData("macOS", "macos", "ios")]
+    [InlineData("macOS", "ios", "macos")]
+    public void A_runtime_folder_with_a_framework_of_another_platform_is_an_error(string platform, string runtime, string swiftUI)
+    {
+        WriteRuntime(runtime, swiftUI);
+
+        var run = Settings([.. platform == "macOS" ? MacApp : [], "-clp:NoSummary"]);
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(run.Output, "error OAHU220: "));
+        Assert.Contains(
+            $"does not hold OahuRuntime.xcframework and OahuSwiftUI.xcframework for {platform}: one of them, or both, is for another platform. Set it to the folder that holds the two for {platform}.",
+            run.Output, StringComparison.Ordinal);
+    }
+
     // Without AdamE.Oahu.iOS's targets, or with those of an older version, which remove no marked framework: the app's
     // copy of the package's framework would never be removed. Each other test here has them, as AppBuild imports them.
     [Fact]
@@ -132,32 +177,73 @@ public sealed class SwiftBuildSettingsTests : IDisposable
         Assert.Contains("error OAHU221: The app supports iOS 16.4, and the Oahu runtime needs iOS 17 or later.", run.Output, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void A_runtime_identifier_with_no_Swift_destination_is_an_error()
+    [Theory]
+    [InlineData("13.5")]
+    [InlineData("10.15")]
+    public void A_macOS_version_below_14_is_an_error(string version)
     {
-        var run = Settings("-p:RuntimeIdentifier=maccatalyst-arm64");
+        var run = MacSettings($"-p:SupportedOSPlatformVersion={version}");
 
         Assert.NotEqual(0, run.ExitCode);
-        Assert.Contains("error OAHU222: The app is built for maccatalyst-arm64", run.Output, StringComparison.Ordinal);
+        Assert.Contains(
+            $"error OAHU221: The app supports macOS {version}, and the Oahu runtime needs macOS 14 or later. Set SupportedOSPlatformVersion to 14.0 or later.",
+            run.Output, StringComparison.Ordinal);
     }
 
+    // Another platform's identifier too: the app's platform says which are its own.
+    [Theory]
+    [InlineData("iOS", "maccatalyst-arm64", "iossimulator-arm64, iossimulator-x64 and ios-arm64")]
+    [InlineData("iOS", "osx-arm64", "iossimulator-arm64, iossimulator-x64 and ios-arm64")]
+    [InlineData("macOS", "maccatalyst-arm64", "osx-arm64 and osx-x64")]
+    [InlineData("macOS", "osx-x86", "osx-arm64 and osx-x64")]
+    [InlineData("macOS", "ios-arm64", "osx-arm64 and osx-x64")]
+    public void A_runtime_identifier_with_no_Swift_destination_is_an_error(string platform, string runtimeIdentifier, string identifiers)
+    {
+        var identifier = $"-p:RuntimeIdentifier={runtimeIdentifier}";
+        var run = platform == "macOS" ? MacSettings(identifier) : Settings(identifier);
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Contains(
+            $"error OAHU222: The app is built for {runtimeIdentifier}, and Oahu builds its Swift package for {identifiers}.",
+            run.Output, StringComparison.Ordinal);
+    }
+
+    // Oahu supports no app extension on macOS; on iOS an extension builds its own Swift package.
     [Fact]
-    public void Off_macOS_the_build_warns_and_builds_no_Swift()
+    public void A_macOS_app_extension_with_a_Swift_package_is_an_error()
+    {
+        var run = MacSettings("-p:IsAppExtension=true", "-clp:NoSummary");
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(run.Output, "error OAHU222: "));
+        Assert.Contains(
+            "error OAHU222: App is a macOS app extension, and Oahu builds no Swift package for one. Declare the Swift package Screens in the app's project.",
+            run.Output, StringComparison.Ordinal);
+        WriteRuntime("ios", "ios");
+        Settings("-p:IsAppExtension=true").Succeeded();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Off_macOS_the_build_warns_and_builds_no_Swift(bool macApp)
     {
         Assert.SkipWhen(OperatingSystem.IsMacOS(), "On macOS the build builds the Swift package.");
 
-        var run = Settings().Succeeded();
+        var run = (macApp ? MacSettings() : Settings()).Succeeded();
 
         Assert.Contains("warning OAHU219: This build is not on macOS, so it builds no Swift", run.Output, StringComparison.Ordinal);
         Assert.DoesNotContain("true", run.Output, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void On_macOS_the_build_builds_the_Swift_package_without_a_warning()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void On_macOS_the_build_builds_the_Swift_package_without_a_warning(bool macApp)
     {
         Assert.SkipUnless(OperatingSystem.IsMacOS(), "Only macOS builds the Swift package.");
 
-        var run = Settings().Succeeded();
+        var run = (macApp ? MacSettings() : Settings()).Succeeded();
 
         Assert.Equal("true", run.Output.Trim());
     }
@@ -337,20 +423,108 @@ public sealed class SwiftBuildSettingsTests : IDisposable
         Assert.Equal("", json.RootElement.GetProperty("Properties").GetProperty("_OahuSwiftPlatform").GetString());
     }
 
+    // The SDK's build of a macOS app for both of its runtime identifiers, which a Release build that names none is by
+    // default: an outer build, with a stand-in for the SDK's _RunRidSpecificBuild that compiles the app for each with
+    // the SDK's properties, which is as far as the Swift build goes. The generator runs once, in the outer build,
+    // and each identifier's build archives for its own architecture; off macOS none archives. The app's platform is set
+    // in a file of the project's, after the .NET SDK looked for its workload, so that none is needed, and is given as one
+    // the .NET SDK supports.
+    private BuildRun OuterBuild(params string[] arguments)
+    {
+        WriteRuntime("macos", "macos");
+        StandIns();
+        File.WriteAllText(Path.Combine(_app.Root, "App", "Directory.Build.props"), """
+            <Project>
+              <PropertyGroup>
+                <RuntimeIdentifiers>osx-x64;osx-arm64</RuntimeIdentifiers>
+                <UseAppHost>false</UseAppHost>
+              </PropertyGroup>
+            </Project>
+            """);
+        File.WriteAllText(Path.Combine(_app.Root, "App", "Directory.Build.targets"), """
+            <Project>
+              <PropertyGroup>
+                <TargetPlatformIdentifier>macOS</TargetPlatformIdentifier>
+                <TargetPlatformSupported>true</TargetPlatformSupported>
+                <TargetPlatformVersion>14.0</TargetPlatformVersion>
+                <TargetPlatformVersionSupported>true</TargetPlatformVersionSupported>
+                <SupportedOSPlatformVersion>14.0</SupportedOSPlatformVersion>
+              </PropertyGroup>
+              <Target Name="_RunRidSpecificBuild" Condition="'$(RuntimeIdentifiers)' != '' and '$(RuntimeIdentifier)' == ''">
+                <ItemGroup>
+                  <_StandInIdentifier Include="$(RuntimeIdentifiers)" />
+                </ItemGroup>
+                <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Compile"
+                         Properties="_IsMultiRidBuild=true;RuntimeIdentifiers=;RuntimeIdentifier=%(_StandInIdentifier.Identity);AppendRuntimeIdentifierToOutputPath=true;BuildProjectReferences=false" />
+              </Target>
+            </Project>
+            """);
+        _app.MSBuild("-t:Restore").Succeeded();
+        return _app.MSBuild(
+        [
+            "-t:_RunRidSpecificBuild", "-v:n", "-clp:NoSummary", "-p:_CanOutputAppBundle=true",
+            $"-p:OahuSwiftRuntimeFolder={Runtime}", .. arguments,
+        ]);
+    }
+
+    [Fact]
+    public void A_macOS_app_for_both_architectures_generates_once_and_archives_once_for_each()
+    {
+        var run = OuterBuild().Succeeded();
+
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(run.Output, @"swift: \d+ written, \d+ deleted, \d+ unchanged in "));
+        Assert.True(File.Exists(Path.Combine(_app.Root, "App", "Screens", "Sources", "Screens", "Generated", "CounterViewModel.swift")));
+        var log = Path.Combine(Tools, "arguments.log");
+        if (!OperatingSystem.IsMacOS())
+        {
+            Assert.Contains("warning OAHU219: ", run.Output, StringComparison.Ordinal);
+            Assert.False(File.Exists(log));
+            return;
+        }
+
+        var arguments = File.ReadAllLines(log);
+        Assert.Equal(
+            ["ARCHS=x86_64", "ARCHS=arm64"], arguments.Where(argument => argument.StartsWith("ARCHS=", StringComparison.Ordinal)));
+        Assert.Equal(2, arguments.Count(argument => argument == "generic/platform=macOS"));
+        foreach (var identifier in new[] { "osx-x64", "osx-arm64" })
+        {
+            Assert.True(File.Exists(Path.Combine(
+                _app.Root, "App", "obj", "Debug", AppBuild.Framework, identifier, "oahu", "swift", "Screens.xcframework", "Info.plist")));
+        }
+    }
+
+    // In the outer build, before it generates and before it builds for either identifier: one error, and no file.
+    [Fact]
+    public void A_macOS_app_extension_for_both_architectures_is_one_error_before_anything_is_generated()
+    {
+        var run = OuterBuild("-p:IsAppExtension=true");
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(run.Output, "error OAHU222: "));
+        Assert.False(Directory.Exists(Path.Combine(_app.Root, "App", "Screens", "Sources")));
+    }
+
     // The targets run their script with stand-ins for xcodebuild and plutil: xcodebuild writes its arguments and makes a
     // framework, and a resource bundle where Xcode builds one for the platform of its destination. So the bundle is in
-    // the XCFramework only when the script took it from the folder of the platform the targets gave it.
+    // the XCFramework only when the script took it from the folder of the platform the targets gave it. A framework for
+    // macOS is a versioned bundle, whose Info.plist and resources are in Versions/A/Resources.
     [Theory]
     [InlineData("iossimulator-arm64", "iphonesimulator", "generic/platform=iOS Simulator", "arm64")]
     [InlineData("iossimulator-x64", "iphonesimulator", "generic/platform=iOS Simulator", "x86_64")]
     [InlineData("ios-arm64", "iphoneos", "generic/platform=iOS", "arm64")]
+    [InlineData("osx-arm64", "macosx", "generic/platform=macOS", "arm64")]
+    [InlineData("osx-x64", "macosx", "generic/platform=macOS", "x86_64")]
     public void The_script_is_given_the_platform_architecture_and_versions_of_the_build(
         string runtimeIdentifier, string platform, string destination, string architecture)
     {
         Assert.SkipUnless(OperatingSystem.IsMacOS(), "Only macOS builds the Swift package.");
         StandIns();
+        var mac = platform == "macosx";
+        if (mac)
+            WriteRuntime("macos", "macos");
 
-        var run = Archive(runtimeIdentifier, "-getProperty:_OahuSwiftPlatform").Succeeded();
+        var run = Archive(
+            runtimeIdentifier, ["-getProperty:_OahuSwiftPlatform", .. mac ? ["-p:TargetPlatformIdentifier=macOS"] : Array.Empty<string>()]).Succeeded();
 
         Assert.Equal(platform, run.Output.Trim());
 
@@ -358,9 +532,9 @@ public sealed class SwiftBuildSettingsTests : IDisposable
         Assert.Equal(destination, arguments[Array.IndexOf(arguments, "-destination") + 1]);
         Assert.Equal("Debug", arguments[Array.IndexOf(arguments, "-configuration") + 1]);
         Assert.Contains("ARCHS=" + architecture, arguments);
-        Assert.Contains("IPHONEOS_DEPLOYMENT_TARGET=17.2", arguments);
+        Assert.Contains(mac ? "MACOSX_DEPLOYMENT_TARGET=17.2" : "IPHONEOS_DEPLOYMENT_TARGET=17.2", arguments);
         var archive = arguments[Array.IndexOf(arguments, "-archivePath") + 1];
-        var plist = Path.Combine(archive, "Products", "usr", "local", "lib", "Screens.framework", "Info.plist");
+        var plist = Path.Combine(archive, "Products", "usr", "local", "lib", "Screens.framework", mac ? "Versions/A/Resources/Info.plist" : "Info.plist");
         Assert.Equal(
             [
                 "-replace CFBundleIdentifier -string com.example.app.Screens " + plist,
@@ -370,7 +544,11 @@ public sealed class SwiftBuildSettingsTests : IDisposable
             ],
             File.ReadAllLines(Path.Combine(Tools, "plutil.log")));
         var work = Path.GetDirectoryName(archive)!;
-        Assert.True(Directory.Exists(Path.Combine(work, "Screens.xcframework", "Screens.framework", "Screens_Screens.bundle")));
+        Assert.True(Directory.Exists(Path.Combine(
+            work, "Screens.xcframework", "Screens.framework", mac ? "Versions/A/Resources" : "", "Screens_Screens.bundle")));
+        Assert.Contains(
+            "    platforms: [.iOS(.v17), .macOS(.v14)],",
+            File.ReadAllLines(Path.Combine(_app.Root, "App", "Screens", ".oahu", "OahuRuntime", "Package.swift")));
         Assert.Contains("minimum system version: 17.2", File.ReadAllLines(Path.Combine(work, "settings.txt")));
     }
 
@@ -395,7 +573,7 @@ public sealed class SwiftBuildSettingsTests : IDisposable
 
     private string Tools => Path.Combine(_app.Root, "tools");
 
-    // The archive's target, with the settings of an iOS app for the runtime identifier given.
+    // The archive's target, with the settings of an app, an iOS one unless the arguments say otherwise, for the runtime identifier given.
     private BuildRun Archive(string runtimeIdentifier, params string[] arguments) => _app.MSBuild(
     [
         "-t:_OahuSwiftSettings;_OahuArchiveSwiftPackage", "-p:TargetPlatformIdentifier=ios", $"-p:RuntimeIdentifier={runtimeIdentifier}",
@@ -413,13 +591,18 @@ public sealed class SwiftBuildSettingsTests : IDisposable
                     case $1 in
                         -archivePath) archive=$2 ;;
                         -derivedDataPath) derived=$2 ;;
-                        -destination) [[ $2 == *Simulator ]] && platform=iphonesimulator || platform=iphoneos ;;
+                        -destination)
+                            case $2 in
+                                *Simulator) products=Debug-iphonesimulator resources= ;;
+                                *macOS) products=Debug resources=Versions/A/Resources/ ;;
+                                *) products=Debug-iphoneos resources= ;;
+                            esac ;;
                     esac
                     shift
                 done
-                mkdir -p "$archive/Products/usr/local/lib/Screens.framework"
-                touch "$archive/Products/usr/local/lib/Screens.framework/Info.plist"
-                mkdir -p "$derived/Build/Intermediates.noindex/ArchiveIntermediates/Screens/BuildProductsPath/Debug-$platform/Screens_Screens.bundle"
+                mkdir -p "$archive/Products/usr/local/lib/Screens.framework/$resources"
+                touch "$archive/Products/usr/local/lib/Screens.framework/${resources}Info.plist"
+                mkdir -p "$derived/Build/Intermediates.noindex/ArchiveIntermediates/Screens/BuildProductsPath/$products/Screens_Screens.bundle"
             else
                 mkdir -p "$5" && touch "$5/Info.plist" && cp -R "$3" "$5/"
             fi
