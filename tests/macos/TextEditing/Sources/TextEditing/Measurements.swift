@@ -164,11 +164,13 @@ enum Measurements {
     }
 
     /// Records each call of a setter of the text of `views`, in every class of their chains that has one of its own.
-    /// The setters stay replaced, and the closure returned stops the recording.
+    /// A call on another object of such a class, as another field of the window, is not recorded. The setters stay
+    /// replaced, and the closure returned stops the recording.
     private static func recordSetters(of views: [NSView?]) -> () -> Void {
-        let recording = Recording()
         // The input and the text view edited are one view for a `TextEditor`.
-        for view in Set(views.compactMap { $0 }) {
+        let views = Set(views.compactMap { $0 })
+        let recording = Recording(of: Set(views.map(ObjectIdentifier.init)))
+        for view in views {
             for name in ["setStringValue:", "setAttributedStringValue:", "setObjectValue:", "setString:"] {
                 let selector = NSSelectorFromString(name)
                 var next: AnyClass? = type(of: view)
@@ -189,7 +191,9 @@ enum Measurements {
         let replacement: @convention(block) (AnyObject, AnyObject?) -> Void = { object, value in
             let text = (value as? NSAttributedString)?.string ?? (value as? String) ?? "nil"
             MainActor.assumeIsolated {
-                if recording.isOn { Trace.shared.record(.controlSetter, text, name) }
+                if recording.isOn, recording.objects.contains(ObjectIdentifier(object)) {
+                    Trace.shared.record(.controlSetter, text, name)
+                }
             }
             original(object, selector, value)
         }
@@ -198,6 +202,12 @@ enum Measurements {
 
     private final class Recording {
         var isOn = true
+        /// The objects whose setters are recorded. They outlive the recording, which their session's end stops.
+        let objects: Set<ObjectIdentifier>
+
+        init(of objects: Set<ObjectIdentifier>) {
+            self.objects = objects
+        }
     }
 
     // MARK: Delays

@@ -92,11 +92,15 @@ enum Cases {
             try await session.focus()
             try await session.type("ef", .slowly)
             try await session.expect("abcde")
+            // The model held "abcde" before the "f" too, so only the proposal shows that the key reached it.
+            try session.require("\"abcdef\" was proposed", session.proposals.contains("abcdef"))
         },
         each("refused-backspace", "2", .settled, .refuseDeletions, title: "abc") { session in
             try await session.focus()
             try await session.type(String(Session.backspace), .slowly)
             try await session.expect("abc")
+            // The model held "abc" before the key too, so only the proposal shows that the key reached it.
+            try session.require("\"ab\" was proposed", session.proposals.contains("ab"))
         },
         each("left-inside-a-hold", "2", .settled, .uppercase) { session in
             try await session.focus()
@@ -273,11 +277,13 @@ enum Cases {
             try await session.focus()
             try await session.type("a", .slowly)
             try await session.expect("a")
-            try session.require("the text is not red", !session.drawsRed)
+            try session.require("the text is not red", session.drawsAnotherColor)
             try await session.type("1", .slowly)
             try await session.wait("the text is red") { session.drawsRed }
             try await session.type(String(Session.backspace), .slowly)
-            try await session.wait("the text is no longer red") { !session.drawsRed }
+            try await session.wait("the focused control shows \"a\", no longer red") {
+                session.shown == "a" && session.drawsAnotherColor
+            }
         },
     ].flatMap { $0 }
 
@@ -328,12 +334,20 @@ enum Cases {
 }
 
 extension Session {
-    /// Whether the text being edited is drawn in red: the color of its first character, or of the text view.
-    var drawsRed: Bool {
-        guard let editing = window.editing, let storage = editing.textStorage else { return false }
+    /// Whether the text being edited is drawn in red.
+    var drawsRed: Bool { isRed == true }
+
+    /// Whether the text being edited is drawn in a color that is not red. False, as `drawsRed` is, when no text is
+    /// being edited or its color cannot be read, so that a control that lost its focus passes for neither.
+    var drawsAnotherColor: Bool { isRed == false }
+
+    /// Whether the color of the text being edited is red: the color of its first character, or of the text view. Nil
+    /// when no text is being edited, or it has no color that can be read.
+    private var isRed: Bool? {
+        guard let editing = window.editing, let storage = editing.textStorage else { return nil }
         let drawn =
             storage.length > 0 ? storage.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor : nil
-        guard let color = (drawn ?? editing.textColor)?.usingColorSpace(.sRGB) else { return false }
+        guard let color = (drawn ?? editing.textColor)?.usingColorSpace(.sRGB) else { return nil }
         return color.redComponent > 0.8 && color.greenComponent < 0.4
     }
 }
