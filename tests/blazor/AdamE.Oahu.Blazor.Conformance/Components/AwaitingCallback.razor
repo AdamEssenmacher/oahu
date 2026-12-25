@@ -1,8 +1,10 @@
 @inherits OahuComponent
 
-<p id="awaiting">@_status</p>
+@* Each render adds what it shows, so the driver sees the one before the callback's end however late it looks. *@
+<p id="awaiting">@(_renders += $"[{_status}]")</p>
 
 @code {
+    private string _renders = "";
     private string _status = "";
 
     [Parameter, EditorRequired]

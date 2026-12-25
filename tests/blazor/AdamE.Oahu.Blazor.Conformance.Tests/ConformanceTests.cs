@@ -1,3 +1,4 @@
+using Microsoft.Playwright;
 using Xunit;
 
 namespace AdamE.Oahu.Blazor.Conformance.Tests;
@@ -30,7 +31,8 @@ public sealed class ConformanceTests(ConformanceBrowser browser) : IClassFixture
 
             errorUi = await loaded.ErrorUiAsync();
         }
-        catch (TimeoutException exception)
+        // Playwright's own exception is what a question gets once the browser's page has crashed.
+        catch (Exception exception) when (exception is TimeoutException or PlaywrightException)
         {
             unanswered = exception.Message;
         }

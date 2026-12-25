@@ -432,6 +432,73 @@ public sealed class MountViewTests : IDisposable
         Assert.Empty(_failures);
     }
 
+    // The host cannot tell two unrelated scopes from a parent and its child, so the newer one goes first in both orders.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Of_two_unrelated_scopes_the_newer_is_disposed_first(bool newerClosesFirst)
+    {
+        var older = MountScope("Emma");
+        var newer = MountScope("Persuasion");
+        var page = ShowPage(out var shown, older.Id, newer.Id);
+
+        foreach (var mount in newerClosesFirst ? [newer, older] : new[] { older, newer })
+            mount.Dispose();
+        shown.Clear();
+        page.Render();
+        Taken();
+        _harness.Pump.RunAll();
+
+        Assert.Equal(["disposed Persuasion", "disposed Emma"], Taken());
+        Assert.Empty(_failures);
+    }
+
+    // Each scope waits for the next, so what the parent waits for waits too.
+    [Fact]
+    public void Nested_scopes_closed_parent_first_are_disposed_from_the_innermost()
+    {
+        OahuMount? child = null;
+        OahuMount? grandchild = null;
+        var parent = MountScope("parent", outer => child = outer.Add(MountScope(
+            "child", inner => grandchild = inner.Add(MountScope("grandchild")))));
+        var page = ShowPage(out var shown, parent.Id, child!.Id, grandchild!.Id);
+
+        parent.Dispose();
+        child.Dispose();
+        grandchild.Dispose();
+        shown.Clear();
+        page.Render();
+        Taken();
+        _harness.Pump.RunAll();
+
+        Assert.Equal(["disposed grandchild", "disposed child", "disposed parent"], Taken());
+        Assert.Empty(_failures);
+    }
+
+    // The newer mount has two views and loses one of them with the scope's, so it gives a use back and has one left. The
+    // view that stays is the first, because the views have no keys.
+    [Fact]
+    public void A_scope_does_not_wait_for_a_newer_mount_that_a_view_still_shows()
+    {
+        var scope = MountScope("Emma");
+        var newer = MountBook("Persuasion");
+        var page = ShowPage(out var shown, newer.Id, scope.Id, newer.Id);
+
+        newer.Dispose();
+        scope.Dispose();
+        shown.RemoveRange(1, 2);
+        page.Render();
+        Taken();
+        _harness.Pump.RunAll();
+        Assert.Equal(["disposed Emma"], Taken());
+
+        shown.Clear();
+        page.Render();
+        _harness.Pump.RunAll();
+        Assert.Equal(["unsubscribed Persuasion", "closed Persuasion", "disposed Persuasion"], Taken());
+        Assert.Empty(_failures);
+    }
+
     // Each scope waits for every one begun after it, so the oldest waits through all the others. What owns no scope waits
     // for nothing.
     [Theory]
@@ -686,6 +753,110 @@ public sealed class MountViewTests : IDisposable
         Assert.Equal(["unsubscribed Emma", "closed Emma", "callback ends", "disposed Emma"], Taken());
     }
 
+    // As above, with a second component that hears the same change and stays. It may read what the mount owns.
+    [Fact]
+    public void Owned_waits_for_the_renders_of_the_drain_that_removes_the_view()
+    {
+        var mount = default(OahuMount);
+        var page = default(Page);
+        var isShown = true;
+        var events = new EventSource<int>();
+        var inside = new Script
+        {
+            OnInitialized = component => component.ObserveEvents(events, _ =>
+            {
+                isShown = false;
+                mount!.Dispose();
+                page!.Render();
+                _log.Add("callback ends");
+            }),
+        };
+        var beside = new Script
+        {
+            OnInitialized = component => component.ObserveEvents(events, static _ => { }),
+            Text = () =>
+            {
+                _log.Add("the other shows");
+                return "";
+            },
+        };
+        mount = MountBook("Emma");
+        page = new Page
+        {
+            Content = builder =>
+            {
+                if (isShown)
+                    AddView<IBookViewModel>(builder, mount.Id, _ => inner => AddScript(inner, inside));
+                builder.OpenRegion(3);
+                AddScript(builder, beside);
+                builder.CloseRegion();
+            },
+        };
+        _harness.Show(page);
+        Taken();
+
+        events.Publish(1);
+        _harness.Pump.RunOne();
+
+        // The page's render shows the other one too, and then that one's own comes at the end of the drain.
+        Assert.Equal(["the other shows", "callback ends", "the other shows", "disposed Emma"], Taken());
+        Assert.Empty(_harness.Unhandled);
+    }
+
+    // The component's OnClosedAsync never ends in this test.
+    [Fact]
+    public void Owned_does_not_wait_for_what_OnClosedAsync_awaits()
+    {
+        var closing = new TaskCompletionSource();
+        var script = new Script
+        {
+            OnClosedAsync = () =>
+            {
+                _log.Add("closing");
+                return new ValueTask(closing.Task);
+            },
+        };
+        var mount = MountBook("Emma");
+        var isShown = true;
+        var page = new Page
+        {
+            Content = builder =>
+            {
+                if (isShown)
+                    AddView<IBookViewModel>(builder, mount.Id, _ => inner => AddScript(inner, script));
+            },
+        };
+        _harness.Show(page);
+
+        mount.Dispose();
+        isShown = false;
+        page.Render();
+        Assert.Equal(["closing"], Taken());
+        _harness.Pump.RunAll();
+
+        Assert.Equal(["disposed Emma"], Taken());
+        Assert.Empty(_harness.Unhandled);
+    }
+
+    // The use has then not ended, and what the mount owns is never disposed, so Blazor is told.
+    [Fact]
+    public void A_use_that_cannot_end_because_the_pool_takes_no_drain_is_an_error_that_Blazor_gets()
+    {
+        var mount = MountBook("Emma");
+        var page = ShowPage(out var shown, mount.Id);
+        _harness.Pump.Refusal = static () => false;
+
+        shown.Clear();
+        page.Render();
+
+        // One from the view and one from its content, each of which has a use.
+        var together = Assert.IsType<AggregateException>(Assert.Single(_harness.Unhandled));
+        Assert.Equal(2, together.InnerExceptions.Count);
+        Assert.All(together.InnerExceptions, static exception => Assert.Equal(
+            "The .NET thread pool did not take the mount's work.",
+            Assert.IsType<InvalidOperationException>(exception).Message));
+    }
+
     [Fact]
     public void What_a_held_back_disposal_throws_is_a_failure_and_no_fault()
     {
@@ -733,6 +904,31 @@ public sealed class MountViewTests : IDisposable
         return Mounts.Mount<IBookViewModel>(book, new LoggedResource(title, _log, failure));
     }
 
+    // A book whose mount owns a scope, with a resource and what the test adds to it.
+    private OahuMount MountScope(string title, Action<OahuScope>? add = null) => Mounts.Mount<IBookViewModel>(scope =>
+    {
+        scope.Add(new LoggedResource(title, _log));
+        add?.Invoke(scope);
+        return _books[title] = new LoggedBook(title, _log);
+    });
+
+    // A page with a view for each ID in the list, which the test changes.
+    private Page ShowPage(out List<long> shown, params long[] ids)
+    {
+        List<long> path = [.. ids];
+        var page = new Page
+        {
+            Content = builder =>
+            {
+                foreach (var id in path)
+                    AddView(builder, id);
+            },
+        };
+        _harness.Show(page);
+        shown = path;
+        return page;
+    }
+
     private OahuMount MountScopedBook(string title) =>
         Mounts.Mount<IBookViewModel>(scope =>
         {
@@ -772,6 +968,13 @@ public sealed class MountViewTests : IDisposable
         builder.OpenComponent<OahuMountView<TContract>>(0);
         builder.AddComponentParameter(1, nameof(OahuMountView<>.Id), id);
         builder.AddComponentParameter(2, nameof(OahuMountView<>.ChildContent), content);
+        builder.CloseComponent();
+    }
+
+    private static void AddScript(RenderTreeBuilder builder, Script script)
+    {
+        builder.OpenComponent<ScriptedComponent>(0);
+        builder.AddComponentParameter(1, nameof(ScriptedComponent.Script), script);
         builder.CloseComponent();
     }
 

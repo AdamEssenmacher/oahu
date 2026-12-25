@@ -8,6 +8,8 @@ namespace AdamE.Oahu.Blazor.Conformance.Tests;
 /// </summary>
 public sealed class GuideAppTests(ConformanceBrowser browser) : IClassFixture<ConformanceBrowser>
 {
+    private const string Rows = "[...document.querySelectorAll('li')].map(row => row.textContent).join(',')";
+
     private static readonly TimeSpan s_limit = TimeSpan.FromMinutes(2);
 
     [Fact(Explicit = true)]
@@ -43,7 +45,9 @@ public sealed class GuideAppTests(ConformanceBrowser browser) : IClassFixture<Co
         await AssertNoErrorAsync(loaded);
     }
 
-    // Leaving cancels the load and the message's delay, and neither is an error.
+    // The load and the message's delay are both running as the user leaves, and the check comes after both would have
+    // ended by themselves. That neither reports an error is all this checks: nothing in the app shows what became of
+    // them, and the conformance app's cancelled-call probe sees a cancellation.
     [Fact(Explicit = true)]
     public async Task Leaving_the_shopping_list_while_it_loads_reports_nothing()
     {
@@ -52,11 +56,26 @@ public sealed class GuideAppTests(ConformanceBrowser browser) : IClassFixture<Co
         await loaded.FillAsync("new-item", "Tea");
         await loaded.ClickButtonAsync("Add");
         await WaitForRowsAsync(loaded, "Tea");
-        await loaded.ClickButtonAsync("Load the usual");
-        await FollowAsync(loaded, "Counter");
+        // All in the page, because the load takes half a second and the driver's own steps can take longer. The rows
+        // are read two browser tasks after the click, when those of a load that had already ended would show. The
+        // message goes when its delay ends, so the delay runs while the message shows.
+        var left = await loaded.EvaluateAsync<string>(
+            $$"""
+            async () => {
+                [...document.querySelectorAll('button')].find(b => b.textContent === 'Load the usual').click();
+                for (let i = 0; i < 2; i++)
+                    await new Promise(resolve => setTimeout(resolve));
+                const left = {{Rows}} + ': ' + document.querySelector('[role=status]').textContent;
+                {{Link("Counter")}}.click();
+                return left;
+            }
+            """);
+        Assert.Equal("Tea: Tea was added.", left);
         await WaitForPageTextAsync(loaded, "Count: 41");
         await loaded.ClickButtonAsync("Increment");
         await WaitForPageTextAsync(loaded, "Count: 42");
+        // Longer than the message's three seconds, which began before the user left.
+        await Task.Delay(TimeSpan.FromSeconds(3.5), TestContext.Current.CancellationToken);
 
         await AssertNoErrorAsync(loaded);
     }
@@ -79,13 +98,16 @@ public sealed class GuideAppTests(ConformanceBrowser browser) : IClassFixture<Co
     }
 
     private static Task FollowAsync(LoadedPage loaded, string link) => loaded.EvaluateAsync<bool>(
-        $"() => {{ [...document.querySelectorAll('a')].find(a => a.textContent === '{link}').click(); return true; }}");
+        $"() => {{ {Link(link)}.click(); return true; }}");
+
+    private static string Link(string text) =>
+        $"[...document.querySelectorAll('a')].find(a => a.textContent === '{text}')";
 
     private static Task WaitForPageTextAsync(LoadedPage loaded, string text) =>
         loaded.WaitForAsync($"() => document.getElementById('app').innerText.includes('{text}')");
 
-    private static Task WaitForRowsAsync(LoadedPage loaded, string rows) => loaded.WaitForAsync(
-        $"() => [...document.querySelectorAll('li')].map(row => row.textContent).join(',') === '{rows}'");
+    private static Task WaitForRowsAsync(LoadedPage loaded, string rows) =>
+        loaded.WaitForAsync($"() => {Rows} === '{rows}'");
 
     private static async Task AssertNoErrorAsync(LoadedPage loaded)
     {

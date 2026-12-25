@@ -470,6 +470,95 @@ public sealed class ComponentRenderTests
         AssertNothingWrong(harness);
     }
 
+    // As above, but the other source delivers while the follow-up that the parent's render asked for is still pending. The
+    // render that then comes is the delivery's, and not that follow-up.
+    [Fact]
+    public void A_delivery_while_a_follow_up_is_pending_leaves_the_one_more_render()
+    {
+        using var harness = new ComponentHarness();
+        var value = 0;
+        var differing = OahuState.FromNotification(() => value, static (_, _) => new Observer(static () => { }));
+        var list = new KeyedListSource<Row>();
+        var script = new Script
+        {
+            OnInitialized = component =>
+            {
+                component.ObserveState(differing);
+                component.ObserveList(list);
+            },
+        };
+        harness.Show(script);
+        value = 1;
+        harness.RenderParent();
+        Assert.Equal(2, script.Renders.Count);
+
+        list.Apply([new ListOp<Row>.Insert(0, new Row("x"))]);
+        RunUntilEmpty(harness);
+
+        // The delivery's, and the one more.
+        Assert.Equal(4, script.Renders.Count);
+        AssertNothingWrong(harness);
+    }
+
+    // As when a render removes the focused input and the browser raises its blur event at once. Blazor WebAssembly queues
+    // the event, and puts the after-render calls behind it. They must still come before StateHasChanged returns, or the
+    // follow-up is not counted and the component renders without end.
+    [Fact]
+    public void An_after_render_call_that_waits_for_a_browser_event_still_counts_the_follow_up()
+    {
+        using var harness = new ComponentHarness();
+        var steps = new List<string>();
+        var state = OahuState.FromNotification(
+            static () => new object(), static (_, _) => new Observer(static () => { }));
+        var script = new Script
+        {
+            OnInitialized = component => component.ObserveState(state),
+            Text = () =>
+            {
+                harness.CallFromJavaScript(() => steps.Add("event"));
+                steps.Add("render");
+                return "";
+            },
+            OnAfterRender = _ => steps.Add("after render"),
+        };
+        harness.Show(script);
+        Assert.Equal(["render", "event", "after render"], steps);
+
+        RunUntilEmpty(harness);
+
+        Assert.Equal(["render", "event", "after render", "render", "event", "after render"], steps);
+        AssertNothingWrong(harness);
+    }
+
+    // Blazor WebAssembly defers a render only while no call from JavaScript runs. Inside such a call, as in a browser
+    // event, the render runs before the call goes on.
+    [Fact]
+    public void A_render_asked_for_inside_a_call_from_JavaScript_runs_before_the_call_goes_on()
+    {
+        using var harness = new ComponentHarness();
+        var steps = new List<string>();
+        var script = new Script
+        {
+            Text = () =>
+            {
+                steps.Add("render");
+                return "";
+            },
+            OnAfterRender = _ => steps.Add("after render"),
+        };
+        harness.Show(script);
+        steps.Clear();
+
+        harness.CallFromJavaScript(() =>
+        {
+            script.Component!.Render();
+            steps.Add("call ends");
+        });
+
+        Assert.Equal(["render", "after render", "call ends"], steps);
+        AssertNothingWrong(harness);
+    }
+
     [Fact]
     public void A_row_that_left_the_list_is_not_kept()
     {
@@ -1074,6 +1163,33 @@ public sealed class ComponentRenderTests
         stub.Observer.OnNext(2);
         harness.Pump.RunAll();
         Assert.Equal(2, script.Renders.Count);
+    }
+
+    // Blazor is then given the exception at once, though the loop may be delivering, because no later call would give it.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void What_a_callback_threw_goes_to_Blazor_also_when_the_pool_takes_no_drain(bool returnsTask)
+    {
+        using var harness = new ComponentHarness();
+        var stub = new StubState();
+        var thrown = new ArithmeticException();
+        harness.Show(new Script
+        {
+            OnInitialized = component =>
+            {
+                if (returnsTask)
+                    component.ObserveState(stub, _ => Task.FromException(thrown));
+                else
+                    component.ObserveState(stub, (int _) => throw thrown);
+            },
+        });
+
+        harness.Pump.Refusal = static () => false;
+        stub.Observer!.OnNext(1);
+
+        Assert.Single(harness.Unhandled, exception => ReferenceEquals(exception, thrown));
+        Assert.Empty(harness.Pump.Faults);
     }
 
     // Case 1, and OnError as an ordinary delivery.

@@ -259,6 +259,30 @@ public sealed class ComponentLifetimeTests
 
         Assert.Equal(1, closed);
         Assert.True(disposal!.IsCompletedSuccessfully);
+        Assert.Empty(harness.Unhandled);
+    }
+
+    [Fact]
+    public void A_component_whose_OnInitialized_threw_is_unsubscribed_and_closed()
+    {
+        using var harness = new ComponentHarness();
+        var steps = new List<string>();
+        var thrown = new ArithmeticException();
+        var stub = new StubState { OnUnsubscribe = () => steps.Add("unsubscribed") };
+
+        harness.Show(inErrorBoundary: true, new Script
+        {
+            OnInitialized = component =>
+            {
+                component.ObserveState(stub);
+                throw thrown;
+            },
+            OnClosed = () => steps.Add("closed"),
+        });
+
+        Assert.Same(thrown, Assert.Single(harness.Caught));
+        Assert.Equal(["unsubscribed", "closed"], steps);
+        Assert.Empty(harness.Unhandled);
     }
 
     // Case 3.

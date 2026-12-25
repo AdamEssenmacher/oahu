@@ -97,6 +97,24 @@ public sealed class HostLoopTests
     }
 
     [Fact]
+    public void An_action_at_a_drains_end_that_throws_is_a_fault_and_the_rest_of_the_end_runs()
+    {
+        var steps = new List<string>();
+        var pump = new ManualPump();
+        var host = pump.CreateHost();
+        var thrown = new ArithmeticException();
+        using var console = new ConsoleOutput();
+        host.TryRunAfterDrain(0, () => throw thrown);
+        host.TryRunAfterDrain(1, () => steps.Add($"next, in the end of drain {host.Ending}"));
+
+        pump.RunOne();
+
+        Assert.Same(thrown, Assert.Single(pump.Faults));
+        Assert.Equal(["next, in the end of drain 1"], steps);
+        Assert.Equal(0, host.Ending);
+    }
+
+    [Fact]
     public void A_fault_handler_that_throws_fails_fast_naming_both_types()
     {
         var ended = false;

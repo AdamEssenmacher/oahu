@@ -59,6 +59,13 @@ internal sealed class ComponentHarness : IDisposable
         _renderer.Show(page);
     }
 
+    /// <summary>
+    /// Runs the action as a call from JavaScript that reaches C#, such as a browser event: at once, or, while a render
+    /// runs, after its batch and before the after-render calls of that batch. A render that the action asks for runs
+    /// before the action goes on.
+    /// </summary>
+    internal void CallFromJavaScript(Action action) => _renderer.Schedule(action);
+
     /// <summary>Renders the parent again, which renders its components again.</summary>
     internal void RenderParent() => _parent!.Render();
 
@@ -128,10 +135,15 @@ internal sealed class ComponentHarness : IDisposable
         }
     }
 
-    // Renders on the calling thread, as Blazor WebAssembly does, and shows nothing.
+    // Renders on the calling thread, as Blazor WebAssembly does, and shows nothing. Its queue is that of
+    // WebAssemblyRenderer: a call from JavaScript waits for the one that runs, a render asked for while a call runs is
+    // not deferred, and the after-render calls of a batch during which a call came wait behind that call.
     private sealed class TestRenderer(LoopInitializer initializer)
         : Renderer(new NoServices(), NullLoggerFactory.Instance, new Activator(initializer))
     {
+        private readonly Queue<Action> _calls = new();
+        private bool _isCallRunning;
+
         internal List<Exception> Unhandled { get; } = [];
 
         internal Action? OnUnhandled { get; set; }
@@ -155,7 +167,41 @@ internal sealed class ComponentHarness : IDisposable
                 throw failure;
         }
 
-        protected override Task UpdateDisplayAsync(in RenderBatch renderBatch) => Task.CompletedTask;
+        internal void Schedule(Action call)
+        {
+            _calls.Enqueue(call);
+            if (_isCallRunning)
+                return;
+
+            _isCallRunning = true;
+            try
+            {
+                while (_calls.TryDequeue(out var next))
+                    next();
+            }
+            finally
+            {
+                _isCallRunning = false;
+            }
+        }
+
+        protected override void ProcessPendingRender()
+        {
+            if (_isCallRunning)
+                base.ProcessPendingRender();
+            else
+                Schedule(base.ProcessPendingRender);
+        }
+
+        protected override Task UpdateDisplayAsync(in RenderBatch renderBatch)
+        {
+            if (_calls.Count == 0)
+                return Task.CompletedTask;
+
+            var shown = new TaskCompletionSource();
+            Schedule(shown.SetResult);
+            return shown.Task;
+        }
     }
 
     private sealed class Activator(LoopInitializer initializer) : IComponentActivator
