@@ -67,7 +67,7 @@ OahuContainer container = OahuScreens.CreateContainer<ILibraryViewModel>(scope =
     new Library(scope, title => OahuScreens.Mount<IBookViewModel>(new Book(title))));
 ```
 
-On Android, `CreateContainer` takes a `Context` before the factory. The book's contract has a native screen of its own, as any contract has.
+On Android, `CreateContainer` takes a `Context` before the factory. On both, the book's contract has a native screen of its own.
 
 Blazor has no container, so the library is a mount too. The app's root component makes it and disposes it:
 

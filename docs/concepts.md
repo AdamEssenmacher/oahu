@@ -17,7 +17,7 @@ Every Oahu screen has the same six pieces. You write three of them, and Oahu sup
 | Exporter | C# code that encodes the view model's values and runs the screen's calls. | Oahu, when the C# project compiles |
 | Model | An observable Swift or Kotlin object with the contract's shape. | Oahu, during the app's build |
 | Screen | A SwiftUI view or a Compose function that reads the model. | You |
-| Host | The package for one platform, `AdamE.Oahu.iOS` or `AdamE.Oahu.Android`. It connects a view model to its screen inside a .NET app. | Oahu |
+| Host | The package for one platform: `AdamE.Oahu.iOS`, `AdamE.Oahu.Android`, or `AdamE.Oahu.Blazor` for [a browser](#in-a-browser). It connects a view model to its screen inside a .NET app. | Oahu |
 
 The exporter and the model are the two halves of the **seam**. The view model and the screen never meet directly.
 
