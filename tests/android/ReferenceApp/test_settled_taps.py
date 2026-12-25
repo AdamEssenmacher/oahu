@@ -1,4 +1,4 @@
-"""Exercise when emulator.py taps a control that may still be moving, with a stand-in for adb and no emulator."""
+"""Exercise how emulator.py waits for controls that are still moving or appearing, with a stand-in for adb and no emulator."""
 
 import os
 import shutil
@@ -50,6 +50,14 @@ button_top = '<node package="com.adamessenmacher.referenceapp" clickable="true" 
 moving = label("Cancel", "[1664,700][1841,825]")
 still = label("Cancel", "[1664,244][1841,369]")
 
+minutes = label("Minutes: 60", "[53,1500][800,1560]")
+steps_for_save = 'showing("Minutes: 60", "Save", enabled=False)'
+
+
+def save(enabled):
+    return (f'<node package="com.adamessenmacher.referenceapp" clickable="true" enabled="{enabled}" '
+            f'bounds="[800,1300][1027,1426]">{label("Save", "[850,1330][980,1390]")}</node>')
+
 
 class SettledTapTests(unittest.TestCase):
     def setUp(self):
@@ -79,7 +87,7 @@ class SettledTapTests(unittest.TestCase):
             # A clock of emulator's own: subprocess sleeps through the time module while it waits for adb to exit.
             script += ("import itertools, types\n"
                        "emulator.time = types.SimpleNamespace(monotonic=itertools.count().__next__, sleep=id)\n")
-        script += f"from emulator import reveal, settled, tap_node\n{steps}"
+        script += f"from emulator import reveal, settled, showing, tap_node\n{steps}"
         run = subprocess.run([sys.executable, "-c", script, "emulator-5554"], env=env, text=True,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
         self.assertNotIn("Unexpected adb call", run.stdout)
@@ -153,6 +161,35 @@ class SettledTapTests(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stdout)
         self.assertEqual(inputs, ["swipe 540 2086 540 320 500", "tap 242 2016"])
         self.assertEqual(reads, 3)
+
+    def test_a_control_missing_from_the_first_read_with_the_label_is_found_in_a_later_one(self):
+        steps = f'nodes = {steps_for_save}\nprint([n.get("text") for n in nodes if n.get("text")])'
+        run, inputs, reads = self.run_steps(steps, tree(minutes), tree(minutes), tree(save("false")),
+                                            tree(minutes, save("false")))
+        self.assertEqual(run.returncode, 0, run.stdout)
+        # The caller gets the read that held both.
+        self.assertIn("['Minutes: 60', 'Save']", run.stdout)
+        self.assertEqual(inputs, [])
+        self.assertEqual(reads, 4)
+
+    def test_a_control_that_never_appears_beside_the_label_fails_and_is_named(self):
+        run, inputs, reads = self.run_steps(steps_for_save, tree(minutes), clock=True)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("AssertionError: Missing control Save", run.stdout)
+        self.assertEqual(inputs, [])
+        self.assertGreater(reads, 2)
+
+    def test_a_label_that_leaves_before_the_control_appears_fails_and_is_named(self):
+        run, _, _ = self.run_steps(steps_for_save, tree(minutes), tree(save("false")), clock=True)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("Expected 'Minutes: 60' in com.adamessenmacher.referenceapp", run.stdout)
+
+    def test_a_control_in_the_wrong_state_fails_at_the_first_read_that_holds_both(self):
+        run, _, reads = self.run_steps(steps_for_save, tree(minutes), tree(minutes, save("true")),
+                                       tree(minutes, save("false")))
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("AssertionError: Expected Save enabled=False", run.stdout)
+        self.assertEqual(reads, 2)
 
 
 if __name__ == "__main__":

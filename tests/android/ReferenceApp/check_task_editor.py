@@ -2,7 +2,7 @@
 
 import re
 
-from emulator import adb, button, launch, screen, settled, tap, tap_node, wait_for
+from emulator import adb, launch, screen, settled, showing, tap, tap_node, wait_for
 from text_entry import type_text, wait_for_focus
 
 
@@ -24,10 +24,7 @@ def drag(nodes, fraction):
 
 
 def editor(minutes=60, enabled=False):
-    wait_for(f"Minutes: {minutes}")
-    nodes = screen()
-    button(nodes, "Save", enabled=enabled)
-    return nodes
+    return showing(f"Minutes: {minutes}", "Save", enabled=enabled)
 
 
 launch()
