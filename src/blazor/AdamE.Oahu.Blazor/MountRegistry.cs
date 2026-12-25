@@ -229,8 +229,9 @@ internal sealed class MountRegistry(LoopInitializer initializer)
         internal void Take() => _uses++;
 
         /// <summary>
-        /// Ends a use at the end of the drain that is running, or of the next one. A mount view calls it as it lets go of
-        /// the view model, and its content as Blazor disposes it, which is before Blazor disposes the components in it.
+        /// Ends a use at the end of the drain whose posted actions are running, or else of the next one. A mount view
+        /// calls it as it lets go of the view model, and its content as Blazor disposes it, which is before Blazor
+        /// disposes the components in it.
         /// </summary>
         /// <remarks>
         /// Blazor disposes a removed component before its descendants, and all of them in one go, which a component that

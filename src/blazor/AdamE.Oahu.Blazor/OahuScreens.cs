@@ -29,8 +29,10 @@ namespace AdamE.Oahu;
 /// </para>
 /// <para>
 /// The loop posts its work to the .NET thread pool, which single-threaded WebAssembly runs on its one thread, and never
-/// runs it inside the call that posts it. The host installs no <see cref="SynchronizationContext"/>: with one thread,
-/// the code after an <see langword="await"/> in a view model's method always resumes on the loop's thread.
+/// runs it inside the call that posts it. The pool runs on the browser's timers, so in a background tab the browser
+/// delays every delivery, and not only the app's own timers. The host installs no
+/// <see cref="SynchronizationContext"/>: with one thread, the code after an <see langword="await"/> in a view model's
+/// method always resumes on the loop's thread.
 /// </para>
 /// <para>
 /// Outside a browser, as in a component test on the desktop, a component that observes or mounts throws a

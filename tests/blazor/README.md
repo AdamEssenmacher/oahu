@@ -73,4 +73,4 @@ No release script lists the package, so a release candidate does not hold it.
 - **Other browsers.** It runs in Chromium only, not in Firefox or Safari.
 - **Full trimming.** The publish uses the Blazor SDK's default, `TrimMode=partial`, which trims the assemblies that opt in, as Oahu's do, and leaves the app's own whole. The trimmer reports six warnings in ASP.NET Core's assemblies in both modes, and the SDK hides them. Oahu's own assemblies are checked by the trim analyzers when they are built.
 - **Ahead-of-time compilation**, which needs the `wasm-tools` workload.
-- **A tab in the background**, where a browser delays timers.
+- **A tab in the background**, where a browser delays timers. The .NET thread pool runs on them there, so every delivery and every render the host queues is delayed too.
