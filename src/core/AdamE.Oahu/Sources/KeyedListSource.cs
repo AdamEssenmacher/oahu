@@ -604,7 +604,6 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
             CommitAndBind([new ListOp<T>.Replace(index, updated)], rows: null, loop);
     }
 
-    // A bound source is changed on its loop's thread only, so the thread check comes first. A source made with
     /// <summary>
     /// Reports <paramref name="cause"/> as a fault of the source's loop: what changes the list has failed for good. In
     /// an app it does not return. Any thread. As <see cref="StateSource{T}.ReportFault"/>.
@@ -631,6 +630,7 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
         ?? SourceLoop.Bind(_subscriptions, ref _loop, affectsDerivedReads: false)
         ?? throw new InvalidOperationException(noLoopMessage);
 
+    // A bound source is changed on its loop's thread only, so the thread check comes first. A source made with
     // FromConnection is changed only through its connection.
     private void CheckCanChange()
     {
