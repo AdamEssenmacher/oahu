@@ -38,6 +38,27 @@ public sealed class CacheListTests
         test.Finish();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_error_of_the_cache_is_a_fault_on_any_thread(bool onAnotherThread)
+    {
+        using var test = new OahuTestLoop();
+        var cache = new KeyedCache<Row>();
+        cache.AddOrUpdate(new Row("a", "A"));
+        var list = CacheList.From(cache);
+        using var subscription = list.Subscribe(new Recording<IReadOnlyList<ListOp<Row>>>());
+        var error = new FormatException("The cache failed.");
+
+        if (onAnotherThread)
+            Assert.Null(OtherThread.Catch(() => cache.Fail(error)));
+        else
+            cache.Fail(error);
+
+        Assert.Same(error, Assert.Throws<OahuFaultException>(test.Finish).InnerException);
+        Assert.Equal([new Row("a", "A")], list.Items);
+    }
+
     [Fact]
     public void A_late_observer_receives_the_rows_as_one_batch()
     {
