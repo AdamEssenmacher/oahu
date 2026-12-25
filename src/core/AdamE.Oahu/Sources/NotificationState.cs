@@ -16,7 +16,7 @@ internal class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatche
     private readonly NotificationMessages _messages;
 
     private readonly Func<T> _read;
-    private readonly Func<Action, IDisposable> _listen;
+    private readonly Func<Action, Action<Exception>, IDisposable> _listen;
 
     // The loop's thread only. Its monitor is also the binding lock, as a state source's is.
     private readonly StateObservers<T> _observers;
@@ -60,7 +60,8 @@ internal class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatche
     // observer.
     private int _subscribing;
 
-    internal NotificationState(Func<T> read, Func<Action, IDisposable> listen, NotificationMessages? messages = null)
+    internal NotificationState(
+        Func<T> read, Func<Action, Action<Exception>, IDisposable> listen, NotificationMessages? messages = null)
     {
         _read = read;
         _listen = listen;
@@ -256,7 +257,7 @@ internal class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatche
         _switching = true;
         try
         {
-            listener = _listen(registration.Signal);
+            listener = _listen(registration.Signal, ReportFault);
         }
         catch (Exception refusal)
         {
@@ -306,6 +307,16 @@ internal class NotificationState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatche
         {
             loop.Enqueue(null, _watchers);
         }
+    }
+
+    // What the listen function calls when what it listens to has failed for good. Any thread. A failure is reported
+    // whether or not the listening it came from has ended: a fault is never swallowed.
+    private void ReportFault(Exception cause)
+    {
+        ArgumentNullException.ThrowIfNull(cause);
+
+        // Listening starts only once the state is bound.
+        Volatile.Read(ref _loop)!.RaiseFault(cause);
     }
 
     /// <summary>Reads the value once and delivers it to each observer that last received a different one.</summary>

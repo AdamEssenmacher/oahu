@@ -273,8 +273,8 @@ public static class OahuState
     /// <summary>
     /// A state over a value another system holds, which that system tells of a change without the value, such as a
     /// property with a change notification or an observable stream. <paramref name="read"/> gives the value, and
-    /// <paramref name="listen"/> starts the notifications: each call of the action it is given is a signal that the
-    /// value may have changed.
+    /// <paramref name="listen"/> starts the notifications: each call of the first action it is given is a signal that
+    /// the value may have changed, and its second reports that the other system failed for good.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -340,6 +340,13 @@ public static class OahuState
     /// <see cref="InvalidOperationException"/> and subscribes nothing.
     /// </para>
     /// <para>
+    /// <b>The other system fails.</b> When it fails for good, as an observable stream that calls
+    /// <see cref="IObserver{T}.OnError"/> does, <paramref name="listen"/> passes the exception to the second action it
+    /// was given, which reports it as a fault of the state's loop, as <see cref="StateSource{T}.ReportFault"/> does: on
+    /// any thread, as it is, and once for one exception instance. In an app the call does not return. It reports also
+    /// once its listening has ended. A null exception throws an <see cref="ArgumentNullException"/>.
+    /// </para>
+    /// <para>
     /// <b>In a graph and on a screen.</b> The state counts as a source: a derived state over it has a depth of 1. A
     /// contract property typed <see cref="IOahuState{T}"/> may return it, and the exporter checks its loop as it does
     /// for <see cref="StateSource{T}"/>. It may also return a forwarding <see cref="IOahuStateAdapter{T}"/> over it:
@@ -351,11 +358,13 @@ public static class OahuState
     /// <typeparam name="T">The type of the value: a type a contract value may have.</typeparam>
     /// <param name="read">Gives the value now.</param>
     /// <param name="listen">
-    /// Starts telling the given action of each change, and returns what stops it when it is disposed.
+    /// Starts telling the first given action of each change, and the second of a failure that ends the changes, and
+    /// returns what stops it when it is disposed.
     /// </param>
     /// <returns>The state.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
-    public static IOahuState<T> FromNotification<T>(Func<T> read, Func<Action, IDisposable> listen)
+    public static IOahuState<T> FromNotification<T>(
+        Func<T> read, Func<Action, Action<Exception>, IDisposable> listen)
     {
         ArgumentNullException.ThrowIfNull(read);
         ArgumentNullException.ThrowIfNull(listen);
@@ -396,7 +405,7 @@ public static class OahuState
         ArgumentException.ThrowIfNullOrEmpty(propertyName);
         ArgumentNullException.ThrowIfNull(read);
         return new NotificationState<T>(
-            read, signal => new PropertyListener(owner, propertyName, signal), NotificationMessages.FromProperty);
+            read, (signal, _) => new PropertyListener(owner, propertyName, signal), NotificationMessages.FromProperty);
     }
 
     /// <summary>
@@ -423,7 +432,7 @@ public static class OahuState
     {
         ArgumentNullException.ThrowIfNull(command);
         return new NotificationState<bool>(
-            () => command.CanExecute(null), signal => new CanExecuteListener(command, signal),
+            () => command.CanExecute(null), (signal, _) => new CanExecuteListener(command, signal),
             NotificationMessages.FromCanExecute);
     }
 

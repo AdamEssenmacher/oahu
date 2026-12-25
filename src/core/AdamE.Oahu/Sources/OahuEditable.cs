@@ -63,11 +63,12 @@ public static class OahuEditable
         ArgumentNullException.ThrowIfNull(read);
         ArgumentNullException.ThrowIfNull(write);
         return new PropertyEditable<T>(
-            read, signal => new OahuState.PropertyListener(owner, propertyName, signal), write);
+            read, (signal, _) => new OahuState.PropertyListener(owner, propertyName, signal), write);
     }
 
     // A state over a property, made from its notifications, that an edit sets through the property's setter.
-    private sealed class PropertyEditable<T>(Func<T> read, Func<Action, IDisposable> listen, Action<T> write)
+    private sealed class PropertyEditable<T>(
+        Func<T> read, Func<Action, Action<Exception>, IDisposable> listen, Action<T> write)
         : NotificationState<T>(read, listen, NotificationMessages.EditableFromProperty), IOahuEditable<T>, IOahuBuiltInEditable
     {
         private const string NoLoopMessage =

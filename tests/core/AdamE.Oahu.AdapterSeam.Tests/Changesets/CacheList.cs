@@ -5,7 +5,7 @@ namespace AdamE.Oahu.AdapterSeam.Tests.Changesets;
 /// <see cref="KeyedListSource{T}"/> made with <see cref="KeyedListSource{T}.FromConnection"/>, which connects to the
 /// cache only while the list has an observer and applies each change set the cache sends to it as one batch, through
 /// the connection it is given, so the source's checks, delivery, replay and thread rules are the adapter's, and a
-/// screen checks its loop.
+/// screen checks its loop. An error that ends the connection is a fault, reported through the source.
 /// </summary>
 public static class CacheList
 {
@@ -13,18 +13,21 @@ public static class CacheList
         where T : IOahuKeyed
     {
         ArgumentNullException.ThrowIfNull(cache);
-        return KeyedListSource<T>.FromConnection(
+        KeyedListSource<T> list = null!;
+        list = KeyedListSource<T>.FromConnection(
             () => cache.Items,
             connection =>
             {
                 // The cache replays its rows as adds as it connects. The source has no observer yet and queues
                 // nothing, so clearing what it read first is not seen by anyone, and the replay gives the rows.
                 connection.Reconcile([]);
-                return cache.Connect().Subscribe(new Applier<T>(connection));
+                return cache.Connect().Subscribe(new Applier<T>(connection, list));
             });
+        return list;
     }
 
-    private sealed class Applier<T>(KeyedListSource<T>.Connection connection) : IObserver<IReadOnlyList<Change<T>>>
+    private sealed class Applier<T>(KeyedListSource<T>.Connection connection, KeyedListSource<T> list)
+        : IObserver<IReadOnlyList<Change<T>>>
         where T : IOahuKeyed
     {
         public void OnNext(IReadOnlyList<Change<T>> changes)
@@ -50,8 +53,7 @@ public static class CacheList
         {
         }
 
-        public void OnError(Exception error)
-        {
-        }
+        // The cache sends no more changes, and the list would keep its rows for good. On any thread.
+        public void OnError(Exception error) => list.ReportFault(error);
     }
 }
