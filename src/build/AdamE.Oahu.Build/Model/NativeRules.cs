@@ -103,17 +103,20 @@ internal static class NativeRules
 
     /// <summary>
     /// The Swift build's own: <c>OahuSwiftRuntimeFolder</c> is not set, or does not hold both of the runtime's
-    /// XCFrameworks.
+    /// XCFrameworks for the app's platform.
     /// </summary>
     internal const string NoSwiftRuntime = "OAHU220";
 
     /// <summary>
-    /// The Swift and Gradle builds' own: the app supports an iOS before 17, or an Android before API level 28, which
-    /// the runtime does not.
+    /// The Swift and Gradle builds' own: the app supports an iOS before 17, a macOS before 14, or an Android before API
+    /// level 28, which the runtime does not.
     /// </summary>
-    internal const string IosTooOld = "OAHU221";
+    internal const string PlatformTooOld = "OAHU221";
 
-    /// <summary>The Swift build's own: the build's runtime identifier is not one the Swift package is built for.</summary>
+    /// <summary>
+    /// The Swift build's own: the Swift package is not built for what the project builds, a runtime identifier other than
+    /// those of its platform, or a macOS app extension.
+    /// </summary>
     internal const string NoSwiftDestination = "OAHU222";
 
     /// <summary>

@@ -227,6 +227,35 @@ public sealed class MultiTargetingBuildTests
         Assert.Equal([$"swift {folder}Swift{Path.DirectorySeparatorChar}Sources/Swift/Generated"], Languages(Earlier));
     }
 
+    // One Swift package in the builds of an iOS and a macOS framework: both generate into it, so each refuses, until the
+    // item is conditioned on one of them, as the message says. The two frameworks stand in for them, as above.
+    [Fact]
+    public void One_Swift_package_of_an_iOS_and_a_macOS_build_is_refused_until_one_has_it()
+    {
+        using var app = new AppBuild(targetFrameworks: Both, appItems: $"""
+            <OahuSwiftPackage Include="Screens" Condition="'$(OnlyOne)' != 'true' or '$(TargetFramework)' == '{Earlier}'" />
+            """);
+        File.WriteAllText(Path.Combine(app.Root, "App", "Directory.Build.targets"), $"""
+            <Project>
+              <PropertyGroup Condition="'$(TargetFramework)' == '{AppBuild.Framework}'"><TargetPlatformIdentifier>macOS</TargetPlatformIdentifier></PropertyGroup>
+              <PropertyGroup Condition="'$(TargetFramework)' == '{Earlier}'"><TargetPlatformIdentifier>ios</TargetPlatformIdentifier></PropertyGroup>
+            </Project>
+            """);
+
+        foreach (var framework in new[] { AppBuild.Framework, Earlier })
+        {
+            BuildRun Check(params string[] properties) =>
+                app.MSBuild(["-t:_OahuCheckFrameworkFolders", $"-p:TargetFramework={framework}", "-clp:NoSummary", .. properties]);
+
+            var run = Check();
+            Assert.NotEqual(0, run.ExitCode);
+            Assert.Contains(
+                $"error OAHU225: App generates swift into Screens/Sources/Screens/Generated in its builds for {AppBuild.Framework} and {Earlier},",
+                run.Output, StringComparison.Ordinal);
+            Check("-p:OnlyOne=true").Succeeded();
+        }
+    }
+
     // As NuGet imports the targets where the package is referenced alone: the other framework's build has no folders to
     // give, and is not asked for them.
     [Fact]

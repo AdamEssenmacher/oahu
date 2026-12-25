@@ -96,15 +96,19 @@ public sealed class ContractInGeneratingProjectTests : IDisposable
     [Theory]
     [InlineData(SwiftPackage, "ios", "", "true")]
     [InlineData(GradleModule, "android", "", "true")]
+    [InlineData(SwiftPackage, "macOS", "", "true")]
     [InlineData(SwiftPackage, "android", "", "false")]
     [InlineData(GradleModule, "ios", "", "false")]
+    [InlineData(GradleModule, "macOS", "", "false")]
     [InlineData(SwiftPackage, "", "", "false")]
     [InlineData(GradleModule, "", "", "false")]
     [InlineData(SwiftPackage, "ios", "-p:OahuSwift=false", "false")]
+    [InlineData(SwiftPackage, "macOS", "-p:OahuSwift=false", "false")]
     [InlineData(GradleModule, "android", "-p:OahuKotlin=false", "false")]
     // A module with no Package adds no language, and its build fails on that before it compiles.
     [InlineData("""<OahuGradleModule Include="Screens" />""", "android", "", "false")]
     [InlineData("", "ios", "", "false")]
+    [InlineData("", "macOS", "", "false")]
     [InlineData("", "android", "", "false")]
     public void A_platforms_own_item_says_that_its_build_generates(string item, string platform, string setting, string generates)
     {

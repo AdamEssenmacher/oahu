@@ -9,7 +9,8 @@
         before the compiler runs. A target that needs the generated files, as one that builds them, orders itself after
         OahuGenerateNative by that name, which stays as it is.
 
-        An iOS build adds swift itself when the project declares its Swift package, the folder of its Package.swift:
+        An iOS or macOS build adds swift itself when the project declares its Swift package, the folder of its
+        Package.swift:
 
             <OahuSwiftPackage Include="Screens" />
 
@@ -77,6 +78,8 @@
         semicolons and ignores letter case and spaces. Only an app that builds a Swift package is checked. The SDK moves
         the reference out of ProjectReference in _SeparateAppExtensionReferences, so this runs before that target, by its
         name: both run before AssignProjectConfiguration, and between two such targets the order is that of the imports.
+        A macOS app is not checked: Oahu supports no app extension on macOS, and one that builds a Swift package is
+        OAHU222 in its own build, as _OahuAddSwiftLanguage says, so it has no screens to reach the app.
     -->
     <Target Name="_OahuCheckAppExtensionReferences"
             BeforeTargets="_SeparateAppExtensionReferences;AssignProjectConfiguration"
@@ -93,9 +96,9 @@
 
     <!--
         A build that is one of several an outer build runs, for one runtime identifier each, generates nothing: the outer
-        build generated once, before it ran them, into the folders they share. The SDK runs those builds of an iOS app
-        built for several runtime identifiers with _IsMultiRidBuild. The property is the one to set for any other build
-        an outer build generated for.
+        build generated once, before it ran them, into the folders they share. The SDK runs those builds of an iOS or
+        macOS app built for several runtime identifiers with _IsMultiRidBuild. The property is the one to set for any
+        other build an outer build generated for.
     -->
     <PropertyGroup>
         <_OahuNativeGeneratedOutside Condition="'$(_IsMultiRidBuild)' == 'true'">true</_OahuNativeGeneratedOutside>
@@ -134,12 +137,12 @@
     </ItemGroup>
 
     <!--
-        The iOS build's Swift language, from the project's Swift package: its module, folder and item, with no error, so
-        that another framework's build can ask for the folder. A project that declares more than one package has none,
-        and its iOS build fails on that in _OahuAddSwiftLanguage.
+        The iOS or macOS build's Swift language, from the project's Swift package: its module, folder and item, with
+        no error, so that another framework's build can ask for the folder. A project that declares more than one package
+        has none, and its iOS or macOS build fails on that in _OahuAddSwiftLanguage.
     -->
     <Target Name="_OahuSwiftLanguage"
-            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and '@(OahuSwiftPackage->Count())' == '1'">
+            Condition="('$(TargetPlatformIdentifier)' == 'ios' or '$(TargetPlatformIdentifier)' == 'macos') and '$(OahuSwift)' != 'false' and '@(OahuSwiftPackage->Count())' == '1'">
         <PropertyGroup>
             <_OahuSwiftPackage>@(OahuSwiftPackage)</_OahuSwiftPackage>
             <_OahuSwiftPackageFolder>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(_OahuSwiftPackage)'))</_OahuSwiftPackageFolder>
@@ -184,9 +187,17 @@
                Text="The OahuGradleModule @(OahuGradleModule) is not a Gradle module: there is no build.gradle.kts or build.gradle in $(_OahuGradleModuleFolder)." />
     </Target>
 
-    <!-- The iOS build's Swift language, checked: one package, which is a Swift package. Only the iOS build runs this. -->
+    <!--
+        The iOS or macOS build's Swift language, checked: one package, which is a Swift package. Only those builds run
+        this. Oahu supports no app extension on macOS, so one that declares a Swift package is OAHU222, as an app built
+        for a runtime identifier with no Swift build is. It is here because every build of the extension checks the
+        language before it generates, on any system: a build for one identifier, and the outer build for several, which
+        stops before the builds for each.
+    -->
     <Target Name="_OahuAddSwiftLanguage" DependsOnTargets="_OahuSwiftLanguage"
-            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and '@(OahuSwiftPackage)' != ''">
+            Condition="('$(TargetPlatformIdentifier)' == 'ios' or '$(TargetPlatformIdentifier)' == 'macos') and '$(OahuSwift)' != 'false' and '@(OahuSwiftPackage)' != ''">
+        <Error Code="OAHU222" Condition="'$(TargetPlatformIdentifier)' == 'macos' and '$(IsAppExtension)' == 'true'"
+               Text="$(MSBuildProjectName) is a macOS app extension, and Oahu builds no Swift package for one. Declare the Swift package @(OahuSwiftPackage) in the app's project." />
         <Error Code="OAHU216" Condition="'@(OahuSwiftPackage->Count())' != '1'"
                Text="The project declares more than one OahuSwiftPackage, @(OahuSwiftPackage->'%(Identity)', ', '), and an app has one Swift package." />
         <Error Code="OAHU216" Condition="!Exists('$(_OahuSwiftPackageFolder)Package.swift')"
@@ -201,8 +212,8 @@
             The OahuNativeLanguage item's folder                                  This framework's build
             generated by this framework's build alone: an item conditioned on    generates
               it, as '$(TargetFramework)' == 'net11.0-ios', the Swift an iOS
-              build or the Kotlin an Android build adds itself, or a Folder
-              that holds $(TargetFramework)
+              or macOS build or the Kotlin an Android build adds
+              itself, or a Folder that holds $(TargetFramework)
             generated by another framework's build too: an unconditioned item,   OAHU225, and generates nothing;
               or one whose condition is true in both                              each such framework's build, however
                                                                                   built, -f alone too
@@ -280,7 +291,7 @@
         run and debugger targets run AndroidPrepareForBuild too, compile nothing and read no Android library, and must
         neither write the module nor fail on it. It reads the references that ResolveAssemblyReferences resolves, the
         referenced projects built and the framework's assemblies; the rest of ResolveReferences runs later, in its own
-        place. Every other build, an iOS one among them, generates after ResolveReferences, before CoreCompile.
+        place. Every other build, an iOS or macOS one among them, generates after ResolveReferences, before CoreCompile.
 
         An app built for several runtime identifiers, as RuntimeIdentifiers asks, is one build that compiles once, as
         for one: for each identifier the SDK then runs a build of its own that resolves what it publishes, and runs
