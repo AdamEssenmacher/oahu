@@ -2,7 +2,7 @@
 
 **Oahu connects shared C# view models to native screens written in Swift and Kotlin.** In SwiftUI and Jetpack Compose, you read state, propose edits, and call methods through generated native models.
 
-> **Status** Oahu is under construction, and its APIs can still change. The current targets are .NET 11, iOS 17+, and Android 9+ (API 28). [Follow the roadmap](https://github.com/AdamEssenmacher/oahu/blob/main/docs/roadmap.md).
+> **Status** Oahu is in preview, and its APIs can still change. The current targets are .NET 11, iOS 17+, and Android 9+ (API 28). [Follow the roadmap](https://github.com/AdamEssenmacher/oahu/blob/main/docs/roadmap.md).
 
 ## At a glance
 
