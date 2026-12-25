@@ -52,6 +52,8 @@ The numbers are the promises that the iOS tests list at the top of [their file](
 | `retried-after-a-refusal` | 5 | the same key typed again after a refusal is proposed again |
 | `styled-by-the-settled-value` | 6 | a `foregroundStyle` that reads the settled value is drawn while editing |
 
+`styled-by-the-settled-value` checks what the user sees and not how it comes about: on macOS 27.2 it also passed with the read that `OahuSettled` asks for after an accepted edit taken out, so it does not show that the read is needed there.
+
 The cases after `plain/` have names that start with `platform-` and check nothing of the library. They record what SwiftUI does with a control bound straight to the model, which is why `OahuSettled` exists: `field`, `vertical` and `secure` go on showing the typed text while the model holds another, a refused key stays there and in `search` and takes the letters after it with it, while `editor` shows the settled value by itself, and so does `search` where the model's value changed. They were measured on macOS 27.2. On another major version of macOS an outcome that differs is printed as `DIFFERS`, with its trace, and does not fail the run.
 
 ## Measurements
