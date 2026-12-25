@@ -35,6 +35,15 @@ public sealed class MountTests : IDisposable
         Assert.Equal(OahuMountState.Open, first.State);
     }
 
+    // JavaScript holds a whole number exactly up to 2^53, and an app can pass an ID through it.
+    [Fact]
+    public void An_ID_is_exact_as_a_JavaScript_number()
+    {
+        using var mount = Mounts.Mount<IBookViewModel>(new Book("Emma"), null);
+
+        Assert.InRange(mount.Id, 1, (1L << 53) - 1);
+    }
+
     [Fact]
     public void A_mount_is_an_open_screen_and_is_traced_with_its_ID()
     {

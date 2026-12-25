@@ -15,8 +15,10 @@ namespace AdamE.Oahu.Blazor;
 internal sealed class MountRegistry(LoopInitializer initializer)
 {
     // The last ID issued. It starts at a random positive point, far below long.MaxValue, and only grows, so an ID is
-    // positive and never issued twice, and one kept from an earlier page load is unlikely to name a mount.
-    private static long s_lastId = Random.Shared.NextInt64(1, 1L << 62);
+    // positive and never issued twice, and one kept from an earlier page load is unlikely to name a mount. It starts
+    // below 2^52 because an app can pass an ID through JavaScript, whose numbers are exact only up to 2^53. That leaves
+    // more IDs than a page can issue.
+    private static long s_lastId = Random.Shared.NextInt64(1, 1L << 52);
 
     // The mounts whose close has not been requested.
     private readonly Dictionary<long, Mounted> _open = [];
