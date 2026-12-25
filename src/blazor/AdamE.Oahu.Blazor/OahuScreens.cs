@@ -14,11 +14,13 @@ namespace AdamE.Oahu;
 /// <see cref="OahuLoop"/>, which lives as long as the page and is never disposed.
 /// </para>
 /// <para>
-/// An app that uses the defaults may leave the call out only if nothing needs the loop before a component calls its
-/// first <c>Observe</c>, which creates the loop if there is none. Two things need it: subscribing to a source, also to a
-/// derived state, and <see cref="IOahuEditable{T}.Edit"/> of an Oahu editable. Without a loop they throw an
-/// <see cref="InvalidOperationException"/>. So call <see cref="Initialize()"/> first if a view model does either in its
-/// constructor, or before a component observes, as one built in <c>Program.cs</c> or by a container can.
+/// An app that uses the defaults may leave the call out only if nothing needs the loop before a component's first
+/// <c>Observe</c> or the first <c>Mount</c>, each of which creates the loop if there is none. Two things need it:
+/// subscribing to a source, also to a derived state, and <see cref="IOahuEditable{T}.Edit"/> of an Oahu editable.
+/// Without a loop they throw an <see cref="InvalidOperationException"/>. So call <see cref="Initialize()"/> first if a
+/// view model does either earlier, as in the constructor of one built in <c>Program.cs</c>, by a container, or just
+/// before it is given to <c>Mount</c>. <see cref="Mount{TContract}(Func{OahuScope, TContract})"/> creates the loop
+/// before it runs the factory.
 /// </para>
 /// <para>
 /// Making a source, reading it, and changing a state or a keyed list need no loop: the value changes, and the source is
