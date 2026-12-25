@@ -195,6 +195,25 @@ public sealed class DispatcherTests
         Assert.Equal(["1", "2 first", "2 second", "0, given at the end"], ran);
     }
 
+    // Many, because a sort that is not stable keeps the order of a few.
+    [Fact]
+    public void Work_of_equal_order_for_after_a_drain_runs_as_it_was_given()
+    {
+        var pump = new ManualPump();
+        var host = pump.CreateHost();
+        var ran = new List<int>();
+
+        for (var i = 0; i < 50; i++)
+        {
+            var given = i;
+            host.TryRunAfterDrain(1, () => ran.Add(given));
+        }
+
+        pump.RunOne();
+
+        Assert.Equal(Enumerable.Range(0, 50), ran);
+    }
+
     // The app's own schedule. On desktop .NET the pool runs the drain on another thread, which is all this checks.
     [Fact]
     public void By_default_a_drain_runs_on_the_thread_pool()

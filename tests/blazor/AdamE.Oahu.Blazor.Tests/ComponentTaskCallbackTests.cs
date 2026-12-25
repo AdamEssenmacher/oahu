@@ -500,6 +500,48 @@ public sealed class ComponentTaskCallbackTests
         AssertNoFault(harness);
     }
 
+    // With no error boundary, the component stays as Blazor is given what its task threw. The app's logger, which Blazor
+    // gives the error, renders the page again and the component with it, so the component's own due render has nothing
+    // left to show. The one the task's end asked for is still to come.
+    [Fact]
+    public void A_component_rendered_as_Blazor_has_what_its_task_threw_does_not_render_again_in_that_drain()
+    {
+        using var harness = new ComponentHarness();
+        var state = new StateSource<int>(0);
+        var gate = new TaskCompletionSource();
+        var error = new ArithmeticException();
+        var first = new Script
+        {
+            OnInitialized = component => component.ObserveState(state),
+            OnAfterRender = isFirst =>
+            {
+                if (!isFirst)
+                    gate.TrySetResult();
+            },
+        };
+        var second = new Script
+        {
+            OnInitialized = component => component.ObserveState(state, async _ =>
+            {
+                await gate.Task;
+                throw error;
+            }),
+            Text = () => $"{state.Current} {harness.Unhandled.Count}",
+        };
+        harness.OnUnhandled = harness.RenderParent;
+        harness.Show(first, second);
+
+        state.Set(1);
+        harness.Pump.RunOne();
+        Assert.Same(error, Assert.Single(harness.Unhandled));
+        Assert.Equal(["0 0", "1 1"], second.Renders);
+
+        harness.Pump.RunAll();
+        Assert.Equal(["0 0", "1 1", "1 1"], second.Renders);
+        Assert.Single(harness.Unhandled);
+        AssertNoFault(harness);
+    }
+
     // The parent's render has rendered the child, before the parent's after-render call ends the child's task. So the
     // child's own render is no longer due, and the one the task asked for waits for the next drain.
     [Fact]

@@ -213,12 +213,16 @@ public sealed class MountTests : IDisposable
         SetLoop(OahuScreens.Initializer, _initializer.Loop);
         try
         {
-            var mount = Mounts.Mount<IBookViewModel>(new Book("Persuasion"), null);
+            var mount = Mounts.Mount<ILibraryViewModel>(
+                static scope => new Library(scope, static _ => throw new NotSupportedException()));
 
             var listed = OahuScreens.OpenScreens;
-            Assert.Equal([before.Id, mount.Id], listed.Select(static screen => screen.MountId!.Value));
-            Assert.All(listed, static screen => Assert.Equal(
-                ("BookViewModel", OahuScreenState.Open), (screen.ContractName, screen.State)));
+            Assert.Equal(
+                [
+                    (before.Id, "BookViewModel", OahuScreenState.Open),
+                    (mount.Id, "LibraryViewModel", OahuScreenState.Open),
+                ],
+                listed.Select(static screen => (screen.MountId!.Value, screen.ContractName, screen.State)));
 
             mount.Dispose();
 

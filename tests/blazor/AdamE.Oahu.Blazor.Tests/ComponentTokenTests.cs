@@ -151,7 +151,9 @@ public sealed class ComponentTokenTests
 
         harness.Remove(script);
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call);
+        // Without the limit, a token that is never cancelled would hang the test.
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => call.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken.None));
         Assert.Empty(harness.Unhandled);
     }
 }

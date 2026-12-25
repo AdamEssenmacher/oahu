@@ -730,6 +730,8 @@ public sealed class ComponentCallbackTests
         });
 
         Assert.Null(stub.Observer);
+        // Blazor catches what OnInitialized throws, so an assertion that fails there shows only here.
+        AssertNothingWrong(harness);
     }
 
     private static Script Hearing<T>(IOahuEvents<T> events, List<T> heard) => new()
