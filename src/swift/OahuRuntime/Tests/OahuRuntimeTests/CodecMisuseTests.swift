@@ -1,3 +1,4 @@
+import Foundation
 import OahuRuntime
 import Testing
 
@@ -636,7 +637,7 @@ struct CodecMisuseTests {
 
     @Test func aReaderDroppedInsideAValueStopsTheProcess() async {
         // Nothing is thrown out of the test, so only the drop can end it with a failure.
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             var reader = OahuReader([1])
             try? reader.nested { reader throws(OahuFormatError) in reader = OahuReader([1]) }
         }
@@ -645,7 +646,7 @@ struct CodecMisuseTests {
 
     @Test func aWriterDroppedInsideAValueStopsTheProcess() async {
         // The other call's encode drops the writer swapped in from inside a value.
-        let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
             _ = try? OahuWriter.encode { writer throws(OahuWriteError) in
                 try writer.nested { writer throws(OahuWriteError) in
                     _ = try? OahuWriter.encode { other throws(OahuWriteError) in swap(&writer, &other) }

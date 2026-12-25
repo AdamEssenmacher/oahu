@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-repo=$(cd "$(dirname "$0")/../.." && pwd)
+# A checkout reached through a symbolic link packs a package without its dependency on the core.
+repo=$(cd "$(dirname "$0")/../.." && pwd -P)
 cd "$repo"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT

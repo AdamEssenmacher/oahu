@@ -34,13 +34,13 @@ namespace AdamE.Oahu;
 /// is a fault, as below.
 /// </para>
 /// <para>
-/// <b>The loop.</b> A source binds to a loop at its first subscribe, or its first change, on a thread that has a loop,
-/// and never binds to another. <see cref="Subscribe"/> on a thread with no loop, before the source is bound, throws an
-/// <see cref="InvalidOperationException"/> and subscribes nothing. <see cref="Set"/> on a thread with no loop, before
-/// the source is bound, changes <see cref="Current"/> and leaves the source unbound: no one can have subscribed yet, so
-/// there is no one to deliver to. Such a set and the binding never overlap: a set that races the first subscribe
-/// either completes before the source binds, making its value current for the new subscription, or finds the source
-/// bound and is a fault that changes nothing.
+/// <b>The loop.</b> A source binds to a loop at its first subscribe, its first change, or the first fault reported
+/// through it, on a thread that has a loop, and never binds to another. <see cref="Subscribe"/> on a thread with no
+/// loop, before the source is bound, throws an <see cref="InvalidOperationException"/> and subscribes nothing.
+/// <see cref="Set"/> on a thread with no loop, before the source is bound, changes <see cref="Current"/> and leaves the
+/// source unbound: no one can have subscribed yet, so there is no one to deliver to. Such a set and the binding never
+/// overlap: a set that races the first subscribe either completes before the source binds, making its value current for
+/// the new subscription, or finds the source bound and is a fault that changes nothing.
 /// </para>
 /// <para>
 /// <b>Threads.</b> Once the source is bound, it is used only on its loop's thread. <see cref="Set"/>,
@@ -48,7 +48,12 @@ namespace AdamE.Oahu;
 /// host, the caller is thrown an <see cref="OahuFaultException"/>, and nothing changes, is subscribed or is disposed.
 /// <see cref="Set"/> is checked whether or not the value would change, and disposing a subscription whether or not it
 /// is disposed already. Reading <see cref="Current"/> is not checked; read on another thread, it can be stale, or torn
-/// for a large struct, and must not be relied on.
+/// for a large struct, and must not be relied on. <see cref="ReportFault"/> may be called on any thread.
+/// </para>
+/// <para>
+/// <b>What sets the source fails.</b> A state has no way to tell its observers that it failed. Code that sets the
+/// source from another system, such as an observable stream, calls <see cref="ReportFault"/> when that system fails for
+/// good, so that the app ends rather than go on with a value nothing will change.
 /// </para>
 /// <para>
 /// <b>A source follows its loop.</b> Once its loop has stopped, faulted or been disposed, <see cref="Set"/> still
@@ -98,6 +103,10 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
         "A subscription to a state or editable source was disposed off its loop's thread. A subscription is " +
         "disposed only on the thread of the loop its source is bound to: the UI thread.";
 
+    private const string ReportedNoLoopMessage =
+        "A fault was reported through a state or editable source that is not bound to a loop, on a thread that has no " +
+        "Oahu loop. There is no host to report it to: subscribe to the source on the UI thread first, or report there.";
+
     // The loop's thread only.
     //
     // Its monitor is also the binding lock, taken only while the source is unbound: by a set, subscribe or watch that
@@ -106,8 +115,8 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
     // takes the off-thread fault. Once bound, nothing takes it, so the bound path takes no lock.
     private readonly StateObservers<T> _observers = new(DisposedOffThreadMessage);
 
-    // Written once, under the binding lock, by the first subscribe or change on a thread that has a loop; read on any
-    // thread, with Volatile.Read.
+    // Written once, under the binding lock, by the first subscribe, change or reported fault on a thread that has a
+    // loop; read on any thread, with Volatile.Read.
     private OahuLoop? _loop;
 
     private T _current;
@@ -126,7 +135,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
     internal int ObserverCount => _observers.Live;
 
     /// <summary>Creates a state whose value is <paramref name="initial"/>.</summary>
-    /// <remarks>The source is not bound to a loop yet: it binds at its first subscribe or change.</remarks>
+    /// <remarks>The source is not bound to a loop yet: it binds at its first subscribe, change or reported fault.</remarks>
     /// <param name="initial">The value <see cref="Current"/> starts with.</param>
     public StateSource(T initial) => _current = initial;
 
@@ -188,6 +197,46 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
         Change(loop, value);
     }
 
+    /// <summary>
+    /// Reports <paramref name="cause"/> as a fault of the source's loop: what sets the source has failed for good, as
+    /// when the observable stream behind it called <see cref="IObserver{T}.OnError"/>. In an app it does not return.
+    /// Any thread.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A fault ends the app: the loop hands <paramref name="cause"/> itself to its host's
+    /// <see cref="IOahuFaultSink.HandleFatalFault"/>, on the calling thread, and in an app the process ends inside that
+    /// call. Where the sink returns, as a test's does, this returns too, and the loop is faulted. <see cref="Current"/>
+    /// keeps its value, and no observer is told. It is not for an error the view model can recover from or show.
+    /// </para>
+    /// <para>
+    /// A source that is not bound binds as its first subscribe would. Once it is bound, a report on another thread than
+    /// the loop's is no broken rule: <paramref name="cause"/> is the fault, and no other is raised.
+    /// </para>
+    /// <para>
+    /// A loop hands one exception instance to the sink once. So code that reports an exception and then throws it, into
+    /// a delivery turn or out of a method a screen called, does not report it a second time, as a fault or as a failure.
+    /// </para>
+    /// <para>
+    /// A loop that has stopped, faulted or been disposed still hands the sink an exception it has not reported yet, as
+    /// for any fault.
+    /// </para>
+    /// </remarks>
+    /// <param name="cause">
+    /// What failed. It is passed on as it is: not wrapped, and with the stack trace it has, which is none if it was
+    /// never thrown.
+    /// </param>
+    /// <exception cref="ArgumentNullException"><paramref name="cause"/> is null. Nothing is reported.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The source is not bound and the calling thread has no loop, so there is no host to report to. Nothing is
+    /// reported or bound.
+    /// </exception>
+    public void ReportFault(Exception cause)
+    {
+        ArgumentNullException.ThrowIfNull(cause);
+        Bind(ReportedNoLoopMessage).RaiseFault(cause);
+    }
+
     private void Change(OahuLoop loop, T value)
     {
         Write(value);
@@ -210,12 +259,13 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The first subscribe on a thread that has a loop binds the source to that loop, unless a change has bound it
-    /// already. The observer never receives <see cref="IObserver{T}.OnCompleted"/> or
-    /// <see cref="IObserver{T}.OnError"/>. The call replays the current value before it returns. If the loop has faulted during this turn, or has
-    /// used all 1,000,000 observer deliveries or exceeded its keyed-list operation limit in this turn, the call
-    /// returns the subscription without invoking the observer or scheduling a later replay. If this source is
-    /// already delivering, the new observer is excluded from that delivery's remaining callbacks.
+    /// The first subscribe on a thread that has a loop binds the source to that loop, unless a change or a reported
+    /// fault has bound it already. The observer never receives <see cref="IObserver{T}.OnCompleted"/> or
+    /// <see cref="IObserver{T}.OnError"/>. The call replays the current value before it returns. If the loop has
+    /// faulted during this turn, or has used all 1,000,000 observer deliveries or exceeded its keyed-list operation
+    /// limit in this turn, the call returns the subscription without invoking the observer or scheduling a later
+    /// replay. If this source is already delivering, the new observer is excluded from that delivery's remaining
+    /// callbacks.
     /// </para>
     /// <para>
     /// An exception the observer throws as it receives the current value is a fault of the loop and is not thrown

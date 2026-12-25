@@ -11,7 +11,7 @@ public sealed class NotificationStateTests
     public void A_null_argument_throws_and_names_it()
     {
         Assert.Equal("read", Assert.Throws<ArgumentNullException>(
-            () => OahuState.FromNotification<int>(null!, _ => new Stop(() => { }))).ParamName);
+            () => OahuState.FromNotification<int>(null!, (_, _) => new Stop(() => { }))).ParamName);
         Assert.Equal("listen", Assert.Throws<ArgumentNullException>(
             () => OahuState.FromNotification(() => 1, null!)).ParamName);
     }
@@ -336,7 +336,7 @@ public sealed class NotificationStateTests
     {
         using var host = new LoopHarness();
         var source = new StateSource<int>(1);
-        var state = OahuState.FromNotification<int>(() => 1, _ => throw new ReadFailed());
+        var state = OahuState.FromNotification<int>(() => 1, (_, _) => throw new ReadFailed());
         var sum = OahuState.Derive(source, state, (a, b) => a + b);
 
         Assert.Throws<ReadFailed>(() => state.Subscribe(new RecordingObserver<int>()));
@@ -352,7 +352,7 @@ public sealed class NotificationStateTests
     {
         using var host = new LoopHarness();
         Action? given = null;
-        var state = OahuState.FromNotification(() => 1, action =>
+        var state = OahuState.FromNotification(() => 1, (action, _) =>
         {
             given = action;
             return null!;
@@ -371,7 +371,7 @@ public sealed class NotificationStateTests
     {
         using var host = new LoopHarness();
         var failure = new ReadFailed();
-        var state = OahuState.FromNotification(() => 1, _ => new Stop(() => throw failure));
+        var state = OahuState.FromNotification(() => 1, (_, _) => new Stop(() => throw failure));
         var subscription = state.Subscribe(new RecordingObserver<int>());
 
         subscription.Dispose();
@@ -401,7 +401,7 @@ public sealed class NotificationStateTests
         IOahuState<int>? state = null;
         Exception? fromListen = null;
         Exception? fromStop = null;
-        state = OahuState.FromNotification(() => 1, _ =>
+        state = OahuState.FromNotification(() => 1, (_, _) =>
         {
             fromListen = Record.Exception(() => state!.Subscribe(new RecordingObserver<int>()));
             return new Stop(() => fromStop = Record.Exception(() => state!.Subscribe(new RecordingObserver<int>())));
@@ -448,7 +448,7 @@ public sealed class NotificationStateTests
                 signal?.Invoke();
                 return ++reads;
             },
-            action =>
+            (action, _) =>
             {
                 signal = action;
                 return new Stop(() => signal = null);
@@ -629,7 +629,7 @@ public sealed class NotificationStateTests
         var value = 1;
         IOahuState<int>? doubled = null;
         var seen = new List<int>();
-        var state = OahuState.FromNotification(() => value, _ => new Stop(() => seen.Add(doubled!.Current)));
+        var state = OahuState.FromNotification(() => value, (_, _) => new Stop(() => seen.Add(doubled!.Current)));
         doubled = OahuState.Derive(state, current => current * 2);
         var subscription = doubled.Subscribe(new RecordingObserver<int>());
 
@@ -662,7 +662,7 @@ public sealed class NotificationStateTests
 
                 return read;
             },
-            _ => throw new InvalidOperationException("Not listened to."));
+            (_, _) => throw new InvalidOperationException("Not listened to."));
         var pair = OahuState.Derive(state, state, (first, second) => (first, second));
 
         Assert.Equal((1, 1), pair.Current);
@@ -676,7 +676,7 @@ public sealed class NotificationStateTests
         var value = 1;
         IOahuState<int>? state = null;
         var otherRead = 0;
-        state = OahuState.FromNotification(() => value, _ => throw new InvalidOperationException("Not listened to."));
+        state = OahuState.FromNotification(() => value, (_, _) => throw new InvalidOperationException("Not listened to."));
 
         // Read between the running read's two reads of the state, once the first has returned.
         var between = new Hook(() =>
@@ -708,7 +708,7 @@ public sealed class NotificationStateTests
     [Fact]
     public void Nothing_a_read_read_outlives_the_read()
     {
-        var state = OahuState.FromNotification(() => new object(), _ => throw new InvalidOperationException());
+        var state = OahuState.FromNotification(() => new object(), (_, _) => throw new InvalidOperationException());
         var read = ReadThroughADerivedState(state);
 
         GC.Collect();
@@ -727,7 +727,7 @@ public sealed class NotificationStateTests
         var refusals = new List<Exception?>();
         var listens = 0;
         IOahuState<int>? state = null;
-        state = OahuState.FromNotification(() => 1, _ =>
+        state = OahuState.FromNotification(() => 1, (_, _) =>
         {
             var number = ++listens;
             log.Add($"listen {number}");
@@ -817,7 +817,7 @@ public sealed class NotificationStateTests
 
                 return read;
             },
-            action =>
+            (action, _) =>
             {
                 signal = action;
                 return new Stop(() => signal = null);
@@ -850,7 +850,7 @@ public sealed class NotificationStateTests
 
                 return read;
             },
-            action =>
+            (action, _) =>
             {
                 signal = action;
                 return new Stop(() => signal = null);
@@ -1045,7 +1045,7 @@ public sealed class NotificationStateTests
             return Throws ? throw new ReadFailed() : Value;
         }
 
-        public IDisposable Listen(Action signal)
+        public IDisposable Listen(Action signal, Action<Exception> reportFault)
         {
             Listens++;
             LastAction = signal;

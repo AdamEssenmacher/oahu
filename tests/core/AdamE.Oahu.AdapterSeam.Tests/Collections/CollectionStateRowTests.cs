@@ -1649,7 +1649,7 @@ public sealed class CollectionStateRowTests
         public Action? Listening { get; set; }
 
         public IOahuState<Row> Row => field ??= OahuState.FromNotification(
-            () => Fails || (FailsWhenWatched && Watched > 0) ? throw new RefusedException() : new Row(Key, Text), signal =>
+            () => Fails || (FailsWhenWatched && Watched > 0) ? throw new RefusedException() : new Row(Key, Text), (signal, _) =>
         {
             if (Refuses)
                 throw Refusal ?? new RefusedException();

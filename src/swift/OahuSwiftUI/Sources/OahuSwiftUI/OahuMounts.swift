@@ -10,8 +10,8 @@ import SwiftUI
 /// earlier process resolves to no screen: do not persist one. Unregistering stops a new placement from resolving the
 /// ID; a placement that already resolved it keeps what it resolved, so an outgoing destination can finish its exit.
 ///
-/// Call it on the main thread. A call on another thread, and any other broken rule below, stops the process with
-/// `fatalError`: nothing can be thrown across to .NET.
+/// Call it on the main thread. A call on another thread, and any other broken rule below, ends the process with a
+/// message that names the rule: nothing can be thrown across to .NET.
 ///
 /// The Objective-C names are fixed, because the .NET host binds them: class `OAHUMounts`, class methods
 /// `registerScreen:` and `unregisterMount:`.
@@ -49,9 +49,9 @@ public final class OahuMounts: NSObject {
 
     @MainActor private static func registerOnMain(_ handle: OahuScreenHandle) -> Int64 {
         guard let screen = handle as? OahuScreen else {
-            fatalError("The screen handle is not an OahuScreen, so it has no SwiftUI content to mount.")
+            endProcess("The screen handle is not an OahuScreen, so it has no SwiftUI content to mount.")
         }
-        guard lastID < Int64.max else { fatalError("No mount IDs remain.") }
+        guard lastID < Int64.max else { endProcess("No mount IDs remain.") }
         lastID += 1
         let id = lastID
         entries[id] = screen.claimMount(id)

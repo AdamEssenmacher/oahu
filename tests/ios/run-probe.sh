@@ -13,15 +13,23 @@ set -euo pipefail
 # The app prints a line starting with FAIL for a failure. Arguments after the pass line are passed to the app.
 # With --ends-the-process, the pass line is what the app prints as it ends the process on purpose, such as a
 # fail-fast message, so simctl's exit status is not read; the app must still end within the time limit.
-usage='Usage: run-probe.sh [--ends-the-process] APP BUNDLE_ID PASS_LINE [APP_ARGUMENT...]
+# With --logs-its-stop, which includes --ends-the-process, that line is a stop of Oahu's Swift, and the simulator's
+# unified log must hold it too, from this launch, under the subsystem and category such a stop is logged with.
+usage='Usage: run-probe.sh [--ends-the-process | --logs-its-stop] APP BUNDLE_ID PASS_LINE [APP_ARGUMENT...]
        run-probe.sh --start-simulator
        run-probe.sh --delete-simulator ID
        run-probe.sh --find-simulator'
 ends_the_process=
+logs_its_stop=
 mode=run
 case ${1-} in
     --ends-the-process)
         ends_the_process=1
+        shift
+        ;;
+    --logs-its-stop)
+        ends_the_process=1
+        logs_its_stop=1
         shift
         ;;
     --start-simulator)
@@ -243,8 +251,12 @@ bounded "$timeout" xcrun simctl launch --console-pty "$device" "$bundle_id" "$@"
 # which puts the time, the process name and its process and thread IDs before each line. The time may end in
 # a UTC offset, such as -0800.
 tr -d '\r' < "$work/console.txt"
+# Swift puts the source file and line before the message it stops with, as in "Module/File.swift:12: Fatal error: ",
+# which are removed too, so a pass line does not name a line number.
+swift_location='s/^[^ :]+\.swift:[0-9]+: (Fatal error: )/\1/'
 lines=$(tr -d '\r' < "$work/console.txt" |
-    sed -E 's/^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]+([+-][0-9]{4})? [^[]+\[[0-9]+:[0-9a-f]+\] //')
+    sed -E -e 's/^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]+([+-][0-9]{4})? [^[]+\[[0-9]+:[0-9a-f]+\] //' \
+        -e "$swift_location")
 
 if grep -q '^FAIL' <<< "$lines"; then
     echo "$bundle_id reported a failure." >&2
@@ -265,5 +277,45 @@ fi
 if (( status != 0 )) && [[ -z $ends_the_process ]]; then
     echo "$bundle_id printed $pass_line, but simctl exited with status $status." >&2
     exit 1
+fi
+if [[ -n $logs_its_stop ]]; then
+    # simctl prints the app's process ID, by which this launch's entries are told from an earlier launch's on a shared
+    # simulator.
+    pid=$(sed -nE "s/^${bundle_id//./\\.}: ([0-9]+)\$/\1/p" <<< "$lines" | head -n 1)
+    if [[ -z $pid ]]; then
+        echo "simctl did not print the process ID of $bundle_id, so its log entries cannot be found." >&2
+        exit 1
+    fi
+    # The app hands the entry to the log daemon and does not wait for it, so the entry may not be in the log yet when
+    # the app has ended. A read without it is therefore repeated for a while; a read that fails, or whose
+    # output is not JSON, is not. One read can take longer than the whole wait, so the wait is over only when a read that
+    # started after it has not found the entry.
+    log_wait=30
+    log_deadline=$((SECONDS + log_wait))
+    while true; do
+        read_started=$SECONDS
+        if ! bounded 120 xcrun simctl spawn "$device" log show --last 15m --style ndjson \
+            --predicate "processID == $pid AND subsystem == \"com.adamessenmacher.oahu\" AND category == \"stop\"" \
+            > "$work/log.txt" 2> "$work/log-errors.txt"; then
+            cat "$work/log-errors.txt" >&2
+            echo "Could not read the simulator's unified log." >&2
+            exit 1
+        fi
+        if ! messages=$(jq -r '.eventMessage // empty' "$work/log.txt" | sed -E "$swift_location"); then
+            echo "The simulator's unified log could not be parsed:" >&2
+            cat "$work/log.txt" >&2
+            exit 1
+        fi
+        if grep -qFx -e "$pass_line" <<< "$messages"; then
+            break
+        fi
+        if (( read_started >= log_deadline )); then
+            echo "$bundle_id ended with $pass_line, but after $log_wait seconds the unified log has no such entry from process $pid:" >&2
+            cat "$work/log.txt" >&2
+            exit 1
+        fi
+        sleep 1
+    done
+    echo "The unified log has the stop's message."
 fi
 echo "$bundle_id passed."
