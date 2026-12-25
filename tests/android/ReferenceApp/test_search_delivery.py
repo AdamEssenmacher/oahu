@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import Mock, patch
 from xml.etree.ElementTree import fromstring
 
-from search_delivery import InputDeliveryError, classify, classify_notes, wait_for_title_focus
+from search_delivery import InputDeliveryError, check_notes, classify, classify_notes, wait_for_title_focus
 
 
 def message(tag, body, pid=42):
@@ -95,3 +95,29 @@ class NotesDeliveryTests(unittest.TestCase):
                 message("OahuNotes", "edit o ok", pid=77),
                 message("OahuSearch", "edit o ok"),
             ])
+
+    @patch("builtins.print")
+    @patch("text_entry.time.sleep")
+    def test_waits_for_notes_to_have_focus_before_the_first_key(self, _, __):
+        log, marks = [], []
+
+        def screen():
+            # Focus moves from Title to Notes in the third read.
+            log.append("read")
+            focused = log.count("read") > 2
+            notes = "ONE&#10;TWO" if "two" in log else ""
+            return [fromstring(f'<node class="android.widget.EditText" text="{text}" focused="{str(focus).lower()}"/>')
+                    for text, focus in [("From C#", not focused), (notes, focused)]]
+
+        def adb(*args):
+            if args[1] == "pidof":
+                return "42"
+            if args[1] == "log":
+                marks.append(args[-1])
+            if args[1] == "input":
+                log.append(args[-1])
+            edits = [f"edit {key} ok" for key in ["one", "|", "two"]]
+            return "\n".join(message("OahuNotes", body) for body in [marks[0], *edits, marks[-1]])
+
+        check_notes(adb, "app", screen, lambda label: log.append("tap " + label))
+        self.assertEqual(log, ["tap Notes", "read", "read", "read", "one", "ENTER", "two", "read"])
