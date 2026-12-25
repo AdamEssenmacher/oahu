@@ -7,12 +7,14 @@ import unittest
 
 WRAPPER = Path(__file__).resolve().with_name("simulator.sh")
 UUID = "0A1B2C3D-4E5F-6789-ABCD-EF0123456789"
-# Lines from CI logs, some shortened or renamed. The identifiers are made up.
+# Shaped like lines from CI logs, shortened. The UUIDs were added: no failure line in those
+# logs held one. The <unknown> line, a failure with no source location, was not in them either.
 FAILURE_LOG = f"""\
 2026-12-24 23:23:56.603220+0000 ReferenceAppTests-Runner[79732:209006] raw diagnostic {UUID}
     t =    61.65s     raw diagnostic for app with pid 20759
 /Users/runner/work/oahu/ReferenceAppTests.swift:937: error: -[ReferenceAppTests.ReferenceAppTests testMove] : XCTAssertGreaterThan failed: ("222.0") is not greater than ("326.0")
 /Users/runner/work/oahu/ReferenceAppTests.swift:22: error: -[ReferenceAppTests.ReferenceAppTests testLaunch] : Failed to launch <XCUIApplicationImpl: 0x1086327c0 app at /Users/runner/Devices/{UUID}/ReferenceApp.app> on {UUID} via Xcode: Timed out while launching application via Xcode.
+<unknown>:0: error: -[ReferenceAppTests.ReferenceAppTests testInbox] : XCTAssertTrue failed
 Restarting after unexpected exit, crash, or test timeout; summary will include totals from previous launches.
 Testing failed:
 \tReferenceAppTests-Runner (31746) encountered an error (Early unexpected exit, operation never finished bootstrapping - no restart will be attempted. (Underlying Error: The test runner crashed while preparing to run tests: ReferenceAppTests-Runner at -[XCTWaiter(StallHandling) handleStalledWait:]))
@@ -21,6 +23,7 @@ Testing failed:
 KEPT_LINES = """\
 ReferenceAppTests.swift:937: error: -[ReferenceAppTests.ReferenceAppTests testMove] : XCTAssertGreaterThan failed: ("222.0") is not greater than ("326.0")
 ReferenceAppTests.swift:22: error: -[ReferenceAppTests.ReferenceAppTests testLaunch] : Failed to launch <XCUIApplicationImpl: 0x1086327c0 app at ReferenceApp.app> on <UUID> via Xcode: Timed out while launching application via Xcode.
+<unknown>:0: error: -[ReferenceAppTests.ReferenceAppTests testInbox] : XCTAssertTrue failed
 Restarting after unexpected exit, crash, or test timeout; summary will include totals from previous launches.
 \tReferenceAppTests-Runner (31746) encountered an error (Early unexpected exit, operation never finished bootstrapping - no restart will be attempted. (Underlying Error: The test runner crashed while preparing to run tests: ReferenceAppTests-Runner at -[XCTWaiter(StallHandling) handleStalledWait:]))
 """

@@ -2,8 +2,9 @@
 # Run one archived simulator bundle. CI keeps the test names and outcomes and, when the
 # run fails, the first line of each XCTest failure and the lines that say the test runner
 # itself failed or restarted. In those lines an absolute path is cut down to its file name
-# and a UUID, the form of a simulator's identifier, becomes <UUID>. The rest of the log and
-# the Xcode result bundle are deleted.
+# and a UUID, the form of a simulator's identifier, becomes <UUID>. The path rule also
+# shortens a URL to its scheme and last segment. The rest of the log and the Xcode result
+# bundle are deleted.
 set -euo pipefail
 device=$1 runtime=$2 app=$3
 mkdir -p artifacts
