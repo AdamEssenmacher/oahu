@@ -866,6 +866,48 @@ public sealed class ComponentRenderTests
         Assert.Empty(harness.Pump.Faults);
     }
 
+    // A documented limit. Blazor makes no after-render call for a render that threw, so the child does not learn that its
+    // parent's render has tried it, and its own render is still due. An error boundary removes the child before that.
+    [Theory]
+    [InlineData(false, 2)]
+    [InlineData(true, 1)]
+    public void A_child_that_throws_in_its_parents_render_is_tried_again_unless_a_boundary_removes_it(
+        bool inErrorBoundary, int attempts)
+    {
+        using var harness = new ComponentHarness();
+        var state = new StateSource<int>(0);
+        var thrown = new ArithmeticException();
+        var tried = 0;
+        var child = new Script
+        {
+            OnInitialized = component => component.ObserveState(state),
+            Text = () =>
+            {
+                if (state.Current != 1)
+                    return state.Current.ToString();
+                tried++;
+                throw thrown;
+            },
+        };
+        var parent = new Script
+        {
+            OnInitialized = component => component.ObserveState(state),
+            Child = () => child,
+        };
+        harness.Show(inErrorBoundary, parent);
+
+        state.Set(1);
+        harness.Pump.RunOne();
+
+        Assert.Equal(attempts, tried);
+        var reported = inErrorBoundary ? harness.Caught : harness.Unhandled;
+        Assert.Equal(attempts, reported.Count);
+        Assert.All(reported, exception => Assert.Same(thrown, exception));
+        Assert.Empty(inErrorBoundary ? harness.Unhandled : harness.Caught);
+        Assert.Equal(0, harness.Pump.Waiting);
+        Assert.Empty(harness.Pump.Faults);
+    }
+
     // Blazor catches what BuildRenderTree throws itself. What ShouldRender throws leaves StateHasChanged. Case 8.
     [Theory]
     [InlineData(false)]
