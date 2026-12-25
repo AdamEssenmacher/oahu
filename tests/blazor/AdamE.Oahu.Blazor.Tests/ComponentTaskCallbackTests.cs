@@ -456,6 +456,50 @@ public sealed class ComponentTaskCallbackTests
         AssertNoFault(harness);
     }
 
+    // The boundary removes the component as it is given what the task threw, and the component's own render was still due.
+    // Blazor would drop a render asked for then, but first ask the closed component's ShouldRender.
+    [Fact]
+    public void A_component_removed_for_what_its_task_threw_is_not_asked_whether_to_render()
+    {
+        using var harness = new ComponentHarness();
+        var state = new StateSource<int>(0);
+        var gate = new TaskCompletionSource();
+        var error = new ArithmeticException();
+        var calls = new List<string>();
+        var first = new Script
+        {
+            OnInitialized = component => component.ObserveState(state),
+            OnAfterRender = isFirst =>
+            {
+                if (!isFirst)
+                    gate.TrySetResult();
+            },
+        };
+        var second = new Script
+        {
+            OnInitialized = component => component.ObserveState(state, async _ =>
+            {
+                await gate.Task;
+                throw error;
+            }),
+            ShouldRender = () =>
+            {
+                calls.Add("ShouldRender");
+                return true;
+            },
+            OnClosed = () => calls.Add("closed"),
+        };
+        harness.Show(inErrorBoundary: true, first, second);
+
+        state.Set(1);
+        harness.Pump.RunAll();
+
+        Assert.Same(error, Assert.Single(harness.Caught));
+        Assert.Equal(["closed"], calls);
+        Assert.Empty(harness.Unhandled);
+        AssertNoFault(harness);
+    }
+
     // The parent's render has rendered the child, before the parent's after-render call ends the child's task. So the
     // child's own render is no longer due, and the one the task asked for waits for the next drain.
     [Fact]
