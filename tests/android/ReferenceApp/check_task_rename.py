@@ -2,7 +2,7 @@
 
 import time
 
-from emulator import adb, button, launch, screen, tap, tap_node, wait_for
+from emulator import adb, launch, screen, showing, tap, tap_node, wait_for
 from text_entry import type_text
 
 
@@ -35,8 +35,7 @@ tap("Field guide")
 tap("Check the proof")
 tap("Add to Favorites")
 tap("Rename in place")
-wait_for("Save title")
-button(screen(), "Save title", enabled=False)
+showing("Save title", "Save title", enabled=False)
 type_suffix("draft")
 back_from_rename()
 tap("Keep editing")

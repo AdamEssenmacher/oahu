@@ -141,11 +141,17 @@ internal sealed class MountRegistry(LoopInitializer initializer)
             [.. returned.Where(static mounted => mounted.IsDue).Distinct().OrderBy(static mounted => mounted.HeldOrder)];
         while (held.Count > 0)
         {
-            var next = held[0];
-            while (next.OwnsScope && held.Find(mounted => mounted.Created > next.Created) is { } newer)
-                next = newer;
-            held.Remove(next);
-            next.DisposeHeld();
+            // One pass is enough. What it leaves behind was begun before next, so it cannot come next in this chain.
+            var next = 0;
+            for (var index = 1; index < held.Count && held[next].OwnsScope; index++)
+            {
+                if (held[index].Created > held[next].Created)
+                    next = index;
+            }
+
+            var mounted = held[next];
+            held.RemoveAt(next);
+            mounted.DisposeHeld();
         }
     }
 
