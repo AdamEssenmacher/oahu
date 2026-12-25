@@ -114,6 +114,9 @@ public sealed class CountedState : IOahuState<int>
 
     internal int Observers { get; private set; }
 
+    /// <summary>How often it was subscribed to, also by an observer that has left.</summary>
+    internal int Subscriptions { get; private set; }
+
     internal int Renders { get; set; }
 
     /// <summary>How many observers there were as the component's OnClosed ran, or null before it.</summary>
@@ -127,6 +130,7 @@ public sealed class CountedState : IOahuState<int>
     {
         var subscription = _source.Subscribe(observer);
         Observers++;
+        Subscriptions++;
         return new Handle(this, subscription);
     }
 

@@ -190,10 +190,11 @@ public sealed class ComponentTests(ConformanceBrowser browser) : IClassFixture<C
         await loaded.ClickAsync("change-loaded");
         await WaitForTextAsync(loaded, "loading", "loaded 1");
         await loaded.ClickAsync("count");
-        await WaitForTextAsync(loaded, "load-log", "Observe returned, heard 1, observers 1");
+        await WaitForTextAsync(loaded, "load-log", "Observe returned, heard 1, observers 1, subscriptions 1");
     });
 
     // The user leaves while the view model loads. The code after the await runs all the same, once the component is gone.
+    // The state has no observer then, and never had one: a component that subscribed and left again would be counted.
     // The probe's own checks are that nothing reached the console as an error and that the error UI is hidden.
     [Fact]
     public Task A_component_removed_while_it_loads_its_model_does_not_observe_it() => ProbeAsync("left-loading", async loaded =>
@@ -206,7 +207,7 @@ public sealed class ComponentTests(ConformanceBrowser browser) : IClassFixture<C
         await loaded.ClickAsync("change-loaded");
         await SettleAsync(loaded);
         await loaded.ClickAsync("count");
-        await WaitForTextAsync(loaded, "load-log", "Observe returned, observers 0");
+        await WaitForTextAsync(loaded, "load-log", "Observe returned, observers 0, subscriptions 0");
     });
 
     // The mounts' exporters are generated, and found by an attribute of the trimmed app's assembly.

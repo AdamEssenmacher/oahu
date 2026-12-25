@@ -16,7 +16,7 @@
 <button id="change-loaded" @onclick="Model.Loaded.Change">Change the loaded state</button>
 @* As they were at the last click here. *@
 <p id="counts">observers @Model.Removable.Observers, renders @Model.Removable.Renders, observers at close @(Model.Removable.ObserversAtClose?.ToString() ?? "none yet")</p>
-<p id="load-log">@string.Concat(Model.LoadLog.Select(static step => step + ", "))observers @Model.Loaded.Observers</p>
+<p id="load-log">@string.Concat(Model.LoadLog.Select(static step => step + ", "))observers @Model.Loaded.Observers, subscriptions @Model.Loaded.Subscriptions</p>
 
 @code {
     [Parameter, EditorRequired]
