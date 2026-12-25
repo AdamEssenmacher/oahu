@@ -108,6 +108,12 @@ The text-editing UI tests type into a text field with the simulator's keyboard. 
 xcodebuild test -scheme TextEditing -destination "platform=iOS Simulator,name=<iPhone>"
 ```
 
+The [macOS text-editing harness](tests/macos/TextEditing/README.md) types into the same controls on the Mac itself, with no simulator, and does not take the keyboard from you. CI's `Test text editing on macOS` jobs run it on each macOS a hosted image has, on `main` and on a pull request that is not a draft, when `src/swift/` or the harness changes.
+
+```sh
+bash tests/macos/TextEditing/run.sh "$(mktemp -d)"
+```
+
 The Kotlin runtime and the Compose presentation library are the two projects of one Gradle build in `src/android`, which pins their plugin and library versions in `src/android/gradle/libs.gradle.versions.toml`. The Compose library depends on the runtime. The runtime builds separately from .NET with JDK 17 or 21 and needs no Android SDK: the Android Gradle plugin looks for the SDK only when a Compose task runs. From the repository root, run the following command. On Windows use `.\src\android\gradlew.bat` in place of `./src/android/gradlew`.
 
 ```sh
