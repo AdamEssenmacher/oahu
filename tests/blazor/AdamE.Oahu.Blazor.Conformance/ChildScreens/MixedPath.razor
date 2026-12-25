@@ -10,6 +10,10 @@
     </div>
 }
 
+@inherits OahuComponent
+
 @code {
     [Parameter, EditorRequired] public required ILibraryViewModel Model { get; set; }
+
+    protected override void OnInitialized() => Observe(Model.Path);
 }

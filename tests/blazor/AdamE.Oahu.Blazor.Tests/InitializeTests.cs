@@ -13,7 +13,12 @@ public sealed class InitializeTests
     [Fact]
     public void Outside_a_browser_both_overloads_throw()
     {
-        Assert.Throws<PlatformNotSupportedException>(static () => OahuScreens.Initialize());
+        var thrown = Assert.Throws<PlatformNotSupportedException>(static () => OahuScreens.Initialize());
+        // The first says where the host runs, and the others where a component and its view model are tested.
+        Assert.Contains("runs only in a browser", thrown.Message, StringComparison.Ordinal);
+        Assert.Contains(
+            "A component that observes or mounts is tested in a browser.", thrown.Message, StringComparison.Ordinal);
+        Assert.Contains("Its view model is tested with OahuTestLoop.", thrown.Message, StringComparison.Ordinal);
         Assert.Throws<PlatformNotSupportedException>(static () => OahuScreens.Initialize(new OahuHostOptions()));
         Assert.Throws<ArgumentNullException>(static () => OahuScreens.Initialize(null!));
     }

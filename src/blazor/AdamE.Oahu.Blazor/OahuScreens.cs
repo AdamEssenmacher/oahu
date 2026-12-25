@@ -14,11 +14,13 @@ namespace AdamE.Oahu;
 /// <see cref="OahuLoop"/>, which lives as long as the page and is never disposed.
 /// </para>
 /// <para>
-/// An app that uses the defaults may leave the call out only if nothing needs the loop before a component calls its
-/// first <c>Observe</c>, which creates the loop if there is none. Two things need it: subscribing to a source, also to a
-/// derived state, and <see cref="IOahuEditable{T}.Edit"/> of an Oahu editable. Without a loop they throw an
-/// <see cref="InvalidOperationException"/>. So call <see cref="Initialize()"/> first if a view model does either in its
-/// constructor, or before a component observes, as one built in <c>Program.cs</c> or by a container can.
+/// An app that uses the defaults may leave the call out only if nothing needs the loop before a component's first
+/// <c>Observe</c> or the first <c>Mount</c>, each of which creates the loop if there is none. Two things need it:
+/// subscribing to a source, also to a derived state, and <see cref="IOahuEditable{T}.Edit"/> of an Oahu editable.
+/// Without a loop they throw an <see cref="InvalidOperationException"/>. So call <see cref="Initialize()"/> first if a
+/// view model does either earlier, as in the constructor of one built in <c>Program.cs</c>, by a container, or just
+/// before it is given to <c>Mount</c>. <see cref="Mount{TContract}(Func{OahuScope, TContract})"/> creates the loop
+/// before it runs the factory.
 /// </para>
 /// <para>
 /// Making a source, reading it, and changing a state or a keyed list need no loop: the value changes, and the source is
@@ -27,8 +29,15 @@ namespace AdamE.Oahu;
 /// </para>
 /// <para>
 /// The loop posts its work to the .NET thread pool, which single-threaded WebAssembly runs on its one thread, and never
-/// runs it inside the call that posts it. The host installs no <see cref="SynchronizationContext"/>: with one thread,
-/// the code after an <see langword="await"/> in a view model's method always resumes on the loop's thread.
+/// runs it inside the call that posts it. The pool runs on the browser's timers, so in a background tab the browser
+/// delays every delivery, and not only the app's own timers. The host installs no
+/// <see cref="SynchronizationContext"/>: with one thread, the code after an <see langword="await"/> in a view model's
+/// method always resumes on the loop's thread.
+/// </para>
+/// <para>
+/// Outside a browser, as in a component test on the desktop, a component that observes or mounts throws a
+/// <see cref="PlatformNotSupportedException"/>. Test its view model with the test loop of <c>AdamE.Oahu.Testing</c>, and
+/// the component in a browser.
 /// </para>
 /// </remarks>
 public static class OahuScreens
@@ -76,6 +85,22 @@ public static class OahuScreens
     }
 
     /// <summary>
+    /// The screens this host opened whose close has not finished, in the order they opened: to find a mount that was
+    /// never disposed. Empty before <see cref="Initialize()"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The screens of this host are the mounts of <see cref="Mount{TContract}(TContract)"/>. The list is a copy, made at
+    /// the call, as <see cref="OahuLoop.OpenScreens"/> describes. Reading it does not create the loop.
+    /// </para>
+    /// <para>
+    /// A mount leaves the list as its close ends. A component can still show its view model then, and what the mount
+    /// owns can still wait to be disposed.
+    /// </para>
+    /// </remarks>
+    public static IReadOnlyList<OahuOpenScreen> OpenScreens => s_initializer.Loop?.OpenScreens ?? [];
+
+    /// <summary>
     /// Registers a view model as a mount, which a component shows with
     /// <see cref="OahuMountView{TContract}"/>.
     /// </summary>
@@ -90,7 +115,7 @@ public static class OahuScreens
     /// <para>
     /// Razor components read the view model itself, so no native screen is behind the mount: nothing subscribes to the
     /// view model or calls it through the exporter. It is a screen of the loop all the same, listed in
-    /// <see cref="Hosting.OahuLoop.OpenScreens"/> and traced by <see cref="OahuHostOptions.OnTrace"/>.
+    /// <see cref="OpenScreens"/> and traced by <see cref="OahuHostOptions.OnTrace"/>.
     /// </para>
     /// <para>
     /// Disposing the mount removes the ID, so that no new mount view finds the view model, and disposes the exporter. A

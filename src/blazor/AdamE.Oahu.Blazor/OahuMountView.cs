@@ -22,6 +22,11 @@ namespace AdamE.Oahu;
 /// }
 /// </code>
 /// <para>
+/// <b>What redraws it.</b> The mount view observes nothing. So its content must be a component that derives from
+/// <see cref="OahuComponent"/> and observes what it reads, as <c>BookView</c> does here. Markup written directly in the
+/// mount view reads the view model only when the parent renders, and otherwise goes on showing old values.
+/// </para>
+/// <para>
 /// <b>What it finds.</b> It looks the ID up when it is first given it, and again when <see cref="Id"/> changes. If the
 /// ID names no open mount of this page, or a mount of another contract, it renders nothing and throws nothing. So where
 /// the mounts of one path have several contracts, put one mount view for each contract on the same ID, in an element
@@ -67,7 +72,10 @@ public sealed class OahuMountView<TContract> : ComponentBase, IDisposable
     [Parameter, EditorRequired]
     public required long Id { get; set; }
 
-    /// <summary>The markup that draws the view model, which it is given.</summary>
+    /// <summary>
+    /// The markup that draws the view model, which it is given. The mount view observes nothing, so this must be a
+    /// component that derives from <see cref="OahuComponent"/> and observes what it reads.
+    /// </summary>
     [Parameter, EditorRequired]
     public required RenderFragment<TContract> ChildContent { get; set; }
 

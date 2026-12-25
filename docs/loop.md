@@ -346,6 +346,7 @@ What a codec lets go from the writer is named by its type alone. `OahuWriter` th
 Some limits are the runtime's, so the default reads nothing of the fault and runs no handlers, but it cannot promise that no code of the app's runs on the way:
 
 - On NativeAOT, `FailFast` waits for another thread that is already writing crash information.
+- In a browser, `FailFast` ends the page's .NET runtime with a JavaScript exception. The code that raised the fault does not go on, and no C# starts afterwards. If JavaScript called that code from inside another C# call, the outer C# goes on only if the JavaScript between them swallows the exception. `InvokeAsync` and `InvokeVoidAsync` do, because they turn it into a rejected promise. The outer C# then runs until it returns or needs JavaScript.
 - A fault raised on a background thread once the app's last foreground thread has returned is too late. The runtime is ending the process by then, and nothing the loop does holds it.
 
 The core's tests start a child process and check its output and exit for each scenario: a fault in a turn and on another thread, the default sink, an app that marks exceptions handled, two threads at once, a fault whose text blocks or raises another, a sink that reads the fault's text once where a second read would block, a culture whose formats and name block, a rule broken on a thread whose culture blocks, and a sink that throws. CI runs them on .NET 11 CoreCLR and NativeAOT on Linux, Windows and macOS. Device behavior remains unverified.

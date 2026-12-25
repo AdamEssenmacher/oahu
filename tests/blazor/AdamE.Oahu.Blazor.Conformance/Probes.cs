@@ -1,3 +1,5 @@
+using AdamE.Oahu.Blazor.Tests;
+
 namespace AdamE.Oahu.Blazor.Conformance;
 
 /// <summary>
@@ -24,6 +26,7 @@ internal static class Probes
         ("change-after-fetch", () => ChangeAfter(() => Fetch(http))),
         ("change-after-pool-work-without-context", ChangeAfterPoolWorkWithoutContext),
         ("failure-is-reported-and-the-app-goes-on", FailureIsReportedAndTheAppGoesOn),
+        ("mount-is-listed-as-open-until-it-closes", MountIsListedAsOpenUntilItCloses),
     ];
 
     private static Task<string> InitializeSucceeds()
@@ -63,6 +66,17 @@ internal static class Probes
         ReferenceEquals(Startup.ContextBefore, Startup.ContextAfter)
             ? Task.FromResult("the context stayed " + (Startup.ContextAfter?.GetType().Name ?? "null"))
             : throw new InvalidOperationException("The context became " + Startup.ContextAfter);
+
+    private static Task<string> MountIsListedAsOpenUntilItCloses()
+    {
+        var steps = new List<string> { Startup.OpenScreensBefore + " before Initialize" };
+        var mount = OahuScreens.Mount<IBookViewModel>(new Book("Emma"));
+        steps.AddRange(OahuScreens.OpenScreens.Select(
+            screen => screen.MountId == mount.Id ? screen.ContractName + " while open" : "another screen"));
+        mount.Dispose();
+        steps.Add(OahuScreens.OpenScreens.Count + " after its close");
+        return Task.FromResult(Expect("0 before Initialize, BookViewModel while open, 0 after its close", steps));
+    }
 
     private static async Task<string> ChangeIsNotHeardInsideTheCall()
     {

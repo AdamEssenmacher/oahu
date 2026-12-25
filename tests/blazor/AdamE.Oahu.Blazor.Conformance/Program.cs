@@ -12,6 +12,7 @@ var query = Page.Query();
 Startup.ContextBefore = SynchronizationContext.Current;
 try
 {
+    Startup.OpenScreensBefore = OahuScreens.OpenScreens.Count;
     if (query == "?fault")
         OahuScreens.Initialize(new OahuHostOptions { OnFault = FaultPage.Record });
     else

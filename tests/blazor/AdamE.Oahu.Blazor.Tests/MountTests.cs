@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using AdamE.Oahu.Hosting;
 using Xunit;
 
@@ -201,6 +202,38 @@ public sealed class MountTests : IDisposable
         Assert.Contains("BookViewModel", console.Out, StringComparison.Ordinal);
         Assert.Contains("System.ArithmeticException", console.Out, StringComparison.Ordinal);
     }
+
+    // The app's own initializer creates no loop on desktop .NET, so the test lends it the loop of this one.
+    [Fact]
+    public void The_public_list_has_a_mount_from_its_opening_to_its_close()
+    {
+        Assert.Empty(OahuScreens.OpenScreens);
+        Assert.Null(OahuScreens.Initializer.Loop);
+        using var before = Mounts.Mount<IBookViewModel>(new Book("Emma"), null);
+        SetLoop(OahuScreens.Initializer, _initializer.Loop);
+        try
+        {
+            var mount = Mounts.Mount<IBookViewModel>(new Book("Persuasion"), null);
+
+            var listed = OahuScreens.OpenScreens;
+            Assert.Equal([before.Id, mount.Id], listed.Select(static screen => screen.MountId!.Value));
+            Assert.All(listed, static screen => Assert.Equal(
+                ("BookViewModel", OahuScreenState.Open), (screen.ContractName, screen.State)));
+
+            mount.Dispose();
+
+            Assert.Equal(before.Id, Assert.Single(OahuScreens.OpenScreens).MountId);
+            // It was a copy.
+            Assert.Equal(2, listed.Count);
+        }
+        finally
+        {
+            SetLoop(OahuScreens.Initializer, null);
+        }
+    }
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_Loop")]
+    private static extern void SetLoop(LoopInitializer initializer, OahuLoop? loop);
 
     // On desktop .NET the app's own initializer throws, which shows that each form reaches it.
     [Fact]

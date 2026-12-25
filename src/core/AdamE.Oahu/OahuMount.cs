@@ -67,8 +67,10 @@ public sealed class OahuMount : IDisposable
     /// close waits for a later UI pass, and <see cref="State"/> reads <see cref="OahuMountState.Closing"/> until then.
     /// If shutdown leaves no dispatcher pass to run it, call Dispose again on the UI thread after the loop ends and
     /// native calls return. Work that must follow teardown belongs in the resource given to
-    /// <see cref="Hosting.OahuExporter.CreateOwnedScreen{TScreen}"/>, which is disposed last. Cleanup failures reach
-    /// the loop's failure sink; a broken seam rule follows the loop's fault path.
+    /// <see cref="Hosting.OahuExporter.CreateOwnedScreen{TScreen}"/>, which is disposed last. A host can hold the
+    /// resource back: the Blazor host disposes it once no component shows the screen, which can be after this returns
+    /// and <see cref="State"/> reads <see cref="OahuMountState.Closed"/>. Cleanup failures reach the loop's failure sink;
+    /// a broken seam rule follows the loop's fault path.
     /// </remarks>
     public void Dispose()
     {

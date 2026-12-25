@@ -17,7 +17,7 @@ Every Oahu screen has the same six pieces. You write three of them, and Oahu sup
 | Exporter | C# code that encodes the view model's values and runs the screen's calls. | Oahu, when the C# project compiles |
 | Model | An observable Swift or Kotlin object with the contract's shape. | Oahu, during the app's build |
 | Screen | A SwiftUI view or a Compose function that reads the model. | You |
-| Host | The package for one platform, `AdamE.Oahu.iOS` or `AdamE.Oahu.Android`. It connects a view model to its screen inside a .NET app. | Oahu |
+| Host | The package for one platform: `AdamE.Oahu.iOS`, `AdamE.Oahu.Android`, or `AdamE.Oahu.Blazor` for [a browser](#in-a-browser). It connects a view model to its screen inside a .NET app. | Oahu |
 
 The exporter and the model are the two halves of the **seam**. The view model and the screen never meet directly.
 
@@ -99,7 +99,7 @@ A view model that opens child screens holds their mounts in a **scope**. The sco
 
 The package `AdamE.Oahu.Blazor` is a host for a standalone Blazor WebAssembly app. A screen there is a Razor component, which is C#, so it takes the contract as a parameter and uses the view model itself. No model is generated, and no bytes cross a seam. The view model is the same class that a phone shows.
 
-- **Reading.** A component derives from `OahuComponent` and observes the sources that its markup reads. It renders once after a delivery, however many of them changed. After a click, Blazor renders the component that handled it at once, with the values the method left. The other components follow with the delivery.
+- **Reading.** A component derives from `OahuComponent` and observes the sources that its markup reads. It renders once after a delivery, however many of them changed. After a click, Blazor renders the component that handled it at once, with the values the method left. With it Blazor renders again each child whose parameters may have changed, as one that has a view model for a parameter, and that child shows the new values too. The other components follow with the delivery.
 - **Talking back.** The component calls a contract's methods, and proposes an edit with `Edit`. What a method throws goes to the component and to Blazor, not to `OnFailure`.
 - **Showing and ending.** There is no container. The app's page gives a component its view model, or mounts one and shows it with `OahuMountView`, by its ID.
 

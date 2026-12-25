@@ -98,7 +98,13 @@ The page makes the view model and gives it to the component. Replace `Pages/Home
 }
 ```
 
-A component goes on observing the model it was given first. If a parent can replace the model, set a `@key` on the component that changes with it.
+A component cannot stop observing a source, or observe another in its place. It goes on observing the model it was given first. If a parent can replace the model, set a `@key` on the component that changes with it. Blazor then makes a new component, which observes the new model.
+
+A page with a route parameter needs the same care. When only the parameter changes, Blazor keeps the page's instance and calls `OnParametersSet`, not `OnInitialized`. So let the page hold the model and replace it in `OnParametersSet`, and let a child component with the `@key` observe it. Or [mount](#mount-a-screen) the new model there, dispose the old mount, and give `OahuMountView` the new ID. Do either only when the parameter differs from the one the page last used, because Blazor calls `OnParametersSet` for other reasons too.
+
+A component can also load its view model in `OnInitializedAsync` and call `Observe` after the `await`. If the user has left the page meanwhile, the component is closed, and `Observe` does nothing: it throws nothing, and its callback never runs. A view model created that late is the component's own to dispose, because `OnClosed` has already run. So check `Closed.IsCancellationRequested` after the `await`, and dispose a model that came too late. Do so even when the load was given `Closed`: a load can end just before the user leaves, and the code after the `await` then runs once `OnClosed` has.
+
+A layout can show a view model too. C# allows one base class, so it derives from `OahuComponent` in place of `LayoutComponentBase`, and declares the content that Blazor gives it: `[Parameter] public RenderFragment? Body { get; set; }`. Or leave the layout as it is, and put a small component that observes inside it.
 
 ## Edit text and draw a list
 
@@ -206,14 +212,14 @@ Create `ShoppingListView.razor`:
 }
 ```
 
-- **An edit is a proposal.** `@bind:get` shows what the view model holds, and `@bind:set` proposes what the user typed. The lambda is there for its `!`: Blazor gives the new text the type `string?`, though a text input gives no `null`. After the edit the input shows the text the view model settled on, here without the spaces around it.
-- **A keyed list needs `@key`.** With the row's key there, a row that moves keeps its element, and what the user typed or selected in it.
+- **An edit is a proposal.** `@bind:get` shows what the view model holds, and `@bind:set` proposes what the user typed. The lambda is there for its `!`: Blazor gives the new text the type `string?`, though a text input gives no `null`. After the edit the input shows the text the view model settled on, here without the spaces around it. Blazor proposes the text when the user leaves the field or presses Enter. To propose it at each key, add `@bind:event="oninput"`. The view model must then not trim the text, because a space at its end would go as the user types it.
+- **A keyed list needs `@key`.** With the row's key there, a row that moves keeps its element, and what the user typed or selected in it. For a long list in Blazor's `Virtualize`, pass `Items="Model.Basket.Items.ToList()"`, because it does not take the type of `Items`. Do not use its `ItemsProvider` for a keyed list: Blazor does not call it again when the component renders after a delivery.
 - **An event has no value to read**, so `Observe` takes a callback for it. The callback runs for each occurrence, and the component renders after it, and again when a callback that awaits has ended. Callbacks can overlap, so this one clears only its own message. A state or an editable can have a callback too, which runs for each later change and not for the value it has now.
 - **`Closed` is cancelled when the component leaves the page.** Give it to a contract method that takes a token and whose work is only for this component. The cancelled call ends the event handler and the callback above, and Blazor ignores the cancellation. To clean up, override `OnClosed`. A subclass must not implement `IDisposable`.
 
 ## Mount a screen
 
-A component can be given its view model as a parameter, as the counter is. A **mount** registers a view model as a screen with an ID instead. The screen is then traced and listed as open, and a view model can open child screens without knowing about Blazor. `OahuMountView` shows a mount by its ID. Create `Pages/ShoppingPage.razor`:
+A component can be given its view model as a parameter, as the counter is. A **mount** registers a view model as a screen with an ID instead. `OnTrace` then reports the screen's life, and `OahuScreens.OpenScreens` lists it until it closes, which finds a mount that was never disposed. A view model can also open child screens without knowing about Blazor. `OahuMountView` shows a mount by its ID. It observes nothing itself, so its content is a component that does. Create `Pages/ShoppingPage.razor`:
 
 ```razor
 @page "/shopping"
@@ -246,8 +252,8 @@ Open the address that `dotnet run` prints. Increment should change 41 to 42, and
 ## When something goes wrong
 
 - **A contract method that throws** when a component calls it throws an ordinary C# exception into the component. Blazor gives it to the nearest error boundary, or shows its error bar, `#blazor-error-ui`, if there is none. So it does with what a render or an `Observe` callback throws. The other components go on, and Oahu reports nothing, because the call crossed no seam. When a method returns a `Task`, await it or return it to Blazor, as `LoadUsual` above does. Otherwise nothing reports that it failed.
-- **A failure** is what closing a mount threw, such as the disposal of an object the mount owns. The app goes on, and the error bar stays hidden. Without an `OnFailure`, the host writes the exception's type to the browser's console, and not its message, which can hold the user's data. The handler above writes the whole exception.
-- **A fault** is a broken rule of Oahu, such as an `OnFailure` that throws, or an observer of the app's own, subscribed to a source, that throws. The host writes it to the console as an error, for which Blazor shows its error bar, then calls `OnFault`, and then ends the app. In a browser that ends the page's .NET runtime and not the tab: the page stays as it was drawn, and nothing in it answers until the user reloads it. So keep the `#blazor-error-ui` element of `wwwroot/index.html`, and its link to reload.
+- **A failure** is what closing a mount threw, such as the disposal of an object the mount owns, or what that disposal threw after a mount could not be created. The app goes on, and the error bar stays hidden. Without an `OnFailure`, the host writes the exception's type to the browser's console, and not its message, which can hold the user's data. The handler above writes the whole exception.
+- **A fault** is a broken rule of Oahu, such as an `OnFailure` that throws, or an observer of the app's own, subscribed to a source, that throws. The host writes it to the console as an error, for which Blazor shows its error bar, then calls `OnFault`, and then ends the app. In a browser that ends the page's .NET runtime and not the tab: the page stays as it was drawn, and nothing in it answers until the user reloads it. The C# code that raised the fault does not go on. One kind of caller does: a method that called JavaScript with `InvokeAsync` or `InvokeVoidAsync`, if that JavaScript at once called the C# that raised the fault. The method sees no exception, and runs until it returns or needs JavaScript again. So keep the `#blazor-error-ui` element of `wwwroot/index.html`, and its link to reload.
 
 `OnFault` cannot keep the app alive, and a request it starts may never be sent.
 
@@ -255,6 +261,7 @@ Open the address that `dotnet run` prints. Increment should change 41 to 42, and
 
 - **Threads.** With `WasmEnableThreads` set to `true` the build stops with [`OAHU267`](diagnostics.md#previews-the-gradle-modules-src-app-extensions-and-webassembly-threads-oahu260-to-oahu267), and the host refuses to start on the multithreaded runtime.
 - **Blazor Server and static server rendering**, where a component is not tied to one thread, and **Blazor Hybrid**. The host starts only in a browser.
+- **Component tests outside a browser.** A component that observes or mounts cannot be rendered in a component test on the desktop: it throws `PlatformNotSupportedException`. [Test the view model](getting-started-testing.md) with the test loop on the desktop, and the component in a browser.
 - **Previews.** [Preview fixtures](previews.md) are for SwiftUI and Compose, and not for Razor components.
 
-Continue with [a stack of child screens](child-screens.md#the-screen-in-blazor) or [test the counter](getting-started-testing.md) on the desktop. For the model behind these pieces, read [How Oahu fits together](concepts.md), and for the host's rules, [Architecture](architecture.md#packages).
+Continue with [a stack of child screens](child-screens.md#the-screen-in-blazor) or [test the counter](getting-started-testing.md) on the desktop. That guide tests the view model, and not a component that observes it, which needs a browser. For the model behind these pieces, read [How Oahu fits together](concepts.md), and for the host's rules, [Architecture](architecture.md#packages).

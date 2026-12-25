@@ -7,8 +7,8 @@ namespace AdamE.Oahu;
 /// when <see cref="OnFailure"/> is <see langword="null"/>, each failure to standard output. A browser shows both in its
 /// console. The text has the exception's type, the types of its inner exceptions, and the message of an exception of
 /// Oahu's own, and its description is at most 3,000 bytes and says how many inner exceptions it leaves out. For a
-/// failure the text starts with the contract and the member it came from, as <c>TasksViewModel.save failed:
-/// System.IO.IOException</c>; the exception's message stays out, as it can hold the user's data, and
+/// failure the text starts with the contract it came from, as <c>TasksViewModel failed:
+/// System.AggregateException</c>; the exception's message stays out, as it can hold the user's data, and
 /// <see cref="OnFailure"/> has it. These logs call no virtual member of an exception, such as its
 /// <see cref="Exception.Message"/>, <see cref="Exception.StackTrace"/> or <see cref="Exception.ToString"/>, because
 /// those can be the app's code and can throw or block, and format no stack trace, whose text reads the UI culture. To
@@ -21,9 +21,11 @@ namespace AdamE.Oahu;
 /// </para>
 /// <para>
 /// The loop reports trace events for screens opened through an exporter, and in this host those are the mounts of
-/// <see cref="OahuScreens.Mount{TContract}(TContract)"/>. Its failures are what closing a mount threw. A component given
-/// its view model as a parameter opens no screen, so it is not traced, and one that calls a view model's method itself
-/// receives what the method throws.
+/// <see cref="OahuScreens.Mount{TContract}(TContract)"/>. Its failures are what closing a mount threw, in an
+/// <see cref="AggregateException"/>, and what disposing threw after a mount could not be created. Neither comes from a
+/// member, so <see cref="Hosting.OahuFailure.MemberName"/> is <see langword="null"/>. A component given its view model
+/// as a parameter opens no screen, so it is not traced, and one that calls a view model's method itself receives what
+/// the method throws.
 /// </para>
 /// </remarks>
 public sealed class OahuHostOptions
@@ -34,12 +36,12 @@ public sealed class OahuHostOptions
     /// <remarks>
     /// <para>
     /// The default is not standard error, because a failure is something the app survives, and the error UI that a
-    /// Blazor page shows for standard error is the sign this host gives of a fault, after which nothing runs. Blazor shows
-    /// the same UI for an exception of a component that no error boundary caught.
+    /// Blazor page shows for standard error is the sign this host gives of a fault, which ends the app. Blazor shows the
+    /// same UI for an exception of a component that no error boundary caught.
     /// </para>
     /// <para>
     /// It runs on the browser's thread, once for each failure, and is given the failure as
-    /// <see cref="Hosting.IOahuFailureSink.ReportFailure"/> describes it, with the contract and the member it came from.
+    /// <see cref="Hosting.IOahuFailureSink.ReportFailure"/> describes it, with the contract it came from.
     /// </para>
     /// <para>
     /// It must not throw. What it throws is a fault, and ends the app through <see cref="OnFault"/>.
@@ -78,7 +80,8 @@ public sealed class OahuHostOptions
     /// <para>
     /// It runs on the browser's thread, as <see cref="Hosting.OahuLoop.OnTrace"/> describes. An event carries the
     /// contract's native name, the screen's number, its mount ID once it has one, and the time since the event before
-    /// it; no value of the view model's.
+    /// it; no value of the view model's. <see cref="OahuScreens.OpenScreens"/> lists the screens whose close has not
+    /// finished, whether or not this is set.
     /// </para>
     /// <para>
     /// It must not throw. What it throws is a fault, and ends the app through <see cref="OnFault"/>.
