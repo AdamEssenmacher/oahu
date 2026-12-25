@@ -114,7 +114,7 @@ public sealed class SwiftBuildSettingsTests : IDisposable
     [Fact]
     public void A_build_without_the_iOS_package_s_removal_is_OAHU263()
     {
-        var run = Settings("-p:_OahuIosRemovesSwiftFrameworks=", "-clp:NoSummary");
+        var run = Settings("-p:_OahuHostRemovesSwiftFrameworks=", "-clp:NoSummary");
 
         Assert.NotEqual(0, run.ExitCode);
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(run.Output, "error OAHU263: "));

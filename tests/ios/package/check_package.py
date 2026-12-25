@@ -4,12 +4,13 @@ props that give AdamE.Oahu.Build's targets the frameworks' folder, and the targe
 Swift frameworks before the SDK copies them in.
 
 It reads the package alone, so it runs on any system with Python 3. With dotnet on the path it also extracts the
-package and evaluates its props, as an app's build imports them; without dotnet it says it skipped that. A TMPDIR
-whose path holds %x or %s crashes `dotnet msbuild` itself (.NET 11 SDK), before it reads the props.
+package and evaluates its props and targets, as an app's build imports them; without dotnet it says it skipped that.
+A TMPDIR whose path holds %x or %s crashes `dotnet msbuild` itself (.NET 11 SDK), before it reads the props.
 
 Usage: python3 check_package.py PATH/TO/AdamE.Oahu.iOS.<version>.nupkg
 """
 
+import json
 import os
 import plistlib
 import re
@@ -23,6 +24,8 @@ from xml.etree import ElementTree
 MODULES = ("OahuRuntime", "OahuSwiftUI")
 PROPS = "buildTransitive/AdamE.Oahu.iOS.props"
 TARGETS = "buildTransitive/AdamE.Oahu.iOS.targets"
+# What TARGETS imports from beside itself: the part the macOS host shares.
+SHARED_TARGETS = "buildTransitive/AdamE.Oahu.Apple.targets"
 # Each XCFramework's libraries: identifier, architectures and platform variant.
 SLICES = {
     "ios-arm64": (("arm64",), None),
@@ -101,31 +104,47 @@ def check_sources(names):
     return errors
 
 
-def evaluate_props(package_path):
-    """The folder the props give an app's build, as MSBuild evaluates it from the extracted package."""
+def imports_shared_targets(targets):
+    """Whether the targets file has an Import of the file beside it, by the property that names it: the property alone
+    imports nothing."""
+    project = ElementTree.fromstring(targets)
+    return (any(element.get("Project") == "$(_OahuAppleTargets)" for element in project.iter("Import"))
+            and any(element.text == "$(MSBuildThisFileDirectory)AdamE.Oahu.Apple.targets"
+                    for element in project.iter("_OahuAppleTargets")))
+
+
+def evaluate_build_files(package_path):
+    """What the props and the targets give an app's build, as MSBuild evaluates them from the extracted package."""
     dotnet = shutil.which("dotnet")
     if dotnet is None:
-        print("Skipped evaluating the props: dotnet is not on the path.")
+        print("Skipped evaluating the props and targets: dotnet is not on the path.")
         return []
     # MSBuild runs in another folder, where a relative entry of PATH would name nothing.
     dotnet = os.path.abspath(dotnet)
-    with tempfile.TemporaryDirectory() as work:
+    with tempfile.TemporaryDirectory() as temporary:
+        # One folder down, so that the shared targets' path in the repository, three folders above the package's
+        # buildTransitive, is in this new folder too, and names nothing whatever is beside it.
+        work = os.path.join(temporary, "app")
+        os.mkdir(work)
         extracted = os.path.join(work, "package")
         with zipfile.ZipFile(package_path) as package:
             package.extractall(extracted)
         # The project and the package sit in one folder, which MSBuild runs in, so neither the command line nor the
         # Import names the temporary folder, whose path may hold characters that either would need quoted or escaped.
-        # The project has no SDK, so it imports nothing but the props: no Directory.Build.props from above the folder.
+        # The project has no SDK, so it imports nothing but the two: no Directory.Build.props from above the folder.
         with open(os.path.join(work, "app.proj"), "w") as file:
-            file.write(f'<Project><Import Project="package/{PROPS}" /></Project>')
+            file.write(f'<Project><Import Project="package/{PROPS}" /><Import Project="package/{TARGETS}" /></Project>')
         if os.path.isfile(GLOBAL_JSON):
             shutil.copy(GLOBAL_JSON, work)
-        result = subprocess.run([dotnet, "msbuild", "app.proj", "-getProperty:OahuSwiftRuntimeFolder"],
+        # Several properties are printed as JSON.
+        result = subprocess.run([dotnet, "msbuild", "app.proj", "-getProperty:OahuSwiftRuntimeFolder",
+                                 "-getProperty:_OahuHostRemovesSwiftFrameworks", "-getProperty:_OahuHostPackage"],
                                 cwd=work, capture_output=True, text=True, check=False)
         if result.returncode != 0:
-            return [f"MSBuild could not evaluate {PROPS}, and exited with {result.returncode}: "
-                    f"{result.stdout}{result.stderr}"]
-        folder = result.stdout.strip()
+            return [f"MSBuild could not evaluate {PROPS} and {TARGETS}, as an app's build does, and exited with "
+                    f"{result.returncode}: {result.stdout}{result.stderr}"]
+        properties = json.loads(result.stdout)["Properties"]
+        folder = properties["OahuSwiftRuntimeFolder"]
         expected = os.path.join(os.path.realpath(extracted), "xcframeworks") + os.sep
         if os.path.realpath(folder) + os.sep != expected or not folder.endswith(("/", "\\")):
             return [f"{PROPS} sets OahuSwiftRuntimeFolder to {folder!r}, not the package's xcframeworks folder."]
@@ -133,6 +152,13 @@ def evaluate_props(package_path):
                    if not os.path.isfile(os.path.join(folder, f"{module}.xcframework", "Info.plist"))]
         if missing:
             return [f"The folder {PROPS} gives does not hold {missing}."]
+        removes = properties["_OahuHostRemovesSwiftFrameworks"]
+        if removes != "true":
+            return [f"{TARGETS} and what it imports leave _OahuHostRemovesSwiftFrameworks {removes!r}, not 'true', so "
+                    "the build of every app with a Swift package would stop with OAHU263."]
+        host = properties["_OahuHostPackage"]
+        if host != "AdamE.Oahu.iOS":
+            return [f"{TARGETS} sets _OahuHostPackage to {host!r}, not 'AdamE.Oahu.iOS', which its messages name."]
     return []
 
 
@@ -177,8 +203,12 @@ def check(package_path):
 
         if TARGETS not in names:
             errors.append(f"Missing {TARGETS}.")
-        elif 'Name="_OahuRemoveEmbeddedSwiftFramework"' not in package.read(TARGETS).decode():
-            errors.append(f"{TARGETS} does not remove the app's copies of the Swift frameworks.")
+        elif not imports_shared_targets(package.read(TARGETS)):
+            errors.append(f"{TARGETS} does not import {SHARED_TARGETS}.")
+        if SHARED_TARGETS not in names:
+            errors.append(f"Missing {SHARED_TARGETS}.")
+        elif 'Name="_OahuRemoveEmbeddedSwiftFramework"' not in package.read(SHARED_TARGETS).decode():
+            errors.append(f"{SHARED_TARGETS} does not remove the app's copies of the Swift frameworks.")
 
         for module in MODULES:
             errors += check_framework(package, names, module, bundle_version)
@@ -192,7 +222,7 @@ def check(package_path):
         if unexpected:
             errors.append(f"Files outside the package's folders: {unexpected}")
     if not errors:
-        errors += evaluate_props(package_path)
+        errors += evaluate_build_files(package_path)
     return errors
 
 

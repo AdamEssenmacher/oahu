@@ -10,8 +10,10 @@ git init -q
 git config user.name Fixture
 git config user.email fixture@example.invalid
 ios=src/ios/AdamE.Oahu.iOS
-mkdir -p docs src/build tests/ios "$ios/buildTransitive"
+macos=src/macos/AdamE.Oahu.macOS
+mkdir -p docs src/build src/hosts/apple tests/ios "$ios/buildTransitive" "$macos/buildTransitive"
 touch docs/contracts.md src/build/input "$ios/buildTransitive/AdamE.Oahu.iOS.targets" "$ios/buildTransitive/AdamE.Oahu.iOS.props" "$ios/Host.cs"
+touch src/hosts/apple/AdamE.Oahu.Apple.targets src/hosts/apple/Host.cs "$macos/buildTransitive/AdamE.Oahu.macOS.targets"
 git add .
 git commit -qm baseline
 export BASE
@@ -33,7 +35,7 @@ selects "$BASE" MacPullRequest.slnx
 [[ $(grep -c '\.Tests.csproj' MacPullRequest.slnx) -eq $(($(grep -c '\.Tests.csproj' Oahu.slnx) - 2)) ]] ||
     { echo 'MacPullRequest.slnx does not leave out two test projects.' >&2; exit 1; }
 if grep -Eq 'Build\.Integration\.Tests|Analyzers\.Tests' MacPullRequest.slnx; then exit 1; fi
-mkdir -p src/macos tests/macos
+mkdir -p tests/macos
 touch src/macos/Host.cs tests/macos/run-smoke.sh
 git add src/macos tests/macos
 git commit -qm macos
@@ -41,13 +43,16 @@ selects HEAD^1 MacPullRequest.slnx
 echo changed > docs/contracts.md
 git commit -qam contracts
 selects HEAD^1 Oahu.slnx
-# Of src/ios, the build integration tests read the targets alone.
-echo changed | tee "$ios/buildTransitive/AdamE.Oahu.iOS.props" > "$ios/Host.cs"
-git commit -qam ios
+# Of the Apple hosts, the build integration tests read the targets alone.
+echo changed | tee "$ios/buildTransitive/AdamE.Oahu.iOS.props" src/hosts/apple/Host.cs > "$ios/Host.cs"
+git commit -qam hosts
 selects HEAD^1 MacPullRequest.slnx
-echo changed > "$ios/buildTransitive/AdamE.Oahu.iOS.targets"
-git commit -qam targets
-selects HEAD^1 Oahu.slnx
+for targets in "$ios/buildTransitive/AdamE.Oahu.iOS.targets" "$macos/buildTransitive/AdamE.Oahu.macOS.targets" \
+    src/hosts/apple/AdamE.Oahu.Apple.targets; do
+    echo changed > "$targets"
+    git commit -qam "$targets"
+    selects HEAD^1 Oahu.slnx
+done
 git mv src/build/input tests/ios/input
 git commit -qm moved
 selects HEAD^1 Oahu.slnx

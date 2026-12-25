@@ -1,0 +1,16 @@
+<Project>
+    <!--
+        AdamE.Oahu.Apple.targets, which AdamE.Oahu.iOS shares, checks and removes the app's copies of the Swift
+        frameworks, and says why the targets are in the host package.
+    -->
+    <PropertyGroup>
+        <_OahuHostPackage>AdamE.Oahu.macOS</_OahuHostPackage>
+    </PropertyGroup>
+
+    <!-- Beside this file in the package, and in src/hosts/apple in the repository. -->
+    <PropertyGroup>
+        <_OahuAppleTargets>$(MSBuildThisFileDirectory)AdamE.Oahu.Apple.targets</_OahuAppleTargets>
+        <_OahuAppleTargets Condition="!Exists('$(_OahuAppleTargets)')">$(MSBuildThisFileDirectory)../../../hosts/apple/AdamE.Oahu.Apple.targets</_OahuAppleTargets>
+    </PropertyGroup>
+    <Import Project="$(_OahuAppleTargets)" />
+</Project>
