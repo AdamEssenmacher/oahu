@@ -297,8 +297,13 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     /// <remarks>
     /// <para>
     /// Use it in place of <see cref="Observe{T}(IOahuState{T})"/> when the component must do something as the state
-    /// changes, and not only show it, such as move the focus, announce the value or start a timer. Call it in
+    /// changes, and not only show it, such as announce the value or start a timer. Call it in
     /// <see cref="ComponentBase.OnInitialized"/>, once for each source.
+    /// </para>
+    /// <para>
+    /// The callback runs before the component renders, so an element that the change brings in does not exist yet. To
+    /// focus one, set a flag in the callback and call <c>FocusAsync</c> in
+    /// <see cref="ComponentBase.OnAfterRenderAsync"/>.
     /// </para>
     /// <para>
     /// The callback does not run for the value the state has when the component starts observing it: read
