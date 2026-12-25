@@ -432,6 +432,41 @@ public sealed class MountViewTests : IDisposable
         Assert.Empty(_failures);
     }
 
+    // Each scope waits for every one begun after it, so the oldest waits through all the others. What owns no scope waits
+    // for nothing.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Many_mounts_closed_oldest_first_are_disposed_newest_first_only_if_they_own_scopes(bool ownsScopes)
+    {
+        string[] titles = [.. Enumerable.Range(1, 200).Select(static number => $"Book {number}")];
+        OahuMount[] mounts = [.. titles.Select(title => ownsScopes ? MountScopedBook(title) : MountBook(title))];
+        var isShown = true;
+        var page = new Page
+        {
+            Content = builder =>
+            {
+                if (!isShown)
+                    return;
+                foreach (var mount in mounts)
+                    AddView(builder, mount.Id);
+            },
+        };
+        _harness.Show(page);
+        isShown = false;
+        page.Render();
+        Taken();
+
+        foreach (var mount in mounts)
+            mount.Dispose();
+        Assert.Empty(Taken());
+        _harness.Pump.RunAll();
+
+        var disposed = titles.Select(static title => $"disposed {title}");
+        Assert.Equal(ownsScopes ? disposed.Reverse() : disposed, Taken());
+        Assert.Empty(_failures);
+    }
+
     // As docs/child-screens.md shows a path of mixed contracts. Two siblings with one key would throw at the second
     // render.
     [Fact]
@@ -697,6 +732,13 @@ public sealed class MountViewTests : IDisposable
         var book = _books[title] = new LoggedBook(title, _log);
         return Mounts.Mount<IBookViewModel>(book, new LoggedResource(title, _log, failure));
     }
+
+    private OahuMount MountScopedBook(string title) =>
+        Mounts.Mount<IBookViewModel>(scope =>
+        {
+            scope.Add(new LoggedResource(title, _log));
+            return new LoggedBook(title, _log);
+        });
 
     private OahuMount MountLibrary() =>
         Mounts.Mount<ILibraryViewModel>(scope => new Library(scope, title => MountBook(title)));
