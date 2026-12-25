@@ -76,6 +76,22 @@ public static class OahuScreens
     }
 
     /// <summary>
+    /// The screens this host opened whose close has not finished, in the order they opened: to find a mount that was
+    /// never disposed. Empty before <see cref="Initialize()"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The screens of this host are the mounts of <see cref="Mount{TContract}(TContract)"/>. The list is a copy, made at
+    /// the call, as <see cref="OahuLoop.OpenScreens"/> describes. Reading it does not create the loop.
+    /// </para>
+    /// <para>
+    /// A mount leaves the list as its close ends. A component can still show its view model then, and what the mount
+    /// owns can still wait to be disposed.
+    /// </para>
+    /// </remarks>
+    public static IReadOnlyList<OahuOpenScreen> OpenScreens => s_initializer.Loop?.OpenScreens ?? [];
+
+    /// <summary>
     /// Registers a view model as a mount, which a component shows with
     /// <see cref="OahuMountView{TContract}"/>.
     /// </summary>
@@ -90,7 +106,7 @@ public static class OahuScreens
     /// <para>
     /// Razor components read the view model itself, so no native screen is behind the mount: nothing subscribes to the
     /// view model or calls it through the exporter. It is a screen of the loop all the same, listed in
-    /// <see cref="Hosting.OahuLoop.OpenScreens"/> and traced by <see cref="OahuHostOptions.OnTrace"/>.
+    /// <see cref="OpenScreens"/> and traced by <see cref="OahuHostOptions.OnTrace"/>.
     /// </para>
     /// <para>
     /// Disposing the mount removes the ID, so that no new mount view finds the view model, and disposes the exporter. A

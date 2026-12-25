@@ -19,6 +19,7 @@ The app uses only the public API of the core and the host. Its first page runs t
 - Several changes before the turn are one delivery, and two sources deliver in the order they first changed.
 - A change made in a delivery turn is delivered after its observer returns. Posted work runs in the order it was posted, and work posted during a drain waits for the next drain.
 - A change made after `Task.Yield`, `Task.Delay`, an `HttpClient` fetch, or work on the thread pool awaited without a context is delivered and raises no fault.
+- `OahuScreens.OpenScreens` is empty before `Initialize`, lists a mount while it is open, and no longer lists it after its close.
 - The default `OnFailure` writes a failing method to the console as a plain log, not as an error, and the app goes on. `#blazor-error-ui`, Blazor's error banner, stays hidden: the host leaves it for a fault, and Blazor shows it for an exception that nothing handled.
 
 The page also writes each probe's name to the console before it runs it, so a probe that ends the app, or never gives the browser's one thread back, is named. The driver fails if a probe fails, if the app ends or stops answering within two minutes, or if the probe page has any page error or console error.

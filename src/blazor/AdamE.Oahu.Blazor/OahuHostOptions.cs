@@ -78,7 +78,8 @@ public sealed class OahuHostOptions
     /// <para>
     /// It runs on the browser's thread, as <see cref="Hosting.OahuLoop.OnTrace"/> describes. An event carries the
     /// contract's native name, the screen's number, its mount ID once it has one, and the time since the event before
-    /// it; no value of the view model's.
+    /// it; no value of the view model's. <see cref="OahuScreens.OpenScreens"/> lists the screens whose close has not
+    /// finished, whether or not this is set.
     /// </para>
     /// <para>
     /// It must not throw. What it throws is a fault, and ends the app through <see cref="OnFault"/>.
