@@ -25,11 +25,11 @@ enum Cases {
     /// A case per control: `body` gets a session with a screen of the control, not yet focused.
     private static func each(
         _ what: String, _ promise: String, _ form: Form, _ answer: Answer, title: String = "", styled: Bool = false,
-        in controls: [Control] = Control.allCases, _ body: @escaping @MainActor (Session) async throws -> Void
+        other: Bool = false, in controls: [Control] = Control.allCases, _ body: @escaping @MainActor (Session) async throws -> Void
     ) -> [Case] {
         controls.map { control in
             Case(name: "\(form.rawValue)/\(what)/\(control.rawValue)", promise: promise) { active in
-                let session = try await Session(control, form, answer, title: title, styled: styled, active: active)
+                let session = try await Session(control, form, answer, title: title, styled: styled, other: other, active: active)
                 defer { session.close() }
                 Reports.shared.window = session.window
                 try await body(session)
@@ -61,6 +61,22 @@ enum Cases {
             session.commit("日")
             try await session.expect("日")
         },
+        // The settled value of a key is shown before the composition that follows it begins, and nothing marked is
+        // proposed.
+        each(
+            "composition-after-an-uppercased-key", "2, 4", .settled, .uppercase, title: "GH",
+            in: Control.allCases.filter(\.composes)
+        ) { session in
+            try await session.focus(caret: 1)
+            try await session.type("a", .slowly)
+            session.mark("に")
+            try await session.stays("the marked text に in \"GAにH\"") {
+                session.shown == "GAにH" && session.window.editing?.hasMarkedText() == true && session.title == "GAH"
+            }
+            session.commit("日")
+            try await session.expect("GA日H", caret: 3)
+            try session.expectProposals(["GaH", "GA日H"])
+        },
         // Promise 2: a changed or refused edit shows the settled value while editing.
         each("uppercased", "2", .settled, .uppercase) { session in
             try await session.focus()
@@ -90,6 +106,87 @@ enum Cases {
             try await session.wait("the control without focus shows \"A\"", until: shows)
             try await session.stays("the control without focus shows \"A\"", shows)
         },
+        // Promise 2, the caret: it keeps its place in the text the view model did not change.
+        each("uppercased-in-the-middle", "2", .settled, .uppercase, title: "AC") { session in
+            try await session.focus(caret: 1)
+            try await session.type("b", .slowly)
+            try await session.expect("ABC", caret: 2)
+        },
+        each("refused-in-the-middle", "2", .settled, .refuseDigits, title: "ab") { session in
+            try await session.focus(caret: 1)
+            try await session.type("1", .slowly)
+            try await session.expect("ab", caret: 1)
+        },
+        each("refused-backspace-in-the-middle", "2", .settled, .refuseDeletions, title: "abcd") { session in
+            try await session.focus(caret: 2)
+            try await session.type(String(Session.backspace), .slowly)
+            try await session.expect("abcd", caret: 2)
+        },
+        each("cut-at-the-end", "2", .settled, .cutToFive, title: "abcde") { session in
+            try await session.focus(caret: 2)
+            try await session.type("f", .slowly)
+            try await session.expect("abfcd", caret: 3)
+        },
+        each("dollar-added", "2", .settled, .dollar) { session in
+            try await session.focus()
+            try await session.type("1", .slowly)
+            try await session.expect("$1")
+            try await session.type("2", .slowly)
+            try await session.expect("$12")
+        },
+        each("dollar-added-before-the-caret", "2", .settled, .dollar) { session in
+            try await session.focus()
+            try session.send("1")
+            try session.send("3")
+            session.moveCaret(to: 1)
+            try await session.expect("$13", caret: 2)
+            try await session.type("2", .slowly)
+            try await session.expect("$123", caret: 3)
+        },
+        each("selection-kept", "2", .settled, .uppercase, title: "ACD") { session in
+            try await session.focus(caret: 1)
+            try session.send("b")
+            session.select(1..<3)
+            try await session.expect("ABCD", selected: 1..<3)
+        },
+        // Return selects the text of a control of one line, before the settled value of the key is written.
+        each(
+            "return-inside-a-hold", "2", .settled, .uppercase, title: "AB",
+            in: Control.allCases.filter(\.selectsOnReturn)
+        ) { session in
+            try await session.focus()
+            try session.send("c")
+            try session.send(Session.enter)
+            try await session.expect("ABC", selected: 0..<3)
+            try await session.type("d", .slowly)
+            try await session.expect("D")
+        },
+        // The "$" the view model adds before the selection is not in it, as the user did not select it.
+        each(
+            "return-inside-a-hold-dollar-added", "2", .settled, .dollar,
+            in: Control.allCases.filter(\.selectsOnReturn)
+        ) { session in
+            try await session.focus()
+            try session.send("1")
+            try session.send(Session.enter)
+            try await session.expect("$1", selected: 1..<2)
+        },
+        // Two fields of a window are edited by one text view.
+        each(
+            "left-for-another-field-inside-a-hold", "2", .settled, .uppercase, title: "AC", other: true, in: [.field]
+        ) { session in
+            session.exporter.setSubtitle("OTHER")
+            try await session.focus(caret: 1)
+            try session.send("b")
+            session.window.makeFirstResponder(session.window.input(session.control, other: true))
+            session.select(1..<3)
+            let holds = {
+                session.title == "ABC" && session.window.input(session.control)?.text == "ABC"
+                    && session.shown == "OTHER" && session.selection == NSRange(1..<3)
+            }
+            try await session.wait("the field left shows \"ABC\", and the other keeps its selection", until: holds)
+            try await session.stays("the field left shows \"ABC\", and the other keeps its selection", holds)
+        },
         // Promise 2 under fast typing: no letter is lost with a refused digit.
         each("refused-in-one-turn", "2", .settled, .refuseDigits) { session in
             try await session.focus()
@@ -110,6 +207,35 @@ enum Cases {
             try await session.focus()
             try await session.type("abcdefgh", .apart(.milliseconds(5)))
             try await session.expect("ABCDEFGH")
+        },
+        each("uppercased-in-the-middle-5-ms-apart", "2", .settled, .uppercase, title: "GH") { session in
+            try await session.focus(caret: 1)
+            try await session.type("abcdefgh", .apart(.milliseconds(5)))
+            try await session.expect("GABCDEFGHH", caret: 9)
+        },
+        each("refused-in-the-middle-5-ms-apart", "2", .settled, .refuseDigits, title: "gh") { session in
+            try await session.focus(caret: 1)
+            try await session.type("1a2b3c4d", .apart(.milliseconds(5)))
+            try await session.expect("gabcdh", caret: 5)
+        },
+        // A key that comes while the control still shows the text a release took from it is a change of that text.
+        each("a-key-as-a-refusal-is-released", "2", .settled, .refuseDigits, title: "gh") { session in
+            try await session.focus(caret: 1)
+            try await session.type("a1", thenAsTheReleaseIsMade: "b")
+            try await session.expect("gabh", caret: 3)
+            try session.expectProposals(["gah", "ga1h", "gabh"])
+        },
+        each("a-key-as-an-uppercased-text-is-released", "2", .settled, .uppercase, title: "GH") { session in
+            try await session.focus(caret: 1)
+            try await session.type("a", thenAsTheReleaseIsMade: "b")
+            try await session.expect("GABH", caret: 3)
+            try session.expectProposals(["GaH", "GAbH"])
+        },
+        each("a-key-as-a-refusal-is-written", "2", .settled, .refuseDigits, title: "gh") { session in
+            try await session.focus(caret: 1)
+            try await session.type("a1", thenAsTheValueIsWritten: "b")
+            try await session.expect("gabh", caret: 3)
+            try session.expectProposals(["gah", "ga1h", "gabh"])
         },
         // Promise 3: a change of the view model shows while editing, and typing goes on from it.
         each("changed-by-the-view-model", "3", .settled, .accept) { session in
