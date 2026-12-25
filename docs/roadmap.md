@@ -96,7 +96,7 @@ The Kotlin runtime, the Kotlin emitter and the Android host build on the shared 
 
 These milestones add a host for a standalone, single-threaded Blazor WebAssembly app on .NET 11. A Razor component is C#, so it reads a view model's contract interfaces directly: there is no generated model, no wire format and no exporter between a component and the view model. The host supplies the loop of the browser's thread, a component base that renders when the view model changes, and mounts for child screens. The view models an app shows on iOS and Android can then be shown in a browser too. These milestones are planned in small pull requests the same way.
 
-The work lands on the `blazor-host` branch, which follows `main`. Until that branch merges to `main`, a checked box in this section means the work is merged to `blazor-host`.
+The host is on `main`. Its package, `AdamE.Oahu.Blazor`, is not published until the preview that milestone 29 names.
 
 - [x] **25. Blazor loop host.** The loop of the browser's thread; `OahuScreens.Initialize` and the host's options for failures, faults and tracing; a dispatcher that never runs posted work inside the call that posted it, and runs it in the order posted, in batches. Work posted during a batch waits for the next one, and batches can share one task of the browser's event loop, so a post does not by itself yield to the browser. A fault ends the .NET runtime, as it ends the process on a phone. The host refuses a threaded WebAssembly runtime when it starts. Tests of the dispatcher and the loop that need no browser.
 
