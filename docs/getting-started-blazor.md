@@ -104,6 +104,8 @@ A page with a route parameter needs the same care. When only the parameter chang
 
 A component can also load its view model in `OnInitializedAsync` and call `Observe` after the `await`. If the user has left the page meanwhile, the component is closed, and `Observe` does nothing: it throws nothing, and its callback never runs. A view model created that late is the component's own to dispose, because `OnClosed` has already run. So check `Closed.IsCancellationRequested` after the `await`, or pass `Closed` to the load.
 
+A layout can show a view model too. C# allows one base class, so it derives from `OahuComponent` in place of `LayoutComponentBase`, and declares the content that Blazor gives it: `[Parameter] public RenderFragment? Body { get; set; }`. Or leave the layout as it is, and put a small component that observes inside it.
+
 ## Edit text and draw a list
 
 The second screen has an editable, a keyed list, an event and a method that can be cancelled. Create `Contracts/ShoppingList.cs`:
@@ -210,8 +212,8 @@ Create `ShoppingListView.razor`:
 }
 ```
 
-- **An edit is a proposal.** `@bind:get` shows what the view model holds, and `@bind:set` proposes what the user typed. The lambda is there for its `!`: Blazor gives the new text the type `string?`, though a text input gives no `null`. After the edit the input shows the text the view model settled on, here without the spaces around it.
-- **A keyed list needs `@key`.** With the row's key there, a row that moves keeps its element, and what the user typed or selected in it.
+- **An edit is a proposal.** `@bind:get` shows what the view model holds, and `@bind:set` proposes what the user typed. The lambda is there for its `!`: Blazor gives the new text the type `string?`, though a text input gives no `null`. After the edit the input shows the text the view model settled on, here without the spaces around it. Blazor proposes the text when the user leaves the field or presses Enter. To propose it at each key, add `@bind:event="oninput"`. The view model must then not trim the text, because a space at its end would go as the user types it.
+- **A keyed list needs `@key`.** With the row's key there, a row that moves keeps its element, and what the user typed or selected in it. For a long list in Blazor's `Virtualize`, pass `Items="Model.Basket.Items.ToList()"`, because it does not take the type of `Items`. Do not use its `ItemsProvider` for a keyed list: Blazor does not call it again when the component renders after a delivery.
 - **An event has no value to read**, so `Observe` takes a callback for it. The callback runs for each occurrence, and the component renders after it, and again when a callback that awaits has ended. Callbacks can overlap, so this one clears only its own message. A state or an editable can have a callback too, which runs for each later change and not for the value it has now.
 - **`Closed` is cancelled when the component leaves the page.** Give it to a contract method that takes a token and whose work is only for this component. The cancelled call ends the event handler and the callback above, and Blazor ignores the cancellation. To clean up, override `OnClosed`. A subclass must not implement `IDisposable`.
 
