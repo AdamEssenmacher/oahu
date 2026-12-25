@@ -98,7 +98,9 @@ The page makes the view model and gives it to the component. Replace `Pages/Home
 }
 ```
 
-A component goes on observing the model it was given first. If a parent can replace the model, set a `@key` on the component that changes with it.
+A component cannot stop observing a source, or observe another in its place. It goes on observing the model it was given first. If a parent can replace the model, set a `@key` on the component that changes with it. Blazor then makes a new component, which observes the new model.
+
+A page with a route parameter needs the same care. When only the parameter changes, Blazor keeps the page's instance and calls `OnParametersSet`, not `OnInitialized`. So let the page hold the model and replace it in `OnParametersSet`, and let a child component with the `@key` observe it. Or [mount](#mount-a-screen) the new model there, dispose the old mount, and give `OahuMountView` the new ID.
 
 A component can also load its view model in `OnInitializedAsync` and call `Observe` after the `await`. If the user has left the page meanwhile, the component is closed, and `Observe` does nothing: it throws nothing, and its callback never runs. A view model created that late is the component's own to dispose, because `OnClosed` has already run. So check `Closed.IsCancellationRequested` after the `await`, or pass `Closed` to the load.
 
