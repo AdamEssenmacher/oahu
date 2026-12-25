@@ -90,6 +90,8 @@ jq -c --argjson pid "${BASH_REMATCH[1]}" --arg subsystem "${BASH_REMATCH[2]}" --
 echo '{"count":1,"finished":1}'
 STANDIN
 chmod +x "$app/Contents/MacOS/stand-in" "$work/log"
+# Only the runs that name these have them.
+unset KILLED_AFTER STAND_IN_LOG_MODE
 export STAND_IN_PID="$work/pid" STAND_IN_LOG="$work/entries" STAND_IN_READS="$work/reads" SMOKE_LOG_COMMAND="$work/log"
 
 # Runs the runner with the arguments after the first three, and expects the exit status and, in its output, the text.
@@ -203,7 +205,7 @@ SMOKE_LOG_WAIT_SECONDS=2 expect 'a stop logged without its file and line number'
 expect 'a logged stop that is not printed' 1 "printed the line '$stop' 0 times, not once (signal 6)." --logs-its-stop "$app" "$stop" stop-unprinted
 expect 'a logged stop printed twice' 1 "printed the line '$stop' 2 times, not once (signal 6)." --logs-its-stop "$app" "$stop" stop-twice
 expect 'a logged stop and an exit' 1 'no signal ended it (exit 134).' --logs-its-stop "$app" "$stop" stop-exits
-STAND_IN_LOG_MODE=fail expect 'a log that cannot be read' 1 'the unified log could not be read (exit 77, with a limit of 300 seconds).' \
+SMOKE_TIMEOUT_SECONDS='' STAND_IN_LOG_MODE=fail expect 'a log that cannot be read' 1 'the unified log could not be read (exit 77, with a limit of 300 seconds).' \
     --logs-its-stop "$app" "$stop" stop
 # The app must end within this limit too, so it is longer than the others.
 KILLED_AFTER=15 STAND_IN_LOG_MODE=hang expect_killed 'a log read that does not end' 1 'the unified log could not be read (timeout, with a limit of 15 seconds).' \
