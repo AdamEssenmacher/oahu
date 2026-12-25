@@ -756,9 +756,10 @@ jobs:
 
       # The two Swift packages and the script that builds them, in src/swift/, and that script's test; the host, the
       # source it shares with other hosts, the core, whose project the frameworks' version is read from, and the
-      # generator; the smoke app, and the checks and Swift fixture it takes from the iOS smoke app's folder; what
-      # selects the Xcode and the project it reads the Xcode's version from; the SDK, the package sources, the settings,
-      # package versions and code style every project takes, this workflow and the script that decides on main.
+      # generator; the smoke app with its runner, and the checks and Swift fixture it takes from the iOS smoke app's
+      # folder; what selects the Xcode and the project it reads the Xcode's version from; the SDK, the package sources,
+      # the settings, package versions and code style every project takes, this workflow and the script that decides on
+      # main. The text-editing harness, beside the smoke app, has a job of its own.
       - name: Compare the changed paths with the macOS job's inputs
         id: paths
         env:
@@ -773,7 +774,9 @@ jobs:
             src/hosts/
             src/core/
             src/analyzers/
-            tests/macos/
+            tests/macos/AdamE.Oahu.macOS.Smoke/
+            tests/macos/run-smoke.sh
+            tests/macos/test-run-smoke.sh
             tests/ios/AdamE.Oahu.iOS.Smoke/Fixture.cs
             tests/ios/AdamE.Oahu.iOS.Smoke/PortChecks.cs
             tests/ios/AdamE.Oahu.iOS.Smoke/HostLoopChecks.cs
@@ -1274,6 +1277,111 @@ jobs:
       - uses: ./.github/actions/text-editing
         with:
           pick: newest
+
+  # The macOS text-editing harness runs on main as the text-editing UI tests do, and also on a pull request that is not
+  # a draft, as the macOS host job does: its legs are short, and need no simulator.
+  macos-text-editing-changes:
+    name: Decide whether the macOS text-editing harness runs
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    # To read the jobs of earlier runs on main.
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.paths.outputs.run }}
+    steps:
+      # A pull request's checkout is its merge commit, whose first parent is the base branch's tip.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      # The two Swift packages, the harness, the file it links from the iOS harness, the script that runs an app, this
+      # workflow and the script that decides on main.
+      - name: Compare the changed paths with the harness's inputs
+        id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+          REPOSITORY: ${{ github.repository }}
+          JOB: 'Test text editing on macOS '
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          inputs=(
+            src/swift/
+            tests/macos/TextEditing/
+            tests/swift/TextEditing/TextEditing/Note.swift
+            tests/macos/run-smoke.sh
+            .github/workflows/ci.yml
+            tests/ci/
+          )
+          if [ "$EVENT" != pull_request ]; then
+            bash tests/ci/changed-on-main.sh "$EVENT" "$REPOSITORY" "$JOB" "${inputs[@]}" >> "$GITHUB_OUTPUT"
+            exit
+          fi
+          # As the step "Decide whether the Swift steps run" compares them.
+          matched=$(git --literal-pathspecs diff --name-only --no-renames HEAD^1 HEAD -- "${inputs[@]}")
+          if [ -n "$matched" ]; then
+            printf 'The pull request changes:\n%s\n' "$matched"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "The pull request changes none of the harness's inputs."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # The harness types into SwiftUI's text controls by posting key events to itself, on each macOS a hosted image has.
+  # None has macOS 14, the deployment target. Xcode 26.3 is the newest on macos-15, whose default is 16.4; the other
+  # images' defaults are used.
+  macos-text-editing:
+    name: Test text editing on macOS ${{ matrix.macos }}
+    needs: macos-text-editing-changes
+    if: needs.macos-text-editing-changes.outputs.run == 'true'
+    concurrency:
+      group: ci-macos-text-editing-${{ matrix.macos }}-${{ github.workflow == 'CI' && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && 'main' || github.run_id }}
+      cancel-in-progress: false
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - macos: "15"
+            runner: macos-15
+            xcode: /Applications/Xcode_26.3.app
+          - macos: "26"
+            runner: macos-26
+            xcode: ""
+          - macos: "27"
+            runner: xcode-27
+            xcode: ""
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode
+        if: matrix.xcode != ''
+        env:
+          XCODE: ${{ matrix.xcode }}
+        run: sudo xcode-select -s "$XCODE/Contents/Developer"
+
+      # A leg named for another macOS than its image's would record its measurements under the wrong version.
+      - name: Check the versions of macOS and Xcode
+        env:
+          MACOS: ${{ matrix.macos }}
+        run: |
+          sw_vers
+          xcodebuild -version
+          if [[ $(sw_vers -productVersion) != "$MACOS".* ]]; then
+            echo "::error::The image does not have macOS $MACOS."
+            exit 1
+          fi
+
+      # The cases with the app not active and active, then the measurements, which check nothing.
+      # tests/macos/TextEditing/README.md says what each is.
+      - name: Build and run the macOS text-editing harness
+        run: bash tests/macos/TextEditing/run.sh --active "$RUNNER_TEMP/text-editing"
 
   format-and-pack:
     name: Format and pack
