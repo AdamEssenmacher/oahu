@@ -95,8 +95,9 @@ namespace AdamE.Oahu;
 /// <see cref="ComponentBase.OnInitializedAsync"/> awaits, as when the user has opened another page. The code after the
 /// <see langword="await"/> still runs. A closed component observes nothing: every <c>Observe</c> then returns without
 /// subscribing, and its callback never runs. A view model created that late is the component's own to dispose, because
-/// <see cref="OnClosed"/> has already run. So check <see cref="Closed"/> after the <see langword="await"/>, or pass it
-/// to the load:
+/// <see cref="OnClosed"/> has already run. So check <see cref="Closed"/> after the <see langword="await"/> and dispose
+/// a model that came too late. Do so even when the load was given <see cref="Closed"/>: a load can end just before the
+/// user leaves, and the code after the <see langword="await"/> then runs once <see cref="OnClosed"/> has.
 /// </para>
 /// <code>
 /// protected override async Task OnInitializedAsync()
