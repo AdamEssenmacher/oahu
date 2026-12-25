@@ -83,6 +83,20 @@ public sealed class KeyedCache<T>
         Send(changes);
     }
 
+    /// <summary>Ends every open connection with an error, on the calling thread.</summary>
+    public void Fail(Exception error)
+    {
+        IObserver<IReadOnlyList<Change<T>>>[] connections;
+        lock (_gate)
+        {
+            connections = [.. _connections];
+            _connections.Clear();
+        }
+
+        foreach (var connection in connections)
+            connection.OnError(error);
+    }
+
     public IObservable<IReadOnlyList<Change<T>>> Connect() => new Connection(this);
 
     private void Send(List<Change<T>> changes)

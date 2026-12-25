@@ -45,7 +45,9 @@ public interface IOahuFaultSink
     /// </remarks>
     /// <param name="cause">
     /// The fault: an <see cref="OahuFaultException"/> for a rule the loop checks, or the exception that broke a rule,
-    /// such as one thrown by an observer, with the stack trace from where it was raised.
+    /// such as one thrown by an observer, with the stack trace from where it was raised; or the exception that code
+    /// outside Oahu reported through a source, as with <see cref="StateSource{T}.ReportFault"/>, as it was given, which
+    /// has no stack trace if it was never thrown.
     /// </param>
     void HandleFatalFault(Exception cause) => OahuLoop.EndProcess(cause);
 }

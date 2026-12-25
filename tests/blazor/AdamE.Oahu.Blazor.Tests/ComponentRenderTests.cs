@@ -388,7 +388,7 @@ public sealed class ComponentRenderTests
         var value = 0;
         var renders = true;
         var asked = 0;
-        var state = OahuState.FromNotification(() => value, static _ => new Observer(static () => { }));
+        var state = OahuState.FromNotification(() => value, static (_, _) => new Observer(static () => { }));
         var script = new Script
         {
             OnInitialized = component => component.ObserveState(state),
@@ -446,7 +446,7 @@ public sealed class ComponentRenderTests
     {
         using var harness = new ComponentHarness();
         var value = 0;
-        var differing = OahuState.FromNotification(() => value, static _ => new Observer(static () => { }));
+        var differing = OahuState.FromNotification(() => value, static (_, _) => new Observer(static () => { }));
         var list = new KeyedListSource<Row>();
         var script = new Script
         {
@@ -477,7 +477,7 @@ public sealed class ComponentRenderTests
     {
         using var harness = new ComponentHarness();
         var value = 0;
-        var differing = OahuState.FromNotification(() => value, static _ => new Observer(static () => { }));
+        var differing = OahuState.FromNotification(() => value, static (_, _) => new Observer(static () => { }));
         var list = new KeyedListSource<Row>();
         var script = new Script
         {
@@ -509,7 +509,7 @@ public sealed class ComponentRenderTests
         using var harness = new ComponentHarness();
         var steps = new List<string>();
         var state = OahuState.FromNotification(
-            static () => new object(), static _ => new Observer(static () => { }));
+            static () => new object(), static (_, _) => new Observer(static () => { }));
         var script = new Script
         {
             OnInitialized = component => component.ObserveState(state),
@@ -563,7 +563,7 @@ public sealed class ComponentRenderTests
     {
         using var harness = new ComponentHarness();
         var value = 0;
-        var state = OahuState.FromNotification(() => value, static _ => new Observer(static () => { }));
+        var state = OahuState.FromNotification(() => value, static (_, _) => new Observer(static () => { }));
         var script = Observing(state);
         harness.Show(script);
 
@@ -584,7 +584,7 @@ public sealed class ComponentRenderTests
         Action? signal = null;
         var state = OahuState.FromNotification(
             static () => new object(),
-            given =>
+            (given, _) =>
             {
                 signal = given;
                 return new Observer(static () => { });
@@ -626,7 +626,7 @@ public sealed class ComponentRenderTests
                     Throw();
                 return new Compared(Throw);
             },
-            static _ => new Observer(static () => { }));
+            static (_, _) => new Observer(static () => { }));
         var undone = new StateSource<int>(0);
         var script = new Script
         {
@@ -1230,7 +1230,7 @@ public sealed class ComponentRenderTests
     private static IOahuState<int> FailingState(ComponentHarness harness, Func<bool> fails) =>
         OahuState.FromNotification(
             () => fails() && harness.Unhandled.Count < 100 ? throw new ArithmeticException() : 0,
-            static _ => new Observer(static () => { }));
+            static (_, _) => new Observer(static () => { }));
 
     private static Script Observing(IOahuState<int> state) => new()
     {
