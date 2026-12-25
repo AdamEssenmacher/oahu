@@ -65,13 +65,21 @@ namespace AdamE.Oahu;
 /// usual.
 /// </para>
 /// <para>
-/// <b>When the parent changes the model.</b> The component goes on observing the sources it was given first, whatever
-/// its parameters become. So a parent that can replace the model must set a <c>@key</c> where it uses the component, and
-/// the key must change whenever the model instance is replaced. Blazor then disposes the component and creates a new one.
+/// <b>When the parent changes the model.</b> A component cannot stop observing a source, or observe another in its
+/// place. It goes on observing the sources it was given first, whatever its parameters become. So a parent that can
+/// replace the model must set a <c>@key</c> where it uses the component, and the key must change whenever the model
+/// instance is replaced. Blazor then disposes the component and creates a new one.
 /// Blazor compares keys with <see cref="object.Equals(object)"/>, so the model itself is such a key, as in
 /// <c>&lt;TaskList @key="model" Model="model" /&gt;</c>, only if no two instances are equal, which holds for a class that
 /// does not define its own equality. If two can be equal, as with a record or a model that compares by ID, use a key that
 /// does change, such as a counter that the parent raises each time it replaces the model.
+/// </para>
+/// <para>
+/// <b>When a route parameter changes.</b> Blazor keeps the instance of a routed page when only a route parameter
+/// changes. So a page whose model depends on the parameter does not observe the model itself. It holds the model,
+/// replaces it in <see cref="ComponentBase.OnParametersSet"/>, and shows it with a child component that has the
+/// <c>@key</c> and observes it. Or it replaces a mount there, and gives <see cref="OahuMountView{TContract}"/> the new
+/// ID.
 /// </para>
 /// <para>
 /// <b>When it closes.</b> Blazor disposes the component when its parent no longer renders it. The component first stops
