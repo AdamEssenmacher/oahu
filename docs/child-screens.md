@@ -109,7 +109,7 @@ Navigation 3's `NavDisplay` can draw the same path. Its back stack may not be em
 
 ## The screen in Blazor
 
-A component observes the path and puts a mount view for each ID on the page. The content of the mount view is the app's own component for a book, which takes the book as a parameter:
+A component observes the path and puts a mount view for each ID on the page. The content of the mount view is the app's own component for a book, which takes the book as a parameter. The mount view observes nothing. So `BookView` must derive from `OahuComponent` and observe the book's title, as this component observes the path. A title read in markup directly inside the mount view would go on showing the old value after a change:
 
 ```razor
 @inherits OahuComponent

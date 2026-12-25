@@ -217,7 +217,7 @@ Create `ShoppingListView.razor`:
 
 ## Mount a screen
 
-A component can be given its view model as a parameter, as the counter is. A **mount** registers a view model as a screen with an ID instead. `OnTrace` then reports the screen's life, and `OahuScreens.OpenScreens` lists it until it closes, which finds a mount that was never disposed. A view model can also open child screens without knowing about Blazor. `OahuMountView` shows a mount by its ID. Create `Pages/ShoppingPage.razor`:
+A component can be given its view model as a parameter, as the counter is. A **mount** registers a view model as a screen with an ID instead. `OnTrace` then reports the screen's life, and `OahuScreens.OpenScreens` lists it until it closes, which finds a mount that was never disposed. A view model can also open child screens without knowing about Blazor. `OahuMountView` shows a mount by its ID. It observes nothing itself, so its content is a component that does. Create `Pages/ShoppingPage.razor`:
 
 ```razor
 @page "/shopping"
