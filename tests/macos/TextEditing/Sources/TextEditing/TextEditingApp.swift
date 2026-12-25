@@ -7,8 +7,12 @@ import AppKit
 enum TextEditingApp {
     static let arguments = Arguments(CommandLine.arguments.dropFirst())
     private static let delegate = Delegate()
+    /// Keeps macOS from slowing the timers of an app that shows nothing and is not active.
+    private static let activity = ProcessInfo.processInfo.beginActivity(
+        options: [.userInitiated, .latencyCritical], reason: "Typing into text controls")
 
     static func main() {
+        _ = activity
         let app = Application.shared
         // No Dock icon and no menu bar.
         app.setActivationPolicy(.accessory)
