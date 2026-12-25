@@ -530,6 +530,35 @@ public sealed class ComponentRenderTests
         AssertNothingWrong(harness);
     }
 
+    // Blazor WebAssembly defers a render only while no call from JavaScript runs. Inside such a call, as in a browser
+    // event, the render runs before the call goes on.
+    [Fact]
+    public void A_render_asked_for_inside_a_call_from_JavaScript_runs_before_the_call_goes_on()
+    {
+        using var harness = new ComponentHarness();
+        var steps = new List<string>();
+        var script = new Script
+        {
+            Text = () =>
+            {
+                steps.Add("render");
+                return "";
+            },
+            OnAfterRender = _ => steps.Add("after render"),
+        };
+        harness.Show(script);
+        steps.Clear();
+
+        harness.CallFromJavaScript(() =>
+        {
+            script.Component!.Render();
+            steps.Add("call ends");
+        });
+
+        Assert.Equal(["render", "after render", "call ends"], steps);
+        AssertNothingWrong(harness);
+    }
+
     [Fact]
     public void A_row_that_left_the_list_is_not_kept()
     {
