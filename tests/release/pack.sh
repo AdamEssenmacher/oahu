@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Each job writes one disjoint part of the feed.
 set -euo pipefail
+# A checkout reached through a symbolic link packs a package without its dependency on the core.
+cd -P .
 kind=$1 version=$2 sha=$3 out=$4
 [[ $(git rev-parse HEAD) == "$sha" ]]
 mkdir -p "$out/feed"

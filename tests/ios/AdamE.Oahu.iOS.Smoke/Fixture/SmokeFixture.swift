@@ -136,7 +136,7 @@ public final class SmokeFixture: NSObject {
         connection = OahuConnection(port: between, onStop: { message in fixtureLog.add("stopped: \(message)") })
     }
 
-    /// Connects an `OahuConnection` to the port with the runtime's own stop, which ends the process with `fatalError`.
+    /// Connects an `OahuConnection` to the port with the runtime's own stop, which ends the process.
     @objc public func connectStoppingProcess() {
         guard let port = weakPort else { return fixtureLog.add("connect without a port") }
         connection = OahuConnection(port: port)

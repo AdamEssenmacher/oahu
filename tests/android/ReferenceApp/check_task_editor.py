@@ -2,7 +2,7 @@
 
 import re
 
-from emulator import adb, button, launch, screen, tap, tap_node, wait_for
+from emulator import adb, button, launch, screen, settled, tap, tap_node, wait_for
 from text_entry import type_text, wait_for_focus
 
 
@@ -103,6 +103,7 @@ nodes = editor(75)
 if not any(n.get("class") == "android.widget.EditText" and not n.get("text") for n in nodes):
     raise AssertionError("Expected empty title")
 tap("Cancel")
-tap("Discard")
+# The keyboard leaves as the dialog opens, and the dialog then moves down. A tap where it was closes it instead.
+tap_node(settled("Discard"))
 wait_for("Check the proof revised")
 print("PASS empty title prevented Save but still required discard")

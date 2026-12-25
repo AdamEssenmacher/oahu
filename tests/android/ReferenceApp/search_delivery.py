@@ -4,6 +4,8 @@ import re
 import time
 import uuid
 
+from text_entry import wait_for_focus
+
 
 def wait_for_title_focus(screen):
     # The first key after opening the editor can arrive before the tap takes effect.
@@ -87,8 +89,9 @@ def capture(adb, package, screen, tag, send):
 
 def check_notes(adb, package, screen, tap):
     def send():
-        # Keep marker setup out of the focus-to-first-key interval.
         tap("Notes")
+        # A key sent before the keyboard has moved from Title to Notes goes to Title's closed connection and is lost.
+        wait_for_focus(screen)
         adb("shell", "input", "text", "one")
         adb("shell", "input", "keyevent", "ENTER")
         adb("shell", "input", "text", "two")

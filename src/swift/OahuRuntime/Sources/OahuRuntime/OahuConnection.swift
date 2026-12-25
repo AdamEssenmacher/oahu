@@ -9,7 +9,7 @@ import Foundation
 /// that one returns, in arrival order.
 ///
 /// A broken rule of the seam is a fault. The connection reports it to the port once, synchronously on the thread
-/// where it detected it, and then stops the process there with `fatalError`, without unwinding. So does a fault a
+/// where it detected it, and then ends the process there with `abort()`, without unwinding. So does a fault a
 /// codec stops on while the connection runs it, to decode a message or to write a member's argument.
 ///
 /// A call run with ``runAwaited(_:_:)`` waits until the port says its work has completed, the screen closes, or a
@@ -40,12 +40,12 @@ public final class OahuConnection: NSObject, OahuSink {
 
     /// Connects to the port, which receives this connection as the screen's sink.
     public convenience init(port: OahuPort) {
-        self.init(port: port, stop: { message in fatalError(message) })
+        self.init(port: port, stop: { message in endProcess(message) })
     }
 
     /// Connects to a preview port, which receives this connection as the screen's sink. The connection keeps the
-    /// port alive until the screen closes. A fault is reported to the port, which keeps it, and then stops the process
-    /// with `fatalError`.
+    /// port alive until the screen closes. A fault is reported to the port, which keeps it, and then ends the process
+    /// with its message.
     public convenience init(previewPort: OahuPreviewPort) {
         self.init(port: previewPort, stop: previewPort.stop)
     }
@@ -74,9 +74,9 @@ public final class OahuConnection: NSObject, OahuSink {
     ///
     /// In an app a fault stops the process, so `open` returns only with the stream open and, if required, its
     /// replay received. It returns after a fault only when the stop returns, as in a test, and a typed opener must
-    /// then trap itself rather than go on without a value. A handler that `open` does not install, after a fault or
-    /// because of one, is finished before `open` returns. A handler installed before a fault is finished by a later
-    /// `unsubscribe(_:)` or `close()`.
+    /// then end the process itself rather than go on without a value. A handler that `open` does not install, after a
+    /// fault or because of one, is finished before `open` returns. A handler installed before a fault is finished by a
+    /// later `unsubscribe(_:)` or `close()`.
     func open(stream: Int32, requiresReplay: Bool, handler: StreamHandler) {
         CodecRun.unmarked {
             guard !faultLine.isFaulted else { return handler.finish() }
@@ -141,8 +141,9 @@ public final class OahuConnection: NSObject, OahuSink {
     /// in every case where ``run(_:_:)`` does nothing: after close, after a fault, once the port is gone, and after a
     /// refused write, which is a fault. It also returns, without the member having completed, when the screen closes
     /// while it waits, and when a fault's stop returns, as in a test, except after a fault a codec stops on, such as
-    /// one in this call's argument's writer, which the codec's trap follows even when the stop returns. It says
-    /// nothing about the outcome: a method that failed has completed too, and its failure is the host's to hear.
+    /// one in this call's argument's writer, which the codec follows by ending the process even when the stop returns.
+    /// It says nothing about the outcome: a method that failed has completed too, and its failure is the host's to
+    /// hear.
     ///
     /// Where the code after the `await` runs depends on whether the call waited. When it did not, because the port
     /// answered that the work was already over or the call did nothing, it returns without suspending, after the port
@@ -465,7 +466,7 @@ public final class OahuConnection: NSObject, OahuSink {
     }
 
     /// Raises a fault a codec this connection runs stopped on, as the connection raises its own: latched, reported to
-    /// the port, then stopped, once. The codec traps after it if the stop returns.
+    /// the port, then stopped, once. The codec ends the process after it if the stop returns.
     func raiseCodecFault(_ message: String) {
         fault(message)
     }

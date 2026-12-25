@@ -22,7 +22,47 @@ public struct OahuKeyedList<Row: OahuKeyedRow>: RandomAccessCollection {
     public var count: Int { rows.count }
     public var isEmpty: Bool { rows.isEmpty }
 
-    public subscript(position: Int) -> Row { rows[position] }
+    /// The position after `i`, unchecked, as an array's is: a read checks the position it is given, not the step to it.
+    /// Swift takes this step from a closed range's upper bound, so `list[0...9]` reaches the check of the range below.
+    /// The one position it stops for, with a message, is `Int.max`, which has no next.
+    public func index(after i: Int) -> Int {
+        guard i < .max else {
+            endProcess("Row index \(i) is out of range for a keyed list of size \(rows.count).")
+        }
+        return i + 1
+    }
+
+    /// The position before `i`, unchecked, as `index(after:)` is. The one position it stops for, with a
+    /// message, is `Int.min`, which has no previous.
+    public func index(before i: Int) -> Int {
+        guard i > .min else {
+            endProcess("Row index \(i) is out of range for a keyed list of size \(rows.count).")
+        }
+        return i - 1
+    }
+
+    /// The row at `position`, counted from 0. A position outside `indices` is a programming error and ends the process
+    /// with a message.
+    public subscript(position: Int) -> Row {
+        let size = rows.count
+        guard (0..<size).contains(position) else {
+            endProcess("Row index \(position) is out of range for a keyed list of size \(size).")
+        }
+        return rows[position]
+    }
+
+    /// The rows at `bounds`, as a slice that keeps the list's positions. The empty range at the end is a valid one. A
+    /// range that reaches outside the list is a programming error and ends the process with a message.
+    ///
+    /// A closed range arrives as a half-open one, so the message for `list[0...9]` names `0..<10`. Swift's own trap
+    /// stops a range it cannot form, as `list[4...]` of three rows, and an index outside the slice this returns.
+    public subscript(bounds: Range<Int>) -> Slice<OahuKeyedList> {
+        let size = rows.count
+        guard (0...size).contains(bounds.lowerBound), (0...size).contains(bounds.upperBound) else {
+            endProcess("Row range \(bounds) is out of range for a keyed list of size \(size).")
+        }
+        return Slice(base: self, bounds: bounds)
+    }
 
     /// Whether a row has `key`. Constant time.
     public func contains(key: OahuKey) -> Bool {
