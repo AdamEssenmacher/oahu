@@ -2,20 +2,21 @@
 set -euo pipefail
 
 # Builds throwaway Android apps that reference only AdamE.Oahu.Android and add a screens AAR with a POM, as an app with
-# its own Gradle module does, and checks the SDK's Java dependency check on that POM:
+# its own Gradle module does, and checks the SDK's Java dependency check on that POM. The first case builds its app
+# whole; every other build runs to the check alone, and the errors of missing and newer show that it gets there:
 # - brought: the POM names the package's Kotlin modules and libraries it brings, at the versions it brings and one
-#   older, and the app builds with no other reference;
+#   older, and the whole app builds with no other reference;
 # - missing: the POM also names a library the package does not bring, which is the check's error for that library;
 # - newer: the POM names a library the package brings at a newer version, which is the check's error too;
 # - central: the app uses central package management and references a package the package brings itself, which the
-#   check reads from that reference, and the app builds;
+#   check reads from that reference, and the check passes;
 # - override: so too with the reference's VersionOverride, and a PackageVersion of a version that does not exist;
 # - named: another AAR's JavaArtifact names a library the package brings, which is left to the app;
 # - ignored: the app's own AndroidIgnoredJavaDependency items name a library no package brings and a newer version of
-#   one the package brings, which is left to the app too, and the app builds with a POM that asks for both;
-# - maven: an AndroidMavenLibrary names a library the package brings, which is left to the app too. Its build runs
-#   to the check alone, as the library's classes are the package's too, which a whole build would refuse twice. The
-#   SDK takes the library's jar from Gradle's cache when Gradle has it, and downloads it only otherwise.
+#   one the package brings, which is left to the app too, and the check passes with a POM that asks for both;
+# - maven: an AndroidMavenLibrary names a library the package brings, which is left to the app too. A whole
+#   build would refuse the library's classes, as they are the package's too. The SDK takes the library's jar from
+#   Gradle's cache when Gradle has it, and downloads it only otherwise.
 # PACKAGES is a folder with the AdamE.Oahu.Android and AdamE.Oahu packages of one version. Needs the Android workload
 # and Python 3; packages the folder does not hold come from nuget.org. The JDK is the one JavaSdkDirectory, an
 # environment variable MSBuild reads as a property, or the SDK finds.
@@ -123,13 +124,16 @@ fail() {
 }
 
 # Builds an app, and checks that it built or failed with exactly the errors given, one line each: every error of the
-# build, its file and project left out, so that an error not expected fails the check too. BUILD_TARGETS, when set,
-# are the targets the build runs.
+# build, its file and project left out, so that an error not expected fails the check too. The build runs to the Java
+# dependency check alone, unless WHOLE_APP is set.
+check_targets='AndroidPrepareForBuild;_CategorizeAndroidLibraries'
 build() {
-    local name=$1
+    local name=$1 passed='passed the check'
+    [[ -z ${WHOLE_APP:-} ]] || passed=built
     shift
-    local log="$work/$name/build.log" expected actual
-    if dotnet build "$work/$name/App.csproj" -nologo -clp:NoSummary ${BUILD_TARGETS:+"-t:$BUILD_TARGETS"} > "$log" 2>&1; then
+    local log="$work/$name/build.log" expected actual check_only=()
+    [[ -n ${WHOLE_APP:-} ]] || check_only=("-t:$check_targets")
+    if dotnet build "$work/$name/App.csproj" -nologo -clp:NoSummary ${check_only[@]+"${check_only[@]}"} > "$log" 2>&1; then
         actual=
     else
         actual=$(sed -nE 's/^.*[: ]error ([A-Za-z]*[0-9]*) ?: (.*)$/error \1: \2/p' "$log" | sed -E 's/ \[[^]]*\]$//; s/ *$//' | sort -u)
@@ -137,7 +141,7 @@ build() {
     fi
     expected=$(printf '%s\n' "$@" | sed '/^$/d' | sort -u)
     if [[ $actual == "$expected" ]]; then
-        echo "$name: ${expected:-built}"
+        echo "$name: ${expected:-$passed}"
     else
         cat "$log"
         fail "$name: expected ${expected:-a build}, got ${actual:-a build}."
@@ -147,7 +151,7 @@ build() {
 direct="<PackageReference Include=\"AdamE.Oahu.Android\" Version=\"$version\" />"
 app brought "$direct" "$brought_ui" "$brought_ui_graphics" "$brought_runtime" "$brought_lifecycle_runtime" \
     "$brought_savedstate_compose" "$brought_kotlinx_coroutines_core" "org.jetbrains.kotlin:kotlin-stdlib:1.9.0"
-build brought
+WHOLE_APP=1 build brought
 
 # A library that no package brings, so a package added to the binding does not change this case.
 app missing "$direct" "$brought_ui" "com.example:widgets:1.0"
@@ -216,6 +220,6 @@ if [[ -f ${stdlib_jars[0]} ]]; then
     cp "${stdlib_jars[0]}" "$work/maven/cache/central/$stdlib_path/"
     echo "maven: the jar from Gradle's cache, ${stdlib_jars[0]}"
 fi
-MavenCacheDirectory="$work/maven/cache" BUILD_TARGETS='AndroidPrepareForBuild;_CategorizeAndroidLibraries' build maven
+MavenCacheDirectory="$work/maven/cache" build maven
 
 exit $status

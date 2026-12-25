@@ -852,7 +852,9 @@ final class ReferenceAppTests: XCTestCase {
         share.tap()
         // The sheet names an extension's cell after the app that holds it.
         let cell = app.cells["ReferenceApp"].firstMatch
-        XCTAssertTrue(cell.waitForExistence(timeout: 15))
+        // The cell exists while the sheet still slides in, and a tap then does nothing. It is hittable once the sheet
+        // is in place.
+        XCTAssertTrue(cell.wait(for: \.isHittable, toEqual: true, timeout: 15))
         cell.tap()
 
         let link = app.staticTexts["share.link"]
