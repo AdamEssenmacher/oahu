@@ -38,6 +38,12 @@ if [[ ! $timeout =~ ^[1-9][0-9]{0,5}$ ]]; then
     echo "SMOKE_TIMEOUT_SECONDS must be a whole number of seconds from 1 to 999999; it is '$timeout'." >&2
     exit 2
 fi
+# How long a stop's entry has to reach the unified log. The runner's test shortens it.
+log_wait=${SMOKE_LOG_WAIT_SECONDS:-30}
+if [[ ! $log_wait =~ ^[1-9][0-9]{0,5}$ ]]; then
+    echo "SMOKE_LOG_WAIT_SECONDS must be a whole number of seconds from 1 to 999999; it is '$log_wait'." >&2
+    exit 2
+fi
 # What reads the unified log. The runner's test names a stand-in, because a script cannot write to the log under a
 # subsystem. The full path, because zsh has a builtin of this name.
 log_command=${SMOKE_LOG_COMMAND:-/usr/bin/log}
@@ -111,12 +117,14 @@ fi
 if [[ -n $logs_its_stop ]]; then
     number=$(grep -nFx -e "$pass_line" "$work/lines.txt" | cut -d: -f1)
     stop=$(sed -n "${number}p" "$work/output.txt")
-    # The app hands the entry to the log daemon and does not wait for it, so the entry can be missing from the log when
-    # the app has ended. A read that does not find it is repeated, a few times at most. The start time leaves out an
-    # earlier process that had the same ID.
-    reads=0 logged=
-    while [[ -z $logged ]] && (( reads < 5 )); do
-        if (( reads > 0 )); then sleep 1; fi
+    # The app hands the entry to the log daemon and does not wait for it, so the entry may not be in the log yet when
+    # the app has ended. A read without it is therefore repeated for a while; a read that fails, or whose output is not
+    # JSON, is not. One read can take longer than the whole wait, so the wait is over only when a read that started after
+    # it has not found the entry. The start time leaves out an earlier process that had the same ID.
+    reads=0
+    log_deadline=$((SECONDS + log_wait))
+    while true; do
+        read_started=$SECONDS
         reads=$((reads + 1))
         bounded "$timeout" "$log_command" show --start "$started" --style ndjson \
             --predicate "processID == $pid AND subsystem == \"com.adamessenmacher.oahu\" AND category == \"stop\"" \
@@ -129,12 +137,16 @@ if [[ -n $logs_its_stop ]]; then
         fi
         # The last line counts the entries and is not one.
         logged=$(jq -r --arg stop "$stop" 'select(.eventMessage == $stop) | "yes"' "$work/log.txt")
+        if [[ -n $logged ]]; then
+            break
+        fi
+        if (( read_started >= log_deadline )); then
+            echo "$name printed the line and ended ($ended), but after $log_wait seconds the unified log has no entry '$stop' from process $pid under the subsystem com.adamessenmacher.oahu and the category stop. It has:" >&2
+            cat "$work/log.txt" >&2
+            exit 1
+        fi
+        sleep 1
     done
-    if [[ -z $logged ]]; then
-        echo "$name printed the line and ended ($ended), but after $reads reads the unified log has no entry '$stop' from process $pid under the subsystem com.adamessenmacher.oahu and the category stop. It has:" >&2
-        cat "$work/log.txt" >&2
-        exit 1
-    fi
     echo "The unified log has the line from process $pid (reads: $reads)."
 fi
 echo "$name passed ($ended)."

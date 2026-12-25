@@ -64,7 +64,8 @@ case $3 in
 esac
 STANDIN
 # The stand-in for `log`: it prints the entries the predicate selects, and the count, as `log show --style ndjson` does.
-# STAND_IN_LOG_MODE makes it find nothing in the first two reads, fail or not end.
+# STAND_IN_LOG_MODE makes it find nothing in the first six reads, find nothing in a first read that takes
+# longer than the wait of the runs that use it, fail or not end.
 cat > "$work/log" <<'STANDIN'
 #!/usr/bin/env bash
 echo read >> "$STAND_IN_READS"
@@ -75,7 +76,8 @@ if [[ "$1 $2 $4 $5 $6" != 'show --start --style ndjson --predicate' ]] ||
     exit 64
 fi
 case ${STAND_IN_LOG_MODE-} in
-    late) if (( $(wc -l < "$STAND_IN_READS") < 3 )); then echo '{"count":0,"finished":1}'; exit; fi ;;
+    late) if (( $(wc -l < "$STAND_IN_READS") < 7 )); then echo '{"count":0,"finished":1}'; exit; fi ;;
+    slow) if (( $(wc -l < "$STAND_IN_READS") < 2 )); then sleep 3; echo '{"count":0,"finished":1}'; exit; fi ;;
     fail) echo 'log: Stand-in failure.' >&2; exit 77 ;;
     # Twice the limit of the run that uses it, so a read with a longer limit than the app's ends and fails the case.
     hang) echo $$ > "$STAND_IN_PID"; exec sleep 30 ;;
@@ -131,6 +133,10 @@ for limit in 0 0.5 typo -1 +5 ' 5' '5 ' 007 1000000 4294967296; do
 done
 SMOKE_TIMEOUT_SECONDS='' expect 'an empty limit, which is the default' 0 'StandIn.app passed (exit 0).' "$app" "$line" pass
 SMOKE_TIMEOUT_SECONDS=999999 expect 'the longest limit' 0 'StandIn.app passed (exit 0).' "$app" "$line" pass
+for wait in 0 0.5 typo 1000000; do
+    SMOKE_LOG_WAIT_SECONDS=$wait expect "the wait '$wait'" 2 \
+        "SMOKE_LOG_WAIT_SECONDS must be a whole number of seconds from 1 to 999999; it is '$wait'." "$app" "$line" pass
+done
 
 expect 'the line once' 0 'StandIn.app passed (exit 0).' "$app" "$line" pass
 expect 'the line inside longer lines' 1 "printed the line '$line' 0 times, not once (exit 0)." "$app" "$line" longer
@@ -147,11 +153,11 @@ expect 'another exit status for an end by a signal' 1 'no signal ended it (exit 
 expect 'a signal without the line' 1 "printed the line '$line' 0 times, not once (signal 6)." --ends-the-process "$app" "$line" silent-signal
 expect_killed 'no end for an end by a signal' 1 'did not end within 5 seconds.' --ends-the-process "$app" "$line" hang
 
-# Expects how often the last run read the log.
+# Expects how often the last run read the log: exactly COUNT times, or at least COUNT times for COUNT+.
 expect_reads() {
     local reads
     reads=$(wc -l < "$STAND_IN_READS")
-    if (( reads == $2 )); then
+    if (( reads == ${2%+} )) || { [[ $2 == *+ ]] && (( reads > ${2%+} )); }; then
         passed=$((passed + 1))
     else
         failed=$((failed + 1))
@@ -166,15 +172,24 @@ expect 'an option that does not exist' 2 "$usage" --logs-its-stops "$app" "$stop
 expect 'no pass line for a logged stop' 2 "$usage" --logs-its-stop "$app"
 expect 'a logged stop' 0 'StandIn.app passed (signal 6).' --logs-its-stop "$app" "$stop" stop
 expect_reads 'a logged stop' 1
-STAND_IN_LOG_MODE=late expect 'an entry that is late' 0 'StandIn.app passed (signal 6).' --logs-its-stop "$app" "$stop" stop
-expect_reads 'an entry that is late' 3
+# The default wait, which seven reads a second apart fit in.
+SMOKE_LOG_WAIT_SECONDS='' STAND_IN_LOG_MODE=late expect 'an entry that is late' 0 'StandIn.app passed (signal 6).' --logs-its-stop "$app" "$stop" stop
+expect_reads 'an entry that is late' 7
+# The first read ends after the wait, so the second starts after it: the entry still counts then, and no third read
+# looks for one that is not there.
+SMOKE_LOG_WAIT_SECONDS=2 STAND_IN_LOG_MODE=slow expect 'a first read longer than the wait' 0 'StandIn.app passed (signal 6).' \
+    --logs-its-stop "$app" "$stop" stop
+expect_reads 'a first read longer than the wait' 2
+SMOKE_LOG_WAIT_SECONDS=2 STAND_IN_LOG_MODE=slow expect 'a first read longer than the wait and no entry' 1 'after 2 seconds the unified log has no entry' \
+    --logs-its-stop "$app" "$stop" stop-unlogged
+expect_reads 'a first read longer than the wait and no entry' 2
 expect 'a stop without the option, whose line has a file and a line number' 1 "printed the line '$stop' 0 times, not once (signal 6)." \
     --ends-the-process "$app" "$stop" stop
 expect_reads 'a stop without the option' 0
-expect 'a stop that is not logged' 1 "after 5 reads the unified log has no entry 'Module/File.swift:12: $stop' from process " \
+SMOKE_LOG_WAIT_SECONDS=2 expect 'a stop that is not logged' 1 "after 2 seconds the unified log has no entry 'Module/File.swift:12: $stop' from process " \
     --logs-its-stop "$app" "$stop" stop-unlogged
-expect_reads 'a stop that is not logged' 5
-expect 'entries of another process, subsystem, category or message' 1 'after 5 reads the unified log has no entry' \
+expect_reads 'a stop that is not logged' 2+
+SMOKE_LOG_WAIT_SECONDS=2 expect 'entries of another process, subsystem, category or message' 1 'after 2 seconds the unified log has no entry' \
     --logs-its-stop "$app" "$stop" stop-elsewhere
 expect 'a logged stop that is not printed' 1 "printed the line '$stop' 0 times, not once (signal 6)." --logs-its-stop "$app" "$stop" stop-unprinted
 expect 'a logged stop printed twice' 1 "printed the line '$stop' 2 times, not once (signal 6)." --logs-its-stop "$app" "$stop" stop-twice
