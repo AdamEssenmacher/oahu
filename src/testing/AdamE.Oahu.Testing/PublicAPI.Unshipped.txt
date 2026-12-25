@@ -1,5 +1,1 @@
 #nullable enable
-AdamE.Oahu.Testing.OahuFixedValues<TContract>
-AdamE.Oahu.Testing.OahuFixedValues<TContract>.Rows<T>(System.Func<TContract!, AdamE.Oahu.IOahuKeyedList<T>!>! list, System.Collections.Generic.IEnumerable<T>! rows) -> AdamE.Oahu.Testing.OahuFixedValues<TContract!>!
-AdamE.Oahu.Testing.OahuFixedValues<TContract>.Set<T>(System.Func<TContract!, AdamE.Oahu.IOahuState<T>!>! stream, T value) -> AdamE.Oahu.Testing.OahuFixedValues<TContract!>!
-static AdamE.Oahu.Testing.OahuPreviews.Fixed<TContract>(System.Action<AdamE.Oahu.Testing.OahuFixedValues<TContract!>!>? values = null) -> TContract!
