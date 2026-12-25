@@ -52,6 +52,9 @@ case $3 in
     stop-exits) log $$ $oahu stop "$stop"; echo "$stop"; exit 134 ;;
     stop-twice) log $$ $oahu stop "$stop"; echo "$stop"; echo "$stop"; kill -ABRT $$ ;;
     stop-unprinted) log $$ $oahu stop "$stop"; kill -ABRT $$ ;;
+    stop-bare) log $$ $oahu stop "${stop#*: }"; echo "${stop#*: }"; kill -ABRT $$ ;;
+    stop-printed-bare) log $$ $oahu stop "$stop"; echo "${stop#*: }"; kill -ABRT $$ ;;
+    stop-logged-bare) log $$ $oahu stop "${stop#*: }"; echo "$stop"; kill -ABRT $$ ;;
     stop-unlogged) echo "$stop"; kill -ABRT $$ ;;
     stop-elsewhere)
         log 1 $oahu stop "$stop"
@@ -191,6 +194,12 @@ SMOKE_LOG_WAIT_SECONDS=2 expect 'a stop that is not logged' 1 "after 2 seconds t
 expect_reads 'a stop that is not logged' 2+
 SMOKE_LOG_WAIT_SECONDS=2 expect 'entries of another process, subsystem, category or message' 1 'after 2 seconds the unified log has no entry' \
     --logs-its-stop "$app" "$stop" stop-elsewhere
+no_place="without the source file and line number a stop of Swift starts with: '$stop'."
+expect 'a stop printed and logged without its file and line number' 1 "$no_place" --logs-its-stop "$app" "$stop" stop-bare
+expect_reads 'a stop printed and logged without its file and line number' 0
+expect 'a stop printed without its file and line number' 1 "$no_place" --logs-its-stop "$app" "$stop" stop-printed-bare
+SMOKE_LOG_WAIT_SECONDS=2 expect 'a stop logged without its file and line number' 1 \
+    "after 2 seconds the unified log has no entry 'Module/File.swift:12: $stop' from process " --logs-its-stop "$app" "$stop" stop-logged-bare
 expect 'a logged stop that is not printed' 1 "printed the line '$stop' 0 times, not once (signal 6)." --logs-its-stop "$app" "$stop" stop-unprinted
 expect 'a logged stop printed twice' 1 "printed the line '$stop' 2 times, not once (signal 6)." --logs-its-stop "$app" "$stop" stop-twice
 expect 'a logged stop and an exit' 1 'no signal ended it (exit 134).' --logs-its-stop "$app" "$stop" stop-exits

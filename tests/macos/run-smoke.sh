@@ -117,6 +117,11 @@ fi
 if [[ -n $logs_its_stop ]]; then
     number=$(grep -nFx -e "$pass_line" "$work/lines.txt" | cut -d: -f1)
     stop=$(sed -n "${number}p" "$work/output.txt")
+    # The pass line also matches a line that never had a file and a line number.
+    if [[ ! $stop =~ ^[^\ :]+\.swift:[0-9]+:\  ]]; then
+        echo "$name printed the line and ended ($ended), but without the source file and line number a stop of Swift starts with: '$stop'." >&2
+        exit 1
+    fi
     # The app hands the entry to the log daemon and does not wait for it, so the entry may not be in the log yet when
     # the app has ended. A read without it is therefore repeated for a while; a read that fails, or whose output is not
     # JSON, is not. One read can take longer than the whole wait, so the wait is over only when a read that started after
