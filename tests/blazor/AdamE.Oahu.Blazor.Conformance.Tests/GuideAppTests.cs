@@ -45,9 +45,9 @@ public sealed class GuideAppTests(ConformanceBrowser browser) : IClassFixture<Co
         await AssertNoErrorAsync(loaded);
     }
 
-    // The load and the message's delay are both running as the user leaves, and the check comes after both would have ended
-    // by themselves. That neither reports an error is all this checks: nothing in the app shows what became of them, and
-    // the conformance app's cancelled-call probe sees a cancellation.
+    // The load and the message's delay are both running as the user leaves, and the check comes after both would have
+    // ended by themselves. That neither reports an error is all this checks: nothing in the app shows what became of
+    // them, and the conformance app's cancelled-call probe sees a cancellation.
     [Fact(Explicit = true)]
     public async Task Leaving_the_shopping_list_while_it_loads_reports_nothing()
     {
@@ -56,9 +56,9 @@ public sealed class GuideAppTests(ConformanceBrowser browser) : IClassFixture<Co
         await loaded.FillAsync("new-item", "Tea");
         await loaded.ClickButtonAsync("Add");
         await WaitForRowsAsync(loaded, "Tea");
-        // All in the page, because the load takes half a second and the driver's own steps can take longer. The rows are
-        // read two browser tasks after the click, when those of a load that had already ended would show. The message goes
-        // when its delay ends, so the delay runs while the message shows.
+        // All in the page, because the load takes half a second and the driver's own steps can take longer. The rows
+        // are read two browser tasks after the click, when those of a load that had already ended would show. The
+        // message goes when its delay ends, so the delay runs while the message shows.
         var left = await loaded.EvaluateAsync<string>(
             $$"""
             async () => {
