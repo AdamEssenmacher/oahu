@@ -63,7 +63,7 @@ Put this `NuGet.config` next to the new project or solution, with your folder's 
 
 ## Build and qualify one candidate
 
-Before starting the run, move the entries in each project's `PublicAPI.Unshipped.txt` to its `PublicAPI.Shipped.txt` on main; for a `*REMOVED*` entry, delete the line it names from the shipped file instead. This cannot wait for publication, because only the evidence file may differ between the candidate and main at approval.
+Before starting **Qualify a coordinated preview**, move the entries in each project's `PublicAPI.Unshipped.txt` to its `PublicAPI.Shipped.txt` on main. For a `*REMOVED*` entry, delete the line it names from the shipped file and drop the entry. Each unshipped file keeps only its `#nullable enable` line. This cannot be done after the run has started: only the evidence file may differ between the candidate and main at approval, and the release tag goes on the candidate's commit.
 
 On the intended main revision, run **Qualify a coordinated preview** with `0.1.0-preview.1`. This workflow has no publish step. It also serves as the rehearsal. For a later preview, update the version in the guides and add its prerelease notes before starting.
 
