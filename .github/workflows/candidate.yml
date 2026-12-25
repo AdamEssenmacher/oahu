@@ -27,6 +27,15 @@ jobs:
         run: |
           test "$GITHUB_REF" = refs/heads/main
           test -s "docs/releases/$VERSION.md"
+          # A public API entry cannot move to its shipped file once the run has started. git grep exits with 1
+          # when every unshipped file holds its header alone.
+          git ls-files --error-unmatch -- '*PublicAPI.Unshipped.txt' > /dev/null
+          waiting=0
+          git grep -n -v -e '^#nullable enable$' -e '^[[:space:]]*$' -- '*PublicAPI.Unshipped.txt' || waiting=$?
+          if [ "$waiting" != 1 ]; then
+            echo "::error::Move the entries listed above to PublicAPI.Shipped.txt on main first. See docs/release.md."
+            exit 1
+          fi
           cd tests/release
           python3 -c 'import candidate, os; candidate.validate_version(os.environ["VERSION"])'
           python3 -m unittest -v
