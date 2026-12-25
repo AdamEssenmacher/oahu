@@ -360,6 +360,124 @@ public sealed class ComponentTaskCallbackTests
         AssertNoFault(harness);
     }
 
+    // Neither renders the other, so the second one's own render is still due as the first one's after-render call ends its
+    // task. That render follows the end of the task and shows what the task left, so no other is needed.
+    [Fact]
+    public void A_task_that_ends_while_the_components_own_render_is_due_does_not_put_it_off()
+    {
+        using var harness = new ComponentHarness();
+        var state = new StateSource<int>(0);
+        var gate = new TaskCompletionSource();
+        var message = "";
+        var first = new Script
+        {
+            OnInitialized = component => component.ObserveState(state),
+            Text = () => state.Current.ToString(),
+            OnAfterRender = isFirst =>
+            {
+                if (!isFirst)
+                    gate.TrySetResult();
+            },
+        };
+        var second = new Script
+        {
+            OnInitialized = component => component.ObserveState(state, async _ =>
+            {
+                await gate.Task;
+                message = " done";
+            }),
+            Text = () => state.Current + message,
+        };
+        harness.Show(first, second);
+
+        state.Set(1);
+        harness.Pump.RunOne();
+
+        Assert.Equal(["0", "1"], first.Renders);
+        Assert.Equal(["0", "1 done"], second.Renders);
+
+        harness.Pump.RunAll();
+        Assert.Equal(["0", "1"], first.Renders);
+        Assert.Equal(["0", "1 done"], second.Renders);
+        AssertNoFault(harness);
+    }
+
+    // The parent's render has rendered the child, before the parent's after-render call ends the child's task. So the
+    // child's own render is no longer due, and the one the task asked for waits for the next drain.
+    [Fact]
+    public void A_task_that_ends_once_the_parent_has_rendered_the_component_is_shown_in_the_next_drain()
+    {
+        using var harness = new ComponentHarness();
+        var state = new StateSource<int>(0);
+        var gate = new TaskCompletionSource();
+        var message = "";
+        var child = new Script
+        {
+            OnInitialized = component => component.ObserveState(state, async _ =>
+            {
+                await gate.Task;
+                message = " done";
+            }),
+            Text = () => state.Current + message,
+        };
+        var parent = new Script
+        {
+            OnInitialized = component => component.ObserveState(state),
+            Child = () => child,
+            OnAfterRender = isFirst =>
+            {
+                if (!isFirst)
+                    gate.TrySetResult();
+            },
+        };
+        harness.Show(parent);
+
+        state.Set(1);
+        harness.Pump.RunOne();
+        Assert.Equal(["0", "1"], child.Renders);
+
+        harness.Pump.RunAll();
+        Assert.Equal(["0", "1", "1 done"], child.Renders);
+        AssertNoFault(harness);
+    }
+
+    [Fact]
+    public void Tasks_that_end_at_every_drains_end_do_not_keep_a_component_from_rendering()
+    {
+        using var harness = new ComponentHarness();
+        var state = new StateSource<int>(0);
+        var gate = new TaskCompletionSource();
+        var first = new Script
+        {
+            OnInitialized = component => component.ObserveState(state),
+            OnAfterRender = isFirst =>
+            {
+                if (isFirst)
+                    return;
+                gate.TrySetResult();
+                if (state.Current < 5)
+                    state.Set(state.Current + 1);
+            },
+        };
+        var second = new Script
+        {
+            OnInitialized = component => component.ObserveState(state, _ => (gate = new TaskCompletionSource()).Task),
+            Text = () => state.Current.ToString(),
+        };
+        harness.Show(first, second);
+
+        state.Set(1);
+        for (var drain = 1; drain <= 4; drain++)
+        {
+            harness.Pump.RunOne();
+            Assert.Equal(drain + 1, second.Renders.Count);
+        }
+
+        harness.Pump.RunAll();
+        Assert.Equal("5", second.Renders[^1]);
+        AssertNoFault(harness);
+    }
+
     [Fact]
     public void A_task_that_had_ended_as_it_was_returned_gives_one_render()
     {

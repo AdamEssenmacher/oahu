@@ -119,6 +119,9 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     private long _renderRequests;
     private long _pendingRender;
 
+    // The number of a render due at the drain's end that runs, when a later one has been asked for during that end, or 0.
+    private long _dueRender;
+
     // The host's Ending when the pending render was asked for.
     private long _pendingSince;
     private bool _hasRendered;
@@ -483,6 +486,7 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
             // kept: it can have been asked for after this one was built, as by a callback whose task ended in its batch.
             if (IsPendingFromBeforeTheEnd)
                 _pendingRender = 0;
+            _dueRender = 0;
             if (NeedsFollowUp())
                 RequestRender();
         }
@@ -628,12 +632,14 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     private void RequestRender()
     {
         // One from before this drain's end may be dropped once the component has rendered, so it cannot stand for this.
+        // It stays due beside this one, because the component may not have rendered in this end yet.
         if (_pendingRender != 0 && !IsPendingFromBeforeTheEnd)
             return;
 
         var request = ++_renderRequests;
         if (TryRunAfterDrain(_order, () => RenderPending(request)))
         {
+            _dueRender = _pendingRender;
             _pendingRender = request;
             _pendingSince = Initializer.Host!.Ending;
         }
@@ -647,10 +653,12 @@ public abstract class OahuComponent : ComponentBase, IHandleAfterRender, IAsyncD
     private void RenderPending(long request)
     {
         // Another render took its place, or the component is gone, as when its parent's render removed it.
-        if (_pendingRender != request || _closing is not null)
+        if ((_pendingRender != request && _dueRender != request) || _closing is not null)
             return;
 
+        // This render is built now, so it also shows what a request made earlier in this end asked for.
         _pendingRender = 0;
+        _dueRender = 0;
 
         // Only a follow-up that renders counts, not one that ShouldRender skips. The after-render call, which counts it,
         // comes inside StateHasChanged. The end of a drain is a browser task of its own, so it is in no batch and in no
