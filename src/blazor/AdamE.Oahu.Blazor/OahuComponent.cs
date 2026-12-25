@@ -79,7 +79,8 @@ namespace AdamE.Oahu;
 /// changes. So a page whose model depends on the parameter does not observe the model itself. It holds the model,
 /// replaces it in <see cref="ComponentBase.OnParametersSet"/>, and shows it with a child component that has the
 /// <c>@key</c> and observes it. Or it replaces a mount there, and gives <see cref="OahuMountView{TContract}"/> the new
-/// ID.
+/// ID. It does either only when the parameter differs from the one it last used, because Blazor calls
+/// <see cref="ComponentBase.OnParametersSet"/> for other reasons too.
 /// </para>
 /// <para>
 /// <b>When it closes.</b> Blazor disposes the component when its parent no longer renders it. The component first stops
