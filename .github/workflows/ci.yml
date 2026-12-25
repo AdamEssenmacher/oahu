@@ -1121,7 +1121,7 @@ jobs:
       - name: Check iOS reference runner cleanup without a simulator
         run: bash tests/ios/ReferenceApp/test-run.sh
 
-      - name: Check the iOS probe runner's time limit without a simulator
+      - name: Check the iOS probe runner's time limit and log reads without a simulator
         run: bash tests/ios/test-run-probe.sh
 
       - name: Restore
