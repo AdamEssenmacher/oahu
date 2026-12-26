@@ -1,6 +1,6 @@
 # Reference app acceptance checks
 
-Run the [packaged consumer check](../README.md#reference-app) from the repository root. For a release candidate, pass the candidate directory and version. Use the same three packages for every runtime. A passing device publish establishes native compilation and linking. It does not exercise physical hardware.
+Run the [packaged consumer check](../README.md#reference-app) from the repository root. For a release candidate, pass the candidate directory and version. Use the same four packages for every runtime. A passing device publish establishes native compilation and linking. It does not exercise physical hardware.
 
 ## Find an example
 
