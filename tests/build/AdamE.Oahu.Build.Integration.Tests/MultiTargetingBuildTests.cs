@@ -259,7 +259,7 @@ public sealed class MultiTargetingBuildTests
 
     // The same package with a module for each framework, so that the generated folders differ: each build still links its
     // own platform's runtime into the package, so each refuses, until each framework has a package of its own, as the
-    // message says. The package is in a folder in another letter case for one of them, which is one folder all the same.
+    // message says. One of them writes the folder in another letter case, which is one folder all the same, named once.
     [Fact]
     public void One_Swift_package_is_refused_also_when_each_framework_has_a_module_of_its_own_in_it()
     {
@@ -290,7 +290,7 @@ public sealed class MultiTargetingBuildTests
             Assert.NotEqual(0, run.ExitCode);
             Assert.Equal(1, Errors(run));
             Assert.Contains(
-                $"error OAHU225: App builds the Swift package Screens and screens in its builds for {AppBuild.Framework} and {Earlier}, which can run at the same time, and each links its own Oahu runtime into the package. Give each framework a Swift package in a folder of its own, with each OahuSwiftPackage conditioned on its framework, as with Condition=\"'$(TargetFramework)' == 'net11.0-ios'\".",
+                $"error OAHU225: App builds the Swift package Screens in its builds for {AppBuild.Framework} and {Earlier}, which can run at the same time, and each links its own Oahu runtime into the package. Give each framework a Swift package in a folder of its own, with each OahuSwiftPackage conditioned on its framework, as with Condition=\"'$(TargetFramework)' == 'net11.0-ios'\".",
                 run.Output, StringComparison.Ordinal);
             Check("-p:OwnPackage=true").Succeeded();
         }
