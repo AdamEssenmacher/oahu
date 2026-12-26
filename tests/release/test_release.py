@@ -114,15 +114,15 @@ class CandidateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Failed or skipped"):
             promote.check_run(retry, retried[:-1], manifest, "123")
         copied = dict(jobs[0], id=22, run_attempt=2)
-        promote.check_run(retry, [copied, *retried], manifest, "123")
+        self.assertEqual(date(2026, 12, 16), promote.check_run(retry, [copied, *retried], manifest, "123"))
         with self.assertRaisesRegex(ValueError, "Superseded"):
             promote.check_run(retry, [copied, *retried], dict(manifest, attempt="2"), "123")
         with self.assertRaisesRegex(ValueError, "Missing successful"):
             promote.check_run(retry, [dict(copied, started_at=None), *retried], manifest, "123")
-        rebuilt = retried + [dict(copied, started_at="2026-12-16T20:02:09Z", completed_at="2026-12-16T20:16:52Z")]
+        rebuilt = retried + [dict(copied, started_at="2026-12-19T23:59:09Z", completed_at="2026-12-20T00:16:52Z")]
         with self.assertRaisesRegex(ValueError, "Superseded"):
             promote.check_run(retry, rebuilt, manifest, "123")
-        promote.check_run(retry, rebuilt, dict(manifest, attempt="2"), "123")
+        self.assertEqual(date(2026, 12, 20), promote.check_run(retry, rebuilt, dict(manifest, attempt="2"), "123"))
 
     def test_changed_main_or_tag_stops_every_upload(self):
         with patch.object(promote, "remote", return_value=False), patch.object(promote, "push") as push:
@@ -170,19 +170,27 @@ class CandidateTests(unittest.TestCase):
                       checks={key: {"pass": True, "observation": "Observed"} for key in promote.CHECKS})
         record = dict(manifest=DIGEST, iPhone=dict(device, release="Native AOT"),
                       Android=dict(deepcopy(device), release="CoreCLR ReadyToRun"))
-        promote.check_evidence(record, DIGEST)
-        promote.check_evidence(record, DIGEST, utc_today=date(2024, 12, 31))
+        assembled = date(2024, 12, 30)
+        promote.check_evidence(record, DIGEST, assembled_on=assembled, utc_today=date(2024, 12, 31))
         with self.assertRaisesRegex(ValueError, "Future evidence"):
-            promote.check_evidence(record, DIGEST, utc_today=date(2024, 12, 30))
+            promote.check_evidence(record, DIGEST, assembled_on=assembled, utc_today=date(2024, 12, 30))
+        for platform in ("iPhone", "Android"):
+            with self.subTest(platform=platform):
+                prior = deepcopy(record)
+                prior[platform]["date"] = "2024-12-29"
+                promote.check_evidence(prior, DIGEST, assembled_on=assembled, utc_today=date(2025, 1, 1))
+                prior[platform]["date"] = "2024-12-28"
+                with self.assertRaisesRegex(ValueError, f"{platform} evidence predates assembly"):
+                    promote.check_evidence(prior, DIGEST, assembled_on=assembled, utc_today=date(2025, 1, 1))
         with self.assertRaises(ValueError):
-            promote.check_evidence(record, "stale")
+            promote.check_evidence(record, "stale", assembled_on=assembled)
         record["Android"]["physical"] = False
         with self.assertRaises(ValueError):
-            promote.check_evidence(record, DIGEST)
+            promote.check_evidence(record, DIGEST, assembled_on=assembled)
         record["Android"]["physical"] = True
         record["iPhone"]["checks"]["editing"]["pass"] = False
         with self.assertRaises(ValueError):
-            promote.check_evidence(record, DIGEST)
+            promote.check_evidence(record, DIGEST, assembled_on=assembled)
 
     def test_repository_signature_and_changed_payload(self):
         original = promote.payload(archive({"lib/a.dll": b"content"}))
