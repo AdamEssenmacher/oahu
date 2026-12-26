@@ -23,7 +23,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.adamessenmacher.oahu.compose.OahuMount
 
-private sealed class Page(val title: String) {
+internal sealed class Page(val title: String) {
     object Drawer : Page("Workspace drawer")
     object Agenda : Page("Agenda")
     object Inbox : Page("Task inbox")
@@ -33,7 +33,7 @@ private sealed class Page(val title: String) {
     class Screen(title: String, val mountId: Long) : Page(title)
 }
 
-private enum class Tab(val icon: ImageVector) {
+internal enum class Tab(val icon: ImageVector) {
     Explore(Icons.Default.Home), Projects(Icons.AutoMirrored.Filled.List), Favorites(Icons.Default.Star)
 }
 
@@ -96,29 +96,62 @@ private fun PlannerOpenError(model: GalleryViewModel) {
     }
 }
 
+// Each push is a new visit, even for a singleton like Agenda or another link to the same task.
+internal class GalleryHistory {
+    private class Visit(val page: Page)
+    private val stacks = Tab.entries.associateWith { mutableStateListOf<Visit>() }
+    var tab by mutableStateOf(Tab.Explore)
+
+    fun top(owner: Tab): Page? = stacks.getValue(owner).lastOrNull()?.page
+
+    fun push(owner: Tab, page: Page) {
+        stacks.getValue(owner).add(Visit(page))
+    }
+
+    fun visitKey(owner: Tab, depth: Int = stacks.getValue(owner).size): String {
+        val task = stacks.getValue(owner).getOrNull(depth - 1)?.page as? Page.Task
+        return "${owner.name}:$depth:${task?.request}"
+    }
+
+    fun clear(owner: Tab, removeState: (String) -> Unit) {
+        val history = stacks.getValue(owner)
+        for (depth in 0..history.size) removeState(visitKey(owner, depth))
+        history.clear()
+    }
+
+    fun backAction(leave: (() -> Unit) -> Unit, removeState: (String) -> Unit): () -> Unit {
+        val owner = tab
+        val stack = stacks.getValue(owner)
+        val visit = stack.lastOrNull()
+        fun current() = tab == owner && stack.lastOrNull() === visit
+
+        // Back and Up can both run before recomposition. Check again after a deferred edit decision.
+        return back@{
+            if (!current()) return@back
+            leave {
+                if (!current()) return@leave
+                if (visit == null) {
+                    tab = Tab.Explore
+                } else {
+                    removeState(visitKey(owner))
+                    stack.removeAt(stack.lastIndex)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun Tabs(model: GalleryViewModel) {
     // Mount IDs belong to this gallery. Never restore an ID into a new activity.
-    var tab by remember(model) { mutableStateOf(Tab.Explore) }
-    val stacks = remember(model) { Tab.entries.associateWith { mutableStateListOf<Page>() } }
+    val history = remember(model) { GalleryHistory() }
+    val tab = history.tab
     val drafts = remember(model) { mutableStateMapOf<Workspace, String>() }
     val editing = remember(model) { TaskEditing() }
     val visits = rememberSaveableStateHolder()
-    val stack = stacks.getValue(tab)
-    val page = stack.lastOrNull()
-    fun visitKey(owner: Tab, depth: Int): String {
-        val task = stacks.getValue(owner).getOrNull(depth - 1) as? Page.Task
-        return "${owner.name}:$depth:${task?.request}"
-    }
-    fun pop() {
-        visits.removeState(visitKey(tab, stack.size))
-        stack.removeAt(stack.lastIndex)
-    }
-    fun clear(owner: Tab) {
-        val history = stacks.getValue(owner)
-        for (depth in 0..history.size) visits.removeState(visitKey(owner, depth))
-        history.clear()
-    }
+    val page = history.top(tab)
+    val back = history.backAction(editing::leave, visits::removeState)
+    fun clear(owner: Tab) = history.clear(owner, visits::removeState)
     fun select(workspace: Workspace) {
         if (model.selection == workspace) return
         model.selection = workspace
@@ -137,14 +170,12 @@ private fun Tabs(model: GalleryViewModel) {
     LaunchedEffect(model) {
         if (model.pendingLink == null) {
             select(Workspace.valueOf(workspace))
-            tab = Tab.valueOf(activeTab)
+            history.tab = Tab.valueOf(activeTab)
             fun restoreTask(owner: Tab, key: String?, schedule: Boolean) {
                 if (key == null) return
-                stacks.getValue(owner).apply {
-                    if (owner == Tab.Projects) add(Page.Tasks(model.project))
-                    add(Page.Task(key, request = 0L))
-                    if (schedule) add(Page.Task(key, schedule = true))
-                }
+                if (owner == Tab.Projects) history.push(owner, Page.Tasks(model.project))
+                history.push(owner, Page.Task(key, request = 0L))
+                if (schedule) history.push(owner, Page.Task(key, schedule = true))
             }
             restoreTask(Tab.Projects, projectTask, projectSchedule)
             restoreTask(Tab.Favorites, favoriteTask, favoriteSchedule)
@@ -155,9 +186,9 @@ private fun Tabs(model: GalleryViewModel) {
     SideEffect {
         if (restored) {
             workspace = model.selection.name
-            activeTab = tab.name
-            val project = stacks.getValue(Tab.Projects).lastOrNull() as? Page.Task
-            val favorite = stacks.getValue(Tab.Favorites).lastOrNull() as? Page.Task
+            activeTab = history.tab.name
+            val project = history.top(Tab.Projects) as? Page.Task
+            val favorite = history.top(Tab.Favorites) as? Page.Task
             projectTask = project?.key
             projectSchedule = project?.schedule == true
             favoriteTask = favorite?.key
@@ -168,19 +199,14 @@ private fun Tabs(model: GalleryViewModel) {
         if (link == null) return@LaunchedEffect
         editing.leave {
             if (model.selection == link.workspace) clear(Tab.Projects) else select(link.workspace)
-            tab = Tab.Projects
-            // A link is a fresh visit, even when it replaces the same task at the same depth.
-            stacks.getValue(Tab.Projects).apply {
-                add(Page.Tasks(model.project))
-                add(Page.Task(link.key, request = link.request))
-            }
+            history.tab = Tab.Projects
+            history.push(Tab.Projects, Page.Tasks(model.project))
+            history.push(Tab.Projects, Page.Task(link.key, request = link.request))
         }
         // The native guard now owns the request, including any deferred action.
         model.consumeLink(link.request)
     }
-    BackHandler(enabled = page != null || tab != Tab.Explore) {
-        editing.leave { if (page != null) pop() else tab = Tab.Explore }
-    }
+    BackHandler(enabled = page != null || tab != Tab.Explore, onBack = back)
     val colors = if (isSystemInDarkTheme()) darkColorScheme(primary = Color(0xFF83D5CB))
                  else lightColorScheme(primary = Color(0xFF006B61), surface = Color(0xFFF5F8F7))
     MaterialTheme(colorScheme = colors) {
@@ -191,20 +217,20 @@ private fun Tabs(model: GalleryViewModel) {
                     val body: @Composable (() -> Unit) -> Unit = { show ->
                         GalleryLayout(
                             model, tab, page, wide,
-                            switchTab = { target -> if (tab != target) editing.leave { tab = target } },
-                            up = { editing.leave(::pop) },
+                            switchTab = { target -> if (history.tab != target) editing.leave { history.tab = target } },
+                            up = back,
                             select = { target -> if (model.selection != target) editing.leave { select(target) } },
                         ) {
-                            visits.SaveableStateProvider(visitKey(tab, stack.size)) {
-                                val openTask: (TaskRow) -> Unit = { stack.add(Page.Task(it.key)) }
+                            visits.SaveableStateProvider(history.visitKey(tab)) {
+                                val openTask: (TaskRow) -> Unit = { history.push(tab, Page.Task(it.key)) }
                                 when (page) {
                                     Page.Drawer -> DrawerExample(model.selection, show)
-                                    Page.Agenda -> Agenda(model) { stack.add(Page.Task(it)) }
+                                    Page.Agenda -> Agenda(model) { history.push(tab, Page.Task(it)) }
                                     Page.Inbox -> OahuMount(model.inboxId)
                                     is Page.Tasks -> TaskList(model, drafts, openTask)
                                     is Page.Task -> Form {
                                         TaskDestination(model, page.key, page.schedule, linked = page.request != null) {
-                                            stack.add(Page.Task(page.key, schedule = true))
+                                            history.push(tab, Page.Task(page.key, schedule = true))
                                         }
                                     }
                                     is Page.Screen -> Form {
@@ -214,7 +240,7 @@ private fun Tabs(model: GalleryViewModel) {
                                     null -> if (tab == Tab.Favorites) {
                                         FavoritesGrid(model, openTask)
                                     } else {
-                                        Form { Gallery(model, tab) { stack.add(it) } }
+                                        Form { Gallery(model, tab) { history.push(tab, it) } }
                                     }
                                 }
                             }
