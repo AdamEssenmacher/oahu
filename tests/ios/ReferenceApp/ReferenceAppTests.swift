@@ -1244,8 +1244,8 @@ final class ReferenceAppTests: XCTestCase {
         defer { app.terminate() }
         app.open(proof)
         XCTAssertTrue(app.staticTexts["Check the proof"].waitForExistence(timeout: 10))
-        // Two links around a clean sheet dismissal. The second visit must survive
-        // both the old completion and a trip back to its workspace's list.
+        // Opening each URL can wait for animations. Check sequential links and Back here.
+        // CheckNavigation.swift holds the dismissal completion until after the second link.
         app.buttons["Edit task"].tap()
         XCTAssertTrue(app.steppers.firstMatch.waitForExistence(timeout: 5))
         app.open(proof)
