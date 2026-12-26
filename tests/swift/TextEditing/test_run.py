@@ -1,0 +1,126 @@
+"""Exercise the text-editing UI tests' runner with simulated xcodebuild output on Linux and macOS."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+RUNNER = Path(__file__).resolve().with_name("run.sh")
+APP = "com.adamessenmacher.oahu.tests.TextEditing"
+SUCCEEDED, FAILED = "** TEST SUCCEEDED **\n", "** TEST FAILED **\n"
+# The messages the newest hosted iOS gave, the path in the first shortened.
+LAUNCH = (f"Failed to launch <XCUIApplicationImpl: 0x1086327c0 {APP} at /Users/runner/TextEditing.app> via Xcode: "
+          "Timed out while launching application via Xcode.")
+QUIT = f"Failed to terminate {APP}:14964: Failed to terminate {APP}:0"
+QUERY = "Failed to get matching snapshot: Timed out while evaluating UI query."
+CHECK = 'XCTAssertEqual failed: ("red") is not equal to ("primary")'
+RUNNER_DIED = ("Testing failed:\n\tTextEditingUITests-Runner (31746) encountered an error (Early unexpected exit, "
+               "operation never finished bootstrapping - no restart will be attempted.)\n\n")
+
+
+def summary(count, failed=0):
+    return f"\t Executed {count} tests, with {failed} failures (0 unexpected) in 1.0 (1.1) seconds\n"
+
+
+def error(name, message):
+    return f"/oahu/TextEditingUITests.swift:22: error: -[TextEditingUITests.TextEditingUITests {name}] : {message}\n"
+
+
+def failing(*failures, crashed=(), extra=""):
+    """A run in which each (test, message) failed and each of crashed ended without a message."""
+    names = sorted({name for name, _ in failures} | set(crashed))
+    return ("".join(error(*failure) for failure in failures) + extra + summary(65, len(names)) + "Failing tests:\n"
+            + "".join(f"\tTextEditingUITests.{name}()\n" for name in names) + "\n" + FAILED)
+
+
+class RunTests(unittest.TestCase):
+    def check(self, expected, first, second=None, *, retry="true", again=()):
+        """Runs the script on what xcodebuild prints the first and second time, each with 65 when it says FAILED."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for number, log in ((1, first), (2, second)):
+                if log is not None:
+                    (root / f"log{number}").write_text(log)
+            (root / "xcodebuild").write_text("""\
+#!/bin/sh
+echo "$@" >> "$ROOT/calls"
+log=$ROOT/log$(wc -l < "$ROOT/calls" | tr -d ' ')
+cat "$log" || exit 99
+! grep -q 'TEST FAILED' "$log" || exit 65
+""")
+            (root / "xcodebuild").chmod(0o755)
+            (root / "work").mkdir()
+            env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"], ROOT=tmp, TMPDIR=str(root / "work"))
+            result = subprocess.run(["/bin/bash", RUNNER, "UDID", *([retry] if retry else [])],
+                                    env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(expected, result.returncode, result.stdout + result.stderr)
+            self.assertEqual([], list((root / "work").iterdir()), "The work folder was kept")
+            command = "test -scheme TextEditing -destination platform=iOS Simulator,id=UDID"
+            calls = [command]
+            if again:
+                only = " -only-testing:TextEditingUITests/TextEditingUITests/"
+                calls.append(command + "".join(only + name for name in again))
+            self.assertEqual(calls, (root / "calls").read_text().splitlines())
+            self.assertEqual(bool(again), "::warning title=Timed-out tests run once more::" + " ".join(again) + ";"
+                             in result.stdout)
+            return result.stdout
+
+    def test_a_passing_run_runs_once(self):
+        self.check(0, summary(65) + SUCCEEDED)
+
+    def test_each_time_out_runs_once_more(self):
+        for message in (LAUNCH, QUIT, QUERY):
+            with self.subTest(message):
+                output = self.check(0, failing(("testA", message)), summary(1) + SUCCEEDED, again=["testA"])
+                self.assertIn(message, output)
+
+    def test_all_the_timed_out_tests_run_once_more_together(self):
+        self.check(0, failing(("testB", QUIT), ("testA", QUERY)), summary(2) + SUCCEEDED, again=["testA", "testB"])
+
+    def test_the_second_run_decides_and_is_the_last(self):
+        self.check(65, failing(("testA", QUIT)), failing(("testA", QUIT)), again=["testA"])
+        self.check(65, failing(("testA", QUIT)), failing(("testA", CHECK)), again=["testA"])
+
+    def test_the_second_run_has_to_run_every_timed_out_test(self):
+        two = failing(("testA", QUIT), ("testB", QUIT))
+        self.check(1, two, summary(1) + SUCCEEDED, again=["testA", "testB"])
+        self.check(1, two, summary(0) + SUCCEEDED, again=["testA", "testB"])
+        self.check(1, two, summary(2), again=["testA", "testB"])
+
+    def test_other_failures_are_left_as_they_are(self):
+        for name, log in {
+            "a failed check": failing(("testA", CHECK)),
+            "a failed check beside a time-out": failing(("testA", QUIT), ("testB", CHECK)),
+            "a failed check in the test that timed out": failing(("testA", QUIT), ("testA", CHECK)),
+            "a check that quotes a time-out": failing(("testA", f"{CHECK} - {QUIT}")),
+            "a launch that failed at once": failing(("testA", LAUNCH.replace("Timed out while", "Crashed while"))),
+            "another app that did not quit": failing(("testA", QUIT.replace(APP, "com.apple.mobileslideshow"))),
+            "a crash": failing(crashed=["testA"]),
+            "a crash beside a time-out": failing(("testA", QUIT), crashed=["testB"]),
+            "a restarted runner": failing(("testA", QUIT), extra="Restarting after unexpected exit, crash, or test "
+                                          "timeout; summary will include totals from previous launches.\n"),
+            "a runner that broke off": failing(("testA", QUIT), extra=RUNNER_DIED),
+            "a runner that never began": RUNNER_DIED + FAILED,
+            "a time-out xcodebuild does not list": error("testA", QUIT) + FAILED,
+        }.items():
+            with self.subTest(name):
+                self.check(65, log)
+
+    def test_a_run_without_its_success_line_or_its_tests_is_not_run_again(self):
+        self.check(1, summary(65))
+        self.check(1, summary(0) + SUCCEEDED)
+
+    def test_no_test_runs_again_unless_asked(self):
+        for retry in ("false", ""):
+            self.check(65, failing(("testA", QUIT)), retry=retry)
+
+    def test_keys_typed_again_are_counted_over_both_runs(self):
+        typed = "    t =     9.10s UIKit received 1 of the keys of 'abc'; typing 'bc' again\n"
+        output = self.check(0, typed + failing(("testA", QUIT)), typed + summary(1) + SUCCEEDED, again=["testA"])
+        self.assertIn("typed keys again 2 times", output)
+        self.assertIn("typed keys again 1 times", self.check(0, typed + summary(65) + SUCCEEDED))
+        self.assertNotIn("typed keys again", self.check(0, summary(65) + SUCCEEDED))
+
+
+if __name__ == "__main__":
+    unittest.main()

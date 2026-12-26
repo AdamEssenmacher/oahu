@@ -16,6 +16,9 @@ inputs:
   pick:
     description: The iOS runtime to test on, by version, such as 17.5, or the word oldest or newest for the image's.
     required: true
+  retry-time-outs:
+    description: Whether tests that failed only because the simulator did not answer in time run once more.
+    default: 'false'
 
 runs:
   using: composite
@@ -107,22 +110,10 @@ runs:
         fi
         echo "udid=$udid" >> "$GITHUB_OUTPUT"
 
-    # xcodebuild's exit status decides, with its "** TEST SUCCEEDED **" line, and the summary must count at least
-    # one test, so a run that finds none fails. Expected failures (XCTExpectFailure, the plain field before iOS 18)
-    # do not fail the run, and the summary's failure count leaves them out.
+    # The script says when a run passes, and which failures it runs once more.
     - name: Run the text-editing UI tests
-      working-directory: tests/swift/TextEditing
       env:
         UDID: ${{ steps.simulator.outputs.udid }}
+        RETRY: ${{ inputs.retry-time-outs }}
       shell: bash
-      run: |
-        set -o pipefail
-        xcodebuild test -scheme TextEditing -destination "platform=iOS Simulator,id=$UDID" 2>&1 \
-          | tee "$RUNNER_TEMP/text-editing.log"
-        grep -q '^\*\* TEST SUCCEEDED \*\*' "$RUNNER_TEMP/text-editing.log"
-        grep -Eq "Executed [1-9][0-9]* tests?, with" "$RUNNER_TEMP/text-editing.log"
-        # A test types again the keys UIKit never received and passes, so a run that did so is marked: whether
-        # the simulator dropped them or the keyboard discarded them as an answer replaced the text is not known.
-        if retyped=$(grep -c 'UIKit received [0-9]* of the keys of' "$RUNNER_TEMP/text-editing.log"); then
-          echo "::warning title=Typed keys did not reach UIKit::The text-editing tests typed keys again $retyped times; search the log for 'UIKit received'."
-        fi
+      run: bash tests/swift/TextEditing/run.sh "$UDID" "$RETRY"
