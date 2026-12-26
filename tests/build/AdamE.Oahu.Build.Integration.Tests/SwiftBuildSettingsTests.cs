@@ -285,6 +285,38 @@ public sealed class SwiftBuildSettingsTests : IDisposable
         Assert.Equal(4, Archives(log));
     }
 
+    [Fact]
+    public void A_package_in_an_output_folder_is_tracked_only_when_explicitly_included()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Only macOS builds the Swift package.");
+        var log = SwiftBuildStub.Install(_app);
+        var app = Path.Combine(_app.Root, "App");
+        File.WriteAllText(Path.Combine(app, "Directory.Build.targets"), """
+            <Project>
+              <ItemGroup>
+                <OahuSwiftInput Include="." />
+                <OahuSwiftInput Include="obj/LocalPackage;bin/LocalPackage" />
+              </ItemGroup>
+            </Project>
+            """);
+        string Source(string output) => Path.Combine(app, output, "LocalPackage", "Sources", "My.swift");
+        foreach (var output in new[] { "obj", "bin" })
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Source(output))!);
+            File.WriteAllText(Source(output), "Alpha");
+        }
+
+        Assert.Equal(1, Archives(log));
+        File.WriteAllText(Path.Combine(app, "obj", "build.log"), "intermediate");
+        File.WriteAllText(Path.Combine(app, "bin", "build.log"), "output");
+        Assert.Equal(1, Archives(log));
+        File.WriteAllText(Source("obj"), "Bravo");
+        Assert.Equal(2, Archives(log));
+        File.WriteAllText(Source("bin"), "Charlie");
+        Assert.Equal(3, Archives(log));
+        Assert.Equal(3, Archives(log));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -317,6 +349,25 @@ public sealed class SwiftBuildSettingsTests : IDisposable
             "-t:_OahuSwiftSettings;_OahuArchiveSwiftPackage", "-p:TargetPlatformIdentifier=ios", "-p:RuntimeIdentifier=iossimulator-arm64",
             "-p:SupportedOSPlatformVersion=17.0", $"-p:OahuSwiftRuntimeFolder={Runtime}").Succeeded();
         return File.ReadAllLines(log).Length;
+    }
+
+    [Fact]
+    public void A_linked_directory_that_disappears_and_returns_rebuilds_once_per_change()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Only macOS builds the Swift package.");
+        var log = SwiftBuildStub.Install(_app);
+        var app = Path.Combine(_app.Root, "App");
+        var docs = Directory.CreateDirectory(Path.Combine(app, "Docs")).FullName;
+        File.WriteAllText(Path.Combine(docs, "Readme.md"), "Readme");
+        Directory.CreateSymbolicLink(Path.Combine(app, "Screens", "Docs"), "../Docs");
+
+        Assert.Equal(1, Archives(log));
+        Directory.Move(docs, docs + ".away");
+        Assert.Equal(2, Archives(log));
+        Assert.Equal(2, Archives(log));
+        Directory.Move(docs + ".away", docs);
+        Assert.Equal(3, Archives(log));
+        Assert.Equal(3, Archives(log));
     }
 
     [Fact]

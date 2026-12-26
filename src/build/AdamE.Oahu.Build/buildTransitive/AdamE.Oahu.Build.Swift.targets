@@ -148,6 +148,8 @@ let package = Package(
     <Target Name="_OahuSwiftInputs" DependsOnTargets="_OahuSwiftSettings" Condition="'$(_OahuSwiftBuildHere)' == 'true'">
         <PropertyGroup>
             <_OahuXcode>$(DEVELOPER_DIR)</_OahuXcode>
+            <_OahuSwiftIntermediateFolder>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)'))</_OahuSwiftIntermediateFolder>
+            <_OahuSwiftOutputFolder>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseOutputPath)'))</_OahuSwiftOutputFolder>
         </PropertyGroup>
         <Exec Condition="'$(_OahuXcode)' == ''" Command="xcode-select -p" ConsoleToMSBuild="true" StandardOutputImportance="low" EchoOff="true">
             <Output TaskParameter="ConsoleOutput" PropertyName="_OahuXcode" />
@@ -157,8 +159,13 @@ let package = Package(
             <_OahuSwiftSourceFolder Include="$(_OahuSwiftPackageFolder)" />
             <_OahuSwiftSourceFolder Include="$([MSBuild]::NormalizeDirectory('%(OahuSwiftInput.FullPath)'))"
                                     Condition="$([System.IO.Directory]::Exists('%(OahuSwiftInput.FullPath)'))" />
+            <!-- Exclude output trees nested in this source root. A package inside obj or bin is its own root. -->
+            <_OahuSwiftSourceFolder>
+                <IntermediateFiles Condition="$(_OahuSwiftIntermediateFolder.StartsWith('%(_OahuSwiftSourceFolder.Identity)', System.StringComparison.OrdinalIgnoreCase))">$(_OahuSwiftIntermediateFolder)**</IntermediateFiles>
+                <OutputFiles Condition="$(_OahuSwiftOutputFolder.StartsWith('%(_OahuSwiftSourceFolder.Identity)', System.StringComparison.OrdinalIgnoreCase))">$(_OahuSwiftOutputFolder)**</OutputFiles>
+            </_OahuSwiftSourceFolder>
             <_OahuSwiftInput Include="%(_OahuSwiftSourceFolder.Identity)**/*"
-                             Exclude="%(_OahuSwiftSourceFolder.Identity).build/**;%(_OahuSwiftSourceFolder.Identity).swiftpm/**;%(_OahuSwiftSourceFolder.Identity).oahu/**;%(_OahuSwiftSourceFolder.Identity)**/.DS_Store;%(_OahuSwiftSourceFolder.Identity).git/**;%(_OahuSwiftSourceFolder.Identity).vs/**;%(_OahuSwiftSourceFolder.Identity).idea/**;%(_OahuSwiftSourceFolder.Identity)**/xcuserdata/**;$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)'))**;$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseOutputPath)'))**" />
+                             Exclude="%(_OahuSwiftSourceFolder.Identity).build/**;%(_OahuSwiftSourceFolder.Identity).swiftpm/**;%(_OahuSwiftSourceFolder.Identity).oahu/**;%(_OahuSwiftSourceFolder.Identity)**/.DS_Store;%(_OahuSwiftSourceFolder.Identity).git/**;%(_OahuSwiftSourceFolder.Identity).vs/**;%(_OahuSwiftSourceFolder.Identity).idea/**;%(_OahuSwiftSourceFolder.Identity)**/xcuserdata/**;%(_OahuSwiftSourceFolder.IntermediateFiles);%(_OahuSwiftSourceFolder.OutputFiles)" />
             <_OahuSwiftInput Include="$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OahuSwiftGeneratedFolder)'))**/*" />
             <_OahuSwiftInput Include="@(OahuSwiftInput)" Condition="!$([System.IO.Directory]::Exists('%(OahuSwiftInput.FullPath)'))" />
         </ItemGroup>

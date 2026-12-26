@@ -1,6 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Only resolved file links have a content hash. A linked directory that disappears
+# changes the archive inputs and can then stay missing, as an editor lock can.
+was_file_link() {
+    [[ -f settings.txt ]] || return 1
+    local name destination hash
+    while IFS=$'\t' read -r name destination hash; do
+        if [[ $name == "link: $1" && $destination == /* && -n $hash ]]; then
+            return 0
+        fi
+    done < settings.txt
+    return 1
+}
+
 # MSBuild compares the date of the link itself. Record what the compiler reads, including a change
 # of destination to an older file. The list comes from the same globs and exclusions as the archive.
 previous= recorded=
@@ -23,10 +36,8 @@ while IFS= read -r file; do
     [[ -L $file ]] || continue
     if ! target=$(LC_ALL=C /bin/realpath "$file" 2>&1); then
         # The package glob also finds unrelated dangling links, including editor locks. Record
-        # their absence so resolving one changes the settings. A formerly resolved file has an
-        # absolute destination in the previous settings. Losing it must still fail the build.
-        if [[ $target == *': No such file or directory' ]] &&
-            ! { [[ -f settings.txt ]] && grep -Fq "link: $file"$'\t/' settings.txt; }; then
+        # their absence so resolving one changes the settings. Losing a file link still fails.
+        if [[ $target == *': No such file or directory' ]] && ! was_file_link "$file"; then
             printf '%s\tmissing\n' "$file"
             continue
         fi
