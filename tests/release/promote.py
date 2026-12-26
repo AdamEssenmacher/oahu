@@ -19,14 +19,15 @@ CHECKS = ("counter", "editing", "autofill", "navigation", "planner", "cancellati
 SOURCE = "https://api.nuget.org/v3/index.json"
 
 
-def check_evidence(record, digest, *, utc_today=None):
-    # A tester east of UTC may already be on the following calendar day.
+def check_evidence(record, digest, *, assembled_on, utc_today=None):
+    # A tester records a local day, which may be a day either side of UTC.
     today = utc_today or datetime.datetime.now(datetime.timezone.utc).date()
     require(record["manifest"] == digest, "Stale hardware evidence")
     for platform in ("iPhone", "Android"):
         device = record[platform]
-        require(datetime.date.fromisoformat(device["date"]) <= today + datetime.timedelta(days=1),
-                "Future evidence")
+        tested = datetime.date.fromisoformat(device["date"])
+        require(tested >= assembled_on - datetime.timedelta(days=1), f"{platform} evidence predates assembly")
+        require(tested <= today + datetime.timedelta(days=1), "Future evidence")
         require(device["model"].strip() and device["os"].strip() and device["physical"] is True,
                 f"Missing physical {platform} device")
         configuration = "Native AOT" if platform == "iPhone" else "CoreCLR ReadyToRun"
@@ -38,7 +39,7 @@ def check_evidence(record, digest, *, utc_today=None):
                     f"Missing or failed {platform} check: {name}")
 
 
-def assembly_attempt(jobs):
+def assembly_job(jobs):
     # GitHub assigns a new job ID and attempt to a carried-over success but
     # preserves the original execution times. A real rebuild has a new interval.
     builds = [job for job in jobs if job["name"] == "Assemble candidate"]
@@ -47,9 +48,9 @@ def assembly_attempt(jobs):
     latest = max(builds, key=lambda job: job["run_attempt"])
     require(latest["conclusion"] == "success" and latest.get("started_at") and latest.get("completed_at"),
             "Missing successful candidate assembly")
-    return min(job["run_attempt"] for job in builds
-               if job["conclusion"] == "success" and job.get("started_at") == latest["started_at"]
-               and job.get("completed_at") == latest["completed_at"])
+    return min((job for job in builds
+                if job["conclusion"] == "success" and job.get("started_at") == latest["started_at"]
+                and job.get("completed_at") == latest["completed_at"]), key=lambda job: job["run_attempt"])
 
 
 def check_run(run, jobs, manifest, run_id):
@@ -67,9 +68,13 @@ def check_run(run, jobs, manifest, run_id):
         require(1 <= attempt <= run["run_attempt"], "Invalid job attempt")
         attempts[job["name"]] = max(attempts.get(job["name"], 0), attempt)
     require(attempts.get("Qualified preview") == run["run_attempt"], "Missing final qualification")
-    require(str(assembly_attempt(jobs)) == manifest["attempt"], "Superseded candidate assembly")
+    assembly = assembly_job(jobs)
+    require(str(assembly["run_attempt"]) == manifest["attempt"], "Superseded candidate assembly")
     require(all(job["conclusion"] == "success" for job in jobs
                 if job["run_attempt"] == attempts[job["name"]]), "Failed or skipped qualification job")
+    completed = datetime.datetime.fromisoformat(assembly["completed_at"].replace("Z", "+00:00"))
+    require(completed.tzinfo is not None, "Assembly completion time needs a time zone")
+    return completed.astimezone(datetime.timezone.utc).date()
 
 
 def check_main():
@@ -85,7 +90,7 @@ def authorize(manifest, digest, run_id):
     run = json.loads(subprocess.check_output(["gh", "api", path]))
     pages = json.loads(subprocess.check_output(["gh", "api", "--paginate", "--slurp",
                                                 path + "/jobs?filter=all&per_page=100"]))
-    check_run(run, [job for page in pages for job in page["jobs"]], manifest, run_id)
+    assembled_on = check_run(run, [job for page in pages for job in page["jobs"]], manifest, run_id)
     subprocess.run(["git", "merge-base", "--is-ancestor", manifest["commit"], "HEAD"], cwd=ROOT, check=True)
     evidence = ROOT / "docs/releases" / (manifest["version"] + ".json")
     # A merged device record is separate from the revision installed on the phones.
@@ -93,7 +98,7 @@ def authorize(manifest, digest, run_id):
                                       cwd=ROOT, text=True).strip("\0").split("\0")
     require(changed == [evidence.relative_to(ROOT).as_posix()], "Expected a main change limited to this evidence")
     require(evidence.with_suffix(".md").is_file(), "Missing preview notes")
-    check_evidence(json.loads(evidence.read_text()), digest)
+    check_evidence(json.loads(evidence.read_text()), digest, assembled_on=assembled_on)
 
 
 def payload(data):

@@ -89,7 +89,7 @@ python3 -B tests/release/consumer.py Android "$version" --feed "$FEED" --digest 
 python3 -B tests/release/evidence.py "$DIGEST" > "docs/releases/$version.json"
 ```
 
-Keep both phone records together. Enter the tester’s local date (YYYY-MM-DD), model and OS version. Set `physical` to true only for actual hardware. For every check, write the observed result and set `pass` to true only after seeing the expected behavior. Record unresolved problems in `defects`. A failure blocks publication until corrected and retested. Use disposable data throughout.
+Keep both phone records together. Enter the tester’s local date (YYYY-MM-DD), model and OS version. Test the assembled candidate. Promotion checks each date against the original assembly completion and the current day, allowing one calendar day on either side for time zones. Set `physical` to true only for actual hardware. For every check, write the observed result and set `pass` to true only after seeing the expected behavior. Record unresolved problems in `defects`. A failure blocks publication until corrected and retested. Use disposable data throughout.
 
 | Check | Expected result on each phone |
 | --- | --- |
