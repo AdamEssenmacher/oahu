@@ -176,7 +176,11 @@ struct NoteScreen: View {
                 select(from: 1, to: 3)
             }
             .accessibilityIdentifier("select13")
-            Button("Paste xy") { paste("xy") }.accessibilityIdentifier("pasteXY")
+            if form.contains("normalize") {
+                Button("Acute") { input { $0.insertText("e\u{301}") } }.accessibilityIdentifier("insertAcute")
+            } else {
+                Button("Paste xy") { paste("xy") }.accessibilityIdentifier("pasteXY")
+            }
             // In this row, not in one of its own below the others: there, on an iPhone 15, its centre was 4 points
             // above the keyboard, behind the app's bottom inset, and iOS 18.6 gives a touch there to the app's
             // root hosting view, not to the button (iOS 17.5 gives it to the button; on iOS 27.3 XCUITest scrolls the
@@ -253,6 +257,12 @@ struct NoteScreen: View {
             let all = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument)
         else {
             state = "no field title=\(title.wrappedValue)"
+            return
+        }
+        if form.contains("normalize") {
+            let drawn = field.text(in: all) ?? ""
+            let proposed = titleProposals.last ?? ""
+            state = "field=\(Array(drawn.utf8)) proposed=\(Array(proposed.utf8)) title=\(Array(title.wrappedValue.utf8))"
             return
         }
         state =

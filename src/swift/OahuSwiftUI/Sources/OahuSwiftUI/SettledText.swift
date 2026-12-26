@@ -445,7 +445,9 @@ final class SettledText {
             revision &+= 1
             schedule(.verifying)
         case .verifying:
-            if let field, let model, !sameText(field.text, model), released < Self.releases {
+            // Here we check what SwiftUI drew. It can skip a write between canonically equivalent strings,
+            // so retry only a visible difference. Edit and notification decisions still compare exact bytes.
+            if let field, let model, field.text != model, released < Self.releases {
                 // The field did not take the value, as after a commit of the text last marked, which sets nothing:
                 // give it its own text, then the value again, as for an edit.
                 held = field.text

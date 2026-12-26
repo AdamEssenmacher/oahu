@@ -68,6 +68,9 @@ import SwiftUI
 ///   field is given the model's value. A commit that sets a new text is proposed, and the field ends showing what
 ///   the model settled. A composition can last minutes; nothing is lost by waiting, as the model holds the value
 ///   throughout.
+/// - SwiftUI may skip a write that changes only Unicode spelling, such as a decomposed é settled as a composed
+///   one. The model keeps the exact settled spelling. The field can keep the typed spelling until another change.
+///   Such a difference alone does not trigger another release.
 /// - After each release, 50 ms later, the view looks at its field again. If it is still focused, does not compose and
 ///   shows other text than the model's value, the field did not take the value: a commit of the text as last marked
 ///   sets nothing, so the release can come too soon after the field's own edit. The view then gives the field its own
@@ -213,38 +216,95 @@ public struct OahuSettled<Content: View>: View {
     }
 
     public var body: some View {
-        let (settled, shown) = editor.bind(text, id: id)
-        content(shown)
-            .onDisappear { settled.reset() }
-            .id(ObjectIdentifier(settled))
+        let session = editor.session(for: id)
+        let field = Field(text: text, session: session, content: content)
+            .id(ObjectIdentifier(session))
+        #if os(macOS)
+        // A macOS List otherwise builds offscreen text fields to discover focusable controls. A focus section
+        // groups its children, so only put one around a single control. A builder's siblings keep their layout.
+        if Content.self is any TextControl.Type {
+            field.focusSection()
+        } else {
+            field
+        }
+        #else
+        field
+        #endif
+    }
+
+    // A List can ask for every row's identity up front. Put the binding and the content inside that identity
+    // so only the rows it draws build controls. A view with no layout of its own also preserves sibling views.
+    private struct Field: View {
+        let text: Binding<String>
+        let session: SettledSession
+        let content: (Binding<String>) -> Content
+
+        var body: some View {
+            let (settled, shown) = session.bind(text)
+            content(shown)
+                .onDisappear { settled.reset() }
+        }
     }
 }
+
+#if os(macOS)
+private protocol TextControl {}
+extension TextField: TextControl {}
+extension SecureField: TextControl {}
+extension TextEditor: TextControl {}
+extension ModifiedContent: TextControl where Content: TextControl {}
+#endif
 
 /// Owns one editing session at a time. Retire the previous session before SwiftUI can read the new binding,
 /// even if the old control is still on screen. Its callbacks stay retired through a switch back to the same ID.
 @available(macOS 14, iOS 17, *)
 @MainActor
 final class SettledEditor {
-    private var current: (id: AnyHashable?, settled: SettledText)?
+    private enum Target: Equatable {
+        case string(OahuKey)
+        case other(AnyHashable?)
+    }
 
-    func bind(_ text: Binding<String>, id: AnyHashable?) -> (SettledText, Binding<String>) {
-        let key = (id?.base as? String).map { AnyHashable(OahuKey($0)) } ?? id
-        let settled: SettledText
-        if let current, current.id == key {
-            settled = current.settled
-        } else {
-            current?.settled.reset()
-            settled = SettledText()
-            current = (key, settled)
+    private var current: (target: Target, session: SettledSession)?
+
+    func session(for id: AnyHashable?) -> SettledSession {
+        // Keep a String distinct from an OahuKey containing the very same bytes.
+        let target = (id?.base as? String).map { Target.string(OahuKey($0)) } ?? .other(id)
+        if let current, current.target == target { return current.session }
+        current?.session.retire()
+        let session = SettledSession()
+        current = (target, session)
+        return session
+    }
+}
+
+/// The binding owns its session, so an onDisappear commit still works after the view has gone. Only a change
+/// of target retires the session. The old binding then reads its original model and drops late writes.
+@available(macOS 14, iOS 17, *)
+@MainActor
+final class SettledSession {
+    private var state: SettledText?
+    private var retired = false
+
+    func retire() {
+        retired = true
+        state?.reset()
+        state = nil
+    }
+
+    func bind(_ text: Binding<String>) -> (SettledText, Binding<String>) {
+        let settled = state ?? SettledText()
+        if !retired {
+            state = settled
+            settled.binding = (read: { text.wrappedValue }, propose: { text.wrappedValue = $0 })
         }
-        settled.binding = (read: { text.wrappedValue }, propose: { text.wrappedValue = $0 })
         let shown = Binding<String>(
-            get: { [weak self] in
-                guard self?.current?.settled === settled else { return "" }
+            get: {
+                guard !self.retired else { return text.wrappedValue }
                 return settled.read(text.wrappedValue)
             },
-            set: { [weak self] typed in
-                guard self?.current?.settled === settled else { return }
+            set: { typed in
+                guard !self.retired else { return }
                 settled.set(typed, read: { text.wrappedValue }, propose: { text.wrappedValue = $0 })
             })
         return (settled, shown)

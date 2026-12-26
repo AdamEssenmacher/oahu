@@ -1,3 +1,4 @@
+import OahuRuntime
 @testable import OahuSwiftUI
 import SwiftUI
 import Testing
@@ -243,16 +244,16 @@ struct SettledTextTests {
         let a = Harness(), b = Harness()
         a.answer = { $0.uppercased() }
         b.value = "Bob"
-        let (first, old) = editor.bind(a.binding, id: 1)
+        let (first, old) = editor.session(for: 1).bind(a.binding)
         a.drive(first)
         old.wrappedValue = "Alice"
         #expect(a.value == "ALICE")
         #expect(old.wrappedValue == "Alice")
-        let (same, refreshed) = editor.bind(a.binding, id: 1)
+        let (same, refreshed) = editor.session(for: 1).bind(a.binding)
         #expect(same === first)
         #expect(refreshed.wrappedValue == "Alice")
 
-        let (second, new) = editor.bind(b.binding, id: 2)
+        let (second, new) = editor.session(for: 2).bind(b.binding)
         b.drive(second)
         #expect(new.wrappedValue == "Bob")
         var typed = new.wrappedValue
@@ -267,7 +268,7 @@ struct SettledTextTests {
         #expect(new.wrappedValue == "Bobx")
 
         // The original callbacks are still stale after switching back to the first ID.
-        let (_, again) = editor.bind(a.binding, id: 1)
+        let (_, again) = editor.session(for: 1).bind(a.binding)
         old.wrappedValue = "Alixce"
         new.wrappedValue = "Bobxy"
         #expect(again.wrappedValue == "ALICE")
@@ -276,12 +277,41 @@ struct SettledTextTests {
     }
 
     @available(macOS 14, *)
+    @Test func aStringAndAKeyWithTheSameBytesAreDifferentTargets() {
+        let editor = SettledEditor()
+        let a = Harness(), b = Harness()
+        a.answer = { $0.uppercased() }
+        b.value = "Other"
+        let (first, old) = editor.session(for: AnyHashable("17")).bind(a.binding)
+        a.drive(first)
+        old.wrappedValue = "Alice"
+        #expect(old.wrappedValue == "Alice")
+        let (second, new) = editor.session(for: AnyHashable(OahuKey("17"))).bind(b.binding)
+        #expect(first !== second)
+        #expect(new.wrappedValue == "Other")
+        #expect(old.wrappedValue == "ALICE")
+        old.wrappedValue = "Late"
+        #expect(a.proposals == ["Alice"])
+        #expect(b.proposals.isEmpty)
+    }
+
+    @available(macOS 14, *)
+    @Test func aBindingSurvivesRemovalUntilItsLastCommit() {
+        let model = Harness()
+        model.value = "Alpha"
+        let (_, shown) = SettledEditor().session(for: nil).bind(model.binding)
+        #expect(shown.wrappedValue == "Alpha")
+        shown.wrappedValue = "Committed"
+        #expect(model.value == "Committed")
+    }
+
+    @available(macOS 14, *)
     @Test func aSwitchForgetsTheComposingInputAndPendingSelectionEvenWhenRecordsHaveTheSameText() {
         for composing in [true, false] {
             let editor = SettledEditor()
             let a = Harness(), b = Harness()
             a.answer = { $0.uppercased() }
-            let (first, old) = editor.bind(a.binding, id: "\u{E9}")
+            let (first, old) = editor.session(for: "\u{E9}").bind(a.binding)
             a.drive(first)
             a.fieldText = "Abc"
             old.wrappedValue = "Abc"
@@ -293,7 +323,7 @@ struct SettledTextTests {
             #expect(a.input.watchingWrites == (composing ? 0 : 1))
 
             b.value = a.value
-            let (second, new) = editor.bind(b.binding, id: "e\u{301}")
+            let (second, new) = editor.session(for: "e\u{301}").bind(b.binding)
             b.drive(second)
             #expect(first !== second)
             #expect(new.wrappedValue == "ABC")
@@ -339,6 +369,25 @@ struct SettledTextTests {
         #expect(harness.proposals.map { Array($0.utf8) } == Array(repeating: Array(decomposed.utf8), count: 2))
         harness.typeUnset(composed)
         #expect(harness.settled.held == nil)
+    }
+
+    @available(macOS 14, *)
+    @Test func aFieldThatKeepsItsSpellingAfterNormalizationNeedsNoSecondRelease() {
+        let harness = Harness()
+        let composed = "\u{E9}", decomposed = "e\u{301}"
+        harness.answer = { _ in composed }
+        harness.key(decomposed, selection: 2..<2)
+        harness.advance(milliseconds: 50)
+        let revision = harness.settled.revision
+        #expect(harness.shown.utf8.elementsEqual(composed.utf8))
+        // SwiftUI read the settled value but skipped the write to the focused field.
+        #expect(harness.input.text.utf8.elementsEqual(decomposed.utf8))
+        harness.advance(milliseconds: 50)
+        #expect(!harness.settled.checking)
+        #expect(harness.input.watchingWrites == 0)
+        harness.advance(milliseconds: 300)
+        #expect(harness.settled.revision == revision)
+        #expect(harness.proposals.count == 1)
     }
 
     @available(macOS 14, *)
