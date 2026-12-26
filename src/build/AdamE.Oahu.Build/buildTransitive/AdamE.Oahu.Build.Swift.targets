@@ -134,7 +134,8 @@ let package = Package(
           repository's root, git's .git, Visual Studio's .vs, Rider's .idea, and the project's own bin and obj;
         - the generated folder, also when it is outside the package's folder;
         - every file of the runtime's two XCFrameworks, each slice's binary, headers and module interfaces;
-        - the OahuSwiftInput items, as a local package the app's package depends on;
+        - each OahuSwiftInput file, and the files of each OahuSwiftInput folder, as a local package the app's package
+          depends on, with the same exclusions as the app's package;
         - the Xcode in use, by its version.plist and its path;
         - this file and the scripts it runs;
         - and the settings the script is given, which settings.txt holds: the runtime identifier, so the destination
@@ -152,14 +153,18 @@ let package = Package(
             <Output TaskParameter="ConsoleOutput" PropertyName="_OahuXcode" />
         </Exec>
         <ItemGroup>
-            <_OahuSwiftInput Include="$(_OahuSwiftPackageFolder)**/*"
-                             Exclude="$(_OahuSwiftPackageFolder).build/**;$(_OahuSwiftPackageFolder).swiftpm/**;$(_OahuSwiftPackageFolder).oahu/**;$(_OahuSwiftPackageFolder)**/.DS_Store;$(_OahuSwiftPackageFolder).git/**;$(_OahuSwiftPackageFolder).vs/**;$(_OahuSwiftPackageFolder).idea/**;$(_OahuSwiftPackageFolder)**/xcuserdata/**;$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)'))**;$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseOutputPath)'))**" />
+            <!-- MSBuild checks file dates. A directory in Inputs would make every archive out of date. -->
+            <_OahuSwiftSourceFolder Include="$(_OahuSwiftPackageFolder)" />
+            <_OahuSwiftSourceFolder Include="$([MSBuild]::NormalizeDirectory('%(OahuSwiftInput.FullPath)'))"
+                                    Condition="$([System.IO.Directory]::Exists('%(OahuSwiftInput.FullPath)'))" />
+            <_OahuSwiftInput Include="%(_OahuSwiftSourceFolder.Identity)**/*"
+                             Exclude="%(_OahuSwiftSourceFolder.Identity).build/**;%(_OahuSwiftSourceFolder.Identity).swiftpm/**;%(_OahuSwiftSourceFolder.Identity).oahu/**;%(_OahuSwiftSourceFolder.Identity)**/.DS_Store;%(_OahuSwiftSourceFolder.Identity).git/**;%(_OahuSwiftSourceFolder.Identity).vs/**;%(_OahuSwiftSourceFolder.Identity).idea/**;%(_OahuSwiftSourceFolder.Identity)**/xcuserdata/**;$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)'))**;$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseOutputPath)'))**" />
             <_OahuSwiftInput Include="$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OahuSwiftGeneratedFolder)'))**/*" />
-            <_OahuSwiftInput Include="@(OahuSwiftInput)" />
+            <_OahuSwiftInput Include="@(OahuSwiftInput)" Condition="!$([System.IO.Directory]::Exists('%(OahuSwiftInput.FullPath)'))" />
         </ItemGroup>
         <MakeDir Directories="$(_OahuSwiftWork)" />
         <!-- Read paths as data, including spaces and shell metacharacters. Only linked files need hashing. -->
-        <WriteLinesToFile File="$(_OahuSwiftWork)inputs.txt" Lines="@(_OahuSwiftInput->'%(FullPath)')"
+        <WriteLinesToFile File="$(_OahuSwiftWork)inputs.txt" Lines="@(_OahuSwiftSourceFolder);@(_OahuSwiftInput->'%(FullPath)')"
                           Overwrite="true" WriteOnlyWhenDifferent="true" />
         <Exec Command="/bin/bash &quot;$OAHU_LINKS&quot; inputs.txt"
               EnvironmentVariables="OAHU_LINKS=$([MSBuild]::Escape('$(MSBuildThisFileDirectory)oahu-swift-links.sh'))"
