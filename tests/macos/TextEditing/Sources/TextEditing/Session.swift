@@ -127,7 +127,7 @@ final class Session {
     /// The key codes of a US keyboard for the keys the cases type.
     private static let keyCodes: [Character: UInt16] = [
         "a": 0, "b": 11, "c": 8, "d": 2, "e": 14, "f": 3, "g": 5, "h": 4, "x": 7,
-        "1": 18, "2": 19, "3": 20, "4": 21, backspace: 51, enter: 36,
+        "A": 0, "1": 18, "2": 19, "3": 20, "4": 21, backspace: 51, enter: 36,
     ]
 
     private func keyDown(_ key: Character) throws -> NSEvent {
@@ -171,8 +171,12 @@ final class Session {
     /// due in the control and before SwiftUI has looked at it. The order is made and not hoped for: the turn blocks the
     /// main thread until both the release, whose hold is at most 50 ms on any platform, and the block that sends `last`
     /// are due, and the main queue runs them in the order they fell due, with nothing of the run loop in between.
-    func type(_ keys: String, thenAsTheReleaseIsMade last: Character) async throws {
+    /// `selected`, if given, is selected before the release, so `last` replaces it.
+    func type(_ keys: String, selecting selected: Range<Int>? = nil, thenAsTheReleaseIsMade last: Character)
+        async throws
+    {
         for key in keys { try send(key) }
+        if let selected { select(selected) }
         sendLater(last, after: .now() + 0.06)
         Self.block(seconds: 0.1)
         try await received()

@@ -235,6 +235,15 @@ enum Cases {
             try await session.expect("GABH", caret: 3)
             try session.expectProposals(["GaH", "GAbH"])
         },
+        // A key over the whole text changes all of it, as SwiftUI's write does, and here to the very text SwiftUI is
+        // about to write. It is the user's: the caret stays after it, and the next key does not replace it.
+        each("a-key-over-all-the-text-as-it-is-released", "2", .settled, .uppercase) { session in
+            try await session.focus()
+            try await session.type("a", selecting: 0..<1, thenAsTheReleaseIsMade: "A")
+            try await session.expect("A")
+            try await session.type("c", .slowly)
+            try await session.expect("AC")
+        },
         each("a-key-as-a-refusal-is-written", "2", .settled, .refuseDigits, title: "gh") { session in
             try await session.focus(caret: 1)
             try await session.type("a1", thenAsTheValueIsWritten: "b")

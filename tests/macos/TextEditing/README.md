@@ -29,7 +29,7 @@ It prints `PASS` or `FAIL` for each case. A `FAIL` says what was expected and wh
 
 The app posts key events to itself, so it needs no permission. With a key window, `NSApplication` sends a key event there as it does a typed one. An app that is not active has no key window, and `NSApplication` then drops the event (measured on macOS 27.2), so the harness's application sends it to the window itself. From the window on the way is the same: the text view, its input context, `insertText`, the change of the text storage, AppKit's reports and SwiftUI's sets of the binding. A composition is made by calling `setMarkedText` and `insertText` on the text view.
 
-Keys follow each other in one of three ways: each once the control has settled, 5 ms apart, or all in one main-queue turn. Two cases place a key where typing seldom does: `a-key-as-…-is-released` blocks the main thread until the release of a hold and the key are both due, so the main queue runs them in that order and SwiftUI looks at nothing in between, and `a-key-as-a-refusal-is-written` sends the key in the turn after SwiftUI wrote the settled value. A wait for something that must happen ends after 15 seconds, and a state that must last is watched for 300 ms. No case checks how long something took.
+Keys follow each other in one of three ways: each once the control has settled, 5 ms apart, or all in one main-queue turn. Two cases place a key where typing seldom does: `a-key-…-is-released` blocks the main thread until the release of a hold and the key are both due, so the main queue runs them in that order and SwiftUI looks at nothing in between, and `a-key-as-a-refusal-is-written` sends the key in the turn after SwiftUI wrote the settled value. A wait for something that must happen ends after 15 seconds, and a state that must last is watched for 300 ms. No case checks how long something took.
 
 ## What the cases check
 
@@ -59,6 +59,7 @@ The numbers are the promises that the iOS tests list at the top of [their file](
 | `uppercased-in-one-turn`, `uppercased-5-ms-apart` | 2 | "abcdefgh" typed fast shows "ABCDEFGH" |
 | `uppercased-in-the-middle-5-ms-apart`, `refused-in-the-middle-5-ms-apart` | 2 | the same keys typed between two letters keep every letter and the caret |
 | `a-key-as-a-refusal-is-released`, `a-key-as-an-uppercased-text-is-released` | 2 | a key that comes after a hold ended and before SwiftUI wrote the settled value is made to that value, and the caret is after it |
+| `a-key-over-all-the-text-as-it-is-released` | 2 | a key typed over the whole text then, which makes the very text SwiftUI is about to write, has the caret after it, and the next key does not replace it |
 | `a-key-as-a-refusal-is-written` | 2 | so is a key that comes right after that write |
 | `changed-by-the-view-model` | 3 | a change of the view model's own shows while editing, and typing goes on from it |
 | `one-edit-per-key`, `one-edit-per-key-in-one-turn` | 5 | three keys are three edits; sets of the text from before a key, which SwiftUI makes as some controls take focus, are not counted |

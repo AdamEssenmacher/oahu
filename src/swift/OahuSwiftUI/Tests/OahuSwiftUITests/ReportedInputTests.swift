@@ -142,7 +142,7 @@ struct ReportedInputTests {
         #expect(tracker.claim("ones", by: View())?.identity == ObjectIdentifier(first))
     }
 
-    // The whole text replaced is a write; a key's change of part of it is not.
+    // The whole text replaced is a write; a key's change of part of it is not, nor is a key's change of all of it.
     @Test func aWriteOfAFieldsWholeTextIsBracketedWithWhatWasThereBefore() throws {
         let (window, first, _, _) = window()
         #expect(window.makeFirstResponder(first))
@@ -154,14 +154,18 @@ struct ReportedInputTests {
         editor.setSelectedRange(NSRange(location: 1, length: 0))
         editor.insertText("x", replacementRange: NSRange(location: NSNotFound, length: 0))
         #expect(before.isEmpty && after.isEmpty)
+        editor.selectAll(nil)
+        editor.insertText("k", replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(editor.string == "k")
+        #expect(before.isEmpty && after.isEmpty)
+        // As SwiftUI writes a field, here right after a key.
         let replaceAll = { (text: String) in
             let whole = NSRange(location: 0, length: editor.string.utf16.count)
-            editor.textStorage?.replaceCharacters(in: whole, with: text)
-            editor.didChangeText()
+            #expect(editor.performValidatedReplacement(in: whole, with: NSAttributedString(string: text)))
         }
         replaceAll("new")
-        #expect(before.map(\.text) == ["oxne"])
-        #expect(before.first?.selection == 2..<2)
+        #expect(before.map(\.text) == ["k"])
+        #expect(before.first?.selection == 1..<1)
         #expect(after == ["new"])
         stop()
         replaceAll("later")

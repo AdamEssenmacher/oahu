@@ -142,7 +142,10 @@ final class AppKitInput: SettledField {
     /// text in the text storage, which posts that it is about to process the edit while the view still has the
     /// selection from before it, and then the view reports the change, with the caret at the end by then. So the text
     /// and the selection from before are kept at the first, and `before` and `after` are both called at the second.
-    /// A change of part of the text is the user's, and neither is called for it.
+    /// A change of part of the text is the user's, and neither is called for it. Neither is for a key over a selection
+    /// of the whole text, or for text an input method commits over it: the view gathers what is typed into one undo
+    /// step, and says so while the storage changes, which it did not in SwiftUI's write (measured on macOS 27.2). A
+    /// paste over the whole text is no part of such a step, so it counts as a write.
     func watchWrites(before: @escaping @MainActor () -> Void, after: @escaping @MainActor () -> Void)
         -> @MainActor () -> Void
     {
@@ -178,9 +181,9 @@ final class AppKitInput: SettledField {
     }
 
     private func storageChanges() {
-        guard let storage = view?.textStorage, storage.editedMask.contains(.editedCharacters) else { return }
+        guard let view, let storage = view.textStorage, storage.editedMask.contains(.editedCharacters) else { return }
         let whole = storage.editedRange == NSRange(location: 0, length: storage.length)
-        replaced = whole ? (lastText, selection) : nil
+        replaced = whole && !view.isCoalescingUndo ? (lastText, selection) : nil
         lastText = storage.string
     }
 }

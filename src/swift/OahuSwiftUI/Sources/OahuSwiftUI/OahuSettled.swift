@@ -225,8 +225,9 @@ import SwiftUI
 /// - A field that loses focus is forgotten in the next main-queue turn, and not if it has focus again by then: Return
 ///   in all but a `TextEditor` ends the editing and begins it again in one call (macOS 27.2).
 /// - A report alone is no edit, and nothing is proposed or held for it: SwiftUI set every change a key made, also for
-///   keys sent as a release was made, read and written (macOS 27.2), and a report with no set was SwiftUI's own write
-///   or marked text, which SwiftUI does not set on macOS.
+///   keys sent as a release was made, read and written (macOS 27.2), but for a key that made the very text the binding
+///   gave, which changes nothing. Any other report with no set was SwiftUI's own write or marked text, which SwiftUI
+///   does not set on macOS.
 /// - The caret is kept by the same mapping, in the same window after a release, and the write is seen another way. A
 ///   `TextEditor`'s text view is key-value observed for `string`. For the others the write changes the text storage and
 ///   calls no setter, so the view keeps the text and the selection from when the storage is about to process a change
@@ -234,6 +235,9 @@ import SwiftUI
 ///   text view then reports the change. Return selects the whole text, and that selection is kept in the write that
 ///   follows: a "c" that made "ABc" and a Return leave "ABC" selected. Text the view model adds before it is not in it,
 ///   by the mapping's rule: "1" and Return, settled as "$1", leave the "1" selected.
+/// - A key over the whole text changes all of it too, and is told from SwiftUI's write by the text view's gathering of
+///   what is typed into one undo step (`isCoalescingUndo`). A paste is not gathered: one over the whole selected text,
+///   between a release and SwiftUI's write, of the very value released, leaves that text selected.
 @available(macOS 14, iOS 17, *)
 public struct OahuSettled<Content: View>: View {
     private let text: Binding<String>
