@@ -142,45 +142,37 @@ runs:
           done
         ) &
         sampler=$!
-        # PosterBoard is the app that starts the wallpaper extensions, about 20 of which ran at once in the slow
-        # stretches of the last experiment. It is no launch job, so launchctl cannot turn it off. Once the tests'
-        # runner is up, and so after the simulator's boot as in every earlier run, it is paused, not ended, as the
-        # system would start it again. One that appears later is paused too. Whether it alone starts the extensions is
-        # not known, so one that starts after the pause is ended, and logged. If no PosterBoard can be paused the run
-        # would show nothing, so it is ended.
+        # PosterBoard is the app the wallpaper extensions belong to, about 20 of which ran at once in the slow
+        # stretches of an earlier experiment. It is no launch job, so launchctl cannot turn it off. Pausing it hung
+        # the tests: XCUITest asks every running app about elements that interrupt a tap. So once the tests' runner
+        # is up, and so after the simulator's boot as in every earlier run, it and its extensions are ended, and
+        # again whenever one is back, each logged. A run that would show nothing is ended early: one where nothing
+        # was found to end, or where no test has passed ten minutes after the runner came up.
         (
-          extensions='/[^/]*Poster[^/]*\.appex/'
+          wallpapers='/PosterBoard\.app/PosterBoard|/[^/]*Poster[^/]*\.appex/'
           until pgrep -f 'TextEditingUITests-Runner\.app/TextEditingUITests-Runner' > /dev/null; do sleep 5; done
+          up=$SECONDS
+          ended=0
           echo "BLOCK $(date -u +%H:%M:%S) the runner is up"
-          paused=0
-          tries=0
           while true; do
-            for pid in $(pgrep -f 'PosterBoard\.app/PosterBoard' || true); do
-              state=$(ps -o state= -p "$pid" || true)
-              if [[ -n $state && $state != T* ]] && kill -STOP "$pid"; then
-                if [ "$paused" = 0 ]; then
-                  known=" $(pgrep -f "$extensions" | tr '\n' ' ' || true)"
-                  echo "BLOCK $(date -u +%H:%M:%S) wallpaper extensions already running: $(wc -w <<< "$known")"
-                fi
-                paused=$((paused + 1))
-                echo "BLOCK $(date -u +%H:%M:%S) paused PosterBoard $pid, now $(ps -o state= -p "$pid" || true)"
+            for pid in $(pgrep -f "$wallpapers" || true); do
+              name=$(ps -o comm= -p "$pid" || true)
+              if kill -KILL "$pid" 2> /dev/null; then
+                ended=$((ended + 1))
+                echo "BLOCK $(date -u +%H:%M:%S) ended ${name##*/} $pid"
               fi
             done
-            if [ "$paused" != 0 ]; then
-              for pid in $(pgrep -f "$extensions" || true); do
-                if [[ $known != *" $pid "* ]]; then
-                  name=$(ps -o comm= -p "$pid" || true)
-                  if kill -KILL "$pid"; then echo "BLOCK $(date -u +%H:%M:%S) ended new ${name##*/} $pid"; fi
-                fi
-              done
-            fi
-            tries=$((tries + 1))
-            if [ "$paused" = 0 ] && [ "$tries" -ge 12 ]; then
-              echo "::error::No PosterBoard to pause, so this run would show nothing."
+            if [ "$ended" = 0 ] && [ $((SECONDS - up)) -ge 120 ]; then
+              echo "::error::No wallpaper process to end, so this run would show nothing."
               pkill -x xcodebuild || true
               exit 0
             fi
-            sleep 10
+            if [ $((SECONDS - up)) -ge 600 ] && ! grep -q "' passed (" "$RUNNER_TEMP/text-editing.log"; then
+              echo "::error::No test has passed ten minutes after the runner came up."
+              pkill -x xcodebuild || true
+              exit 0
+            fi
+            sleep 5
           done
         ) &
         blocker=$!
