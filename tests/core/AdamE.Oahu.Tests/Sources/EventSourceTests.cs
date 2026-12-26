@@ -124,8 +124,57 @@ public sealed class EventSourceTests
         Assert.Equal(0, source.PendingCount);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Removing_one_late_subscription_per_occurrence_visits_only_that_node(bool fromEnd)
+    {
+        using var host = new LoopHarness();
+        var source = new EventSource<int>();
+        const int count = 1024;
+        var late = new IDisposable[count];
+        var early = new RecordingObserver<int>(then: i => late[fromEnd ? count - 1 - i : i].Dispose());
+        using var subscription = source.Subscribe(early);
+        for (var i = 0; i < count; i++)
+            source.Publish(i);
+
+        var observer = new CountingObserver<int>();
+        for (var i = 0; i < count; i++)
+            late[i] = source.Subscribe(observer);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(Enumerable.Range(0, count), early.Values);
+        Assert.Equal(0, observer.Count);
+        Assert.Equal(1, source.ObserverCount);
+        // One direct unlink per occurrence. The delivery sees the early observer and at most one late one.
+        Assert.Equal(count, source.RemovalChecks);
+        Assert.InRange(source.EligibilityChecks + source.RemovalChecks, 2L * count, 3L * count);
+    }
+
     [Fact]
-    public void Compacting_after_a_callback_keeps_the_late_subscription_and_its_reentrant_publish()
+    public void Unlinking_the_next_two_observers_preserves_the_order_of_the_remaining_observers()
+    {
+        using var host = new LoopHarness();
+        var source = new EventSource<int>();
+        IDisposable? next = null, after = null;
+        using var first = source.Subscribe(new RecordingObserver<int>("first", _log, _ =>
+        {
+            next!.Dispose();
+            after!.Dispose();
+        }));
+        next = source.Subscribe(new RecordingObserver<int>("next", _log));
+        after = source.Subscribe(new RecordingObserver<int>("after", _log));
+        using var last = source.Subscribe(new RecordingObserver<int>("last", _log));
+
+        source.Publish(1);
+        source.Publish(2);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(["first:1", "last:1", "first:2", "last:2"], _log);
+    }
+
+    [Fact]
+    public void Unlinking_during_a_callback_keeps_the_late_subscription_and_its_reentrant_publish()
     {
         using var host = new LoopHarness();
         var source = new EventSource<int>();
