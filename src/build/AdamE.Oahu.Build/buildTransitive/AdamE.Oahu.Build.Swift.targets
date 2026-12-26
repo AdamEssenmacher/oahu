@@ -126,7 +126,6 @@
             <_OahuSwiftBundleId Condition="'$(ApplicationId)' == ''">$(OahuSwiftModule)</_OahuSwiftBundleId>
             <!-- A bundle identifier holds letters, digits, hyphens and periods: any other character is a hyphen, as Xcode's rfc1034identifier makes it. -->
             <_OahuSwiftBundleId>$([System.Text.RegularExpressions.Regex]::Replace('$(_OahuSwiftBundleId)', '[^A-Za-z0-9.-]', '-'))</_OahuSwiftBundleId>
-            <_OahuSwiftWrapper>$(_OahuSwiftPackageFolder).oahu/OahuRuntime/</_OahuSwiftWrapper>
         </PropertyGroup>
     </Target>
 

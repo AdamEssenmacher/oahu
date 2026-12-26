@@ -78,12 +78,12 @@
         semicolons and ignores letter case and spaces. Only an app that builds a Swift package is checked. The SDK moves
         the reference out of ProjectReference in _SeparateAppExtensionReferences, so this runs before that target, by its
         name: both run before AssignProjectConfiguration, and between two such targets the order is that of the imports.
-        A macOS app is not checked: Oahu supports no app extension on macOS, and one that builds a Swift package is
-        OAHU222 in its own build, as _OahuAddSwiftLanguage says, so it has no screens to reach the app.
+        A macOS app is checked too, though Oahu supports no app extension on macOS: the extension's contracts reach the
+        app through the restore of the reference, whether or not the extension builds a Swift package.
     -->
     <Target Name="_OahuCheckAppExtensionReferences"
             BeforeTargets="_SeparateAppExtensionReferences;AssignProjectConfiguration"
-            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(IsAppExtension)' != 'true' and '$(OahuSwift)' != 'false' and '@(OahuSwiftPackage)' != '' and '$(DesignTimeBuild)' != 'true'">
+            Condition="('$(TargetPlatformIdentifier)' == 'ios' or '$(TargetPlatformIdentifier)' == 'macos') and '$(IsAppExtension)' != 'true' and '$(OahuSwift)' != 'false' and '@(OahuSwiftPackage)' != '' and '$(DesignTimeBuild)' != 'true'">
         <ItemGroup>
             <_OahuLeakingExtensionReference Include="@(ProjectReference)" Condition="'%(ProjectReference.IsAppExtension)' == 'true'" />
             <_OahuLeakingExtensionReference Remove="@(_OahuLeakingExtensionReference)"
@@ -137,9 +137,10 @@
     </ItemGroup>
 
     <!--
-        The iOS or macOS build's Swift language, from the project's Swift package: its module, folder and item, with
-        no error, so that another framework's build can ask for the folder. A project that declares more than one package
-        has none, and its iOS or macOS build fails on that in _OahuAddSwiftLanguage.
+        The iOS or macOS build's Swift language, from the project's Swift package: its module, folder and item, and the
+        folder in the package that the build links the Oahu runtime into, with no error, so that another framework's
+        build can ask for the folders. A project that declares more than one package has none, and its iOS or macOS build
+        fails on that in _OahuAddSwiftLanguage.
     -->
     <Target Name="_OahuSwiftLanguage"
             Condition="('$(TargetPlatformIdentifier)' == 'ios' or '$(TargetPlatformIdentifier)' == 'macos') and '$(OahuSwift)' != 'false' and '@(OahuSwiftPackage->Count())' == '1'">
@@ -148,6 +149,7 @@
             <_OahuSwiftPackageFolder>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(_OahuSwiftPackage)'))</_OahuSwiftPackageFolder>
             <OahuSwiftModule Condition="'$(OahuSwiftModule)' == ''">$([System.IO.Path]::GetFileName($([System.IO.Path]::TrimEndingDirectorySeparator('$(_OahuSwiftPackageFolder)'))))</OahuSwiftModule>
             <OahuSwiftGeneratedFolder Condition="'$(OahuSwiftGeneratedFolder)' == ''">$(_OahuSwiftPackageFolder)Sources/$(OahuSwiftModule)/Generated</OahuSwiftGeneratedFolder>
+            <_OahuSwiftWrapper>$(_OahuSwiftPackageFolder).oahu/OahuRuntime/</_OahuSwiftWrapper>
         </PropertyGroup>
         <ItemGroup>
             <OahuNativeLanguage Include="swift" Folder="$(OahuSwiftGeneratedFolder)" Name="$(OahuSwiftModule)" />
@@ -220,6 +222,10 @@
             TargetFrameworks of one framework, a design-time build, or a build   not checked
               an outer build generated for
 
+        A Swift package is one framework's too, by the same check, also when each framework generates into a folder of its
+        own in it: each build links its own platform's Oahu runtime into the package's .oahu/OahuRuntime, so one of them
+        could be built with the other's.
+
         It asks the project's build for each framework in TargetFrameworks, as an MSBuild task call on the project itself,
         for the folders that build generates into. The call reuses a build of that framework that ran, or evaluates it and
         runs _OahuNativeFolders alone, which builds nothing. Folders compare as full paths in lower case: a case-insensitive
@@ -228,7 +234,9 @@
 
     <!--
         The folders this build generates into, with its framework: each language's Folder and its PreviewsFolder, each a
-        full path in lower case, and the folder relative to the project's folder with forward slashes, as an error names it. Another framework's build runs it in this
+        full path in lower case, and the folder relative to the project's folder with forward slashes, as an error names
+        it. The folder of the Swift package's links to the runtime is one more, last, so that a generated folder two
+        builds share is the error they give; its Package is the package's folder. Another framework's build runs it in this
         framework's evaluation, so it and what it depends on report nothing and build nothing: a target that adds an
         OahuNativeLanguage item inside a target, as _OahuSwiftLanguage and _OahuKotlinLanguage do, must be among its
         dependencies, or the check does not see that language, and its checks stay in the build's own path, as
@@ -245,6 +253,10 @@
                                Condition="'@(OahuNativeLanguage)' != '' and '%(OahuNativeLanguage.PreviewsFolder)' != ''"
                                Folder="$([System.IO.Path]::TrimEndingDirectorySeparator($([MSBuild]::MakeRelative('$(MSBuildProjectDirectory)', $([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '%(OahuNativeLanguage.PreviewsFolder)'))))).Replace('\', '/'))"
                                Language="%(OahuNativeLanguage.Identity) previews"
+                               TargetFramework="$(TargetFramework)" />
+            <_OahuNativeFolder Include="$(_OahuSwiftWrapper.ToLowerInvariant())"
+                               Condition="'$(_OahuSwiftWrapper)' != ''"
+                               Package="$([System.IO.Path]::TrimEndingDirectorySeparator($([MSBuild]::MakeRelative('$(MSBuildProjectDirectory)', '$(_OahuSwiftPackageFolder)'))).Replace('\', '/'))"
                                TargetFramework="$(TargetFramework)" />
         </ItemGroup>
     </Target>
@@ -276,8 +288,11 @@
             <_OahuFolderClash Include="@(_OahuFrameworkFolder)" />
             <_OahuFolderClash Remove="@(_OahuUnsharedFolder)" />
         </ItemGroup>
-        <Error Code="OAHU225" Condition="'%(_OahuFolderClash.Identity)' != ''"
+        <Error Code="OAHU225" Condition="'%(_OahuFolderClash.Identity)' != '' and '%(_OahuFolderClash.Package)' == ''"
                Text="$(MSBuildProjectName) generates @(_OahuFolderClash->'%(Language)'->Distinct(), ' and ') into @(_OahuFolderClash->'%(Folder)'->Distinct(), ' and ') in its builds for @(_OahuFolderClash->'%(TargetFramework)'->Distinct(), ' and '), which can run at the same time. Condition the item on the one framework whose build generates it, as with Condition=&quot;'%24(TargetFramework)' == 'net11.0-ios'&quot;."
+               File="$(MSBuildProjectFullPath)" />
+        <Error Code="OAHU225" Condition="'%(_OahuFolderClash.Identity)' != '' and '%(_OahuFolderClash.Package)' != ''"
+               Text="$(MSBuildProjectName) builds the Swift package @(_OahuFolderClash->'%(Package)'->Distinct(), ' and ') in its builds for @(_OahuFolderClash->'%(TargetFramework)'->Distinct(), ' and '), which can run at the same time, and each links its own Oahu runtime into the package. Give each framework a Swift package in a folder of its own, with each OahuSwiftPackage conditioned on its framework, as with Condition=&quot;'%24(TargetFramework)' == 'net11.0-ios'&quot;."
                File="$(MSBuildProjectFullPath)" />
     </Target>
 

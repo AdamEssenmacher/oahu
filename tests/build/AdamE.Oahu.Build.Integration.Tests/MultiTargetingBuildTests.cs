@@ -249,10 +249,50 @@ public sealed class MultiTargetingBuildTests
 
             var run = Check();
             Assert.NotEqual(0, run.ExitCode);
+            Assert.Equal(1, Errors(run));
             Assert.Contains(
                 $"error OAHU225: App generates swift into Screens/Sources/Screens/Generated in its builds for {AppBuild.Framework} and {Earlier},",
                 run.Output, StringComparison.Ordinal);
             Check("-p:OnlyOne=true").Succeeded();
+        }
+    }
+
+    // The same package with a module for each framework, so that the generated folders differ: each build still links its
+    // own platform's runtime into the package, so each refuses, until each framework has a package of its own, as the
+    // message says. The package is in a folder in another letter case for one of them, which is one folder all the same.
+    [Fact]
+    public void One_Swift_package_is_refused_also_when_each_framework_has_a_module_of_its_own_in_it()
+    {
+        using var app = new AppBuild(targetFrameworks: Both, appItems: $"""
+            <OahuSwiftPackage Include="Screens" Condition="'$(TargetFramework)' == '{AppBuild.Framework}'" />
+            <OahuSwiftPackage Include="./screens/" Condition="'$(TargetFramework)' == '{Earlier}' and '$(OwnPackage)' != 'true'" />
+            <OahuSwiftPackage Include="Phone" Condition="'$(TargetFramework)' == '{Earlier}' and '$(OwnPackage)' == 'true'" />
+            """);
+        File.WriteAllText(Path.Combine(app.Root, "App", "Directory.Build.targets"), $"""
+            <Project>
+              <PropertyGroup Condition="'$(TargetFramework)' == '{AppBuild.Framework}'">
+                <TargetPlatformIdentifier>macOS</TargetPlatformIdentifier>
+                <OahuSwiftModule>MacScreens</OahuSwiftModule>
+              </PropertyGroup>
+              <PropertyGroup Condition="'$(TargetFramework)' == '{Earlier}'">
+                <TargetPlatformIdentifier>ios</TargetPlatformIdentifier>
+                <OahuSwiftModule>PhoneScreens</OahuSwiftModule>
+              </PropertyGroup>
+            </Project>
+            """);
+
+        foreach (var framework in new[] { AppBuild.Framework, Earlier })
+        {
+            BuildRun Check(params string[] properties) =>
+                app.MSBuild(["-t:_OahuCheckFrameworkFolders", $"-p:TargetFramework={framework}", "-clp:NoSummary", .. properties]);
+
+            var run = Check();
+            Assert.NotEqual(0, run.ExitCode);
+            Assert.Equal(1, Errors(run));
+            Assert.Contains(
+                $"error OAHU225: App builds the Swift package Screens and screens in its builds for {AppBuild.Framework} and {Earlier}, which can run at the same time, and each links its own Oahu runtime into the package. Give each framework a Swift package in a folder of its own, with each OahuSwiftPackage conditioned on its framework, as with Condition=\"'$(TargetFramework)' == 'net11.0-ios'\".",
+                run.Output, StringComparison.Ordinal);
+            Check("-p:OwnPackage=true").Succeeded();
         }
     }
 
