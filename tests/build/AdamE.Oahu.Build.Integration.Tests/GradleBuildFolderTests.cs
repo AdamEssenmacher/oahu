@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.Compression;
 using Xunit;
 
 namespace AdamE.Oahu.Build.Integration.Tests;
@@ -329,17 +330,9 @@ public sealed class GradleBuildFolderTests : IClassFixture<GradleBuildFolderTest
         Assert.False(Directory.Exists(InRoot("lib/core/out")));
     }
 
-    // A .NET build of an app whose module sets its build folder inside its own folder: the AAR is built in the work
-    // folder, nothing is written in the module's folder, and a second build runs Gradle again, whose tasks are up to date.
-    // The module's stand-in for the Android plugin has the tasks and configuration the hand-back needs. The wrapper runs
-    // the real Gradle and records each run.
-    [Fact]
-    public void An_apps_module_that_sets_its_folder_inside_itself_builds_in_the_work_folder()
+    // The stand-in bundles just Counter's provider. The wrapper runs the real Gradle and records each run.
+    private void PrepareModule(AppBuild app)
     {
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "The test's wrapper is a shell script.");
-        using var app = new AppBuild(
-            folder: "oahu-gradle-folder-app-",
-            appItems: """<OahuGradleModule Include="Android/Screens" Package="com.example.screens" />""");
         var android = Path.Combine(app.Root, "App", "Android");
         var module = Path.Combine(android, "Screens");
         var record = Path.Combine(app.Root, "gradle-runs.txt");
@@ -352,32 +345,79 @@ public sealed class GradleBuildFolderTests : IClassFixture<GradleBuildFolderTest
         File.WriteAllText(Path.Combine(android, "gradlew"), _gradle.Wrapper(record));
         Directory.CreateDirectory(Path.Combine(module, "aar"));
         File.WriteAllText(Path.Combine(module, "aar", "AndroidManifest.xml"), """<manifest package="com.example.screens" />""");
+        using (var jar = ZipFile.Open(Path.Combine(module, "aar", "classes.jar"), ZipArchiveMode.Create))
+            jar.CreateEntry("com/adamessenmacher/oahu/screens/CounterViewModelScreenProvider.class");
         // As the Android plugin does, the stand-in reads the folder in an afterEvaluate hook that it registers as it is
         // applied, before the line that sets the folder: so the work folder's must be set again before that hook.
         File.WriteAllText(Path.Combine(module, "build.gradle.kts"), """
             buildscript { dependencies { classpath(files("../fake-android")) } }
             apply(plugin = "com.android.library")
-            configurations.create("debugRuntimeClasspath")
-            tasks.register("compileDebugKotlin")
             afterEvaluate {
                 val aar = layout.buildDirectory.get().dir("outputs/aar")
-                tasks.register<Zip>("bundleDebugAar") {
-                    from("aar")
-                    archiveFileName.set("Screens-debug.aar")
-                    destinationDirectory.set(aar)
+                for (variant in listOf("debug", "release")) {
+                    val capitalized = variant.replaceFirstChar { it.uppercase() }
+                    configurations.create("${variant}RuntimeClasspath")
+                    tasks.register("compile${capitalized}Kotlin")
+                    tasks.register<Zip>("bundle${capitalized}Aar") {
+                        from("aar")
+                        archiveFileName.set("Screens-$variant.aar")
+                        destinationDirectory.set(aar)
+                    }
                 }
             }
             layout.buildDirectory.set(file("out"))
             """);
         app.Build("-t:Restore").Succeeded();
+    }
+
+    private static BuildRun Build(AppBuild app, params string[] properties) => app.MSBuild(
+    [
+        "-t:OahuBuildGradleModule", "-p:TargetPlatformIdentifier=android", "-p:SupportedOSPlatformVersion=28",
+        $"-p:OahuAndroidMavenRepository={Path.Combine(app.Root, "maven repo")}", "-p:OahuAndroidVersion=1.2.3",
+        $"-p:AndroidSdkDirectory={app.Root}", "-clp:NoSummary", .. properties,
+    ]);
+
+    [Theory]
+    [InlineData("Debug")]
+    [InlineData("Release")]
+    public void A_variant_that_omits_one_generated_provider_fails_before_staging_its_AAR(string configuration)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "The test's wrapper is a shell script.");
+        using var app = new AppBuild(
+            contract: AppBuild.Counter + "\n[OahuContract] public interface ISecondViewModel { void Open(); }",
+            folder: "oahu-gradle-providers-",
+            appItems: """<OahuGradleModule Include="Android/Screens" Package="com.example.screens" />""");
+        PrepareModule(app);
+
+        var result = Build(app, $"-p:Configuration={configuration}", "-p:OahuKotlinGeneratedFolder=Shared/Kotlin Models");
+
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains("error OAHU228", result.Output, StringComparison.Ordinal);
+        Assert.Contains($"The {configuration.ToLowerInvariant()} AAR of :Screens", result.Output, StringComparison.Ordinal);
+        Assert.Contains("com.adamessenmacher.oahu.screens.SecondViewModelScreenProvider", result.Output, StringComparison.Ordinal);
+        Assert.Contains(Path.Combine(app.Root, "App", "Shared", "Kotlin Models"), result.Output, StringComparison.Ordinal);
+        Assert.Contains("OahuKotlinGeneratedFolder", result.Output, StringComparison.Ordinal);
+        var work = Path.Combine(app.Root, "App", "obj", configuration, AppBuild.Framework, "oahu", "gradle");
+        Assert.False(File.Exists(Path.Combine(work, "staged", "module.aar")));
+        Assert.False(File.Exists(Path.Combine(work, "module.aar")));
+    }
+
+    // A .NET build of an app whose module sets its build folder inside its own folder: the AAR is built in the work
+    // folder, nothing is written in the module's folder, and a second build runs Gradle again, whose tasks are up to date.
+    [Fact]
+    public void An_apps_module_that_sets_its_folder_inside_itself_builds_in_the_work_folder()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "The test's wrapper is a shell script.");
+        using var app = new AppBuild(
+            folder: "oahu-gradle-folder-app-",
+            appItems: """<OahuGradleModule Include="Android/Screens" Package="com.example.screens" />""");
+        PrepareModule(app);
+        var module = Path.Combine(app.Root, "App", "Android", "Screens");
+        var record = Path.Combine(app.Root, "gradle-runs.txt");
         var work = Path.Combine(app.Root, "App", "obj", "Debug", AppBuild.Framework, "oahu", "gradle");
-        BuildRun Build() => app.MSBuild(
-            "-t:OahuBuildGradleModule", "-p:TargetPlatformIdentifier=android", "-p:SupportedOSPlatformVersion=28",
-            $"-p:OahuAndroidMavenRepository={repository}", "-p:OahuAndroidVersion=1.2.3", $"-p:AndroidSdkDirectory={app.Root}",
-            "-clp:NoSummary");
         int Runs() => File.Exists(record) ? File.ReadAllLines(record).Length : 0;
 
-        var first = Build();
+        var first = Build(app);
         var log = Path.Combine(work, "gradle.log");
         Assert.True(first.ExitCode == 0, first.Output + (File.Exists(log) ? File.ReadAllText(log) : ""));
         Assert.Equal(1, Runs());
@@ -385,7 +425,7 @@ public sealed class GradleBuildFolderTests : IClassFixture<GradleBuildFolderTest
         Assert.True(File.Exists(Path.Combine(work, "module.aar")));
         Assert.False(Directory.Exists(Path.Combine(module, "out")));
 
-        Build().Succeeded();
+        Build(app).Succeeded();
         Assert.Equal(2, Runs());
         Assert.Contains("> Task :Screens:bundleDebugAar UP-TO-DATE", File.ReadAllText(log), StringComparison.Ordinal);
         Assert.False(Directory.Exists(Path.Combine(module, "out")));
