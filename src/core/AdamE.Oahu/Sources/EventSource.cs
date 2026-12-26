@@ -79,8 +79,8 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry, IOahuExport
         "A fault was reported through an EventSource that is not bound to a loop, on a thread that has no Oahu loop. " +
         "There is no host to report it to: subscribe to the source on the UI thread first, or report there.";
 
-    // In the order subscribed. A subscription disposed during a delivery stays here, marked, until the delivery ends,
-    // so that the delivery's indexes hold. The loop's thread only. Its monitor is also the binding lock, as in
+    // In the order subscribed. A subscription disposed during a callback stays here, marked, until the end of
+    // that occurrence, so the indexes hold. The loop's thread only. Its monitor is also the binding lock, as in
     // StateSource: taken only while the source is unbound, so the bound path takes no lock.
     private readonly List<Subscription> _subscriptions = [];
 
@@ -103,7 +103,6 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry, IOahuExport
     // The loop's thread only.
     private bool _queued;
     private bool _delivering;
-    private bool _disposedWhileDelivering;
 
     // The most occurrences the source holds for its first observer, or 0 for a source that holds nothing.
     private readonly int _capacity;
@@ -474,6 +473,11 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry, IOahuExport
         {
             for (; count > 0; count--)
             {
+                // With no observers left, finally can discard the rest unless a reentrant publish queued
+                // another entry. In that case consume just the occurrences this run owns.
+                if (_live == 0 && !_queued)
+                    break;
+
                 var (number, occurrence) = _pending.Dequeue();
 
                 for (var i = 0; i < _subscriptions.Count; i++)
@@ -493,6 +497,9 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry, IOahuExport
                             return;
                     }
                 }
+
+                // Compact between occurrences so the rest of the batch never scans these observers again.
+                RemoveDisposed();
             }
         }
         finally
@@ -502,20 +509,21 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry, IOahuExport
             // unless a later queued entry still owns the queue.
             if (!_queued)
                 _pending.Clear();
-            if (_disposedWhileDelivering)
-            {
-                _disposedWhileDelivering = false;
-                _subscriptions.RemoveAll(static subscription => subscription.Observer is null);
-            }
+            // A fault or delivery limit can interrupt an occurrence.
+            RemoveDisposed();
         }
+    }
+
+    private void RemoveDisposed()
+    {
+        if (_subscriptions.Count != _live)
+            _subscriptions.RemoveAll(static subscription => subscription.Observer is null);
     }
 
     private void Remove(Subscription subscription)
     {
         _live--;
-        if (_delivering)
-            _disposedWhileDelivering = true;
-        else
+        if (!_delivering)
             _subscriptions.Remove(subscription);
     }
 
