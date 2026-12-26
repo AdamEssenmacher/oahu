@@ -117,7 +117,7 @@ runs:
       shell: bash
       run: |
         set -o pipefail
-        # Experiment, not for main: the suite twice in one job, and what is busy while its steps are slow.
+        # Experiment, not for main: the suite with the simulator's wallpaper service paused, and what is busy.
         # One top runs throughout, so a sample needs no new process. Every 5 s it writes the load, the processor's
         # split, memory and swapping, and the 25 newest processes with their parents. It goes to a file, which the
         # next step prints. The loop beside it starts ps every 15 s for the eight busiest processes, as in the first
@@ -133,29 +133,66 @@ runs:
               sub(/^ *[^ ]+ +[^ ]+ +[^ ]+ +/, "", path)
               count = split(path, parts, "/")
               print "SAMPLE", now, $1, $2, $3, (path ~ /simruntime|RuntimeRoot/ ? "sim" : "host"), parts[count]
-            }'
+            }
+            /\/[^\/]*Poster[^\/]*\.appex/ { posters++ }
+            /Widget[^\/]*\.appex/ { widgets++ }
+            END { print "SAMPLE", now, "extensions: posters", posters + 0, "widgets", widgets + 0 }'
             echo "SAMPLE $now returned $(date -u +%H:%M:%S)"
             sleep 15
           done
         ) &
         sampler=$!
-        trap 'kill "$top" "$sampler" 2> /dev/null || true' EXIT
-        # The same command both times, so the second pass builds nothing new. A failed first pass does not stop the
-        # second. Whether xcodebuild leaves the simulator booted decides what the second pass can show, so its state
-        # is printed around each.
-        failed=0
-        for pass in 1 2; do
-          echo "PASS $pass begins $(date -u +%H:%M:%S), simulator: $(xcrun simctl list devices | grep "$UDID" || true)"
-          status=0
-          xcodebuild test -scheme TextEditing -destination "platform=iOS Simulator,id=$UDID" 2>&1 \
-            | tee "$RUNNER_TEMP/text-editing-$pass.log" || status=$?
-          grep -q '^\*\* TEST SUCCEEDED \*\*' "$RUNNER_TEMP/text-editing-$pass.log" || status=1
-          grep -Eq "Executed [1-9][0-9]* tests?, with" "$RUNNER_TEMP/text-editing-$pass.log" || status=1
-          echo "PASS $pass ends $(date -u +%H:%M:%S), status $status, simulator:" \
-            "$(xcrun simctl list devices | grep "$UDID" || true)"
-          if [ "$status" != 0 ]; then failed=1; fi
-        done
-        exit "$failed"
+        # PosterBoard is the app that starts the wallpaper extensions, about 20 of which ran at once in the slow
+        # stretches of the last experiment. It is no launch job, so launchctl cannot turn it off. Once the tests'
+        # runner is up, and so after the simulator's boot as in every earlier run, it is paused, not ended, as the
+        # system would start it again. One that appears later is paused too. Whether it alone starts the extensions is
+        # not known, so one that starts after the pause is ended, and logged. If no PosterBoard can be paused the run
+        # would show nothing, so it is ended.
+        (
+          extensions='/[^/]*Poster[^/]*\.appex/'
+          until pgrep -f 'TextEditingUITests-Runner\.app/TextEditingUITests-Runner' > /dev/null; do sleep 5; done
+          echo "BLOCK $(date -u +%H:%M:%S) the runner is up"
+          paused=0
+          tries=0
+          while true; do
+            for pid in $(pgrep -f 'PosterBoard\.app/PosterBoard' || true); do
+              state=$(ps -o state= -p "$pid" || true)
+              if [[ -n $state && $state != T* ]] && kill -STOP "$pid"; then
+                if [ "$paused" = 0 ]; then
+                  known=" $(pgrep -f "$extensions" | tr '\n' ' ' || true)"
+                  echo "BLOCK $(date -u +%H:%M:%S) wallpaper extensions already running: $(wc -w <<< "$known")"
+                fi
+                paused=$((paused + 1))
+                echo "BLOCK $(date -u +%H:%M:%S) paused PosterBoard $pid, now $(ps -o state= -p "$pid" || true)"
+              fi
+            done
+            if [ "$paused" != 0 ]; then
+              for pid in $(pgrep -f "$extensions" || true); do
+                if [[ $known != *" $pid "* ]]; then
+                  name=$(ps -o comm= -p "$pid" || true)
+                  if kill -KILL "$pid"; then echo "BLOCK $(date -u +%H:%M:%S) ended new ${name##*/} $pid"; fi
+                fi
+              done
+            fi
+            tries=$((tries + 1))
+            if [ "$paused" = 0 ] && [ "$tries" -ge 12 ]; then
+              echo "::error::No PosterBoard to pause, so this run would show nothing."
+              pkill -x xcodebuild || true
+              exit 0
+            fi
+            sleep 10
+          done
+        ) &
+        blocker=$!
+        trap 'kill "$top" "$sampler" "$blocker" 2> /dev/null || true' EXIT
+        echo "PASS 1 begins $(date -u +%H:%M:%S), simulator: $(xcrun simctl list devices | grep "$UDID" || true)"
+        status=0
+        xcodebuild test -scheme TextEditing -destination "platform=iOS Simulator,id=$UDID" 2>&1 \
+          | tee "$RUNNER_TEMP/text-editing.log" || status=$?
+        grep -q '^\*\* TEST SUCCEEDED \*\*' "$RUNNER_TEMP/text-editing.log" || status=1
+        grep -Eq "Executed [1-9][0-9]* tests?, with" "$RUNNER_TEMP/text-editing.log" || status=1
+        echo "PASS 1 ends $(date -u +%H:%M:%S), status $status"
+        exit "$status"
 
     - name: Print what top wrote
       if: always()
