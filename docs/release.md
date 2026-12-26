@@ -63,6 +63,8 @@ Put this `NuGet.config` next to the new project or solution, with your folder's 
 
 ## Build and qualify one candidate
 
+Before starting **Qualify a coordinated preview**, move the entries in each project's `PublicAPI.Unshipped.txt` to its `PublicAPI.Shipped.txt` on main. For a `*REMOVED*` entry, delete the line it names from the shipped file and drop the entry. Each unshipped file keeps only its `#nullable enable` line. This cannot be done after the run has started: only the evidence file may differ between the candidate and main at approval, and the release tag goes on the candidate's commit. The workflow's first job fails, and lists the entries, while any is still waiting.
+
 On the intended main revision, run **Qualify a coordinated preview** with `0.1.0-preview.1`. This workflow has no publish step. It also serves as the rehearsal. For a later preview, update the version in the guides and add its prerelease notes before starting.
 
 The preview runs the CI, Compose and filename checks. Android uses the standard Release configuration with trimming and ReadyToRun. Only the preview workflow omits the Android Native AOT smoke APK. Ordinary CI still builds and runs it. The three release pack jobs separately produce the five release archives and four symbol packages. The Build tool embeds its symbols. The assemble job records the source revision, tools, run and attempt in the manifest. Only these archives go to the installation and reference app jobs.
