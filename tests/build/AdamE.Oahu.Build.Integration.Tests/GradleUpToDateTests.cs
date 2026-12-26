@@ -40,6 +40,8 @@ public sealed class GradleUpToDateTests : IClassFixture<GradleBuildFolderTests.R
     public void Each_build_runs_Gradle_and_the_AAR_changes_only_with_what_the_module_builds_from()
     {
         using var app = new AppBuild(
+            // No contracts, so this AAR needs no classes.jar or screen providers.
+            contract: "",
             folder: "oahu-gradle-up-to-date-",
             appItems: """<OahuGradleModule Include="Android/Screens" Package="com.example.screens" />""");
         var android = Path.Combine(app.Root, "App", "Android");
