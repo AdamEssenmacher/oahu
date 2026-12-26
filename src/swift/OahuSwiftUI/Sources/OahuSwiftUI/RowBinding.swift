@@ -9,7 +9,7 @@ extension Binding {
     /// ForEach(model.answers) { answer in
     ///     OahuSettled(.row(answer, \.text, in: { model.answers }) {
     ///         model.setText(AnswerText(key: answer.key, text: $0))
-    ///     }) { TextField("Answer", text: $0) }
+    ///     }, id: answer.id) { TextField("Answer", text: $0) }
     /// }
     /// ```
     ///

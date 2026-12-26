@@ -7,11 +7,13 @@ enum TextDifference {
     /// The length of the longest common prefix of `x` and `y`, and of the longest common suffix that does not overlap
     /// it in either text. `x[prefix ..< x.count - suffix]` is then replaced by `y[prefix ..< y.count - suffix]`, and
     /// both are empty when the texts are equal.
-    static func affixes(_ x: [Character], _ y: [Character]) -> (prefix: Int, suffix: Int) {
+    static func affixes(
+        _ x: [Character], _ y: [Character], equal: (Character, Character) -> Bool = (==)
+    ) -> (prefix: Int, suffix: Int) {
         var prefix = 0
-        while prefix < x.count, prefix < y.count, x[prefix] == y[prefix] { prefix += 1 }
+        while prefix < x.count, prefix < y.count, equal(x[prefix], y[prefix]) { prefix += 1 }
         var suffix = 0
-        while suffix < x.count - prefix, suffix < y.count - prefix, x[x.count - 1 - suffix] == y[y.count - 1 - suffix] {
+        while suffix < x.count - prefix, suffix < y.count - prefix, equal(x[x.count - 1 - suffix], y[y.count - 1 - suffix]) {
             suffix += 1
         }
         return (prefix, suffix)
@@ -113,9 +115,10 @@ enum TextDifference {
     /// to `model`: "5" at the end of "1234" held over "1,234" proposes "1,2345". An end where the model only added
     /// text never reaches `map`, so which side wins a tie there, `afterAddedText`, does not change what is proposed.
     static func rebase(_ typed: String, from base: String, onto model: String) -> String? {
-        if typed == base { return nil }
+        if typed.utf8.elementsEqual(base.utf8) { return nil }
         let base = Array(base), typed = Array(typed), model = Array(model)
-        let (prefix, suffix) = affixes(base, typed)
+        // A spelling change is part of the edit. Positions in the model and caret mapping still use graphemes.
+        let (prefix, suffix) = affixes(base, typed) { $0.utf8.elementsEqual($1.utf8) }
         let (same, sameEnd) = affixes(base, model)
         let differs = same..<(base.count - sameEnd)
         let ends = [prefix, base.count - suffix]

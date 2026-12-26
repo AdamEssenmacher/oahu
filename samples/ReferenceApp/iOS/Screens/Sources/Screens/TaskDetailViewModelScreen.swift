@@ -70,7 +70,7 @@ private struct InlineTitleEditor: View {
 
     var body: some View {
         Form {
-            OahuSettled($model.draftTitle) { text in
+            OahuSettled($model.draftTitle, id: ObjectIdentifier(model)) { text in
                 TextField("Title", text: text)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)

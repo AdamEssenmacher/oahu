@@ -5,6 +5,12 @@ import Observation
 import UIKit
 #endif
 
+/// Contract text is ordinal. Swift's String equality folds distinct spellings of the same grapheme.
+private func sameText(_ text: String, _ other: String?) -> Bool {
+    guard let other else { return false }
+    return text.utf8.elementsEqual(other.utf8)
+}
+
 /// The state behind `OahuSettled`: what the field is given to show, and when SwiftUI is told to read it again. The
 /// view's type comment states the model; this type is the model, with its clock and its field injected, so
 /// `swift test` can drive it without UIKit.
@@ -136,12 +142,12 @@ final class SettledText {
         let given: String
         if let field = field(), field.composing {
             // Something may differ once the composition ends: hold until then, and have SwiftUI read again.
-            if field.text != model, phase == .idle { hold() }
+            if !sameText(field.text, model), phase == .idle { hold() }
             given = field.text
         } else {
             given = held ?? model
         }
-        if given != proposal { proposal = nil }
+        if !sameText(given, proposal) { proposal = nil }
         return given
     }
 
@@ -203,12 +209,12 @@ final class SettledText {
     ) -> Bool {
         released = 0
         edits &+= 1
-        let proposes = typed != proposal
+        let proposes = !sameText(typed, proposal)
         if proposes {
             var proposed = typed
             let current = model()
             valueBeforeLastEdit = current
-            if setBySwiftUI, let base = held, current != base,
+            if setBySwiftUI, let base = held, !sameText(current, base),
                 let rebased = TextDifference.rebase(typed, from: base, onto: current)
             {
                 proposed = rebased
@@ -219,13 +225,13 @@ final class SettledText {
         let settled = model()
         self.model = settled
         if proposes { settledByLastEdit = settled }
-        if settled == typed {
+        if sameText(settled, typed) {
             // The field shows the model's value; a check still due finds nothing held.
             held = nil
             readAgainOnceDrawn()
             return false
         }
-        let changed = held != typed
+        let changed = !sameText(typed, held)
         held = typed
         hold()
         if changed { revision &+= 1 }
@@ -284,7 +290,7 @@ final class SettledText {
     /// Until then it is not asked about anything: the report comes in the same call as the edit, before any read or
     /// check runs.
     private func watchForTheTextChange(of typed: String) {
-        guard let input = focusedInput(), input.text == typed else { return }
+        guard let input = focusedInput(), sameText(input.text, typed) else { return }
         if let identity = input.identity {
             Self.setsThisTurn[identity] = Setter(view: self)
             nextTurn { [weak self] in
@@ -373,8 +379,8 @@ final class SettledText {
         self.write = nil
         guard let captured, captured.isFocused, !captured.composing, let selection = write.selection else { return }
         let text = captured.text
-        guard text != write.text, text == settledByLastEdit else { return }
-        let refused = settledByLastEdit == valueBeforeLastEdit
+        guard !sameText(text, write.text), sameText(text, settledByLastEdit) else { return }
+        let refused = sameText(text, valueBeforeLastEdit)
         captured.select(TextDifference.map(selection, from: write.text, to: text, refused: refused))
     }
 
@@ -388,8 +394,8 @@ final class SettledText {
             forgetField()
             return
         }
-        guard let binding, field.text != proposal else { return }
-        if field.text == binding.read() {
+        guard let binding, !sameText(field.text, proposal) else { return }
+        if sameText(field.text, binding.read()) {
             // The field is back at the model's value: the last proposal is not shown, and a held text is retired, with
             // SwiftUI told to read the model's value in its place.
             proposal = nil
@@ -439,7 +445,7 @@ final class SettledText {
             revision &+= 1
             schedule(.verifying)
         case .verifying:
-            if let field, let model, field.text != model, released < Self.releases {
+            if let field, let model, !sameText(field.text, model), released < Self.releases {
                 // The field did not take the value, as after a commit of the text last marked, which sets nothing:
                 // give it its own text, then the value again, as for an edit.
                 held = field.text

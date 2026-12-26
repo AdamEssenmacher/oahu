@@ -1,3 +1,4 @@
+import OahuRuntime
 import SwiftUI
 
 /// Gives a text control a binding that shows the view model's settled value while the user types, without losing
@@ -6,7 +7,7 @@ import SwiftUI
 /// Wrap the control that takes the binding, and bind it to the closure's argument:
 ///
 /// ```swift
-/// OahuSettled($model.title) { TextField("Title", text: $0) }
+/// OahuSettled($model.title, id: ObjectIdentifier(model)) { TextField("Title", text: $0) }
 /// OahuSettled($model.notes) { TextField("Notes", text: $0, axis: .vertical) }
 /// OahuSettled($model.pin) { SecureField("PIN", text: $0) }
 /// OahuSettled($model.body) { TextEditor(text: $0) }
@@ -77,10 +78,10 @@ import SwiftUI
 ///   value until the apply finishes, so S reads as different and T is held; when the hold ends the field is given
 ///   the value the apply left. If that is T, the field was given T throughout, so a later set of T is not proposed
 ///   again.
-/// - The view is reused for another binding: nothing ties its state to the binding. When the field is given the new
-///   binding's value, the record of the last proposal ends, so a text set for the new binding is proposed to it. A
-///   hold for the earlier binding shows its text for at most 50 ms. Give the view an `.id` of the model to start
-///   afresh.
+/// - The field switches records or properties. Pass an `id` that changes with the target. A change ends the old
+///   hold and composition tracking, discards the old field and starts the new one with the model's current value.
+///   SwiftUI may move focus when it replaces the control. Without a change of identity, the next key can send the
+///   previous record's held text to the new record. A binding alone cannot distinguish records with the same text.
 ///
 /// Every path ends with the field showing the model's value: a hold ends by its timer unless the field composes, a
 /// composition ends by the user, by focus or with the view, and a release the field did not take is made again.
@@ -188,30 +189,64 @@ import SwiftUI
 @available(macOS 14, iOS 17, *)
 public struct OahuSettled<Content: View>: View {
     private let text: Binding<String>
+    private let id: AnyHashable?
     private let content: (Binding<String>) -> Content
-    @State private var settled = SettledText()
+    @State private var editor = SettledEditor()
 
-    /// Wraps the control `content` makes, which shows `text` through the binding it is given.
+    /// Wraps a control that edits the same property of the same record for the lifetime of this view.
+    /// Use `init(_:id:content:)` when the target can change.
     public init(_ text: Binding<String>, @ViewBuilder content: @escaping (Binding<String>) -> Content) {
         self.text = text
+        self.id = nil
+        self.content = content
+    }
+
+    /// Wraps a control that edits `text`. Give each editing target a stable identity, such as a row's `id`.
+    /// Include the property in the identity if one control switches between properties. A string ID compares
+    /// by its exact UTF-8 bytes. For strings within a composite identity, use `OahuKey`.
+    public init<ID: Hashable>(
+        _ text: Binding<String>, id: ID, @ViewBuilder content: @escaping (Binding<String>) -> Content
+    ) {
+        self.text = text
+        self.id = id
         self.content = content
     }
 
     public var body: some View {
-        let settled = settled
-        content(shown())
+        let (settled, shown) = editor.bind(text, id: id)
+        content(shown)
             .onDisappear { settled.reset() }
+            .id(ObjectIdentifier(settled))
     }
+}
 
-    /// The binding the control is given, after telling the view's state which binding it shows.
-    private func shown() -> Binding<String> {
-        let settled = settled
-        let text = text
+/// Owns one editing session at a time. Retire the previous session before SwiftUI can read the new binding,
+/// even if the old control is still on screen. Its callbacks stay retired through a switch back to the same ID.
+@available(macOS 14, iOS 17, *)
+@MainActor
+final class SettledEditor {
+    private var current: (id: AnyHashable?, settled: SettledText)?
+
+    func bind(_ text: Binding<String>, id: AnyHashable?) -> (SettledText, Binding<String>) {
+        let key = (id?.base as? String).map { AnyHashable(OahuKey($0)) } ?? id
+        let settled: SettledText
+        if let current, current.id == key {
+            settled = current.settled
+        } else {
+            current?.settled.reset()
+            settled = SettledText()
+            current = (key, settled)
+        }
         settled.binding = (read: { text.wrappedValue }, propose: { text.wrappedValue = $0 })
-        return Binding<String>(
-            get: { settled.read(text.wrappedValue) },
-            set: { typed in
+        let shown = Binding<String>(
+            get: { [weak self] in
+                guard self?.current?.settled === settled else { return "" }
+                return settled.read(text.wrappedValue)
+            },
+            set: { [weak self] typed in
+                guard self?.current?.settled === settled else { return }
                 settled.set(typed, read: { text.wrappedValue }, propose: { text.wrappedValue = $0 })
             })
+        return (settled, shown)
     }
 }

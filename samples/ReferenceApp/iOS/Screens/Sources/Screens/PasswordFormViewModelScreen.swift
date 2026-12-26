@@ -11,7 +11,7 @@ struct PasswordFormViewModelScreen: View {
     var body: some View {
         Form {
             Section {
-                OahuSettled($model.password) { text in
+                OahuSettled($model.password, id: ObjectIdentifier(model)) { text in
                     Group {
                         if revealed {
                             TextField("Password", text: text)
@@ -25,7 +25,7 @@ struct PasswordFormViewModelScreen: View {
                     .submitLabel(.next)
                     .onSubmit { focus = .confirmation }
                 }
-                OahuSettled($model.confirmation) { text in
+                OahuSettled($model.confirmation, id: ObjectIdentifier(model)) { text in
                     SecureField("Confirm", text: text)
                         .accessibilityLabel("Confirm password")
                         .focused($focus, equals: .confirmation)

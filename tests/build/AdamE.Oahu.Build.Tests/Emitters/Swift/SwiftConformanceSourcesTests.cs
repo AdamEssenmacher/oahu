@@ -136,8 +136,10 @@ public sealed class SwiftConformanceSourcesTests
     internal const string SelfNamed = """
         oahu 4 contract Preview
         stream 0 editable Title: string
+        stream 1 editable Subtitle: string?
         member 0 edit Title: stream 0
-        member 1 method Rename(title: string)
+        member 1 edit Subtitle: stream 1
+        member 2 method Rename(title: string)
         """;
 
     /// <summary>
