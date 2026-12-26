@@ -146,8 +146,10 @@ runs:
         # stretches of an earlier experiment. It is no launch job, so launchctl cannot turn it off. Pausing it hung
         # the tests: XCUITest asks every running app about elements that interrupt a tap. So once the tests' runner
         # is up, and so after the simulator's boot as in every earlier run, it and its extensions are ended, and
-        # again whenever one is back, each logged. A run that would show nothing is ended early: one where nothing
-        # was found to end, or where no test has passed ten minutes after the runner came up.
+        # again whenever one is back, each logged. MercuryPosterExtension is left alone: something else starts it
+        # again at once, each time, and a start costs 4 to 8 seconds of processor time here. A run that would show
+        # nothing is ended early: one where nothing was found to end, or where no test has passed ten minutes after
+        # the runner came up.
         (
           wallpapers='/PosterBoard\.app/PosterBoard|/[^/]*Poster[^/]*\.appex/'
           until pgrep -f 'TextEditingUITests-Runner\.app/TextEditingUITests-Runner' > /dev/null; do sleep 5; done
@@ -157,7 +159,7 @@ runs:
           while true; do
             for pid in $(pgrep -f "$wallpapers" || true); do
               name=$(ps -o comm= -p "$pid" || true)
-              if kill -KILL "$pid" 2> /dev/null; then
+              if [ "${name##*/}" != MercuryPosterExtension ] && kill -KILL "$pid" 2> /dev/null; then
                 ended=$((ended + 1))
                 echo "BLOCK $(date -u +%H:%M:%S) ended ${name##*/} $pid"
               fi
