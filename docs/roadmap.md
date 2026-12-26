@@ -114,5 +114,5 @@ These are expected to follow, with no commitment and no place in the order yet. 
 - An `oahu` command for setting up and diagnosing a project, and a project template
 - Hosts for other platforms, including macOS
 - Larger sample applications
-- A fault that the app raises itself
+- A fault that the app raises with no source at hand
 - Exporter lookup by a `Type` rather than a type argument
