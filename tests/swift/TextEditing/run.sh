@@ -8,9 +8,9 @@
 # crashed, or a test runner that broke off.
 #
 # A hang of the app itself gives the same messages, so the second run repeats what hung, and a hang that comes back
-# fails. An app that did not quit is the one the test before left running, so that test runs again too. What passes the
-# second time is only marked, by a warning that names the tests: a hang that comes and goes, or a failed check whose
-# message was still reading the screen when a query timed out.
+# fails. An app that did not quit was left running by the test before, or by an earlier launch of the same test, so the
+# test before runs again too. What passes the second time is only marked, by a warning that names the tests: a hang
+# that comes and goes, or a failed check whose message was still reading the screen when a query timed out.
 set -euo pipefail
 udid=$1 retry=${2:-false}
 cd "$(dirname "$0")"
