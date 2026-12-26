@@ -3,6 +3,7 @@ agp = "9.5.2"
 kotlin = "2.4.0"
 compose = "1.11.3"
 [libraries]
+junit = { module = "junit:junit", version = "4.13.2" }
 material3 = { module = "androidx.compose.material3:material3", version = "1.4.0" }
 material-icons = { module = "androidx.compose.material:material-icons-core", version = "1.7.8" }
 activity-compose = { module = "androidx.activity:activity-compose", version = "1.13.0" }
