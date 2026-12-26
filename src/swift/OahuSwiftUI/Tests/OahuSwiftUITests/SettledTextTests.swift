@@ -1,4 +1,5 @@
 @testable import OahuSwiftUI
+import SwiftUI
 import Testing
 
 /// Drives `SettledText`, the state behind `OahuSettled`, with a clock and a composing field the test controls.
@@ -131,12 +132,20 @@ struct SettledTextTests {
         private var turnEnd: [@MainActor () -> Void] = []
 
         init() {
+            drive(settled)
+            settled.binding = (read: { [unowned self] in value }, propose: { [unowned self] in propose($0) })
+        }
+
+        var binding: Binding<String> {
+            Binding(get: { self.value }, set: { self.propose($0) })
+        }
+
+        func drive(_ settled: SettledText) {
             settled.schedule = { [unowned self] delay, body in
                 due.append((now + Int(delay.components.attoseconds / 1_000_000_000_000_000), body))
             }
             settled.focusedInput = { [unowned self] in focused.map(FakeWrapper.init) }
             settled.nextTurn = { [unowned self] body in turnEnd.append(body) }
-            settled.binding = (read: { [unowned self] in value }, propose: { [unowned self] in propose($0) })
         }
 
         /// The input with focus.
@@ -226,6 +235,125 @@ struct SettledTextTests {
             }
             now = end
         }
+    }
+
+    @available(macOS 14, *)
+    @Test func aSwitchDuringAHoldEditsOnlyTheNewRecord() {
+        let editor = SettledEditor()
+        let a = Harness(), b = Harness()
+        a.answer = { $0.uppercased() }
+        b.value = "Bob"
+        let (first, old) = editor.bind(a.binding, id: 1)
+        a.drive(first)
+        old.wrappedValue = "Alice"
+        #expect(a.value == "ALICE")
+        #expect(old.wrappedValue == "Alice")
+        let (same, refreshed) = editor.bind(a.binding, id: 1)
+        #expect(same === first)
+        #expect(refreshed.wrappedValue == "Alice")
+
+        let (second, new) = editor.bind(b.binding, id: 2)
+        b.drive(second)
+        #expect(new.wrappedValue == "Bob")
+        var typed = new.wrappedValue
+        typed.insert("x", at: typed.index(typed.startIndex, offsetBy: 3))
+        new.wrappedValue = typed
+        #expect(b.proposals == ["Bobx"])
+        #expect(first.held == nil)
+        #expect(!first.checking)
+        let revision = first.revision
+        a.advance(milliseconds: 150)
+        #expect(first.revision == revision)
+        #expect(new.wrappedValue == "Bobx")
+
+        // The original callbacks are still stale after switching back to the first ID.
+        let (_, again) = editor.bind(a.binding, id: 1)
+        old.wrappedValue = "Alixce"
+        new.wrappedValue = "Bobxy"
+        #expect(again.wrappedValue == "ALICE")
+        #expect(a.proposals == ["Alice"])
+        #expect(b.proposals == ["Bobx"])
+    }
+
+    @available(macOS 14, *)
+    @Test func aSwitchForgetsTheComposingInputAndPendingSelectionEvenWhenRecordsHaveTheSameText() {
+        for composing in [true, false] {
+            let editor = SettledEditor()
+            let a = Harness(), b = Harness()
+            a.answer = { $0.uppercased() }
+            let (first, old) = editor.bind(a.binding, id: "\u{E9}")
+            a.drive(first)
+            a.fieldText = "Abc"
+            old.wrappedValue = "Abc"
+            a.input.reportChange()
+            a.endTurn()
+            if composing { a.composing = "Abc" }
+            a.advance(milliseconds: 50)
+            #expect(a.input.watching == 1)
+            #expect(a.input.watchingWrites == (composing ? 0 : 1))
+
+            b.value = a.value
+            let (second, new) = editor.bind(b.binding, id: "e\u{301}")
+            b.drive(second)
+            #expect(first !== second)
+            #expect(new.wrappedValue == "ABC")
+            #expect(a.input.watching == 0)
+            #expect(a.input.watchingWrites == 0)
+            a.typeUnset("Abcd")
+            a.input.write("ABC")
+            a.advance(milliseconds: 150)
+            #expect(a.input.selects == 0)
+            #expect(a.proposals == ["Abc"])
+            #expect(b.proposals.isEmpty)
+            new.wrappedValue = "Abc"
+            #expect(b.proposals == ["Abc"])
+        }
+    }
+
+    @available(macOS 14, *)
+    @Test func exactDuplicatesAreDroppedAndCanonicalVariantsAreNewEditsInBothDirections() {
+        let harness = Harness()
+        let texts = ["\u{E9}", "e\u{301}", "\u{E9}"]
+        for text in texts { harness.keystroke(text) }
+        #expect(harness.proposals.map { Array($0.utf8) } == texts.map { Array($0.utf8) })
+        #expect(harness.value.utf8.elementsEqual(texts.last!.utf8))
+        #expect(harness.settled.held == nil)
+    }
+
+    @available(macOS 14, *)
+    @Test func aRefusedSpellingCanBeRetriedAndAnUnsetChangeOfSpellingIsProposed() {
+        let harness = Harness()
+        let composed = "\u{E9}x", decomposed = "e\u{301}x"
+        harness.value = composed
+        harness.answer = { _ in composed }
+        harness.key(decomposed, selection: 2..<2)
+        #expect(harness.shown.utf8.elementsEqual(decomposed.utf8))
+        harness.advance(milliseconds: 50)
+        harness.writeShown()
+        #expect(harness.shown.utf8.elementsEqual(composed.utf8))
+        #expect(harness.settled.proposal == nil)
+        #expect(harness.input.selects == 1)
+        #expect(harness.input.selection == 1..<1)
+        harness.typeUnset(decomposed)
+        harness.typeUnset(decomposed)
+        #expect(harness.proposals.map { Array($0.utf8) } == Array(repeating: Array(decomposed.utf8), count: 2))
+        harness.typeUnset(composed)
+        #expect(harness.settled.held == nil)
+    }
+
+    @available(macOS 14, *)
+    @Test func typingDuringNormalizationRebasesOntoTheExactSettledSpelling() {
+        let harness = Harness()
+        let composed = "\u{E9}", decomposed = "e\u{301}"
+        harness.answer = { _ in composed }
+        harness.keystroke(decomposed)
+        #expect(harness.shown.utf8.elementsEqual(decomposed.utf8))
+        harness.keystroke(decomposed + "x")
+        #expect(harness.proposals.map { Array($0.utf8) } == [Array(decomposed.utf8), Array((composed + "x").utf8)])
+
+        // A spelling change and another key can arrive together, as in a paste during a hold.
+        let edit = TextDifference.rebase("a" + decomposed + "x", from: "a" + composed, onto: "A" + composed)
+        #expect(edit?.utf8.elementsEqual(("A" + decomposed + "x").utf8) == true)
     }
 
     @available(macOS 14, *)

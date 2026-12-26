@@ -47,7 +47,7 @@ final class SessionViewModel: Observation.Observable {
             _connection.run(0) { (_writer: inout OahuRuntime.OahuWriter) throws(OahuRuntime.OahuWriteError) in
                 try Self._writeStream1(&_writer, _value)
             }
-            if __title != _value {
+            if !__title.utf8.elementsEqual(_value.utf8) {
                 _registrar.withMutation(of: self, keyPath: \.title) {}
             }
         }

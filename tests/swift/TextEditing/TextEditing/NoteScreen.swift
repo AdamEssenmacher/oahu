@@ -11,7 +11,7 @@ import UIKit
 ///   alone;
 /// - `-search`: the wrapped title is a list's `.searchable` text, whose field is in the navigation bar; the list also
 ///   has a row with a `TextField` of its own, not wrapped, on a plain `@State` string;
-/// - `-switch`: one wrapped field, which `Switch` binds to the title or the subtitle, to reuse its state;
+/// - `-switch`: one wrapped field, which `Switch` binds to the title or the subtitle with a distinct identity;
 /// - `-sheet`: the wrapped title is a row of the screen, and `Open` presents a sheet whose whole form is wrapped, on
 ///   the subtitle, with the controls in it; the sheet covers the title row.
 /// With `-secure` the title's `TextField`, in the forms other than `-search`, is a `SecureField`, and with `-editor` a
@@ -106,7 +106,7 @@ struct NoteScreen: View {
                 } else if form.contains("-switch") {
                     let traced = Trace.traced(
                         editsSubtitle ? subtitle : title, editsSubtitle ? "subtitle" : "model", reads: false)
-                    OahuSettled(traced) {
+                    OahuSettled(traced, id: editsSubtitle) {
                         titleField(text: Trace.traced($0, "field"))
                     }
                     Button("Switch") { editsSubtitle.toggle() }.accessibilityIdentifier("switch")
