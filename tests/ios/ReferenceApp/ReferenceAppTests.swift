@@ -1244,6 +1244,18 @@ final class ReferenceAppTests: XCTestCase {
         defer { app.terminate() }
         app.open(proof)
         XCTAssertTrue(app.staticTexts["Check the proof"].waitForExistence(timeout: 10))
+        // Two links around a clean sheet dismissal. The second visit must survive
+        // both the old completion and a trip back to its workspace's list.
+        app.buttons["Edit task"].tap()
+        XCTAssertTrue(app.steppers.firstMatch.waitForExistence(timeout: 5))
+        app.open(proof)
+        app.open(garden)
+        XCTAssertTrue(app.staticTexts["Choose seedlings"].waitForExistence(timeout: 5))
+        app.navigationBars["Task"].buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Garden"].waitForExistence(timeout: 5))
+
+        app.open(proof)
+        XCTAssertTrue(app.staticTexts["Check the proof"].waitForExistence(timeout: 5))
         app.buttons["Edit task"].tap()
         app.steppers.buttons["Increment"].tap()
         app.open(garden)

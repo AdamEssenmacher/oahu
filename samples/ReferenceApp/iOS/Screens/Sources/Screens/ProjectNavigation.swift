@@ -34,10 +34,18 @@ final class ProjectNavigation {
     var confirming = false
     @ObservationIgnored private var pending: (() -> Void)?
     @ObservationIgnored weak var sheet: EditorPresenter.Coordinator?
+    @ObservationIgnored private var requestNumber = 0
 
     func request(_ action: @escaping () -> Void) {
+        requestNumber &+= 1
         if let sheet, sheet.editing.wrappedValue {
-            sheet.requestClose(then: action)
+            // Once dismissal starts UIKit owns this completion. A newer link or tab
+            // selection can already have been accepted when the animation finishes.
+            let number = requestNumber
+            sheet.requestClose { [weak self] in
+                guard self?.requestNumber == number else { return }
+                action()
+            }
         } else if inlineEditor?.model.phase == .saving {
             pending = action
         } else if inlineEditor?.model.hasChanges == true {
