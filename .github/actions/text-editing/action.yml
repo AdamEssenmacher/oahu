@@ -16,6 +16,9 @@ inputs:
   pick:
     description: The iOS runtime to test on, by version, such as 17.5, or the word oldest or newest for the image's.
     required: true
+  wallpapers:
+    description: "Experiment, not for main: end the simulator's wallpaper processes during the tests, or leave them."
+    default: leave
 
 runs:
   using: composite
@@ -114,10 +117,11 @@ runs:
       working-directory: tests/swift/TextEditing
       env:
         UDID: ${{ steps.simulator.outputs.udid }}
+        WALLPAPERS: ${{ inputs.wallpapers }}
       shell: bash
       run: |
         set -o pipefail
-        # Experiment, not for main: the suite with the simulator's wallpaper service paused, and what is busy.
+        # Experiment, not for main: the suite with the simulator's wallpapers ended or left, and what is busy.
         # One top runs throughout, so a sample needs no new process. Every 5 s it writes the load, the processor's
         # split, memory and swapping, and the 25 newest processes with their parents. It goes to a file, which the
         # next step prints. The loop beside it starts ps every 15 s for the eight busiest processes, as in the first
@@ -143,42 +147,59 @@ runs:
         ) &
         sampler=$!
         # PosterBoard is the app the wallpaper extensions belong to, about 20 of which ran at once in the slow
-        # stretches of an earlier experiment. It is no launch job, so launchctl cannot turn it off. Pausing it hung
-        # the tests: XCUITest asks every running app about elements that interrupt a tap. So once the tests' runner
-        # is up, and so after the simulator's boot as in every earlier run, it and its extensions are ended, and
-        # again whenever one is back, each logged. MercuryPosterExtension is left alone: something else starts it
-        # again at once, each time, and a start costs 4 to 8 seconds of processor time here. A run that would show
-        # nothing is ended early: one where nothing was found to end, or where no test has passed ten minutes after
-        # the runner came up.
+        # stretches of an earlier experiment. The jobs that end the wallpapers and the jobs that leave them run this
+        # same loop, with one pgrep and one date a round, and differ in the kill alone. Every 5 s it counts the
+        # wallpaper and widget processes and names each new one; with "end" it also ends the wallpaper ones. It
+        # starts once the tests' runner is up, and so after the simulator's boot. PosterBoard is no launch job, so
+        # launchctl cannot turn it off, and pausing it hung the tests: XCUITest asks every running app about elements
+        # that interrupt a tap. MercuryPosterExtension is left alone in both: something else starts it again at once,
+        # each time, and a start costs 4 to 8 seconds of processor time here. A run in which no test has passed 15
+        # minutes after the runner came up is ended, as it would show nothing.
         (
-          wallpapers='/PosterBoard\.app/PosterBoard|/[^/]*Poster[^/]*\.appex/'
+          # The step's -e would end the loop, without a word, at the first command that fails.
+          set +e
+          watched='/PosterBoard\.app/PosterBoard|/[^/]*(Poster|Widget)[^/]*\.appex/'
+          mercury='/MercuryPosterExtension\.appex/'
+          poster='/(PosterBoard)\.app/PosterBoard|/([^/]*Poster[^/]*)\.appex/'
+          widget='/([^/]*Widget[^/]*)\.appex/'
           until pgrep -f 'TextEditingUITests-Runner\.app/TextEditingUITests-Runner' > /dev/null; do sleep 5; done
           up=$SECONDS
-          ended=0
-          echo "BLOCK $(date -u +%H:%M:%S) the runner is up"
+          seen=' '
+          echo "LOOP $(date -u +%H:%M:%S) the runner is up, wallpapers: $WALLPAPERS"
           while true; do
-            for pid in $(pgrep -f "$wallpapers" || true); do
-              name=$(ps -o comm= -p "$pid" || true)
-              if [ "${name##*/}" != MercuryPosterExtension ] && kill -KILL "$pid" 2> /dev/null; then
-                ended=$((ended + 1))
-                echo "BLOCK $(date -u +%H:%M:%S) ended ${name##*/} $pid"
+            now=$(date -u +%H:%M:%S)
+            posters=0 mercuries=0 widgets=0
+            while read -r pid command; do
+              if [[ $command != *RuntimeRoot* ]]; then
+                continue
+              elif [[ $command =~ $mercury ]]; then
+                mercuries=$((mercuries + 1)) name=MercuryPosterExtension
+              elif [[ $command =~ $poster ]]; then
+                posters=$((posters + 1)) name=${BASH_REMATCH[1]}${BASH_REMATCH[2]}
+                if [ "$WALLPAPERS" = end ] && kill -KILL "$pid" 2> /dev/null; then
+                  echo "ENDED $now $name $pid"
+                fi
+              elif [[ $command =~ $widget ]]; then
+                widgets=$((widgets + 1)) name=${BASH_REMATCH[1]}
+              else
+                continue
               fi
-            done
-            if [ "$ended" = 0 ] && [ $((SECONDS - up)) -ge 120 ]; then
-              echo "::error::No wallpaper process to end, so this run would show nothing."
-              pkill -x xcodebuild || true
-              exit 0
-            fi
-            if [ $((SECONDS - up)) -ge 600 ] && ! grep -q "' passed (" "$RUNNER_TEMP/text-editing.log"; then
-              echo "::error::No test has passed ten minutes after the runner came up."
+              if [[ $seen != *" $pid "* ]]; then
+                seen="$seen$pid "
+                echo "FOUND $now $name $pid"
+              fi
+            done <<< "$(pgrep -lf "$watched" || true)"
+            echo "LOOP $now posters $posters mercury $mercuries widgets $widgets"
+            if [ $((SECONDS - up)) -ge 900 ] && ! grep -q "' passed (" "$RUNNER_TEMP/text-editing.log"; then
+              echo "::error::No test has passed 15 minutes after the runner came up."
               pkill -x xcodebuild || true
               exit 0
             fi
             sleep 5
           done
         ) &
-        blocker=$!
-        trap 'kill "$top" "$sampler" "$blocker" 2> /dev/null || true' EXIT
+        loop=$!
+        trap 'kill "$top" "$sampler" "$loop" 2> /dev/null || true' EXIT
         echo "PASS 1 begins $(date -u +%H:%M:%S), simulator: $(xcrun simctl list devices | grep "$UDID" || true)"
         status=0
         xcodebuild test -scheme TextEditing -destination "platform=iOS Simulator,id=$UDID" 2>&1 \

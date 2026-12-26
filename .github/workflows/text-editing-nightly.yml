@@ -16,9 +16,17 @@ permissions:
 
 jobs:
   newest:
-    name: Test text editing on the newest iOS
+    # Experiment, not for main: three jobs that end the simulator's wallpapers and three that leave them alone, which
+    # otherwise do the same. The two kinds take turns, as at most five macOS jobs run at once and the last one waits.
+    # 75 minutes, so that a slow job is measured and not cut off.
+    name: "${{ matrix.wallpapers == 'end' && 'Wallpapers ended' || 'Wallpapers left alone' }}, ${{ matrix.copy }}"
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [1, 2, 3]
+        wallpapers: [end, leave]
     runs-on: xcode-27
-    timeout-minutes: 50
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,3 +37,4 @@ jobs:
         with:
           xcode: /Applications/Xcode_27.3_Release_Candidate.app
           pick: newest
+          wallpapers: ${{ matrix.wallpapers }}
