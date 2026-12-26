@@ -110,7 +110,7 @@ cat "$log" || exit 99
             "a failed check in the test that timed out": failing(("testA", QUIT), ("testA", CHECK)),
             "a check that quotes a time-out": failing(("testA", f"{CHECK} - {QUIT}")),
             "a launch that failed at once": failing(("testA", LAUNCH.replace("Timed out while", "Crashed while"))),
-            "a query that found nothing": failing(("testA", QUERY[:QUERY.index("Timed")] + "No matches found for keys")),
+            "a query that found nothing": failing(("testA", QUERY.replace("Timed out while", "No match while"))),
             "a quit that failed for a reason": failing(("testA", QUIT[:QUIT.rindex("Failed")] + "crashed in main")),
             "another app that did not quit": failing(("testA", QUIT.replace(APP, "com.apple.mobileslideshow"))),
             "a crash": failing(crashed=["testA"]),
