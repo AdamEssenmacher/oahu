@@ -17,7 +17,7 @@ inputs:
     description: The iOS runtime to test on, by version, such as 17.5, or the word oldest or newest for the image's.
     required: true
   retry-time-outs:
-    description: Whether tests that failed only because the simulator did not answer in time run once more.
+    description: Whether a run whose only failures are time-outs of the simulator runs those tests once more.
     default: 'false'
 
 runs:

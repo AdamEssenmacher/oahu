@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
 # Run the text-editing UI tests on the simulator with the identifier $1. The app is TextEditing.
 #
-# With "true" as $2, a run whose only failures are time-outs of the simulator runs the failed tests once more, and
-# that second run decides. On the newest hosted iOS an app launch, an app quit or a query of the screen at times takes
-# minutes, on a different test each time. Three messages of XCUITest count, each seen there: the app did not launch in
-# time, did not quit, or a query was not answered in time. Any other failure is left as it is: a failed check, a test
-# that crashed, or a test runner that broke off. A hang of the app itself can give the same messages, so a run that
-# used this carries a warning naming the tests, and a test that hangs both times fails.
+# With "true" as $2, a run whose only failures are time-outs runs those tests once more, and that second run decides.
+# On the newest hosted iOS an app launch, an app quit or a query of the screen at times takes more than a minute, not
+# always in the same test. Three messages of XCUITest count, each seen there: the app did not launch in time, did not
+# quit, or a query was not answered in time. Any other failure keeps the run as it is: a failed check, a test that
+# crashed, or a test runner that broke off.
+#
+# A hang of the app itself gives the same messages, so the second run repeats what hung, and a hang that comes back
+# fails. An app that did not quit is the one the test before left running, so that test runs again too. What passes the
+# second time is only marked, by a warning that names the tests: a hang that comes and goes, or a failed check whose
+# message was still reading the screen when a query timed out.
 set -euo pipefail
 udid=$1 retry=${2:-false}
 cd "$(dirname "$0")"
-work=$(mktemp -d)
+work=$(mktemp -d "${TMPDIR:-/tmp}/text-editing.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 
 # xcodebuild's exit status decides, with its "** TEST SUCCEEDED **" line, and the summary must count the tests: $2 of
@@ -24,21 +28,26 @@ run() {
         grep -Eq "Executed $count tests?, with" "$log"
 }
 
-# The names of the failed tests, if each of them failed by a time-out alone; otherwise nothing. xcodebuild's own list
-# of failing tests has to hold the same names as the time-outs, so a test that crashed, which has no message, or a
-# line this does not know keeps the run as it is.
+# The names of the tests to run once more, or nothing. Each failed test has to have failed by a time-out alone, and
+# xcodebuild's own list of failing tests has to hold the same names, so a test that crashed, which has no message, or
+# a line this does not know keeps the run as it is.
 timed_out() {
-    local log=$1 test='-\[TextEditingUITests\.TextEditingUITests (test[A-Za-z0-9_]+)\]'
+    local log=$1 app='com\.adamessenmacher\.oahu\.tests\.TextEditing'
+    local test='-\[TextEditingUITests\.TextEditingUITests (test[A-Za-z0-9_]+)\]'
     local launch='Failed to launch <.*>.*: Timed out while launching application'
-    local quit='Failed to terminate com\.adamessenmacher\.oahu\.tests\.TextEditing:[0-9]+: '
+    local quit="Failed to terminate $app:[0-9]+: Failed to terminate $app:0$"
     local query='Failed to get matching snapshots?: Timed out while evaluating UI query'
-    grep -E 'error: -\[' "$log" > "$work/errors" || return 0
-    if grep -Evq "error: $test : ($launch|$quit|$query)" "$work/errors" ||
-        grep -Eq 'encountered an error \(|^Restarting after unexpected exit' "$log"; then return 0; fi
+    if grep -Eq '^Testing failed:|encountered an error|Restarting after unexpected exit' "$log" ||
+        ! grep -E 'error: -\[' "$log" > "$work/errors" ||
+        grep -Evq "error: $test : ($launch|$quit|$query)" "$work/errors"; then return 0; fi
     sed -E "s/^.*error: $test : .*$/\1/" "$work/errors" | sort -u > "$work/timed-out"
     awk '/^Failing tests:$/ { on = 1; next } on && /^[[:space:]]*$/ { exit } on { print $1 }' "$log" |
         sed -E 's/^TextEditingUITests\.(.*)\(\)$/\1/' | sort -u > "$work/failing"
-    if cmp -s "$work/timed-out" "$work/failing"; then cat "$work/timed-out"; fi
+    if ! cmp -s "$work/timed-out" "$work/failing"; then return 0; fi
+    sed -nE "s/^.*error: $test : $quit/\1/p" "$work/errors" > "$work/not-quit"
+    sed -nE "s/^.*Test Case '$test' started\..*$/\1/p" "$log" > "$work/order"
+    awk 'NR == FNR { quit[$0]; next } $0 in quit && before != "" { print before } { before = $0 }' \
+        "$work/not-quit" "$work/order" | sort -u - "$work/timed-out"
 }
 
 status=0
@@ -47,7 +56,7 @@ if [[ $status != 0 && $retry == true ]]; then
     again=()
     while read -r name; do again+=("$name"); done < <(timed_out "$work/first.log")
     if (( ${#again[@]} > 0 )); then
-        echo "::warning title=Timed-out tests run once more::${again[*]}; search the log for 'error: -['."
+        echo "::warning title=Tests run once more after a time-out::${again[*]}; search the log for 'error: -['."
         status=0
         run "$work/second.log" "${#again[@]}" "${again[@]/#/-only-testing:TextEditingUITests/TextEditingUITests/}" ||
             status=$?

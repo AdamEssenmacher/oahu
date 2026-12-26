@@ -26,10 +26,15 @@ def error(name, message):
     return f"/oahu/TextEditingUITests.swift:22: error: -[TextEditingUITests.TextEditingUITests {name}] : {message}\n"
 
 
-def failing(*failures, crashed=(), extra=""):
+def started(*names):
+    return "".join(f"Test Case '-[TextEditingUITests.TextEditingUITests {name}]' started.\n" for name in names)
+
+
+def failing(*failures, crashed=(), extra="", order=()):
     """A run in which each (test, message) failed and each of crashed ended without a message."""
     names = sorted({name for name, _ in failures} | set(crashed))
-    return ("".join(error(*failure) for failure in failures) + extra + summary(65, len(names)) + "Failing tests:\n"
+    return (started(*order) + "".join(error(*failure) for failure in failures)
+            + extra + summary(65, len(names)) + "Failing tests:\n"
             + "".join(f"\tTextEditingUITests.{name}()\n" for name in names) + "\n" + FAILED)
 
 
@@ -61,8 +66,9 @@ cat "$log" || exit 99
                 only = " -only-testing:TextEditingUITests/TextEditingUITests/"
                 calls.append(command + "".join(only + name for name in again))
             self.assertEqual(calls, (root / "calls").read_text().splitlines())
-            self.assertEqual(bool(again), "::warning title=Timed-out tests run once more::" + " ".join(again) + ";"
-                             in result.stdout)
+            title = "::warning title=Tests run once more after a time-out::"
+            self.assertEqual([title + " ".join(again) + "; search the log for 'error: -['."] if again else [],
+                             [line for line in result.stdout.splitlines() if title in line])
             return result.stdout
 
     def test_a_passing_run_runs_once(self):
@@ -76,6 +82,16 @@ cat "$log" || exit 99
 
     def test_all_the_timed_out_tests_run_once_more_together(self):
         self.check(0, failing(("testB", QUIT), ("testA", QUERY)), summary(2) + SUCCEEDED, again=["testA", "testB"])
+
+    def test_an_app_that_did_not_quit_runs_again_with_the_test_that_left_it(self):
+        order = ["testA", "testB1", "testB_2", "testC", "testD"]
+        for failures, again in (([("testC", QUIT)], ["testB_2", "testC"]),
+                                ([("testA", QUIT)], ["testA"]),
+                                ([("testB1", QUIT), ("testB_2", QUIT)], ["testA", "testB1", "testB_2"]),
+                                ([("testB1", QUERY), ("testD", QUIT)], ["testB1", "testC", "testD"]),
+                                ([("testC", QUERY)], ["testC"]), ([("testC", LAUNCH)], ["testC"])):
+            with self.subTest(failures):
+                self.check(0, failing(*failures, order=order), summary(len(again)) + SUCCEEDED, again=again)
 
     def test_the_second_run_decides_and_is_the_last(self):
         self.check(65, failing(("testA", QUIT)), failing(("testA", QUIT)), again=["testA"])
@@ -94,12 +110,18 @@ cat "$log" || exit 99
             "a failed check in the test that timed out": failing(("testA", QUIT), ("testA", CHECK)),
             "a check that quotes a time-out": failing(("testA", f"{CHECK} - {QUIT}")),
             "a launch that failed at once": failing(("testA", LAUNCH.replace("Timed out while", "Crashed while"))),
+            "a query that found nothing": failing(("testA", QUERY[:QUERY.index("Timed")] + "No matches found for keys")),
+            "a quit that failed for a reason": failing(("testA", QUIT[:QUIT.rindex("Failed")] + "crashed in main")),
             "another app that did not quit": failing(("testA", QUIT.replace(APP, "com.apple.mobileslideshow"))),
             "a crash": failing(crashed=["testA"]),
             "a crash beside a time-out": failing(("testA", QUIT), crashed=["testB"]),
             "a restarted runner": failing(("testA", QUIT), extra="Restarting after unexpected exit, crash, or test "
                                           "timeout; summary will include totals from previous launches.\n"),
             "a runner that broke off": failing(("testA", QUIT), extra=RUNNER_DIED),
+            "a runner that broke off in other words": failing(("testA", QUIT), extra="Testing failed:\n\tThe test "
+                                                              "runner exited before finishing running tests.\n\n"),
+            "a restarted runner after a line cut short": failing(("testA", QUIT), extra="cutRestarting after "
+                                                                 "unexpected exit, crash, or test timeout\n"),
             "a runner that never began": RUNNER_DIED + FAILED,
             "a time-out xcodebuild does not list": error("testA", QUIT) + FAILED,
         }.items():

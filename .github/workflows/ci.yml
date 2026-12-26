@@ -1086,8 +1086,8 @@ jobs:
   # is started by hand or called to qualify a candidate, and text-editing-nightly.yml runs the same steps each night.
   # Its name does not start as the two legs' names do, so the script that decides leaves it out: a failure of it in a
   # run started by hand on main would otherwise run the two legs again for the next push, which cannot run this one.
-  # The simulator there at times stops answering for minutes. Tests that failed by that alone run once more, which
-  # takes about five minutes, and the limit leaves room for it.
+  # The simulator there at times stops answering for minutes. When time-outs are a run's only failures, those tests run
+  # once more, which takes about five minutes, and the limit leaves room for it.
   text-editing-newest:
     name: Test text editing on the newest iOS
     needs: text-editing-changes
