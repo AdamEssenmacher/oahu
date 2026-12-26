@@ -4,7 +4,7 @@ name: Text editing on the newest iOS
 # same steps on iOS 17 and on the oldest hosted iOS for each push to main that changes what they build or run. On the
 # newest image they need 35 to 40 minutes, so there they run once a night, on main as it then is, whatever changed. A
 # scheduled run is always of the default branch. CI's own newest leg covers a run started by hand there and the
-# qualification of a candidate.
+# qualification of a candidate, with the same limit and the same second run of tests that timed out.
 on:
   schedule:
     # 08:17 UTC, in the small hours in North America, and off the hour, when scheduled runs start late.
@@ -18,7 +18,7 @@ jobs:
   newest:
     name: Test text editing on the newest iOS
     runs-on: xcode-27
-    timeout-minutes: 50
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,3 +27,4 @@ jobs:
       - uses: ./.github/actions/text-editing
         with:
           pick: newest
+          retry-time-outs: true

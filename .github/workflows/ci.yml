@@ -1086,12 +1086,14 @@ jobs:
   # is started by hand or called to qualify a candidate, and text-editing-nightly.yml runs the same steps each night.
   # Its name does not start as the two legs' names do, so the script that decides leaves it out: a failure of it in a
   # run started by hand on main would otherwise run the two legs again for the next push, which cannot run this one.
+  # The simulator there at times stops answering for minutes. When time-outs are a run's only failures, those tests run
+  # once more, which takes about five minutes, and the limit leaves room for it.
   text-editing-newest:
     name: Test text editing on the newest iOS
     needs: text-editing-changes
     if: needs.text-editing-changes.outputs.run == 'true' && github.event_name != 'push'
     runs-on: xcode-27
-    timeout-minutes: 50
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1100,6 +1102,7 @@ jobs:
       - uses: ./.github/actions/text-editing
         with:
           pick: newest
+          retry-time-outs: true
 
   format-and-pack:
     name: Format and pack
@@ -1144,6 +1147,10 @@ jobs:
 
       - name: Exercise the offline release checks
         run: python3 -B -m unittest discover -s tests/release -v
+
+      # Which failures of the text-editing UI tests run once more, with a stand-in for xcodebuild.
+      - name: Exercise the text-editing UI tests' runner
+        run: python3 -B -m unittest discover -s tests/swift/TextEditing -v
 
       # How the Android reference checks classify delivered keys, what check.sh keeps of a failed check and when a check
       # taps a control that may still be moving, with a stand-in for adb. The checks themselves need an emulator and
