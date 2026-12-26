@@ -29,6 +29,7 @@ kotlin {
 }
 
 dependencies {
+    testImplementation(libs.junit)
     implementation(oahu.compose)
     implementation(libs.compose.ui)
     implementation(libs.compose.foundation)
