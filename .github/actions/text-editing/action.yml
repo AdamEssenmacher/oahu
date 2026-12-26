@@ -117,6 +117,26 @@ runs:
       shell: bash
       run: |
         set -o pipefail
+        # Experiment, not for main: what is busy while the tests' steps are slow. Every 15 s one line with the
+        # load averages and the swap in use, then the eight busiest processes: share of a core, share of memory,
+        # process ID, whether the program is in the simulator's runtime or the host's, and its name.
+        echo "SAMPLE cores $(sysctl -n hw.ncpu) memory $(sysctl -n hw.memsize)"
+        (
+          while true; do
+            now=$(date -u +%H:%M:%S)
+            swap=$(sysctl -n vm.swapusage | tr -s ' ')
+            echo "SAMPLE $now load $(sysctl -n vm.loadavg) swap $swap"
+            ps -Ao pcpu,pmem,pid,comm -r | awk -v now="$now" 'NR > 1 && NR <= 9 {
+              path = $0
+              sub(/^ *[^ ]+ +[^ ]+ +[^ ]+ +/, "", path)
+              count = split(path, parts, "/")
+              print "SAMPLE", now, $1, $2, $3, (path ~ /simruntime|RuntimeRoot/ ? "sim" : "host"), parts[count]
+            }'
+            sleep 15
+          done
+        ) &
+        sampler=$!
+        trap 'kill "$sampler" 2> /dev/null || true' EXIT
         xcodebuild test -scheme TextEditing -destination "platform=iOS Simulator,id=$UDID" 2>&1 \
           | tee "$RUNNER_TEMP/text-editing.log"
         grep -q '^\*\* TEST SUCCEEDED \*\*' "$RUNNER_TEMP/text-editing.log"

@@ -24,6 +24,8 @@ jobs:
         with:
           persist-credentials: false
 
+      # Experiment, not for main: the Xcode the iOS host job selects, in place of the image's own.
       - uses: ./.github/actions/text-editing
         with:
+          xcode: /Applications/Xcode_27.3_Release_Candidate.app
           pick: newest
