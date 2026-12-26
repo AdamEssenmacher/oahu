@@ -12,7 +12,7 @@ Try [renaming a task in place](sheets.md#guard-an-inline-rename) and switching t
 
 [Run on Android](../README.md#run-on-android) and open **Projects → Task inbox**. Refresh, then tap **Hold next reply**. Switch to **Favorites** and back to **Projects**. The inbox is still open, the pending request has stopped and the success count survives. Press Back and reopen the inbox to start a new count.
 
-[GalleryViewModelScreen.kt](../Android/Screens/src/main/kotlin/GalleryViewModelScreen.kt) uses a Material navigation bar. It remembers a destination and scroll position per tab. A `SaveableStateHolder` keeps the visit’s `rememberSaveable` values across switches. Back and Up remove the saved visit. The mount stays registered in C#.
+[GalleryViewModelScreen.kt](../Android/Screens/src/main/kotlin/GalleryViewModelScreen.kt) uses a Material navigation bar. It remembers a destination and scroll position per tab. A `SaveableStateHolder` keeps the visit’s `rememberSaveable` values across switches. Back and Up remove the saved visit. Both actions check the active tab and the specific visit again after an edit decision, so a delayed callback cannot pop a replacement page. The mount stays registered in C#.
 
 The navigation icons come from Material Icons Core. When you add a Compose dependency, check that the .NET host packages its Android classes too. Here the [Gradle catalog](../Android/gradle/libs.versions.toml) selects `material-icons-core` for Kotlin and the [host project](../Android/ReferenceApp.csproj) references the matching `Xamarin.AndroidX.Compose.Material.Icons.Core` package.
 
