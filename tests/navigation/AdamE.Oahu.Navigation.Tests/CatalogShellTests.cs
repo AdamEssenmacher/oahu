@@ -332,6 +332,108 @@ public sealed class CatalogShellTests
         Assert.Equal("Different product", app.Pages[^1].Title.Current);
     }
 
+    [Fact]
+    public void A_new_path_during_reattachment_also_replaces_the_old_surfaces_mounts()
+    {
+        using var app = new App();
+        app.Show(Catalog, Product);
+        var before = app.Current;
+        app.OnMounted = () =>
+        {
+            app.OnMounted = null;
+            app.Shell.Show(Catalog, Product, Reviews);
+        };
+
+        app.Loop.Run(app.Shell.Reattach);
+
+        Assert.Equal(before.Revision + 1, app.Current.Revision);
+        Assert.Equal(["a", "b", "c"], app.Current.Entries.Select(entry => entry.Key));
+        Assert.Equal([1, 1, 1, 0, 0, 0], app.Pages.Select(page => page.Disposals));
+        Assert.Equal(app.Pages.Skip(3).Select(page => (long?)page.Mount.Id),
+            app.Current.Entries.Select(entry => entry.MountId));
+    }
+
+    [Fact]
+    public void A_guarded_page_keeps_its_model_when_the_registration_is_replaced()
+    {
+        using var app = new App();
+        app.Show(Catalog, Product with { HasEdits = true });
+        var editor = app.Pages[1];
+        app.Loop.Run(app.Shell.Reattach);
+        Assert.Same(editor.Model, app.Pages[^1].Model);
+        Assert.Equal("b", Assert.Single(app.Current.GuardedKeys));
+        Assert.NotEqual(editor.Mount.Id, app.Current.Entries[1].MountId);
+        var guarded = app.Current;
+        app.Back();
+        Assert.Equal(guarded, app.Current);
+    }
+
+    [Fact]
+    public void A_stale_observation_remounts_a_lost_registration_before_reasserting_the_path()
+    {
+        using var app = new App();
+        app.Show(Catalog, Product);
+        var before = app.Current;
+        app.Pages[1].Mount.Dispose();
+
+        app.Pop(before.Revision - 1, "a");
+
+        Assert.Equal(before.Revision + 1, app.Current.Revision);
+        Assert.Equal(before.Entries[0], app.Current.Entries[0]);
+        Assert.Same(app.Pages[1].Model, app.Pages[2].Model);
+        Assert.Equal(new Entry("b", app.Pages[2].Mount.Id), app.Current.Entries[1]);
+        Assert.Equal(OahuMountState.Open, app.Pages[2].Mount.State);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_failed_remount_reasserts_the_committed_visits_and_marks_the_missing_screen(bool current)
+    {
+        using var app = new App();
+        app.Show(Catalog, Product, Reviews);
+        var before = app.Current;
+        app.Pages[1].Mount.Dispose();
+        app.FailDestination = Product.Destination;
+
+        app.Pop(current ? before.Revision : before.Revision - 1, "a", "b");
+
+        var failure = Assert.Single(app.Loop.TakeFailures());
+        Assert.Equal("Simulated screen creation failure.", failure.Exception.Message);
+        Assert.Equal(["call", "receive", "return"], app.Trace);
+        Assert.Equal(before.Revision + 1, app.Current.Revision);
+        Assert.Equal([before.Entries[0], new Entry("b", null), before.Entries[2]], app.Current.Entries);
+        Assert.Equal([0, 1, 0], app.Pages.Select(page => page.Disposals));
+
+        app.FailDestination = null;
+        app.Pop(app.Current.Revision, "a", "b");
+        Assert.Equal([before.Entries[0], new Entry("b", app.Pages[^1].Mount.Id)], app.Current.Entries);
+        Assert.Equal([0, 1, 1, 0], app.Pages.Select(page => page.Disposals));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Disposal_during_creation_abandons_the_path_and_prevents_future_mounts(bool reattach)
+    {
+        using var app = new App();
+        app.Show(Catalog, Product);
+        var before = app.Current;
+        app.OnMounted = app.Shell.Dispose;
+        if (reattach)
+            app.Loop.Run(app.Shell.Reattach);
+        else
+            app.Show(new Visit("x", "Cart"), new Visit("y", "Checkout"));
+
+        Assert.Equal(before, app.Current);
+        Assert.Equal([1, 1, 1], app.Pages.Select(page => page.Disposals));
+        Assert.Throws<ObjectDisposedException>(() => app.Shell.Show(Catalog));
+        Assert.Throws<ObjectDisposedException>(app.Shell.Reattach);
+        Assert.Throws<ObjectDisposedException>(() => app.Shell.RequestBack(before.Revision));
+        Assert.Throws<ObjectDisposedException>(() => app.Shell.ObservedPop(new PopObservation(before.Revision, ["a"])));
+        Assert.Equal(3, app.Pages.Count);
+    }
+
     // Stand in for native transport only. Exercise the real generated exporter, loop and child registrations.
     private sealed class App : IDisposable, IOahuSink
     {
@@ -391,7 +493,7 @@ public sealed class CatalogShellTests
         {
             var reader = new OahuReader(message);
             var revision = reader.ReadLong();
-            var entries = reader.ReadList(static (ref OahuReader r) => new Entry(r.ReadString(), r.ReadLong()));
+            var entries = reader.ReadList(static (ref OahuReader r) => new Entry(r.ReadString(), r.ReadPresence() ? r.ReadLong() : null));
             var guarded = reader.ReadList(static (ref OahuReader r) => r.ReadString());
             reader.EnsureEnd();
             Messages.Add(new PathSnapshot(revision, entries, guarded));
@@ -412,12 +514,13 @@ public sealed class CatalogShellTests
     {
         public Registration(OahuTestLoop loop, ICatalogPage page)
         {
-            Title = page.Title;
+            Model = page;
             Mount = loop.Mount<ICatalogPage>(page, this);
         }
 
         public OahuMount Mount { get; }
-        public IOahuState<string> Title { get; }
+        public ICatalogPage Model { get; }
+        public IOahuState<string> Title => Model.Title;
         public int Disposals { get; private set; }
         public void Dispose() => Disposals++;
     }

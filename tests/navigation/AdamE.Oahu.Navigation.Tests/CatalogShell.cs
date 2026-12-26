@@ -3,7 +3,7 @@ using System.Text;
 namespace AdamE.Oahu.Navigation.Tests;
 
 // All types in this project belong to the consumer. Only the snapshot and the callbacks cross the shell contract.
-internal sealed record Entry(string Key, long MountId);
+internal sealed record Entry(string Key, long? MountId);
 internal sealed record PathSnapshot(long Revision, OahuList<Entry> Entries, OahuList<string> GuardedKeys);
 internal sealed record PopObservation(long Revision, OahuList<string> RemainingKeys);
 
@@ -31,12 +31,16 @@ internal sealed class CatalogShell : IAppShell, IDisposable
         public IOahuState<string> Title { get; } = new StateSource<string>(title);
     }
 
+    private sealed record Screen(Page Model, OahuMount Mount);
+
     private readonly Func<ICatalogPage, OahuMount> _mount;
     private readonly StateSource<PathSnapshot> _path;
     // A surface can miss the path which retired a key. Keep its destination for this shell's lifetime.
     private readonly Dictionary<string, string> _destinations = new(StringComparer.Ordinal);
     private Visit[] _visits = [];
-    private Dictionary<string, OahuMount> _screens = [];
+    private Dictionary<string, Screen> _screens = [];
+    private Dictionary<string, Screen>? _replacing;
+    private bool _disposed;
 
     public CatalogShell(Func<ICatalogPage, OahuMount> mount, params Visit[] restored)
     {
@@ -50,31 +54,51 @@ internal sealed class CatalogShell : IAppShell, IDisposable
 
     public void RequestBack(long revision)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         if (revision == Path.Current.Revision && _visits.Length > 1 && !_visits[^1].HasEdits)
             Show(_visits[..^1]);
     }
 
     public void ObservedPop(PopObservation observation)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         var keys = observation.RemainingKeys;
-        if (observation.Revision == Path.Current.Revision &&
+        var accepted = observation.Revision == Path.Current.Revision &&
             keys.Count > 0 && keys.Count < _visits.Length &&
             keys.SequenceEqual(_visits.Take(keys.Count).Select(visit => visit.Key)) &&
-            !_visits.Skip(keys.Count).Any(visit => visit.HasEdits))
-        {
-            // Observation is after the fact. A host must enforce any guard before letting the pop happen.
-            Show(_visits[..keys.Count]);
-            return;
-        }
+            !_visits.Skip(keys.Count).Any(visit => visit.HasEdits);
 
-        // Preserve unsaved work even if a native shortcut bypassed a guard. Reassertion can be visible
-        // and cannot prevent the original dismissal. Stale or incompatible observations also need repair.
-        Publish();
+        // A native pop already happened. Even a stale or guarded observation needs a repair,
+        // including replacement of any registrations that have since closed.
+        var previous = _screens;
+        try
+        {
+            Show(accepted ? _visits[..keys.Count] : _visits);
+        }
+        catch
+        {
+            // Keep the last committed visits. Mark any missing mounts unavailable until a retry.
+            if (!_disposed && ReferenceEquals(previous, _screens))
+                Publish();
+            throw;
+        }
     }
 
-    public void Show(params Visit[] visits) => Apply(visits, reattach: false);
-
-    public void Reattach() => Apply(_visits, reattach: true);
+    public void Reattach()
+    {
+        // A nested Show must replace the old surface's registrations too. Once it commits,
+        // further requests may reuse its new registrations even before this call unwinds.
+        var outer = _replacing;
+        _replacing = _screens;
+        try
+        {
+            Show(_visits);
+        }
+        finally
+        {
+            _replacing = outer;
+        }
+    }
 
     // Ordinary string fields can carry lossy text. Visit identities must survive the wire exactly.
     private static bool IsVisitKey(string key)
@@ -91,8 +115,9 @@ internal sealed class CatalogShell : IAppShell, IDisposable
         return true;
     }
 
-    private void Apply(Visit[] visits, bool reattach)
+    public void Show(params Visit[] visits)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         if (visits.Length == 0 || visits.Any(visit => !IsVisitKey(visit.Key)) ||
             visits.DistinctBy(visit => visit.Key).Count() != visits.Length)
             throw new ArgumentException("Supply a root and distinct nonempty visit keys that round-trip.", nameof(visits));
@@ -102,31 +127,32 @@ internal sealed class CatalogShell : IAppShell, IDisposable
             throw new ArgumentException("A different destination needs a new visit key.", nameof(visits));
 
         var previous = _screens;
-        var next = new Dictionary<string, OahuMount>();
+        var reattach = ReferenceEquals(previous, _replacing);
+        var next = new Dictionary<string, Screen>();
         var created = new List<OahuMount>();
         var prepared = false;
         try
         {
             foreach (var visit in visits)
             {
-                if (!reattach && _screens.TryGetValue(visit.Key, out var retained) && retained.State == OahuMountState.Open)
+                previous.TryGetValue(visit.Key, out var retained);
+                if (!reattach && retained?.Mount.State == OahuMountState.Open)
                 {
                     next.Add(visit.Key, retained);
+                    continue;
                 }
-                else
-                {
-                    var screen = _mount(new Page(visit.Destination));
-                    created.Add(screen);
-                    // Each successful Apply installs a new dictionary. A nested request has already
-                    // committed a newer path if the one we started with is no longer current.
-                    if (!ReferenceEquals(previous, _screens))
-                        return;
-                    next.Add(visit.Key, screen);
-                }
+
+                // The visit owns its model across reattachment and registration loss.
+                var model = retained?.Model ?? new Page(visit.Destination);
+                var mount = _mount(model);
+                created.Add(mount);
+                if (_disposed || !ReferenceEquals(previous, _screens))
+                    return;
+                next.Add(visit.Key, new Screen(model, mount));
             }
 
             // A later factory call could have retired an earlier registration.
-            if (next.Values.Any(screen => screen.State != OahuMountState.Open))
+            if (next.Values.Any(screen => screen.Mount.State != OahuMountState.Open))
                 throw new InvalidOperationException("A screen closed while preparing the path.");
             prepared = true;
         }
@@ -143,18 +169,28 @@ internal sealed class CatalogShell : IAppShell, IDisposable
         _visits = [.. visits];
         Publish();
         foreach (var (key, screen) in previous)
-            if (reattach || !next.ContainsKey(key))
-                screen.Dispose();
+            if (!ReferenceEquals(screen, next.GetValueOrDefault(key)))
+                screen.Mount.Dispose();
     }
 
     private void Publish() => _path.Set(new PathSnapshot(
         Path.Current.Revision + 1,
-        [.. _visits.Select(visit => new Entry(visit.Key, _screens[visit.Key].Id))],
+        [.. _visits.Select(visit =>
+        {
+            var mount = _screens[visit.Key].Mount;
+            return new Entry(visit.Key, mount.State == OahuMountState.Open ? mount.Id : null);
+        })],
         [.. _visits.Where(visit => visit.HasEdits).Select(visit => visit.Key)]));
 
     public void Dispose()
     {
+        if (_disposed)
+            return;
+
+        _disposed = true;
         foreach (var screen in _screens.Values)
-            screen.Dispose();
+            screen.Mount.Dispose();
+        _screens.Clear();
+        _destinations.Clear();
     }
 }
