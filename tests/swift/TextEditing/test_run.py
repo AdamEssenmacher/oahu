@@ -26,14 +26,16 @@ def error(name, message):
     return f"/oahu/TextEditingUITests.swift:22: error: -[TextEditingUITests.TextEditingUITests {name}] : {message}\n"
 
 
-def started(*names):
-    return "".join(f"Test Case '-[TextEditingUITests.TextEditingUITests {name}]' started.\n" for name in names)
+def started(*names, launches=None):
+    """The start of each test, and its launches of the app: one, unless launches says how many."""
+    return "".join(f"Test Case '-[TextEditingUITests.TextEditingUITests {name}]' started.\n"
+                   + f"    t =     0.07s     Launch {APP}\n" * (launches or {}).get(name, 1) for name in names)
 
 
-def failing(*failures, crashed=(), extra="", order=()):
-    """A run in which each (test, message) failed and each of crashed ended without a message."""
+def failing(*failures, crashed=(), extra="", order=None, launches=None):
+    """A run in which each (test, message) failed and each of crashed ended without a message, after test0 passed."""
     names = sorted({name for name, _ in failures} | set(crashed))
-    return (started(*order) + "".join(error(*failure) for failure in failures)
+    return (started(*(order or ["test0", *names]), launches=launches) + "".join(error(*failure) for failure in failures)
             + extra + summary(65, len(names)) + "Failing tests:\n"
             + "".join(f"\tTextEditingUITests.{name}()\n" for name in names) + "\n" + FAILED)
 
@@ -75,9 +77,9 @@ cat "$log" || exit 99
         self.check(0, summary(65) + SUCCEEDED)
 
     def test_each_time_out_runs_once_more(self):
-        for message in (LAUNCH, QUIT, QUERY):
+        for message, again in ((LAUNCH, ["testA"]), (QUIT, ["test0", "testA"]), (QUERY, ["testA"])):
             with self.subTest(message):
-                output = self.check(0, failing(("testA", message)), summary(1) + SUCCEEDED, again=["testA"])
+                output = self.check(0, failing(("testA", message)), summary(len(again)) + SUCCEEDED, again=again)
                 self.assertIn(message, output)
 
     def test_all_the_timed_out_tests_run_once_more_together(self):
@@ -85,20 +87,27 @@ cat "$log" || exit 99
 
     def test_an_app_that_did_not_quit_runs_again_with_the_test_that_left_it(self):
         order = ["testA", "testB1", "testB_2", "testC", "testD"]
-        for failures, again in (([("testC", QUIT)], ["testB_2", "testC"]),
-                                ([("testA", QUIT)], ["testA"]),
-                                ([("testB1", QUIT), ("testB_2", QUIT)], ["testA", "testB1", "testB_2"]),
-                                ([("testB1", QUERY), ("testD", QUIT)], ["testB1", "testC", "testD"]),
-                                ([("testC", QUERY)], ["testC"]), ([("testC", LAUNCH)], ["testC"])):
-            with self.subTest(failures):
-                self.check(0, failing(*failures, order=order), summary(len(again)) + SUCCEEDED, again=again)
+        for failures, launches, again in (
+            ([("testC", QUIT)], {}, ["testB_2", "testC"]),
+            ([("testB1", QUIT), ("testB_2", QUIT)], {}, ["testA", "testB1", "testB_2"]),
+            ([("testB1", QUERY), ("testD", QUIT)], {}, ["testB1", "testC", "testD"]),
+            ([("testC", QUERY)], {}, ["testC"]), ([("testC", LAUNCH)], {}, ["testC"]),
+            # A test that launches nothing leaves the app of an earlier one, and a second launch quits the test's own.
+            ([("testD", QUIT)], {"testC": 0}, ["testB_2", "testD"]),
+            ([("testD", QUIT)], {"testC": 0, "testB_2": 0}, ["testB1", "testD"]),
+            ([("testC", QUIT)], {"testB_2": 3}, ["testB_2", "testC"]),
+            ([("testC", QUIT)], {"testC": 2}, ["testC"]), ([("testA", QUIT)], {"testA": 2}, ["testA"]),
+        ):
+            with self.subTest(failures, launches=launches):
+                self.check(0, failing(*failures, order=order, launches=launches), summary(len(again)) + SUCCEEDED,
+                           again=again)
 
     def test_the_second_run_decides_and_is_the_last(self):
-        self.check(65, failing(("testA", QUIT)), failing(("testA", QUIT)), again=["testA"])
-        self.check(65, failing(("testA", QUIT)), failing(("testA", CHECK)), again=["testA"])
+        self.check(65, failing(("testA", QUIT)), failing(("testA", QUIT)), again=["test0", "testA"])
+        self.check(65, failing(("testA", QUERY)), failing(("testA", CHECK)), again=["testA"])
 
     def test_the_second_run_has_to_run_every_timed_out_test(self):
-        two = failing(("testA", QUIT), ("testB", QUIT))
+        two = failing(("testA", QUERY), ("testB", QUIT))
         self.check(1, two, summary(1) + SUCCEEDED, again=["testA", "testB"])
         self.check(1, two, summary(0) + SUCCEEDED, again=["testA", "testB"])
         self.check(1, two, summary(2), again=["testA", "testB"])
@@ -113,6 +122,8 @@ cat "$log" || exit 99
             "a query that found nothing": failing(("testA", QUERY.replace("Timed out while", "No match while"))),
             "a quit that failed for a reason": failing(("testA", QUIT[:QUIT.rindex("Failed")] + "crashed in main")),
             "another app that did not quit": failing(("testA", QUIT.replace(APP, "com.apple.mobileslideshow"))),
+            "an app that did not quit and that no launch shows": failing(("testA", QUIT), launches={"test0": 0}),
+            "one such app beside another": failing(("testA", QUIT), ("testB", QUIT), launches={"test0": 0}),
             "a crash": failing(crashed=["testA"]),
             "a crash beside a time-out": failing(("testA", QUIT), crashed=["testB"]),
             "a restarted runner": failing(("testA", QUIT), extra="Restarting after unexpected exit, crash, or test "
@@ -138,7 +149,8 @@ cat "$log" || exit 99
 
     def test_keys_typed_again_are_counted_over_both_runs(self):
         typed = "    t =     9.10s UIKit received 1 of the keys of 'abc'; typing 'bc' again\n"
-        output = self.check(0, typed + failing(("testA", QUIT)), typed + summary(1) + SUCCEEDED, again=["testA"])
+        output = self.check(0, typed + failing(("testA", QUIT)), typed + summary(2) + SUCCEEDED,
+                            again=["test0", "testA"])
         self.assertIn("typed keys again 2 times", output)
         self.assertIn("typed keys again 1 times", self.check(0, typed + summary(65) + SUCCEEDED))
         self.assertNotIn("typed keys again", self.check(0, summary(65) + SUCCEEDED))

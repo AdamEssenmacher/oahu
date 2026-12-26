@@ -8,9 +8,9 @@
 # crashed, or a test runner that broke off.
 #
 # A hang of the app itself gives the same messages, so the second run repeats what hung, and a hang that comes back
-# fails. An app that did not quit was left running by the test before, or by an earlier launch of the same test, so the
-# test before runs again too. What passes the second time is only marked, by a warning that names the tests: a hang
-# that comes and goes, or a failed check whose message was still reading the screen when a query timed out.
+# fails. An app that did not quit was left running by an earlier test, or by an earlier launch of the same test, so the
+# test that launched it runs again too. What passes the second time is only marked, by a warning that names the tests:
+# a hang that comes and goes, or a failed check whose message was still reading the screen when a query timed out.
 set -euo pipefail
 udid=$1 retry=${2:-false}
 cd "$(dirname "$0")"
@@ -30,7 +30,8 @@ run() {
 
 # The names of the tests to run once more, or nothing. Each failed test has to have failed by a time-out alone, and
 # xcodebuild's own list of failing tests has to hold the same names, so a test that crashed, which has no message, or
-# a line this does not know keeps the run as it is.
+# a line this does not know keeps the run as it is. So does an app that did not quit when no launch before says whose
+# it was. Not every test launches the app, so the launches in the log say it, not the order of the tests.
 timed_out() {
     local log=$1 app='com\.adamessenmacher\.oahu\.tests\.TextEditing'
     local test='-\[TextEditingUITests\.TextEditingUITests (test[A-Za-z0-9_]+)\]'
@@ -45,9 +46,14 @@ timed_out() {
         sed -E 's/^TextEditingUITests\.(.*)\(\)$/\1/' | sort -u > "$work/failing"
     if ! cmp -s "$work/timed-out" "$work/failing"; then return 0; fi
     sed -nE "s/^.*error: $test : $quit/\1/p" "$work/errors" > "$work/not-quit"
-    sed -nE "s/^.*Test Case '$test' started\..*$/\1/p" "$log" > "$work/order"
-    awk 'NR == FNR { quit[$0]; next } $0 in quit && before != "" { print before } { before = $0 }' \
-        "$work/not-quit" "$work/order" | sort -u - "$work/timed-out"
+    sed -nE -e "s/^.*Test Case '$test' started\..*$/\1/p" -e "s/^ +t = +[0-9.]+s +Launch $app$/launch/p" "$log" \
+        > "$work/launches"
+    if ! awk 'FILENAME == ARGV[1] { quit[$0]; next }
+        $0 != "launch" { test = $0; next }
+        { left[test] = last; last = test }
+        END { for (test in quit) if (left[test] == "") exit 1; else print left[test] }' \
+        "$work/not-quit" "$work/launches" > "$work/left"; then return 0; fi
+    sort -u "$work/left" "$work/timed-out"
 }
 
 status=0
