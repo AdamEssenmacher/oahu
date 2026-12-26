@@ -33,7 +33,7 @@ jobs:
           waiting=0
           git grep -n -v -e '^#nullable enable$' -e '^[[:space:]]*$' -- '*PublicAPI.Unshipped.txt' || waiting=$?
           if [ "$waiting" != 1 ]; then
-            echo "::error::Move the entries above to PublicAPI.Shipped.txt on main. With none above, git grep failed."
+            echo "::error::Move or drop the entries above on main as docs/release.md says. None above: git grep failed."
             exit 1
           fi
           cd tests/release
