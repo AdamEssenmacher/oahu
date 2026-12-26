@@ -93,6 +93,59 @@ public sealed class EventSourceTests
         Assert.All(late, observer => Assert.Equal([count], observer.Values));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_batch_stops_inspecting_observers_that_disposed_themselves_on_its_first_occurrence(bool keepOne)
+    {
+        using var host = new LoopHarness();
+        var source = new EventSource<int>();
+        const int count = 256;
+        var calls = 0;
+        for (var i = 0; i < count; i++)
+        {
+            IDisposable? own = null;
+            own = source.Subscribe(new RecordingObserver<int>(then: _ =>
+            {
+                calls++;
+                own!.Dispose();
+            }));
+        }
+
+        var survivor = new RecordingObserver<int>();
+        using var subscription = keepOne ? source.Subscribe(survivor) : null;
+        for (var i = 0; i < count; i++)
+            source.Publish(i);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(count, calls);
+        Assert.Equal(Enumerable.Range(0, keepOne ? count : 0), survivor.Values);
+        Assert.Equal(keepOne ? 2L * count : count, source.EligibilityChecks);
+        Assert.Equal(0, source.PendingCount);
+    }
+
+    [Fact]
+    public void Compacting_after_a_callback_keeps_the_late_subscription_and_its_reentrant_publish()
+    {
+        using var host = new LoopHarness();
+        var source = new EventSource<int>();
+        var late = new RecordingObserver<int>();
+        IDisposable? first = null;
+        first = source.Subscribe(new RecordingObserver<int>(then: _ =>
+        {
+            first!.Dispose();
+            source.Subscribe(late);
+            source.Publish(3);
+        }));
+
+        source.Publish(1);
+        source.Publish(2);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal([3], late.Values);
+        Assert.Equal(0, source.PendingCount);
+    }
+
     [Fact]
     public void An_observer_subscribed_during_a_delivery_receives_only_what_is_published_after_it_subscribed()
     {
