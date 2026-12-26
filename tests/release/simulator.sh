@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
-# Run one archived simulator bundle. Keep just test names and outcomes in CI.
+# Run one archived simulator bundle. CI keeps the test names and outcomes and, when the
+# run fails, the first line of each XCTest failure and the lines that say the test runner
+# itself failed or restarted. In those lines an absolute path is cut down to its file name
+# and a UUID, the form of a simulator's identifier, becomes <UUID>. The path rule also
+# shortens a URL to its scheme and last segment. The rest of the log and the Xcode result
+# bundle are deleted.
 set -euo pipefail
 device=$1 runtime=$2 app=$3
 mkdir -p artifacts
@@ -55,6 +60,17 @@ echo "$model $runtime_id" > artifacts/results.txt
 status=0
 PROBE_SIMULATOR="$id" bash tests/ios/ReferenceApp/run.sh "$app" ${cases[@]+"${cases[@]}"} > "$work/run.log" 2>&1 || status=$?
 grep -E "^Test Case .* (passed|failed|skipped) \\(|Executed [0-9]+ tests?" "$work/run.log" >> artifacts/results.txt || true
+if (( status != 0 )); then
+    LC_ALL=C sed -nE \
+        -e '/^(\/.*|<unknown>):[0-9]+: error: -\[[^]]+\] : /b keep' \
+        -e '/^[[:space:]].* encountered an error \(/b keep' \
+        -e '/^Restarting after unexpected exit, crash, or test timeout/b keep' \
+        -e d \
+        -e ':keep' \
+        -e 's#(^|[^[:alnum:]._/-])/([^[:space:]/]*/)+#\1#g' \
+        -e 's/[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}/<UUID>/g' \
+        -e p "$work/run.log" >> artifacts/results.txt || true
+fi
 cat artifacts/results.txt
 # XCTest can print every pass before returning an error. Check its status explicitly.
 if (( status != 0 )); then exit "$status"; fi
