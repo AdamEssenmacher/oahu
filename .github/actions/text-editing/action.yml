@@ -117,32 +117,47 @@ runs:
       shell: bash
       run: |
         set -o pipefail
-        # Experiment, not for main: what is busy while the tests' steps are slow. Every 15 s one line with the
-        # load averages and the swap in use, then the eight busiest processes: share of a core, share of memory,
-        # process ID, whether the program is in the simulator's runtime or the host's, and its name.
-        echo "SAMPLE cores $(sysctl -n hw.ncpu) memory $(sysctl -n hw.memsize)"
+        # Experiment, not for main: the suite twice in one job, and what is busy while its steps are slow.
+        # One top runs throughout, so a sample needs no new process. Every 5 s it writes the load, the processor's
+        # split, memory and swapping, and the 25 newest processes with their parents. It goes to a file, which the
+        # next step prints. The loop beside it starts ps every 15 s for the eight busiest processes, as in the first
+        # experiment, and says when ps returned, so that a stall in starting a process shows.
+        top -l 0 -s 5 -o pid -n 25 -stats pid,ppid,cpu,time,command > "$RUNNER_TEMP/top.log" 2>&1 &
+        top=$!
         (
           while true; do
             now=$(date -u +%H:%M:%S)
-            swap=$(sysctl -n vm.swapusage | tr -s ' ')
-            echo "SAMPLE $now load $(sysctl -n vm.loadavg) swap $swap"
+            echo "SAMPLE $now load $(sysctl -n vm.loadavg)"
             ps -Ao pcpu,pmem,pid,comm -r | awk -v now="$now" 'NR > 1 && NR <= 9 {
               path = $0
               sub(/^ *[^ ]+ +[^ ]+ +[^ ]+ +/, "", path)
               count = split(path, parts, "/")
               print "SAMPLE", now, $1, $2, $3, (path ~ /simruntime|RuntimeRoot/ ? "sim" : "host"), parts[count]
             }'
+            echo "SAMPLE $now returned $(date -u +%H:%M:%S)"
             sleep 15
           done
         ) &
         sampler=$!
-        trap 'kill "$sampler" 2> /dev/null || true' EXIT
-        xcodebuild test -scheme TextEditing -destination "platform=iOS Simulator,id=$UDID" 2>&1 \
-          | tee "$RUNNER_TEMP/text-editing.log"
-        grep -q '^\*\* TEST SUCCEEDED \*\*' "$RUNNER_TEMP/text-editing.log"
-        grep -Eq "Executed [1-9][0-9]* tests?, with" "$RUNNER_TEMP/text-editing.log"
-        # A test types again the keys UIKit never received and passes, so a run that did so is marked: whether
-        # the simulator dropped them or the keyboard discarded them as an answer replaced the text is not known.
-        if retyped=$(grep -c 'UIKit received [0-9]* of the keys of' "$RUNNER_TEMP/text-editing.log"); then
-          echo "::warning title=Typed keys did not reach UIKit::The text-editing tests typed keys again $retyped times; search the log for 'UIKit received'."
-        fi
+        trap 'kill "$top" "$sampler" 2> /dev/null || true' EXIT
+        # The same command both times, so the second pass builds nothing new. A failed first pass does not stop the
+        # second. Whether xcodebuild leaves the simulator booted decides what the second pass can show, so its state
+        # is printed around each.
+        failed=0
+        for pass in 1 2; do
+          echo "PASS $pass begins $(date -u +%H:%M:%S), simulator: $(xcrun simctl list devices | grep "$UDID" || true)"
+          status=0
+          xcodebuild test -scheme TextEditing -destination "platform=iOS Simulator,id=$UDID" 2>&1 \
+            | tee "$RUNNER_TEMP/text-editing-$pass.log" || status=$?
+          grep -q '^\*\* TEST SUCCEEDED \*\*' "$RUNNER_TEMP/text-editing-$pass.log" || status=1
+          grep -Eq "Executed [1-9][0-9]* tests?, with" "$RUNNER_TEMP/text-editing-$pass.log" || status=1
+          echo "PASS $pass ends $(date -u +%H:%M:%S), status $status, simulator:" \
+            "$(xcrun simctl list devices | grep "$UDID" || true)"
+          if [ "$status" != 0 ]; then failed=1; fi
+        done
+        exit "$failed"
+
+    - name: Print what top wrote
+      if: always()
+      shell: bash
+      run: cat "$RUNNER_TEMP/top.log"

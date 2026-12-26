@@ -18,7 +18,8 @@ jobs:
   newest:
     name: Test text editing on the newest iOS
     runs-on: xcode-27
-    timeout-minutes: 50
+    # Experiment, not for main: two passes of up to 43 minutes each, where the limit is 50 for one.
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
