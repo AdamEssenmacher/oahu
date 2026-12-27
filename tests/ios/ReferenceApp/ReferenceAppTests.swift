@@ -103,7 +103,19 @@ final class ReferenceAppTests: XCTestCase {
     }
 
     @MainActor
-    private func audit(_ app: XCUIApplication) throws {
+    private func audit(_ app: XCUIApplication, after tapped: XCUIElement? = nil) throws {
+        // A tap can return while the next screen is still sliding in. The tree then also holds the screen that is
+        // leaving, and the Back button is a little under its full size, so an audit could report either. The button
+        // tapped goes with its screen, and two trees in a row that match show that nothing is moving.
+        if let tapped { XCTAssertTrue(tapped.waitForNonExistence(timeout: 10), "The earlier screen did not leave") }
+        let deadline = ContinuousClock.now + .seconds(10)
+        var previous = try app.snapshot().dictionaryRepresentation as NSDictionary
+        while true {
+            let current = try app.snapshot().dictionaryRepresentation as NSDictionary
+            if current == previous { break }
+            guard ContinuousClock.now < deadline else { return XCTFail("The screen did not stop changing") }
+            previous = current
+        }
         try app.performAccessibilityAudit(for: [.textClipped, .sufficientElementDescription, .hitRegion, .trait]) { issue in
             print("AX issue", issue.compactDescription, issue.element?.debugDescription ?? "")
             return false
@@ -116,10 +128,11 @@ final class ReferenceAppTests: XCTestCase {
         let app = largeTextApp()
         defer { app.terminate() }
         if !app.buttons["Password form"].exists { app.swipeUp() }
-        app.buttons["Password form"].tap()
+        let form = app.buttons["Password form"]
+        form.tap()
         XCTAssertTrue(app.secureTextFields["Password"].exists)
         XCTAssertTrue(app.secureTextFields["Confirm password"].exists)
-        try audit(app)
+        try audit(app, after: form)
         app.buttons["Show password"].tap()
         XCTAssertTrue(app.textFields["Password"].exists)
         XCTAssertTrue(app.secureTextFields["Confirm password"].exists)
@@ -134,8 +147,9 @@ final class ReferenceAppTests: XCTestCase {
         let app = largeTextApp()
         defer { app.terminate() }
         try audit(app)
-        app.buttons["Counter"].tap()
-        try audit(app)
+        let counter = app.buttons["Counter"]
+        counter.tap()
+        try audit(app, after: counter)
         let count = app.descendants(matching: .any)["counter.value"]
         XCTAssertEqual(count.label, "Count")
         XCTAssertEqual(count.value as? String, "41")
@@ -150,10 +164,11 @@ final class ReferenceAppTests: XCTestCase {
         continueAfterFailure = false
         let app = largeTextApp()
         defer { app.terminate() }
-        app.buttons["Text editing"].tap()
+        let editing = app.buttons["Text editing"]
+        editing.tap()
         let policy = app.buttons["Policy, Accept"]
         XCTAssertGreaterThanOrEqual(policy.frame.height, 44)
-        try audit(app)
+        try audit(app, after: editing)
         policy.tap()
         try audit(app)
         app.buttons["Uppercase"].tap()
