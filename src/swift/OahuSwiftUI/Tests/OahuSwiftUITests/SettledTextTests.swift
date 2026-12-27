@@ -277,22 +277,41 @@ struct SettledTextTests {
     }
 
     @available(macOS 14, *)
-    @Test func aStringAndAKeyWithTheSameBytesAreDifferentTargets() {
+    @Test func aStringAnOptionalAndAKeyWithTheSameBytesAreDifferentTargets() {
+        let string = AnyHashable("17")
+        let optional = AnyHashable(Optional.some("17"))
+        let key = AnyHashable(OahuKey("17"))
+        for (source, destination) in [(string, optional), (optional, string), (string, key), (key, string)] {
+            #expect(source != destination)
+            let editor = SettledEditor()
+            let a = Harness(), b = Harness()
+            a.answer = { $0.uppercased() }
+            b.value = "Bob"
+            let (first, old) = editor.session(for: source).bind(a.binding)
+            a.drive(first)
+            old.wrappedValue = "Alice"
+            let (same, refreshed) = editor.session(for: source).bind(a.binding)
+            #expect(first === same)
+            #expect(refreshed.wrappedValue == "Alice")
+
+            let (second, new) = editor.session(for: destination).bind(b.binding)
+            #expect(first !== second)
+            #expect(new.wrappedValue == "Bob")
+            #expect(old.wrappedValue == "ALICE")
+            old.wrappedValue = "Late"
+            #expect(a.proposals == ["Alice"])
+            #expect(b.proposals.isEmpty)
+        }
+    }
+
+    @available(macOS 14, *)
+    @Test func optionalStringIDsAlsoDistinguishExactSpellings() {
         let editor = SettledEditor()
-        let a = Harness(), b = Harness()
-        a.answer = { $0.uppercased() }
-        b.value = "Other"
-        let (first, old) = editor.session(for: AnyHashable("17")).bind(a.binding)
-        a.drive(first)
-        old.wrappedValue = "Alice"
-        #expect(old.wrappedValue == "Alice")
-        let (second, new) = editor.session(for: AnyHashable(OahuKey("17"))).bind(b.binding)
-        #expect(first !== second)
-        #expect(new.wrappedValue == "Other")
-        #expect(old.wrappedValue == "ALICE")
-        old.wrappedValue = "Late"
-        #expect(a.proposals == ["Alice"])
-        #expect(b.proposals.isEmpty)
+        let composed = AnyHashable(Optional.some("\u{E9}"))
+        let decomposed = AnyHashable(Optional.some("e\u{301}"))
+        #expect(composed == decomposed)
+        let first = editor.session(for: composed)
+        #expect(editor.session(for: decomposed) !== first)
     }
 
     @available(macOS 14, *)

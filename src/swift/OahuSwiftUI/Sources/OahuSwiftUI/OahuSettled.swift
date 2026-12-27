@@ -260,16 +260,22 @@ extension ModifiedContent: TextControl where Content: TextControl {}
 @available(macOS 14, iOS 17, *)
 @MainActor
 final class SettledEditor {
-    private enum Target: Equatable {
-        case string(OahuKey)
-        case other(AnyHashable?)
+    private struct Target: Equatable {
+        let id: AnyHashable?
+        let spelling: OahuKey?
+
+        init(_ id: AnyHashable?) {
+            // A cast to String can unwrap an Optional. Keep the original ID and use its spelling only
+            // to distinguish canonically equivalent strings that AnyHashable considers equal.
+            self.id = id
+            spelling = (id?.base as? String).map(OahuKey.init)
+        }
     }
 
     private var current: (target: Target, session: SettledSession)?
 
     func session(for id: AnyHashable?) -> SettledSession {
-        // Keep a String distinct from an OahuKey containing the very same bytes.
-        let target = (id?.base as? String).map { Target.string(OahuKey($0)) } ?? .other(id)
+        let target = Target(id)
         if let current, current.target == target { return current.session }
         current?.session.retire()
         let session = SettledSession()
