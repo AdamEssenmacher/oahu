@@ -9,6 +9,14 @@ work=$(cd "$work" && pwd -P)
 echo "Reference app workspace: $work"
 cd "$repo"
 python3 "$here/check_guides.py"
+# XCUIApplication.open can wait for the animation to finish. Exercise overlapping requests
+# with the sample's navigation code and a completion we can deliver at a precise point.
+swiftc -emit-library -static -emit-module -module-name OahuRuntime \
+    -emit-module-path "$work/OahuRuntime.swiftmodule" -o "$work/libOahuRuntime.a" \
+    src/swift/OahuRuntime/Sources/OahuRuntime/OahuKey.swift
+swiftc -I "$work" -L "$work" -lOahuRuntime -o "$work/check-navigation" \
+    samples/ReferenceApp/iOS/Screens/Sources/Screens/ProjectNavigation.swift "$here/CheckNavigation.swift"
+"$work/check-navigation"
 version=${2:-0.0.0-local}
 if [[ $# == 0 ]]; then
     feed=$work/feed
