@@ -351,15 +351,26 @@ public sealed class SwiftBuildSettingsTests : IDisposable
         return File.ReadAllLines(log).Length;
     }
 
-    [Fact]
-    public void A_linked_directory_that_disappears_and_returns_rebuilds_once_per_change()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("LocalPackage")]
+    [InlineData("LocalPackage/")]
+    public void A_linked_directory_that_disappears_and_returns_rebuilds_once_per_change(string? input)
     {
         Assert.SkipUnless(OperatingSystem.IsMacOS(), "Only macOS builds the Swift package.");
         var log = SwiftBuildStub.Install(_app);
         var app = Path.Combine(_app.Root, "App");
         var docs = Directory.CreateDirectory(Path.Combine(app, "Docs")).FullName;
         File.WriteAllText(Path.Combine(docs, "Readme.md"), "Readme");
-        Directory.CreateSymbolicLink(Path.Combine(app, "Screens", "Docs"), "../Docs");
+        if (input is null)
+        {
+            Directory.CreateSymbolicLink(Path.Combine(app, "Screens", "Docs"), "../Docs");
+        }
+        else
+        {
+            IncludeDirectory(input);
+            Directory.CreateSymbolicLink(Path.Combine(app, "LocalPackage"), "Docs");
+        }
 
         Assert.Equal(1, Archives(log));
         Directory.Move(docs, docs + ".away");
@@ -369,6 +380,28 @@ public sealed class SwiftBuildSettingsTests : IDisposable
         Assert.Equal(3, Archives(log));
         Assert.Equal(3, Archives(log));
     }
+
+    [Fact]
+    public void A_circular_directory_link_with_a_trailing_slash_fails_input_discovery()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Only macOS builds the Swift package.");
+        IncludeDirectory("LocalPackage/");
+        Directory.CreateSymbolicLink(Path.Combine(_app.Root, "App", "LocalPackage"), "LocalPackage");
+
+        var run = Links();
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Contains("LocalPackage", run.Output, StringComparison.Ordinal);
+        Assert.Contains("broken or circular symbolic link", run.Output, StringComparison.Ordinal);
+    }
+
+    private void IncludeDirectory(string input) =>
+        File.WriteAllText(Path.Combine(_app.Root, "App", "Directory.Build.targets"), $"""
+            <Project>
+              <ItemGroup>
+                <OahuSwiftInput Include="{input}" />
+              </ItemGroup>
+            </Project>
+            """);
 
     [Fact]
     public void A_dangling_editor_lock_does_not_hide_a_link_that_later_resolves()

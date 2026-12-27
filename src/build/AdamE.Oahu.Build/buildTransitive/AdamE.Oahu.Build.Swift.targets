@@ -155,10 +155,11 @@ let package = Package(
             <Output TaskParameter="ConsoleOutput" PropertyName="_OahuXcode" />
         </Exec>
         <ItemGroup>
-            <!-- MSBuild checks file dates. A directory in Inputs would make every archive out of date. -->
+            <!-- MSBuild checks file dates. Keep a path ending in a separator out of Inputs even when its
+                 directory link loses its target and Directory.Exists returns false. -->
             <_OahuSwiftSourceFolder Include="$(_OahuSwiftPackageFolder)" />
             <_OahuSwiftSourceFolder Include="$([MSBuild]::NormalizeDirectory('%(OahuSwiftInput.FullPath)'))"
-                                    Condition="$([System.IO.Directory]::Exists('%(OahuSwiftInput.FullPath)'))" />
+                                    Condition="HasTrailingSlash('%(OahuSwiftInput.Identity)') or $([System.IO.Directory]::Exists('%(OahuSwiftInput.FullPath)'))" />
             <!-- Exclude output trees nested in this source root. A package inside obj or bin is its own root. -->
             <_OahuSwiftSourceFolder>
                 <IntermediateFiles Condition="$(_OahuSwiftIntermediateFolder.StartsWith('%(_OahuSwiftSourceFolder.Identity)', System.StringComparison.OrdinalIgnoreCase))">$(_OahuSwiftIntermediateFolder)**</IntermediateFiles>
@@ -167,7 +168,8 @@ let package = Package(
             <_OahuSwiftInput Include="%(_OahuSwiftSourceFolder.Identity)**/*"
                              Exclude="%(_OahuSwiftSourceFolder.Identity).build/**;%(_OahuSwiftSourceFolder.Identity).swiftpm/**;%(_OahuSwiftSourceFolder.Identity).oahu/**;%(_OahuSwiftSourceFolder.Identity)**/.DS_Store;%(_OahuSwiftSourceFolder.Identity).git/**;%(_OahuSwiftSourceFolder.Identity).vs/**;%(_OahuSwiftSourceFolder.Identity).idea/**;%(_OahuSwiftSourceFolder.Identity)**/xcuserdata/**;%(_OahuSwiftSourceFolder.IntermediateFiles);%(_OahuSwiftSourceFolder.OutputFiles)" />
             <_OahuSwiftInput Include="$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OahuSwiftGeneratedFolder)'))**/*" />
-            <_OahuSwiftInput Include="@(OahuSwiftInput)" Condition="!$([System.IO.Directory]::Exists('%(OahuSwiftInput.FullPath)'))" />
+            <_OahuSwiftInput Include="@(OahuSwiftInput)"
+                             Condition="!HasTrailingSlash('%(OahuSwiftInput.Identity)') and !$([System.IO.Directory]::Exists('%(OahuSwiftInput.FullPath)'))" />
         </ItemGroup>
         <MakeDir Directories="$(_OahuSwiftWork)" />
         <!-- Read paths as data, including spaces and shell metacharacters. Only linked files need hashing. -->
