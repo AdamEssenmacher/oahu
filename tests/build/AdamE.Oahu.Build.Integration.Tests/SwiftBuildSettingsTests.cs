@@ -343,11 +343,59 @@ public sealed class SwiftBuildSettingsTests : IDisposable
         Assert.Equal(2, Archives(log));
     }
 
+    // Such a file is older than the XCFramework, which is written last, though the archive may hold its old text.
+    [Fact]
+    public void A_source_saved_while_the_archive_runs_is_archived_by_the_next_build_that_succeeds()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Only macOS builds the Swift package.");
+        var log = SwiftBuildStub.Install(_app);
+        var source = Path.Combine(_app.Root, "App", "Screens", "Screen.swift");
+        var during = Path.Combine(Path.GetDirectoryName(log)!, "during-archive");
+        File.WriteAllText(source, "Alpha");
+        File.WriteAllText(during, "printf Bravo > Screen.swift\n"); // Runs in the package's folder.
+
+        Assert.Equal(1, Archives(log));
+        Assert.Equal("Bravo", File.ReadAllText(source));
+
+        // An archive that fails leaves it to the one after.
+        File.WriteAllText(during, "exit 1\n");
+        Assert.Contains("error OAHU223: ", Archive().Output, StringComparison.Ordinal);
+        File.Delete(during);
+        Assert.Equal(3, Archives(log));
+        Assert.Equal(3, Archives(log));
+    }
+
+    [Fact]
+    public void An_archive_that_fails_or_is_deleted_runs_again()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Only macOS builds the Swift package.");
+        var log = SwiftBuildStub.Install(_app);
+        var source = Path.Combine(_app.Root, "App", "Screens", "Screen.swift");
+        var during = Path.Combine(Path.GetDirectoryName(log)!, "during-archive");
+        File.WriteAllText(source, "Alpha");
+        Assert.Equal(1, Archives(log));
+
+        File.WriteAllText(source, "Bravo");
+        File.WriteAllText(during, "exit 1\n");
+        Assert.Contains("error OAHU223: ", Archive().Output, StringComparison.Ordinal);
+        File.Delete(during);
+        Assert.Equal(3, Archives(log));
+        Assert.Equal(3, Archives(log));
+
+        var framework = Assert.Single(Directory.GetDirectories(
+            Path.Combine(_app.Root, "App", "obj"), "Screens.xcframework", SearchOption.AllDirectories));
+        Directory.Delete(framework, recursive: true);
+        Assert.Equal(4, Archives(log));
+        Assert.Equal(4, Archives(log));
+    }
+
+    private BuildRun Archive() => _app.MSBuild(
+        "-t:_OahuSwiftSettings;_OahuArchiveSwiftPackage", "-p:TargetPlatformIdentifier=ios", "-p:RuntimeIdentifier=iossimulator-arm64",
+        "-p:SupportedOSPlatformVersion=17.0", $"-p:OahuSwiftRuntimeFolder={Runtime}");
+
     private int Archives(string log)
     {
-        _app.MSBuild(
-            "-t:_OahuSwiftSettings;_OahuArchiveSwiftPackage", "-p:TargetPlatformIdentifier=ios", "-p:RuntimeIdentifier=iossimulator-arm64",
-            "-p:SupportedOSPlatformVersion=17.0", $"-p:OahuSwiftRuntimeFolder={Runtime}").Succeeded();
+        Archive().Succeeded();
         return File.ReadAllLines(log).Length;
     }
 
