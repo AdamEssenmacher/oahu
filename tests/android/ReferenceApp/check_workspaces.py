@@ -37,6 +37,8 @@ wait_for("Remove from Favorites")
 tap("Projects")
 wait_for("Remove from Favorites")
 back()
+# The gallery ignores a second Back that arrives before it has drawn the page the first one returned to.
+wait_for("★  Choose seedlings")
 back()
 tap("Home")
 tap("Studio")
