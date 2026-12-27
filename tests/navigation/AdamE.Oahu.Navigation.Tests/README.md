@@ -14,6 +14,8 @@ The constructor accepts `Func<ICatalogPage, OahuMount>`. An Android app with the
 
 The shell remembers the destination of each published key until the shell is disposed. Reuse a key only for the same visit. The fixture keeps this history because the surface does not acknowledge retirement. A long-lived app can instead issue fresh keys for new visits. If a mount factory opens a newer path, the abandoned request releases only the registrations it acquired. An unpublished path reserves no keys. Disposing the shell also cancels in-progress preparation. The shell closes newly returned mounts and refuses subsequent navigation calls.
 
+While a mount is being prepared, a stale or guarded pop asks the shell to publish the path already in progress. A valid pop can still replace that path. Reattachment restarts preparation with fresh registrations for the requested visits. If preparation fails, the next successful path still replaces the old surface's registrations. A pop that needs repair during a failed attempt gets the last committed visits, with unavailable or old-surface registrations marked by null IDs.
+
 The shell checks mount state before publishing. In `abc → axy → aby`, the returning visit `b` gets a fresh registration. A native consumer may only see the first and last paths, so it must compare the IDs even for a retained key. The earlier state check cannot guarantee registration when a delayed placement actually runs.
 
 ## What the surface must do

@@ -353,6 +353,109 @@ public sealed class CatalogShellTests
             app.Current.Entries.Select(entry => entry.MountId));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Repair_during_a_mount_preserves_the_requested_path(bool reattach)
+    {
+        using var app = new App();
+        app.Show(Catalog, Product);
+        var before = app.Current;
+        var cart = new Visit("x", "Cart", HasEdits: true);
+        app.OnMounted = () =>
+        {
+            app.OnMounted = null;
+            if (reattach)
+                app.Shell.Reattach();
+            else
+                app.Shell.ObservedPop(new PopObservation(before.Revision - 1, ["a"]));
+        };
+
+        app.Show(Catalog, cart);
+
+        Assert.Equal(["a", "x"], app.Current.Entries.Select(entry => entry.Key));
+        Assert.Equal("x", Assert.Single(app.Current.GuardedKeys));
+        Assert.Equal([Catalog, cart], app.Shell.Save());
+        Assert.Equal(before.Revision + 1, app.Current.Revision);
+        Assert.Equal(reattach, before.Entries[0].MountId != app.Current.Entries[0].MountId);
+        Assert.Equal(1, app.Pages[1].Disposals);
+        Assert.Equal(app.Pages.Where(page => page.Disposals == 0).Select(page => (long?)page.Mount.Id),
+            app.Current.Entries.Select(entry => entry.MountId));
+    }
+
+    [Fact]
+    public void A_current_pop_during_a_mount_takes_precedence_over_the_requested_path()
+    {
+        using var app = new App();
+        app.Show(Catalog, Product);
+        var before = app.Current;
+        app.OnMounted = () =>
+        {
+            app.OnMounted = null;
+            app.Shell.ObservedPop(new PopObservation(before.Revision, ["a"]));
+        };
+
+        app.Show(Catalog, new Visit("x", "Cart"));
+
+        Assert.Equal(before.Entries[0], Assert.Single(app.Current.Entries));
+        Assert.Equal(before.Revision + 1, app.Current.Revision);
+        Assert.Equal([0, 1, 1], app.Pages.Select(page => page.Disposals));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_deferred_pop_repair_reasserts_the_committed_visits_once_if_the_request_fails(bool reattach)
+    {
+        using var app = new App();
+        app.Show(Catalog, Product);
+        var before = app.Current;
+        app.OnMounted = () =>
+        {
+            app.Shell.ObservedPop(new PopObservation(before.Revision - 1, ["a"]));
+            if (reattach)
+                app.Shell.Reattach();
+        };
+        app.FailDestination = Reviews.Destination;
+
+        Assert.Throws<InvalidOperationException>(() => app.Shell.Show(Catalog, new Visit("x", "Cart"), Reviews));
+        app.Loop.RunPosted();
+
+        Assert.Equal(before.Revision + 1, app.Current.Revision);
+        Assert.Equal(["a", "b"], app.Current.Entries.Select(entry => entry.Key));
+        if (reattach)
+            Assert.All(app.Current.Entries, entry => Assert.Null(entry.MountId));
+        else
+            Assert.Equal(before.Entries, app.Current.Entries);
+        Assert.All(app.Pages.Skip(2), page => Assert.Equal(1, page.Disposals));
+    }
+
+    [Fact]
+    public void Failed_reattachment_still_replaces_the_old_registrations_on_the_next_show()
+    {
+        using var app = new App();
+        app.Show(Catalog, Product);
+        var before = app.Current;
+        app.FailDestination = Product.Destination;
+
+        Assert.Throws<InvalidOperationException>(app.Shell.Reattach);
+        app.Loop.RunPosted();
+        Assert.Equal(before, app.Current);
+        Assert.Equal([0, 0, 1], app.Pages.Select(page => page.Disposals));
+
+        app.FailDestination = null;
+        app.Show(Catalog, Product);
+
+        Assert.Empty(before.Entries.Select(e => e.MountId).Intersect(app.Current.Entries.Select(e => e.MountId)));
+        Assert.Equal([1, 1, 1, 0, 0], app.Pages.Select(page => page.Disposals));
+        Assert.Same(app.Pages[0].Model, app.Pages[3].Model);
+        Assert.Same(app.Pages[1].Model, app.Pages[4].Model);
+        var fresh = app.Current;
+        app.Show(Catalog, Product);
+        Assert.Equal(fresh.Entries, app.Current.Entries);
+        Assert.Equal(5, app.Pages.Count);
+    }
+
     [Fact]
     public void A_guarded_page_keeps_its_model_when_the_registration_is_replaced()
     {
