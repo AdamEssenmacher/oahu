@@ -33,14 +33,17 @@ internal sealed class CatalogShell : IAppShell, IDisposable
 
     private sealed record Screen(Page Model, OahuMount Mount);
 
+    // A factory can synchronously replace the surface on every call. Do not spin on the UI thread.
+    private const int MaxMountAttempts = 100;
+
     private readonly Func<ICatalogPage, OahuMount> _mount;
     private readonly StateSource<PathSnapshot> _path;
     // A surface can miss the path which retired a key. Keep its destination for this shell's lifetime.
     private readonly Dictionary<string, string> _destinations = new(StringComparer.Ordinal);
     private Visit[] _visits = [];
     private Dictionary<string, Screen> _screens = [];
-    private Dictionary<string, Screen>? _preparing;
-    private bool _replaceMounts;
+    private Visit[]? _pending;
+    private object? _replacement;
     private bool _repairPop;
     private bool _disposed;
 
@@ -57,32 +60,51 @@ internal sealed class CatalogShell : IAppShell, IDisposable
     public void RequestBack(long revision)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (revision == Path.Current.Revision && _visits.Length > 1 && !_visits[^1].HasEdits)
-            Show(_visits[..^1]);
+        if (revision == Path.Current.Revision && _visits.Length > 1 && PopTarget(_visits.Length - 1) is { } target)
+            Show(target);
+    }
+
+    // A native action names a prefix of the committed path. A mount callback can arrive while
+    // Show is adding guards. Preserve those by visit key, even if the pending path reordered them.
+    private Visit[]? PopTarget(int count)
+    {
+        if (_visits.Skip(count).Any(visit => visit.HasEdits))
+            return null;
+
+        var target = _visits[..count];
+        if (_pending is null)
+            return target;
+
+        var edited = _pending.Where(visit => visit.HasEdits).ToDictionary(visit => visit.Key, StringComparer.Ordinal);
+        for (var i = 0; i < target.Length; i++)
+            if (edited.Remove(target[i].Key, out var guarded))
+                target[i] = guarded;
+
+        return edited.Count == 0 ? target : null;
     }
 
     public void ObservedPop(PopObservation observation)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var keys = observation.RemainingKeys;
-        var accepted = observation.Revision == Path.Current.Revision &&
+        var matches = observation.Revision == Path.Current.Revision &&
             keys.Count > 0 && keys.Count < _visits.Length &&
-            keys.SequenceEqual(_visits.Take(keys.Count).Select(visit => visit.Key)) &&
-            !_visits.Skip(keys.Count).Any(visit => visit.HasEdits);
+            keys.SequenceEqual(_visits.Take(keys.Count).Select(visit => visit.Key));
+        var target = matches ? PopTarget(keys.Count) : null;
 
         // A real pop is a new request. A stale or guarded one only needs the next publication,
         // which may already be in preparation for a different path.
         _repairPop = true;
-        if (accepted || !ReferenceEquals(_preparing, _screens))
-            Show(accepted ? _visits[..keys.Count] : _visits);
+        if (target is not null || _pending is null)
+            Show(target ?? _visits);
     }
 
     public void Reattach()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        // Keep this obligation through failed attempts. A mount in progress will restart on the new surface.
-        _replaceMounts = true;
-        if (!ReferenceEquals(_preparing, _screens))
+        // Each surface has a distinct identity, even if the last replacement has yet to commit.
+        _replacement = new object();
+        if (_pending is null)
             Show(_visits);
     }
 
@@ -104,6 +126,8 @@ internal sealed class CatalogShell : IAppShell, IDisposable
     public void Show(params Visit[] visits)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        // A factory can still hold the caller's array. Validate and commit the same private snapshot.
+        visits = [.. visits];
         if (visits.Length == 0 || visits.Any(visit => !IsVisitKey(visit.Key)) ||
             visits.DistinctBy(visit => visit.Key).Count() != visits.Length)
             throw new ArgumentException("Supply a root and distinct nonempty visit keys that round-trip.", nameof(visits));
@@ -113,23 +137,26 @@ internal sealed class CatalogShell : IAppShell, IDisposable
             throw new ArgumentException("A different destination needs a new visit key.", nameof(visits));
 
         var previous = _screens;
-        var outer = _preparing;
-        _preparing = previous;
+        var outer = _pending;
+        _pending = visits;
         try
         {
             // A newer navigation can commit during a mount. Retry only if reattachment invalidated
             // this attempt and no newer navigation took its place.
-            while (!_disposed && ReferenceEquals(previous, _screens))
+            for (var attempt = 0; !_disposed && ReferenceEquals(previous, _screens); attempt++)
             {
-                var next = Prepare(visits, previous, _replaceMounts);
+                if (attempt == MaxMountAttempts)
+                    throw new InvalidOperationException($"The surface kept changing for {MaxMountAttempts} mount attempts.");
+                var next = Prepare(visits, previous, _replacement);
                 if (next is null)
                     continue;
 
                 foreach (var visit in visits)
                     _destinations.TryAdd(visit.Key, visit.Destination);
                 _screens = next;
-                _visits = [.. visits];
-                _replaceMounts = false;
+                _visits = visits;
+                _pending = null;
+                _replacement = null;
                 _repairPop = false;
                 Publish();
                 foreach (var (key, screen) in previous)
@@ -140,9 +167,11 @@ internal sealed class CatalogShell : IAppShell, IDisposable
         }
         finally
         {
-            _preparing = outer;
+            // A successful nested request supersedes every older preparation.
+            if (ReferenceEquals(previous, _screens))
+                _pending = outer;
             // A failed request still owes a repair if the native surface has already popped.
-            if (_repairPop && !_disposed && !ReferenceEquals(outer, _screens))
+            if (_repairPop && !_disposed && _pending is null)
             {
                 _repairPop = false;
                 Publish();
@@ -150,7 +179,7 @@ internal sealed class CatalogShell : IAppShell, IDisposable
         }
     }
 
-    private Dictionary<string, Screen>? Prepare(Visit[] visits, Dictionary<string, Screen> previous, bool reattach)
+    private Dictionary<string, Screen>? Prepare(Visit[] visits, Dictionary<string, Screen> previous, object? replacement)
     {
         var next = new Dictionary<string, Screen>();
         var created = new List<OahuMount>();
@@ -160,7 +189,7 @@ internal sealed class CatalogShell : IAppShell, IDisposable
             foreach (var visit in visits)
             {
                 previous.TryGetValue(visit.Key, out var retained);
-                if (!reattach && retained?.Mount.State == OahuMountState.Open)
+                if (replacement is null && retained?.Mount.State == OahuMountState.Open)
                 {
                     next.Add(visit.Key, retained);
                     continue;
@@ -170,7 +199,7 @@ internal sealed class CatalogShell : IAppShell, IDisposable
                 var model = retained?.Model ?? new Page(visit.Destination);
                 var mount = _mount(model);
                 created.Add(mount);
-                if (_disposed || !ReferenceEquals(previous, _screens) || reattach != _replaceMounts)
+                if (_disposed || !ReferenceEquals(previous, _screens) || !ReferenceEquals(replacement, _replacement))
                     return null;
                 next.Add(visit.Key, new Screen(model, mount));
             }
@@ -194,7 +223,7 @@ internal sealed class CatalogShell : IAppShell, IDisposable
         [.. _visits.Select(visit =>
         {
             var mount = _screens[visit.Key].Mount;
-            return new Entry(visit.Key, !_replaceMounts && mount.State == OahuMountState.Open ? mount.Id : null);
+            return new Entry(visit.Key, _replacement is null && mount.State == OahuMountState.Open ? mount.Id : null);
         })],
         [.. _visits.Where(visit => visit.HasEdits).Select(visit => visit.Key)]));
 

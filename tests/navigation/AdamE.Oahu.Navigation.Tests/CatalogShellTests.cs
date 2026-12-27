@@ -333,6 +333,138 @@ public sealed class CatalogShellTests
     }
 
     [Fact]
+    public void Reattaching_again_during_replacement_publishes_only_the_last_surfaces_mounts()
+    {
+        using var app = new App();
+        app.Show(Catalog, Product);
+        var before = app.Current;
+        app.OnMounted = () =>
+        {
+            app.OnMounted = null;
+            app.Shell.Reattach();
+        };
+
+        app.Loop.Run(app.Shell.Reattach);
+
+        Assert.Equal(before.Revision + 1, app.Current.Revision);
+        Assert.Equal([1, 1, 1, 0, 0], app.Pages.Select(page => page.Disposals));
+        Assert.Equal([new Entry("a", app.Pages[3].Mount.Id), new Entry("b", app.Pages[4].Mount.Id)],
+            app.Current.Entries);
+        Assert.Same(app.Pages[0].Model, app.Pages[3].Model);
+        Assert.Same(app.Pages[1].Model, app.Pages[4].Model);
+    }
+
+    [Fact]
+    public void A_surface_that_never_settles_releases_all_attempts_and_can_be_retried()
+    {
+        using var app = new App();
+        var before = app.Current;
+        app.OnMounted = () =>
+        {
+            // Stop the test itself from looping if the retry limit is lost.
+            if (app.Pages.Count <= 101)
+                app.Shell.Reattach();
+        };
+
+        var failure = Assert.Throws<InvalidOperationException>(app.Shell.Reattach);
+        app.Loop.RunPosted();
+        Assert.Contains("surface kept changing", failure.Message, StringComparison.Ordinal);
+        Assert.Equal(before, app.Current);
+        Assert.Equal(101, app.Pages.Count);
+        Assert.All(app.Pages.Skip(1), page => Assert.Equal(1, page.Disposals));
+
+        app.OnMounted = null;
+        app.Show(Catalog);
+        Assert.NotEqual(before.Entries[0].MountId, app.Current.Entries[0].MountId);
+        Assert.Same(app.Pages[0].Model, app.Pages[^1].Model);
+    }
+
+    [Fact]
+    public void A_throwing_mount_callback_releases_the_registration_before_propagating_the_failure()
+    {
+        using var app = new App();
+        var before = app.Current;
+        app.FailDestination = Reviews.Destination;
+        app.OnMounted = () => app.Shell.Show(Catalog, Reviews);
+
+        var failure = Assert.Throws<InvalidOperationException>(() => app.Shell.Show(Catalog, Product));
+        app.Loop.RunPosted();
+
+        Assert.Equal("Simulated screen creation failure.", failure.Message);
+        Assert.Equal(before, app.Current);
+        Assert.Equal([0, 1], app.Pages.Select(page => page.Disposals));
+    }
+
+    [Fact]
+    public void A_mount_callback_cannot_change_the_path_after_validation()
+    {
+        using var app = new App();
+        Visit[] requested = [Catalog, Product];
+        app.OnMounted = () => requested[0] = Catalog with { Destination = "Cart" };
+
+        app.Show(requested);
+
+        Assert.Equal("Cart", requested[0].Destination);
+        var saved = app.Shell.Save();
+        Assert.Equal([Catalog, Product], saved);
+        var committed = app.Current;
+        app.Show(saved);
+        Assert.Equal(committed.Entries, app.Current.Entries);
+        Assert.Equal(2, app.Pages.Count);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Pending_edits_protect_a_visit_during_a_mount(bool observed)
+    {
+        using var app = new App();
+        app.Show(Catalog, Product);
+        var before = app.Current;
+        app.Pages[0].Mount.Dispose();
+        app.OnMounted = () =>
+        {
+            app.OnMounted = null;
+            if (observed)
+                app.Shell.ObservedPop(new PopObservation(before.Revision, ["a"]));
+            else
+                app.Shell.RequestBack(before.Revision);
+        };
+
+        app.Show(Catalog, Product with { HasEdits = true });
+
+        Assert.Equal(before.Revision + 1, app.Current.Revision);
+        Assert.Equal(["a", "b"], app.Current.Entries.Select(entry => entry.Key));
+        Assert.Equal("b", Assert.Single(app.Current.GuardedKeys));
+        Assert.Equal(before.Entries[1], app.Current.Entries[1]);
+        Assert.Equal(0, app.Pages[1].Disposals);
+    }
+
+    [Fact]
+    public void Back_over_an_unguarded_visit_keeps_pending_edits_on_a_retained_visit()
+    {
+        using var app = new App();
+        app.Show(Catalog, Product, Reviews);
+        var before = app.Current;
+        app.Pages[0].Mount.Dispose();
+        app.OnMounted = () =>
+        {
+            app.OnMounted = null;
+            app.Shell.RequestBack(before.Revision);
+        };
+
+        // The pending order differs from the one to which Back applies.
+        app.Show(Catalog, Reviews, Product with { HasEdits = true });
+
+        Assert.Equal(["a", "b"], app.Current.Entries.Select(entry => entry.Key));
+        Assert.Equal("b", Assert.Single(app.Current.GuardedKeys));
+        Assert.Equal(before.Entries[1], app.Current.Entries[1]);
+        var guarded = app.Current;
+        app.Back();
+        Assert.Equal(guarded, app.Current);
+    }
+
+    [Fact]
     public void A_new_path_during_reattachment_also_replaces_the_old_surfaces_mounts()
     {
         using var app = new App();
@@ -413,12 +545,13 @@ public sealed class CatalogShellTests
         app.OnMounted = () =>
         {
             app.Shell.ObservedPop(new PopObservation(before.Revision - 1, ["a"]));
-            if (reattach)
+            if (reattach && app.Pages.Count == 3)
                 app.Shell.Reattach();
         };
         app.FailDestination = Reviews.Destination;
 
-        Assert.Throws<InvalidOperationException>(() => app.Shell.Show(Catalog, new Visit("x", "Cart"), Reviews));
+        var failure = Assert.Throws<InvalidOperationException>(() => app.Shell.Show(Catalog, new Visit("x", "Cart"), Reviews));
+        Assert.Equal("Simulated screen creation failure.", failure.Message);
         app.Loop.RunPosted();
 
         Assert.Equal(before.Revision + 1, app.Current.Revision);
@@ -564,8 +697,17 @@ public sealed class CatalogShellTests
                 throw new InvalidOperationException("Simulated screen creation failure.");
             var registration = new Registration(Loop, page);
             Pages.Add(registration);
-            OnMounted?.Invoke();
-            return registration.Mount;
+            try
+            {
+                OnMounted?.Invoke();
+                return registration.Mount;
+            }
+            catch
+            {
+                // The shell takes ownership only after the factory returns.
+                registration.Mount.Dispose();
+                throw;
+            }
         }
 
         public void Show(params Visit[] visits) => Loop.Run(() => Shell.Show(visits));
