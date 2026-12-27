@@ -143,7 +143,7 @@ For each fixture, the capture:
 
 1. creates a new test loop, calls the fixture, and runs the posted work;
 2. creates the exporter registered for the method's return type, as `OahuExporter.Create` finds it;
-3. opens the exporter as a screen whose stand-in native side subscribes every stream once, each in a native call of its own;
+3. opens the exporter as a screen whose stand-in native side subscribes every stream once in order during screen creation, before the loop delivers any queued updates.
 4. keeps the message each state, editable and keyed list replays when subscribed, and leaves out an event stream, which replays nothing;
 5. closes the screen and disposes the view model if it is `IDisposable`, each inside a run of the test loop, so code after an `await` in them resumes on the loop;
 6. ends the test loop.
