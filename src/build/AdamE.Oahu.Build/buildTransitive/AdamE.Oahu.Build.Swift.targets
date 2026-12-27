@@ -203,12 +203,18 @@ let package = Package(
         The archive and the XCFramework, when an input changed. The script writes xcodebuild's log beside them, and
         prints each Swift error with its file, line and column, which are the build's errors; then this target gives one
         error that names the log.
+
+        An input counts as archived when it is no newer than archived.stamp, which is dated just before the script
+        starts and put in place only once the script succeeds. The XCFramework's own Info.plist is written at the end,
+        so its date would also cover a file saved while xcodebuild ran, after the compiler had read it. The Info.plist
+        is an output as well, so that the archive runs when the XCFramework is missing.
     -->
     <Target Name="_OahuArchiveSwiftPackage"
             DependsOnTargets="_OahuSwiftRuntimeWrapper;_OahuSwiftInputs"
             Condition="'$(_OahuSwiftBuildHere)' == 'true'"
             Inputs="@(_OahuSwiftInput);$(_OahuSwiftWork)settings.txt"
-            Outputs="$(_OahuSwiftFramework)/Info.plist">
+            Outputs="$(_OahuSwiftWork)archived.stamp;$(_OahuSwiftFramework)/Info.plist">
+        <Touch Files="$(_OahuSwiftWork)archiving.stamp" AlwaysCreate="true" />
         <!-- Each argument is an environment variable, which the shell does not parse, as AdamE.Oahu.Build.targets says. -->
         <Exec Command="/bin/bash &quot;$OAHU_SCRIPT&quot; &quot;$OAHU_PACKAGE&quot; &quot;$OAHU_MODULE&quot; &quot;$OAHU_DESTINATION&quot; &quot;$OAHU_ARCH&quot; &quot;$OAHU_CONFIGURATION&quot; &quot;$OAHU_IOS&quot; &quot;$OAHU_WORK&quot; &quot;$OAHU_BUNDLE_ID&quot; &quot;$OAHU_SHORT_VERSION&quot; &quot;$OAHU_VERSION&quot;"
               EnvironmentVariables="OAHU_SCRIPT=$([MSBuild]::Escape('$(MSBuildThisFileDirectory)oahu-swift-build.sh'));OAHU_PACKAGE=$([MSBuild]::Escape('$(_OahuSwiftPackageFolder)'));OAHU_MODULE=$([MSBuild]::Escape('$(OahuSwiftModule)'));OAHU_DESTINATION=$([MSBuild]::Escape('$(_OahuSwiftDestination)'));OAHU_ARCH=$([MSBuild]::Escape('$(_OahuSwiftArchitecture)'));OAHU_CONFIGURATION=$([MSBuild]::Escape('$(_OahuSwiftConfiguration)'));OAHU_IOS=$([MSBuild]::Escape('$(SupportedOSPlatformVersion)'));OAHU_WORK=$([MSBuild]::Escape('$(_OahuSwiftWork)'));OAHU_BUNDLE_ID=$([MSBuild]::Escape('$(_OahuSwiftBundleId)'));OAHU_SHORT_VERSION=$([MSBuild]::Escape('$(ApplicationDisplayVersion)'));OAHU_VERSION=$([MSBuild]::Escape('$(ApplicationVersion)'))"
@@ -218,6 +224,8 @@ let package = Package(
         </Exec>
         <Error Code="OAHU223" Condition="'$(_OahuSwiftExitCode)' != '0'"
                Text="xcodebuild could not build the Swift package $(_OahuSwiftPackageFolder) into $(OahuSwiftModule).xcframework. Its log is $(_OahuSwiftWork)xcodebuild.log." />
+        <!-- A move keeps the date. -->
+        <Move SourceFiles="$(_OahuSwiftWork)archiving.stamp" DestinationFiles="$(_OahuSwiftWork)archived.stamp" />
     </Target>
 
     <!--
