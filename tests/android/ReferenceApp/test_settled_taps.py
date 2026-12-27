@@ -1,4 +1,4 @@
-"""Exercise how emulator.py waits for controls that are still moving or appearing, with a stand-in for adb and no emulator."""
+"""Exercise how emulator.py waits for windows and controls, with a stand-in for adb and no emulator."""
 
 import os
 import shutil
@@ -26,6 +26,11 @@ case "$*" in
         fi
         cat "$FAKE_TREES/$index.xml"
         echo 'UI hierchary dumped to: /dev/tty' ;;
+    "shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME")
+        echo "example.launcher/.Home" ;;
+    "shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n app/.Main")
+        echo "resume at read $(cat "$FAKE_READS" 2>/dev/null || echo 0)" >> "$FAKE_INPUTS" ;;
+    "shell pidof com.adamessenmacher.referenceapp") echo 123 ;;
     shell\ input\ *) call="$*"; echo "${call#shell input }" >> "$FAKE_INPUTS" ;;
     *) echo "Unexpected adb call: $*" >&2; exit 64 ;;
 esac
@@ -92,7 +97,29 @@ class SettledTapTests(unittest.TestCase):
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
         self.assertNotIn("Unexpected adb call", run.stdout)
         inputs = self.inputs.read_text().splitlines() if self.inputs.exists() else []
-        return run, inputs, int(self.reads.read_text())
+        return run, inputs, int(self.reads.read_text()) if self.reads.exists() else 0
+
+    def test_resume_waits_for_the_home_window_and_sends_each_input_once(self):
+        other = ('<hierarchy><node package="com.android.systemui">'
+                 '<node package="example.launcher" /></node></hierarchy>')
+        home = '<hierarchy><node package="example.launcher" /></hierarchy>'
+        run, inputs, _ = self.run_steps('emulator.resume_after_home("app/.Main", "123")',
+                                        tree(), "<hierarchy />", other, home, clock=True)
+        self.assertEqual(run.returncode, 0, run.stdout)
+        self.assertEqual(inputs, ["keyevent HOME", "resume at read 4"])
+
+    def test_no_resume_when_home_never_appears(self):
+        run, inputs, _ = self.run_steps('emulator.resume_after_home("app/.Main", "123")', tree(), clock=True)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("Expected Home (example.launcher)", run.stdout)
+        self.assertEqual(inputs, ["keyevent HOME"])
+
+    def test_resume_still_requires_the_original_process(self):
+        home = '<hierarchy><node package="example.launcher" /></hierarchy>'
+        run, inputs, _ = self.run_steps('emulator.resume_after_home("app/.Main", "456")', home, clock=True)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("Process restarted on resume", run.stdout)
+        self.assertEqual(inputs, ["keyevent HOME", "resume at read 1"])
 
     def test_a_control_is_tapped_once_where_two_reads_in_a_row_agree(self):
         run, inputs, reads = self.run_steps('tap_node(settled("Cancel"))', tree(moving), tree(still), tree(still))
