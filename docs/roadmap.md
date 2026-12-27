@@ -92,6 +92,26 @@ The Kotlin runtime, the Kotlin emitter and the Android host build on the shared 
 - [x] **Awaiting a method in Kotlin.** A `suspend` form `awaitX` of each `Task` method beside the form that returns at once; cancelling its coroutine cancels the token of a method that takes one, and does not end the wait. [Awaiting a call](contracts.md#awaiting-a-call) describes it.
 - [ ] **18. Android release gate.** The consumer and release checks of milestones 12A and 13 for Android, and the first preview package of `AdamE.Oahu.Android`.
 
+## Windows
+
+These milestones add a WinUI 3 host for .NET 11 desktop apps. As in Blazor, a screen reads the C# contract directly. It reads `Current` and `Items`, proposes edits with `Edit` and calls methods on the view model. No generated Windows model, exporter or wire format sits between them. The app owns its windows, XAML and navigation. Its shared view models need no Windows references or XAML change notifications.
+
+The work lands on the `windows` branch, which follows `main`. Until it merges, a checked box here means the work is merged to `windows`. Milestones 19–24 cover macOS and 25–29 cover Blazor on their respective branches.
+
+- [ ] **30. WinUI loop host.** Start `AdamE.Oahu.WinUI` with `OahuScreens.Initialize` and options for failures, faults and tracing. Run the [loop](loop.md#for-hosts) on the UI thread with `DispatcherQueue`. Test ordered posts from that thread and from workers, deferred delivery, resumption on the UI thread after `await` and refusal of work at shutdown. An ordinary C# call that throws leaves the exception with its caller. A loop fault must end the process even if the dispatcher has stopped.
+
+- [ ] **31. WinUI conformance app.** Show the [shared counter](../samples/ReferenceApp/Shared/Examples/Counter.cs) in an unpackaged app with a direct subscription. Run it on the interactive desktop of the Windows 11 Arm64 VM in UTM, in Debug and from a clean Native AOT publish. Check that the window loads its XAML resources. On the first click, `Count.Current` goes from 41 to 42 immediately and the observer updates the label after the handler returns. Closing the window stops observation. Exercise a fault in a separate process. Give the Windows test script a timeout and a recorded result so it can run in continuous integration as well as in UTM.
+
+- [ ] **32. Observing a view model.** Use the counter and a list to find what WinUI can do with ordinary bindings and where a helper saves repeated subscription code. Observe states and editables, apply keyed changes to a list without losing selection on a move, and handle each event once. Give a view a cancellation token for async calls. Unsubscribe before cleanup. Test replacing a model, unloading and reloading a control, and closing one of two windows on the same UI thread.
+
+- [ ] **33. Child screens.** Support `OahuScreens.Mount`, including the factory that receives an `OahuScope`. Resolve an ID by its contract and let the app choose the view. When a mount closes, new lookups must fail and the scope must live until the last outgoing view has unsubscribed. Check mismatched contracts, tracing, the list of open screens and cleanup on window close with the shared [stack of child screens](child-screens.md).
+
+- [ ] **34. Text editing.** Type into a WinUI `TextBox` and a field in a recycled list row. Read `Current` when `Edit` returns, since a refused edit can leave the value unchanged and send no notification. Check accepted, transformed and refused input, caret and selection, input method composition and an external update. A correction must neither submit a second edit nor reach a different row after a move.
+
+- [ ] **35. Windows reference app.** Add a WinUI frontend to the [reference app](../samples/ReferenceApp/README.md) using its existing contracts and shared project unchanged. On a fresh planner, complete **Check the proof** in Agenda. Verify that the row moves below the open tasks and the remaining work falls from 180 to 120 minutes. Wait for **Changes saved**, restart and check the total again. Open and close a mounted task editor and check that the view's subscriptions end.
+
+- [ ] **36. Package, guide and release checks.** Pack `AdamE.Oahu.WinUI`. Build a first-screen guide app from the packed packages outside the checkout. Run the Windows checks on both Arm64 and x64 in Debug and from a Native AOT publish with warnings as errors. Document the tested Windows, Windows App SDK and build tools versions, the host lifetime and diagnostics. Keep support experimental until both architectures pass and the guide and package are checked. Publish in a separate preview after the iOS and Android release gates.
+
 ## Building and diagnosing an app's screens
 
 These need no new platform. Each starts in C# and covers iOS and Android together.
