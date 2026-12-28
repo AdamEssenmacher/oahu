@@ -94,5 +94,128 @@ esac
         self.check_run(12, fail="delete")
 
 
+APP = "com.adamessenmacher.oahu.referenceapp"
+NAMES = ["testA", "testB", "testC"]
+QUIT = f"Failed to terminate {APP}:27018: Failed to terminate {APP}:0"
+LAUNCH = f"Failed to launch <XCUIApplicationImpl: 0x1 {APP} at /x> via Xcode: Timed out while launching application"
+QUERY = "Failed to get matching snapshot: Timed out while evaluating UI query."
+CHECK = "XCTAssertTrue failed"
+RESTART = "\nRestarting after unexpected exit, crash, or test timeout; summary will include totals from previous launches.\n"
+SUITE = "ReferenceAppTests.ReferenceAppTests"
+
+
+def suite(failures=None, *, names=NAMES, crashed=(), extra="", quits=NAMES):
+    """What xcodebuild prints when each test launches the app and those in quits quit it, a line for each step. The
+    runner starts again after a test that failed or crashed, and other output splits the list of failing tests."""
+    failures = failures or {}
+    log = ""
+    for name in names:
+        log += (f"Test Case '-[{SUITE} {name}]' started.\n    t =     0.04s     Launch {APP}\n"
+                f"    t =     0.05s         Terminate {APP}:1\n")
+        if name in quits:
+            log += f"    t =    12.30s Terminate {APP}:27018\n"
+        if name in failures:
+            log += f"/oahu/ReferenceAppTests.swift:821: error: -[{SUITE} {name}] : {failures[name]}\n"
+        if name not in crashed:
+            log += f"Test Case '-[{SUITE} {name}]' {'failed' if name in failures else 'passed'} (1.0 seconds).\n"
+        if name in failures or name in crashed:
+            log += RESTART
+    failed = [name for name in names if name in failures or name in crashed]
+    return log + extra + ("Failing tests:\n\nTest session results, code coverage, and logs:\n\t/x.xcresult\n\n"
+                          + "".join(f"\tReferenceAppTests.{name}()\n" for name in failed)
+                          + "\n** TEST FAILED **\n" if failed else "** TEST SUCCEEDED **\n")
+
+
+class TimeOutTests(unittest.TestCase):
+    def check_run(self, expected, first, second=None, *, again=(), runtime="newest"):
+        """Runs the wrapper on a suite of NAMES that prints first and then second, each failing when it says FAILED."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = root / "tests/ios/ReferenceApp"
+            app.mkdir(parents=True)
+            (app / "ReferenceAppTests.swift").write_text("".join(f"func {name}() {{}}\n" for name in NAMES))
+            (app / "run.sh").write_text("""\
+echo "$PROBE_SIMULATOR $*" >> calls
+log=log$(wc -l < calls | tr -d ' ')
+cat "$log" || exit 99
+! grep -q 'TEST FAILED' "$log" || exit 65
+""")
+            for number, log in ((1, first), (2, second)):
+                if log is not None:
+                    (root / f"log{number}").write_text(log)
+            (root / "xcrun").write_text("""\
+#!/bin/sh
+case "$2" in
+    list) echo '{"runtimes":[{"version":"'$RUNTIME'","identifier":"iOS-'$(echo $RUNTIME | tr . -)'","isAvailable":true,"platform":"iOS"}]}' ;;
+    create) echo simulator-id ;;
+esac
+""")
+            (root / "xcrun").chmod(0o755)
+            env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"],
+                       RUNTIME="27.2" if runtime == "newest" else runtime)
+            env.pop("GITHUB_ACTIONS", None)
+            result = subprocess.run(["/bin/bash", WRAPPER, "iPhone", runtime, "App.app"],
+                                    cwd=root, env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(expected, result.returncode, result.stdout + result.stderr)
+            calls = ["simulator-id App.app"]
+            if again:
+                only = " -only-testing:ReferenceAppTests/ReferenceAppTests/"
+                calls.append("simulator-id --installed" + "".join(only + name for name in again))
+            self.assertEqual(calls, (root / "calls").read_text().splitlines())
+            summary = (root / "artifacts/results.txt").read_text()
+            names = " ".join(again)
+            self.assertEqual(int(bool(again)), summary.count("Run once more after a time-out: "))
+            self.assertEqual(int(bool(again)), result.stdout.count("::warning "))
+            if again:
+                self.assertIn(f"Run once more after a time-out: {names}\n", summary)
+                self.assertIn(f"::warning title=Tests run once more after a time-out::iPhone: {names}\n", result.stdout)
+                self.assertIn(": error: -[", summary, "The time-out's own message was dropped")
+
+    def test_each_time_out_runs_once_more(self):
+        for message in (QUIT, LAUNCH, QUERY):
+            with self.subTest(message):
+                self.check_run(0, suite({"testB": message}), suite(names=["testB"]), again=["testB"])
+        self.check_run(0, suite({"testA": QUERY, "testC": QUIT}), suite(names=["testA", "testC"]),
+                       again=["testA", "testC"])
+
+    def test_an_app_that_a_launch_could_not_quit_runs_again_with_the_test_that_left_it(self):
+        self.check_run(0, suite({"testB": QUIT}, quits=["testC"]), suite(names=["testA", "testB"]),
+                       again=["testA", "testB"])
+
+    def test_the_second_run_decides_and_has_to_pass_every_test(self):
+        first = suite({"testB": QUIT}, quits=["testC"])
+        for second in (suite({"testB": QUIT}, names=["testA", "testB"]),
+                       suite({"testB": CHECK}, names=["testA", "testB"])):
+            self.check_run(65, first, second, again=["testA", "testB"])
+        # testA passed the first time, so only the second run's own count shows that it did not run.
+        self.check_run(1, first, suite(names=["testB"]), again=["testA", "testB"])
+        self.check_run(1, first, suite(names=["testB", "testC"]), again=["testA", "testB"])
+
+    def test_other_failures_are_left_as_they_are(self):
+        for name, log in {
+            "a failed check": suite({"testB": CHECK}),
+            "a failed check beside a time-out": suite({"testA": QUIT, "testB": CHECK}),
+            "a crash": suite(crashed=["testB"]),
+            "a crash beside a time-out": suite({"testA": QUIT}, crashed=["testB"]),
+            "a crash of the last test, after which nothing starts again": "".join(
+                suite({"testA": QUIT}, crashed=["testC"]).rsplit(RESTART, 1)),
+            "a restart after a test that passed, and none after the time-out": "".join(
+                suite({"testC": QUIT}).rsplit(RESTART, 1)).replace("testA]' passed (1.0 seconds).\n",
+                                                                   "testA]' passed (1.0 seconds).\n" + RESTART),
+            "two restarts after one time-out": suite({"testB": QUIT}).replace(RESTART, RESTART * 2),
+            "a restart while the next test runs": suite({"testA": QUIT}).replace(
+                RESTART, "").replace("testB]' started.\n", "testB]' started.\n" + RESTART),
+            "a runner that restarted without a failed test": suite({"testA": QUIT}, extra=RESTART),
+            "a runner that broke off": suite({"testA": QUIT}, extra="Testing failed:\n\tReferenceAppTests-Runner (3) "
+                                             "encountered an error (Early unexpected exit)\n\n"),
+            "another app that did not quit": suite({"testA": QUIT.replace(APP, "com.apple.mobileslideshow")}),
+        }.items():
+            with self.subTest(name):
+                self.check_run(65, log)
+
+    def test_an_older_ios_runs_once(self):
+        self.check_run(65, suite({"testB": QUIT}), runtime="17.5")
+
+
 if __name__ == "__main__":
     unittest.main()
