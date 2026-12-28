@@ -11,8 +11,17 @@
         <AppxGeneratePriEnabled Condition="!$([MSBuild]::IsOSPlatform('Windows'))">false</AppxGeneratePriEnabled>
     </PropertyGroup>
 
+    <PropertyGroup>
+        <IsPackable Condition="$([MSBuild]::IsOSPlatform('Windows'))">true</IsPackable>
+        <PackageId>AdamE.Oahu.WinUI</PackageId>
+        <Description>Experimental WinUI 3 host for Oahu. Observe C# view models on the Windows App SDK dispatcher and share mounted screens across views.</Description>
+        <PackageTags>oahu;mvvm;winui;winui3;windows;windowsappsdk;nativeaot</PackageTags>
+    </PropertyGroup>
+
     <ItemGroup>
-        <ProjectReference Include="../../core/AdamE.Oahu/AdamE.Oahu.csproj" />
+        <None Remove="$(MSBuildThisFileDirectory)../../../README.md" />
+        <None Update="README.md" Pack="true" PackagePath="/" />
+        <ProjectReference Include="../../core/AdamE.Oahu/AdamE.Oahu.csproj" PrivateAssets="contentfiles" />
         <Compile Include="../../hosts/OahuExceptionDescription.cs" Link="OahuExceptionDescription.cs" />
         <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
         <PackageReference Include="Microsoft.WindowsAppSDK.InteractiveExperiences" />

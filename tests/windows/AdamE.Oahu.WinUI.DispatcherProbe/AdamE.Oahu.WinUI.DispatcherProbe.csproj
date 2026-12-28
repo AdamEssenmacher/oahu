@@ -3,7 +3,11 @@
     <PropertyGroup>
         <TargetFramework>net11.0-windows10.0.26100.0</TargetFramework>
         <OutputType>Exe</OutputType>
+        <ApplicationManifest>app.manifest</ApplicationManifest>
         <ImplicitUsings>enable</ImplicitUsings>
+        <PublishAot Condition="'$(CheckDispatcherAot)' == 'true'">true</PublishAot>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <CsWinRTAotOptimizerEnabled Condition="'$(PublishAot)' == 'true'">true</CsWinRTAotOptimizerEnabled>
         <WindowsPackageType>None</WindowsPackageType>
         <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
         <RuntimeIdentifier>$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>

@@ -1,8 +1,9 @@
 # Check the WinUI loop host
 
 The experimental [WinUI 3 host](../../src/windows/AdamE.Oahu.WinUI) targets .NET 11 and Windows 11 24H2
-(build 26100) or later. It builds in `Oahu.slnx` on every platform. Use a project reference while the
-[Windows milestones](../../docs/roadmap.md#windows) are in progress.
+(build 26100) or later. It builds in `Oahu.slnx` on every platform. Pack it on Windows, where the
+Windows SDK can generate the package resource index. The [first-screen guide](../../docs/getting-started-winui.md)
+uses a local feed.
 
 Call `OahuScreens.Initialize()` in `App.OnLaunched` before creating view models. Each UI thread has one
 loop. Windows on that thread share it. Close a window's subscriptions when it closes and leave the loop
@@ -38,6 +39,55 @@ calling thread. It needs no window or interactive desktop. It checks initializat
 after the caller returns, resumption on the same thread after an await and a change during shutdown.
 Expect a line beginning with `PASS WinUI` and exit code zero. A hung probe fails after 30 seconds.
 The Windows build job runs this separately from the portable tests.
+
+On x64, the Windows CI job also runs the dispatcher in Debug and Native AOT and builds the
+packaged first screen with `run-guide.ps1 -Runtime win-x64 -BuildOnly`. This verifies the packages,
+executable architecture and XAML resources without opening windows. The full release check below
+requires an interactive desktop.
+
+## Qualify a Windows build
+
+Use a clean checkout and a signed-in, unlocked Windows desktop. Install the [WinUI and C++ tools](#run-the-winui-conformance-app)
+for the target and use Windows PowerShell. Run the appropriate command from the repository root on
+**each** host. Leave the test windows in the foreground during the run.
+
+```powershell
+# On Arm64 Windows
+.\tests\windows\run-release.ps1 -Runtime win-arm64 -RequireNative
+
+# On x64 Windows
+.\tests\windows\run-release.ps1 -Runtime win-x64 -RequireNative
+```
+
+The [runner](run-release.ps1) records the host CPU, OS build and SDK, checks the requested architecture
+and runs the following with warnings as errors in Debug and published Native AOT.
+
+| Check | What it exercises |
+| --- | --- |
+| [Dispatcher](run-dispatcher.ps1) | Startup, deferred delivery, thread affinity across an await and queue shutdown |
+| [First screen](run-guide.ps1) | Host package contents and symbols, transitive core dependency, contract registration and a real button click in an external app |
+| [Conformance](#run-the-winui-conformance-app) | Bindings, lists, lifetime, child screens, text input and deliberate process faults |
+| [Reference app](#run-the-winui-reference-app) | Planner persistence across restarts, mounted editors and save retry |
+
+Keep the output with the revision under test. Check for the final `PASS WinUI` line with matching
+host and target and `(native)`. Each runner reads the PE machine type of its executable. The first
+screen also reports its process architecture and runtime in its title. Its test reads the label
+through Windows UI Automation, invokes Increment and Reset, verifies 41, 42 and 41, and closes
+the window. The copied sample, packages and build outputs remain in the printed temporary directory.
+The other runners write to separate folders under `artifacts`.
+
+For additional x64 coverage on Windows on Arm, install the MSVC x64 cross tools and run
+`.\tests\windows\run-release.ps1 -Runtime win-x64` without `-RequireNative`. This uses
+the Arm64 SDK, sets up the x64 linker with `vcvarsall.bat arm64_amd64` and runs the x64 processes
+under Windows emulation. The runner labels this result `(emulated)`. A native x64 release check
+still requires x64 Windows. The individual runners also accept `-Runtime win-arm64` or `-Runtime win-x64`.
+
+### Tested configuration
+
+The Windows 11 Arm64 guest in UTM used Windows 11 IoT Enterprise LTSC 24H2 (26100.10251),
+.NET SDK 11.0.101, Visual Studio Community 2026 18.12.1, MSVC 14.52.37025 and Windows SDK
+10.0.26100.0. The apps reference Windows App SDK 2.7.0 and Microsoft.Windows.SDK.BuildTools
+10.0.26100.9457. The [roadmap](../../docs/roadmap.md#windows) tracks the remaining release gates.
 
 ## Repeating the check in UTM
 

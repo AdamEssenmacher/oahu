@@ -124,6 +124,8 @@ The work lands on the `windows` branch, which follows `main`. Until it merges, a
 
 - [ ] **36. Package, guide and release checks.** Pack `AdamE.Oahu.WinUI`. Build a first-screen guide app from the packed packages outside the checkout. Run the Windows checks on both Arm64 and x64 in Debug and from a Native AOT publish with warnings as errors. Document the tested Windows, Windows App SDK and build tools versions, the host lifetime and diagnostics. Keep support experimental until both architectures pass and the guide and package are checked. Publish in a separate preview after the iOS and Android release gates.
 
+  The [first-screen guide](getting-started-winui.md) uses a local WinUI package with a transitive core dependency. The [Windows checks](../tests/windows/README.md#qualify-a-windows-build) cover the dispatcher, the standalone counter, conformance and the reference planner. Windows 11 Arm64 in UTM ran the Arm64 builds natively and the x64 builds under Windows emulation in Debug and Native AOT. Native x64 qualification remains open. The package is experimental and separate from the mobile release candidate.
+
 ## Building and diagnosing an app's screens
 
 These need no new platform. Each starts in C# and covers iOS and Android together.

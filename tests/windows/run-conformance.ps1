@@ -1,5 +1,10 @@
 # Run in a signed-in Windows desktop session. Each invocation starts with fresh output and result paths.
+param(
+    [ValidateSet('win-arm64','win-x64')]
+    [string] $Runtime = $(if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'win-arm64' } else { 'win-x64' })
+)
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/winui.ps1"
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $name = 'AdamE.Oahu.WinUI.Conformance'
 $project = Join-Path $PSScriptRoot "$name/$name.csproj"
@@ -46,25 +51,27 @@ try {
     # Keep the Text Services fixture out of the app project and its normal publish.
     Push-Location $output
     try {
-        & "$PSScriptRoot/build-text-input.cmd"
+        & "$PSScriptRoot/build-text-input.cmd" $Runtime
         if ($LASTEXITCODE) { throw "Text input fixture build failed ($LASTEXITCODE)." }
     } finally {
         Pop-Location
     }
 
-    dotnet build $project -c Debug -o "$output/Debug" -warnaserror
+    dotnet build $project -r $Runtime -c Debug -o "$output/Debug" -warnaserror
     if ($LASTEXITCODE) { throw "Debug build failed ($LASTEXITCODE)." }
+    Assert-WinUIBinary "$output/OahuTestInput.dll" $Runtime
+    Assert-WinUIBinary "$output/Debug/$name.exe" $Runtime
     Copy-Item "$output/OahuTestInput.dll" "$output/Debug/"
     Invoke-WindowCheck Debug check
     Invoke-WindowCheck Debug fault
 
-    dotnet publish $project -c Release -o "$output/NativeAOT" -warnaserror
-    if ($LASTEXITCODE) { throw "Native AOT publish failed ($LASTEXITCODE)." }
+    Publish-WinUI $Runtime $project -c Release -o "$output/NativeAOT" -warnaserror
     foreach ($file in @('App.xbf', 'MainWindow.xbf', 'CounterView.xbf', 'LibraryWindow.xbf', 'BookView.xbf', 'EditingWindow.xbf', "$name.pri")) {
         if (!(Test-Path -LiteralPath "$output/NativeAOT/$file" -PathType Leaf)) {
             throw "Native AOT publish omitted $file."
         }
     }
+    Assert-WinUIBinary "$output/NativeAOT/$name.exe" $Runtime
     Copy-Item "$output/OahuTestInput.dll" "$output/NativeAOT/"
     Invoke-WindowCheck NativeAOT check
     Invoke-WindowCheck NativeAOT fault
