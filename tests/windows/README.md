@@ -56,3 +56,38 @@ dotnet run --project tests/windows/AdamE.Oahu.WinUI.DispatcherProbe -c Release -
 
 Count a cold start as successful only when the guest boots and the probe prints its pass line and exits
 with code zero. UTM can report a running VM while the firmware is still on the boot screen.
+
+## Run the WinUI conformance app
+
+Use a signed-in Windows desktop. The [unpackaged app](AdamE.Oahu.WinUI.Conformance) compiles the
+reference app's [counter](../../samples/ReferenceApp/Shared/Examples/Counter.cs) and
+[contract](../../samples/ReferenceApp/Contracts/Counter.cs) directly. The XAML compiler and Native AOT
+linker run on Windows, so this project builds separately from `Oahu.slnx`.
+
+On the Arm64 guest, use the Arm64 .NET SDK selected by [global.json](../../global.json), Visual Studio
+with WinUI application development and Desktop development with C++, the Arm64 MSVC tools and the
+Windows 11 SDK. Run the following from the repository root in PowerShell.
+
+```powershell
+.\tests\windows\run-conformance.ps1
+```
+
+The [runner](run-conformance.ps1) builds Debug and publishes Release with Native AOT. Each run gets
+a new directory under `artifacts/winui`, printed at startup. A missing compiled XAML file or resource
+index fails the publish check. Each process has 45 seconds to exit and must write its own result.
+The runner checks the exit code and the exact result for both scenarios in each build.
+
+- **Counter.** A WinUI automation peer invokes **Increment**. Inside the click handler, the model has
+  reached 42 while the label still shows 41. The observer then updates the label to 42. A second window
+  observes the same model. After the first closes, only the second receives 43.
+- **Fault.** A count observer throws in a separate process. The fault handler writes the expected
+  result only if it receives that same exception instance. The runner requires both that result and a
+  nonzero exit code. An unrelated crash or a timeout fails the check.
+
+Expect the final line `PASS WinUI conformance in Debug and Native AOT`. The two `FAULT` lines are
+expected. In CI, launch the script in an interactive Windows session and collect the four result files
+from the printed directory. An SSH session alone cannot display the windows.
+
+To try either build by hand, run `AdamE.Oahu.WinUI.Conformance.exe` from its `Debug` or `NativeAOT`
+folder without arguments. The title identifies the build. **Increment** advances the count and **Reset**
+returns it to 41.
