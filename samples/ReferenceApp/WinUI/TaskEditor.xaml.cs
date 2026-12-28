@@ -11,7 +11,6 @@ public sealed partial class TaskEditor : ContentDialog, IDisposable
     private bool _writingMinutes;
     private bool _confirmDiscard;
     internal bool DeleteRequested { get; private set; }
-    internal int Refreshes { get; private set; }
     internal ITaskDetailViewModel Model { get; }
     internal string CompletionText => Model.Completed.Current ? "Reopen task" : "Complete task";
     internal string FavoriteText => Model.IsFavorite.Current ? "Remove favorite" : "Add to favorites";
@@ -45,9 +44,10 @@ public sealed partial class TaskEditor : ContentDialog, IDisposable
         }
     }
 
+    partial void Refreshed();
+
     private void Refresh()
     {
-        Refreshes++;
         Bindings.Update();
         bool saving = Model.Phase.Current == EditPhase.Saving;
         UpdateSave();
@@ -66,6 +66,7 @@ public sealed partial class TaskEditor : ContentDialog, IDisposable
             if (Minutes.Value != Model.DraftMinutes.Current) Minutes.Value = Model.DraftMinutes.Current;
         }
         finally { _writingMinutes = false; }
+        Refreshed();
     }
 
     private void UpdateSave() => IsPrimaryButtonEnabled = Model.CanSave.Current && !_title.IsComposing;

@@ -134,6 +134,8 @@ public sealed partial class PlannerWindow : Window
         if (await dialog.ShowAsync() == ContentDialogResult.Primary && !_closed) await Load(true);
     }
 
+    partial void Refreshed(bool joinedRows);
+
     private void Refresh()
     {
         if (_closed || !Shell.IsLoaded) return;
@@ -142,12 +144,14 @@ public sealed partial class PlannerWindow : Window
         var agenda = Agenda.Items;
         // Items are immutable snapshots. A storage update alone needn't join and filter the lists again.
         var inputs = (tasks, agenda, Sections.SelectedIndex, Search.Text);
-        if (inputs != _shown)
+        bool joinedRows = inputs != _shown;
+        if (joinedRows)
         {
             RefreshRows(tasks, agenda);
             _shown = inputs;
         }
         Bindings.Update();
+        Refreshed(joinedRows);
     }
 
     private void RefreshRows(IReadOnlyList<TaskRow> tasks, IReadOnlyList<AgendaRow> agenda)
@@ -178,8 +182,8 @@ public sealed partial class PlannerWindow : Window
         var workspace = (Workspace)WorkspacePicker.SelectedIndex;
         if (Model.Selection.Current == workspace) return;
         Model.Selection.Edit(workspace);
-        Search.Text = "";
-        Refresh();
+        // Selection and its derived values already schedule a grouped refresh.
+        if (Search.Text.Length != 0) Search.Text = "";
     }
 
     private void Filter(object sender, TextChangedEventArgs args) => Refresh();

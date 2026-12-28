@@ -39,8 +39,8 @@ function Test-Planner([string] $build) {
             if (!(Test-Path $result)) { throw "$build --$phase exited with $code without a result." }
             $message = [IO.File]::ReadAllText($result)
             Write-Output "$message (exit $code)"
-            $expected = if ($phase -eq 'complete') { 'fresh 180 completed moved 120 saved' }
-                        else { 'restart 120 editor reopen 180 detached filtered favorite composition retry 135' }
+            $expected = if ($phase -eq 'complete') { 'fresh 180 completed moved 120 saved planner 9->1 joins 1' }
+                        else { 'restart 120 editor reopen 180 detached filtered favorite composition retry 135 workspace 1 editor 7->1 edits 4->1' }
             if ($code -ne 0 -or $message -cne "PASS $name $expected") { throw "$build --$phase failed." }
             if (!(Test-Path $file)) { throw 'No planner on disk.' }
             Copy-Item $file "$output/$build-$phase.json"

@@ -31,7 +31,7 @@ public partial class App
                 window.Close();
                 if (OahuScreens.OpenScreens.Count != 0) throw new InvalidOperationException("Leaked mounts.");
                 File.WriteAllText(result, $"PASS {BuildName} " + (restart
-                    ? "restart 120 editor reopen 180 detached filtered favorite composition retry 135" : "fresh 180 completed moved 120 saved"));
+                    ? "restart 120 editor reopen 180 detached filtered favorite composition retry 135 workspace 1 editor 7->1 edits 4->1" : "fresh 180 completed moved 120 saved planner 9->1 joins 1"));
             }
             catch (Exception error)
             {
@@ -42,8 +42,40 @@ public partial class App
     }
 }
 
+// Count the calls that the milestone 36 subscriptions would make, without rendering a second UI.
+// Only the check build includes these observers and the implementations of the partial methods.
+internal sealed class DirectRefreshes : IDisposable
+{
+    private readonly List<IDisposable> _subscriptions = [];
+    internal int Count { get; private set; }
+
+    internal void Observe<T>(IObservable<T> source) =>
+        _subscriptions.Add(source.Subscribe(new Observer<T>(this)));
+
+    public void Dispose()
+    {
+        foreach (var subscription in _subscriptions) subscription.Dispose();
+    }
+
+    private sealed class Observer<T>(DirectRefreshes owner) : IObserver<T>
+    {
+        public void OnNext(T value) => owner.Count++;
+        public void OnCompleted() { }
+        public void OnError(Exception error) => throw error;
+    }
+}
+
 public sealed partial class PlannerWindow
 {
+    private int _refreshes;
+    private int _joins;
+
+    partial void Refreshed(bool joinedRows)
+    {
+        _refreshes++;
+        if (joinedRows) _joins++;
+    }
+
     private static async Task Until(Func<bool> ready, string what)
     {
         for (int i = 0; i < 300; i++)
@@ -83,13 +115,30 @@ public sealed partial class PlannerWindow
 
     internal async Task CheckPlanner(bool restart)
     {
+        // Open attached the group in the previous Loaded handler, before the first delivery turn.
+        using (var direct = new DirectRefreshes())
+        {
+            direct.Observe(Model.Selection);
+            direct.Observe(Model.Project);
+            direct.Observe(Model.OpenMinutes);
+            direct.Observe(Model.CanUndoDelete);
+            direct.Observe(Model.StudioTasks);
+            direct.Observe(Model.StudioAgenda);
+            direct.Observe(Model.HomeTasks);
+            direct.Observe(Model.HomeAgenda);
+            direct.Observe(Model.Storage);
+            Require(direct.Count == 9 && _refreshes == 1 && _joins == 1,
+                $"planner replay: {direct.Count} callbacks, {_refreshes} refreshes, {_joins} joins");
+        }
         await Until(() => Model.Storage.Current == StoragePhase.Ready, "planner load");
         await CheckAgenda(restart);
         if (!restart)
         {
+            int joins = _joins;
             new CheckBoxAutomationPeer(DoneAt(1)).Toggle();
             await CheckAgenda(true);
             await Until(() => StorageLabel.Text == "Changes saved", "write before exit");
+            Require(_joins == joins + 1, $"completion through saved: {_joins - joins} joins");
             return;
         }
 
@@ -116,6 +165,9 @@ public sealed partial class PlannerWindow
         Require(detail.HasChanges.Current && detail.CanSave.Current && editor.Refreshes == refreshes,
             "closed editor received a draft change");
         Require(closedTitle.Text == "Check the proof", "closed text box received a draft change");
+        closedTitle.Text = "Edit after close";
+        await Task.Yield();
+        Require(detail.DraftTitle.Current == "Detached draft", "closed control submitted an edit");
         detail.Discard();
         await Task.Yield();
         Require(editor.Refreshes == refreshes, "closed editor received discard");
@@ -152,7 +204,11 @@ public sealed partial class PlannerWindow
 
     private async Task CheckFavorites()
     {
+        int before = _refreshes;
         WorkspacePicker.SelectedIndex = (int)Workspace.Home;
+        await Until(() => MinutesLabel.Text == "120 min remaining" && Rows.Any(row => row.Task.Key == "home-soil"),
+            "grouped Home workspace update");
+        Require(_refreshes == before + 1, $"workspace change: {_refreshes - before} refreshes");
         Sections.SelectedIndex = 1;
         Search.Text = "soil";
         await Until(() => Rows.Count == 1 && Rows[0].Task.Key == "home-soil", "filtered Home tasks");
@@ -172,10 +228,22 @@ public sealed partial class PlannerWindow
         new ButtonAutomationPeer(TitleAt(0)).Invoke();
         await Until(() => Editor?.IsLoaded == true, "favorite editor");
         var editor = Editor!;
-        Require(editor.Refreshes == 1, "one initial editor refresh");
-        editor.ChangeDraft();
-        await Until(() => editor.IsPrimaryButtonEnabled, "save enabled");
-        Require(editor.Refreshes == 2, "one refresh for both edits and their derived states");
+        using (var direct = new DirectRefreshes())
+        {
+            direct.Observe(editor.Model.Completed);
+            direct.Observe(editor.Model.IsFavorite);
+            direct.Observe(editor.Model.DraftTitle);
+            direct.Observe(editor.Model.DraftMinutes);
+            direct.Observe(editor.Model.CanSave);
+            direct.Observe(editor.Model.Phase);
+            direct.Observe(editor.Model.HasChanges);
+            Require(direct.Count == 7 && editor.Refreshes == 1,
+                $"editor replay: {direct.Count} callbacks, {editor.Refreshes} refreshes");
+            editor.ChangeDraft();
+            await Until(() => editor.IsPrimaryButtonEnabled, "save enabled");
+            Require(direct.Count - 7 == 4 && editor.Refreshes - 1 == 1,
+                $"title, minutes, CanSave and HasChanges: {direct.Count - 7} callbacks, {editor.Refreshes - 1} refreshes");
+        }
         await CheckComposition(editor);
         editor.ClickSave();
         await Until(() => editor.PrimaryButtonText == "Retry" && editor.IsPrimaryButtonEnabled, "failed save");
@@ -193,6 +261,9 @@ public sealed partial class PlannerWindow
 
 public sealed partial class TaskEditor
 {
+    internal int Refreshes { get; private set; }
+    partial void Refreshed() => Refreshes++;
+
     internal void ChangeDraft()
     {
         Draft.Text = "Prepare beds";
