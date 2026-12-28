@@ -1,0 +1,22 @@
+<ContentDialog
+    x:Class="ReferenceApp.WinUI.TaskEditor"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Edit task" CloseButtonText="Close" PrimaryButtonText="Save"
+    PrimaryButtonClick="Save" Closing="CheckDraft">
+    <StackPanel Spacing="14" MinWidth="340">
+        <TextBox x:Name="Draft" Header="Title" TextChanging="ChangeTitle"
+                 TextCompositionStarted="StartComposition" TextCompositionEnded="EndComposition" />
+        <NumberBox x:Name="Minutes" Header="Minutes" Minimum="15" Maximum="480" SmallChange="15"
+                   SpinButtonPlacementMode="Inline" ValueChanged="ChangeMinutes" />
+        <CheckBox x:Name="FailNext" Content="Fail next save" />
+        <TextBlock x:Name="Message" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+        <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+        <TextBlock Text="Task actions apply immediately" Style="{ThemeResource CaptionTextBlockStyle}" />
+        <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button x:Name="Completion" Content="{x:Bind CompletionText}" Click="{x:Bind Model.ToggleCompleted}" />
+            <Button Content="{x:Bind FavoriteText}" Click="{x:Bind Model.ToggleFavorite}" />
+        </StackPanel>
+        <Button Content="Delete task" Click="Delete" Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+    </StackPanel>
+</ContentDialog>

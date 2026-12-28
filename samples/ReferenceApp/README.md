@@ -1,8 +1,8 @@
 # Oahu reference app
 
-This task management app has native iOS and Android UIs backed by one [shared C# application](Shared/Shared.csproj). In **Projects**, create and schedule tasks and track what remains. In **Favorites**, open the same tasks with a separate navigation history. **Explore** has smaller examples you can try individually.
+The native iOS and Android apps and the experimental WinUI 3 planner use one [shared C# application](Shared/Shared.csproj). On mobile, open **Projects** to create and schedule tasks and track what remains. In **Favorites**, open the same tasks with a separate navigation history. **Explore** has smaller examples you can try individually.
 
-[Try the native previews](#try-the-native-previews) · [Run on iOS](#run-the-example) · [Run on Android](#run-on-android) · [Test the planner without a mobile SDK](Guides/architecture.md#test-without-a-mobile-sdk)
+[Try the native previews](#try-the-native-previews) · [Run on iOS](#run-the-example) · [Run on Android](#run-on-android) · [Run on Windows](#run-on-windows) · [Test the planner without a mobile SDK](Guides/architecture.md#test-without-a-mobile-sdk)
 
 ## Start with the planner
 
@@ -11,6 +11,18 @@ This task management app has native iOS and Android UIs backed by one [shared C#
 3. Wait for **Changes saved**, then quit and relaunch the app. Return to Agenda. The total is still 120 minutes. Tap the task title, choose **Reopen task** and go back. The total returns to 180 minutes.
 
 Each installation saves its own planner locally. Changes stay on that device.
+
+## Run on Windows
+
+On a signed-in Windows 11 desktop with the [WinUI and Native AOT tools](../../tests/windows/README.md#run-the-winui-conformance-app), run the following from the repository root.
+
+```powershell
+.\tests\windows\run-reference.ps1
+```
+
+The [runner](../../tests/windows/README.md#run-the-winui-reference-app) prints the output directory. Open `Debug\ReferenceApp.WinUI.exe` or `NativeAOT\ReferenceApp.WinUI.exe` there. Both open directly in **Studio → Agenda**. Try the steps above, then switch to **Home**, search for a task, star it and open it from **Favorites**. In the editor, change the title or minutes, select **Fail next save** and press **Save**. The draft stays open so you can choose **Retry**.
+
+The Windows sample focuses on the planner. The [window](WinUI/PlannerWindow.xaml) uses WinUI compiled bindings and passes each task key to its controls through `Tag`. Whichever list you use, the window resolves the same mounted task. The [editor](WinUI/TaskEditor.xaml.cs) listens to that task only while the dialog is open. The mobile apps also include scheduling controls, independent navigation histories and **Explore**.
 
 ## One action in two native screens
 

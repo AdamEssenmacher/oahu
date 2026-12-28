@@ -198,3 +198,38 @@ Intermediate values stay in the control. The window submits the committed text o
 changed during composition, the window shows that newer value at the end and discards the stale edit.
 The test drives the real composition events through Windows Text Services. It does not exercise a
 particular language's candidate window or keyboard layout.
+
+## Run the WinUI reference app
+
+Use the [same Windows desktop and tools](#run-the-winui-conformance-app) and run the following
+from the repository root.
+
+```powershell
+.\tests\windows\run-reference.ps1
+```
+
+The [runner](run-reference.ps1) packs the core and WinUI host from this checkout with a unique
+local version. It builds the [planner](../../samples/ReferenceApp/WinUI) against those packages
+and the existing Contracts and Shared projects. Each run prints its directory under
+`artifacts/planner`. The directory contains the local feed, the Debug build, the NativeAOT
+publish and the result and planner file from each process.
+
+For each build, the [check](PlannerCheck.cs) starts two processes sharing one fresh test file.
+
+1. In **Studio → Agenda**, toggle **Check the proof** through the checkbox automation peer.
+   Check the rendered order, the check marks and the change from 180 to 120 minutes. Wait for
+   **Changes saved** before closing.
+2. Restart and check the 120-minute agenda. Open the task through its title button, confirm the
+   editor uses the existing mount and reopen the task. Check that 180 minutes returns. Close
+   the dialog, edit the still-mounted draft and verify the closed editor receives no updates.
+   Switch to **Home**, search for a task and star it. Open it from **Favorites**, edit the title
+   and duration, simulate a failed save and retry. The Home total should change from 120 to 135
+   minutes only after the retry succeeds. Studio should still show 180 minutes.
+
+Closing the planner must leave no open screens in either process.
+
+Launch `Debug\ReferenceApp.WinUI.exe` or `NativeAOT\ReferenceApp.WinUI.exe` without arguments to
+use the app. Both normally use `%LOCALAPPDATA%\Oahu\Planner\planner.json`. Run one at a time
+when sharing that file. For a separate planner, set `$env:OAHU_PLANNER = [guid]::NewGuid().ToString('N')`
+before launching and keep that value for the restart. The automated checks set this only for
+their child processes and remove their test file after success.
