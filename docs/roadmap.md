@@ -145,9 +145,10 @@ on both native Arm64 and native x64.
 - [x] **39. Keyed list presentation.** [Compare a direct adapter](../tests/windows/README.md#keyed-list-presentation)
   with history, recycled draft editors and the planner. Keep the adapter in conformance tests.
   Only history consumes one list directly. The planner owns its joins, order, filtering and refresh timing.
-- [ ] **40. Reference app and guide review.** Compare the resulting views with the ordinary WinUI
-  implementation from milestone 36. Review cleanup, refresh counts, test coverage and public API.
-  Show where each optional helper earns its place and how to adopt it one view at a time.
+- [x] **40. Reference app and guide review.** [Compare planner refreshes](../tests/windows/README.md#compare-planner-refreshes)
+  with the direct subscriptions from milestone 36. Check the row join through save and editor
+  cleanup in both directions. Keep the counter on ordinary bindings and show how to
+  [adopt a helper in one view](getting-started-winui.md#adopt-a-helper-in-one-view).
 
 ## Building and diagnosing an app's screens
 

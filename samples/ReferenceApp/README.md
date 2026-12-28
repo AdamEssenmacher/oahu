@@ -24,6 +24,8 @@ The [runner](../../tests/windows/README.md#run-the-winui-reference-app) prints t
 
 The Windows sample focuses on the planner. The [window](WinUI/PlannerWindow.xaml) uses WinUI compiled bindings and passes each task key to its controls through `Tag`. Whichever list you use, the window resolves the same mounted task. The [editor](WinUI/TaskEditor.xaml.cs) listens to that task only while the dialog is open. The mobile apps also include scheduling controls, independent navigation histories and **Explore**.
 
+To follow a change through the Windows code, switch workspaces. [PlannerWindow](WinUI/PlannerWindow.xaml.cs) groups changes to selection, project and remaining time with `OahuObservations`. Search and section changes come from WinUI. Open a task and compare its title and minutes in [TaskEditor](WinUI/TaskEditor.xaml.cs). The title uses `OahuTextBox` for text and composition. The minutes still use an ordinary `NumberBox.ValueChanged` handler. See [how to adopt either helper](../../docs/getting-started-winui.md#adopt-a-helper-in-one-view) and the [measured refresh counts](../../tests/windows/README.md#compare-planner-refreshes).
+
 ## One action in two native screens
 
 Both controls send the task’s key through the generated `GalleryViewModel`. These excerpts from [SwiftUI](iOS/Screens/Sources/Screens/AgendaView.swift) and [Compose](Android/Screens/src/main/kotlin/Agenda.kt) omit styling and accessibility modifiers.

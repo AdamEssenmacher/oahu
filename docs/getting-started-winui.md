@@ -48,6 +48,64 @@ void IObserver<int>.OnNext(int value) => Bindings.Update();
 
 Try changing the initial count and reset value in the copy of `Counter.cs`, then rebuild. The window reads both values through the same binding.
 
+## Adopt a helper in one view
+
+Keep the counter as it is for a single value. If you already have an Oahu app, start with the same
+compiled bindings and direct calls against your existing contracts. Both helpers below come from
+`AdamE.Oahu.WinUI` in the `AdamE.Oahu` namespace. Each can be used independently.
+
+### Group the values that refresh together
+
+To try this in the copy of `MainWindow.xaml.cs`, replace `var subscription = Model.Count.Subscribe(this);`
+with the following attachment after `InitializeComponent()`.
+
+```csharp
+var subscription = OahuObservations.Attach(Bindings.Update, view =>
+{
+    view.Observe(Model.Count);
+});
+```
+
+Remove `, IObserver<int>` from the class declaration and the three explicit observer methods.
+Keep the XAML and the entire `Closed` handler, including `subscription.Dispose()`. Rebuild and
+repeat **Increment** and **Reset**. You should see the same 41 → 42 → 41.
+
+This saves refresh work when a view reads several related values. Add one `view.Observe(...)`
+per source inside the callback. The group refreshes once before `Attach` returns, then once at
+the end of a host turn with changes. The [planner window](../samples/ReferenceApp/WinUI/PlannerWindow.xaml.cs)
+passes its own `Refresh` method so it can join the current task and agenda snapshots before
+`Bindings.Update()`. It skips the join when only the storage label changes.
+
+For events, register a handler with `view.Observe(events, handler)`. It runs once per occurrence. For a list where selection depends on
+the order of moves and removals, keep a [direct batch subscription](../tests/windows/README.md#keyed-list-presentation).
+
+### Attach one editable title
+
+In the [task editor](../samples/ReferenceApp/WinUI/TaskEditor.xaml.cs), leave the WinUI
+`TextBox.Text` property unbound. Once the controls and draft are ready, give one attachment
+ownership of the text. Declare `private readonly OahuTextBox _title;` in the dialog and remove
+any previous handlers that submit edits or copy model text back.
+
+```csharp
+_title = OahuTextBox.Bind(Draft, Model.DraftTitle);
+_title.CompositionChanged += (_, _) => UpdateSave();
+```
+
+Keep the dialog's own Save rule. Call it when composition changes and when the model refreshes.
+
+```csharp
+private void UpdateSave() => IsPrimaryButtonEnabled = Model.CanSave.Current && !_title.IsComposing;
+```
+
+The attachment reads the settled value after each edit, even when refusal produces no notification.
+It preserves selection on correction and leaves composition to the input method. The dialog still
+observes `DraftTitle` for its validation message. Its `NumberBox`, discard confirmation and retry
+behavior stay in the view.
+
+Dispose the text attachment and the observation group on the UI thread before discarding the draft
+and releasing its lease. For a recycled field, detach before giving the control another model.
+See the [comparison with direct subscriptions](../tests/windows/README.md#compare-planner-refreshes).
+
 ## Close the window and diagnose problems
 
 - **Lifetime.** Each UI thread has one loop. Closing a window disposes its subscription, then its lease and finally its mount. Other windows on the thread continue running. Closing a mount prevents new lookups immediately. Its owned resources live until the last lease is released. A plain model passed to `Mount(model)` stays caller-owned. See [child screens](../tests/windows/README.md#child-screens).

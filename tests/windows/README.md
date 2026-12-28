@@ -261,6 +261,46 @@ events and disposal during delivery. The [planner check](PlannerCheck.cs) verifi
 refreshes once for its seven initial subscriptions, once for both draft edits together, and never
 again after disposal.
 
+## Compare planner refreshes
+
+The [milestone 36 planner](https://github.com/AdamEssenmacher/oahu/tree/ecd6353a752d6e0f62d6154b82eb9951c49038df/samples/ReferenceApp/WinUI)
+called `Refresh` from each observer. The [current planner](../../samples/ReferenceApp/WinUI)
+keeps its compiled bindings and contract calls. Each view groups the sources that invalidate its
+display. To reproduce the comparison, run [the reference app check](#run-the-winui-reference-app).
+
+| Action | Direct callbacks in the milestone 36 pattern | Grouped view refreshes |
+| --- | ---: | ---: |
+| Attach the planner to five values and four lists | 9 | 1 |
+| Open a task editor with seven observed values | 7 | 1 |
+| Change the title and minutes together, changing `CanSave` and `HasChanges` too | 4 | 1 |
+
+[PlannerCheck.cs](PlannerCheck.cs) subscribes ordinary counting observers to the same live sources
+and counts completed calls to each view's `Refresh`. The direct column measures the callbacks that
+would have refreshed the old view. The check runs one UI, with no historical binaries. These counts
+exclude XAML initialization, layout, text synchronization and individual event callbacks.
+This comparison counts refreshes without measuring elapsed time. The counters and observers compile only into the check build.
+
+Two other decisions belong to the window. With an empty search, switching from Studio to Home
+needs one refresh for the selection and its derived values. WinUI search and section changes can
+still request their own refresh. Completing **Check the proof** through **Changes saved** requires
+one new join of the task and agenda rows. The window compares the immutable snapshots and filter
+inputs before joining. Grouping alone would still allow a later storage change to repeat the join.
+
+The [public API](../../src/windows/AdamE.Oahu.WinUI/PublicAPI.Unshipped.txt) adds two disposable
+types over milestone 36. `OahuObservations` groups subscriptions for a single view attachment.
+`OahuTextBox` owns the edit and correction cycle for one string field. The old editor submitted the
+control text at composition end. The [composition check](PlannerCheck.cs) now requires a concurrent
+model change to win and Save to remain disabled until the input method finishes. The dialog owns
+that Save rule, numeric input and draft lifetime. The [keyed list experiment](#keyed-list-presentation)
+remains internal.
+
+Close the editor while its task is still mounted. Changes to the draft must leave the old control
+and refresh count untouched, and changing the detached control must leave the draft untouched.
+The window disposes its own group before cancelling pending work and releasing its lease and mount.
+The [ordinary first screen](../../samples/FirstWinUI/MainWindow.xaml.cs) and
+[conformance counter](AdamE.Oahu.WinUI.Conformance/CounterView.xaml.cs) still use direct subscriptions.
+Try [one helper at a time](../../docs/getting-started-winui.md#adopt-a-helper-in-one-view).
+
 ## Child screens
 
 Choose **Open library** in the counter window. Open **Emma**, then **Persuasion**. **Back** should

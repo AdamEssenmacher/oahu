@@ -8,13 +8,26 @@ A WinUI window reads the C# contract directly. Subscribe to each state you displ
 your compiled bindings on delivery. Dispose the subscriptions when the window closes.
 Windows on the same UI thread share one loop.
 
-For several sources, use `OahuObservations.Attach(Bindings.Update, view => { view.Observe(Model.Count); })`.
-Register each source in the callback. The group refreshes once at attachment and once for related
-changes in each host turn. Dispose the group when the view detaches.
+Start with a direct subscription for a single value. If several values refresh together, group
+them after `InitializeComponent()`. For example, a window that displays the project and time left
+can refresh both compiled bindings together.
 
-For a string editable, call `OahuTextBox.Bind(Draft, Model.DraftTitle)` after initializing the
-controls. Keep the returned attachment and dispose it when the view closes or the row is recycled.
-Use its `CompositionChanged` event and `IsComposing` property to pause Save during text composition.
+```csharp
+var observations = OahuObservations.Attach(Bindings.Update, view =>
+{
+    view.Observe(Model.Project);
+    view.Observe(Model.OpenMinutes);
+});
+Closed += (_, _) => observations.Dispose();
+```
+
+Register the sources synchronously. The group refreshes once at attachment and once for related
+changes in each host turn. Dispose on the UI thread before releasing the view's lease.
+
+For an editable string, leave `TextBox.Text` unbound and call `OahuTextBox.Bind(Draft, Model.DraftTitle)`
+after initializing the controls. Keep the returned attachment and dispose it when the view closes
+or the row is recycled. Its `CompositionChanged` event and `IsComposing` property let the view pause
+Save during text composition. This helper works independently of the observation group.
 
 To set diagnostics, pass `OahuHostOptions` on the first call. By default, failures and faults
 go to the Windows debugger. A loop fault ends the process. Handle exceptions from direct
