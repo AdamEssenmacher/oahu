@@ -90,6 +90,10 @@ struct LibraryViewModelScreen: View {
 
 Navigation 3's `NavDisplay` can draw the same path. Its back stack may not be empty, so the app puts an entry for the library itself before the path's. The content of each other entry is `OahuMount(id)`, and `onBack` calls `model.popTo(model.path.size - 1)`. A book's `rememberSaveable` state then belongs to its registration: it survives an activity's recreation only if the book stays mounted. For a book that is mounted again, as a restored path's are, use `OahuMount(id, destinationKey)` with the entry's own key, as [Presenting a screen in Compose](architecture.md#presenting-a-screen-in-compose) says. [Getting Navigation 3 in a .NET Android app](#getting-navigation-3-in-a-net-android-app) says which libraries the app references.
 
+## The screen in WinUI 3
+
+The experimental [WinUI library window](../tests/windows/README.md#child-screens) observes the same path. It uses `OahuScreens.Resolve<IBookViewModel>` on the last ID and puts a book control in a `ContentControl`. **Back** calls `PopTo` with one fewer book. The outgoing control unsubscribes from the title before releasing its lease on the book.
+
 ## How the stack behaves
 
 - **The view model pushes.** `Open` mounts the book first and then publishes its ID, so the path never names a screen that is not there.

@@ -85,6 +85,9 @@ The runner checks the exit code and the exact result for both scenarios in each 
 - **Lifetime.** The check replaces the model during a save, removes the control from the visual tree
   and adds it back. It verifies replay, event counts and the target of **Reset**. It closes one of two
   windows during another save. Only the remaining window receives the next count and save.
+- **Child screens.** The [library check](AdamE.Oahu.WinUI.Conformance/ChildScreenCheck.cs) opens three
+  books and shows the last in two windows. It checks the contract, open screens, trace events, a pop of
+  two books, **Back**, reopening a book with a fresh ID and closing the library with a book still open.
 - **Fault.** A count observer throws in a separate process. The fault handler writes the expected
   result only if it receives that same exception instance. The runner requires both that result and a
   nonzero exit code. An unrelated crash or a timeout fails the check.
@@ -125,3 +128,35 @@ The [app project](AdamE.Oahu.WinUI.Conformance/AdamE.Oahu.WinUI.Conformance.cspr
 `AllowUnsafeBlocks` for C#/WinRT's generated collection code. Without it, the same collection worked
 in Debug but the published Arm64 app failed to set `ItemsSource` with `0x80070057`. The view needs
 no handwritten unsafe code or custom collection type.
+
+## Child screens
+
+Choose **Open library** in the counter window. Open **Emma**, then **Persuasion**. **Back** should
+show *Emma* again with one book open. **Back to library** clears the stack and disables both buttons.
+Each library window has its own stack.
+
+The app compiles [the same library and book](../analyzers/AdamE.Oahu.Generated.Tests/Library.cs) as
+the [child screen example](../../docs/child-screens.md). On the initialized UI thread, pass the
+contract interface explicitly when mounting a model. The Oahu generator registers the contracts for
+the host's screen tracking and tracing. WinUI reads the C# models directly.
+
+```csharp
+var root = OahuScreens.Mount<ILibraryViewModel>(scope =>
+    new Library(scope, title => OahuScreens.Mount<IBookViewModel>(new Book(title))));
+```
+
+The factory gives the library a scope that owns the remaining book mounts. The single-model overload
+leaves ownership with the caller. Pass a second `IDisposable` argument to give the mount responsibility
+for that resource.
+
+[LibraryWindow](AdamE.Oahu.WinUI.Conformance/LibraryWindow.xaml.cs) observes the path and calls
+`OahuScreens.Resolve<IBookViewModel>(id)` for the top book. An unknown or closed ID, a different
+contract or a different UI thread returns `null`. On success the window passes the lease to a
+[BookView](AdamE.Oahu.WinUI.Conformance/BookView.xaml.cs) in a `ContentControl`. Compiled `x:Bind`
+reads the title, depth and button availability. The observers call `Bindings.Update()` on delivery.
+
+Each view holds its own lease. Dispose the subscription first, then the lease on the UI thread.
+Release child views before the parent. Closing a mount withdraws the ID immediately. The screen can
+leave `OahuScreens.OpenScreens` and report `ScreenClosed` while an outgoing view still displays it.
+The scope or owned resource stays alive until that last view releases its lease. The two-window check
+verifies this order by recording when the final title observer unsubscribes and when the scope closes.

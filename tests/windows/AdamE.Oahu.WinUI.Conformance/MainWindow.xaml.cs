@@ -1,3 +1,4 @@
+using AdamE.Oahu.Generated.Tests;
 using Microsoft.UI.Xaml;
 using Windows.Graphics;
 
@@ -11,10 +12,16 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         Title = $"Oahu Counter and history ({App.BuildName})";
-        AppWindow.Resize(new SizeInt32(820, 470));
+        AppWindow.Resize(new SizeInt32(820, 530));
         View = new CounterView(model);
         Root.Children.Add(View);
         Closed += (_, _) => View.Close();
+    }
+
+    private void OpenLibrary(object sender, RoutedEventArgs args)
+    {
+        var library = new LibraryWindow(title => OahuScreens.Mount<IBookViewModel>(new Book(title)));
+        library.Activate();
     }
 
     internal void UnloadView() => Root.Children.Remove(View);

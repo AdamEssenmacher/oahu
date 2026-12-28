@@ -24,7 +24,7 @@ public partial class App : Application
             OahuScreens.Initialize();
         else
         {
-            OahuScreens.Initialize(new OahuHostOptions { OnFault = check.OnFault });
+            OahuScreens.Initialize(new OahuHostOptions { OnFault = check.OnFault, OnTrace = check.Trace });
             UnhandledException += (_, e) => check.Fail(e.Exception);
         }
 

@@ -1,4 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
+    <Import Project="../../../src/core/AdamE.Oahu/buildTransitive/AdamE.Oahu.props" />
     <PropertyGroup>
         <TargetFramework>net11.0</TargetFramework>
         <OutputType>Exe</OutputType>
@@ -13,5 +14,10 @@
         <Compile Include="../../../src/windows/AdamE.Oahu.WinUI/WinUIThreadHost.cs" Link="Host/WinUIThreadHost.cs" />
         <Compile Include="../../../src/windows/AdamE.Oahu.WinUI/OahuHostOptions.cs" Link="Host/OahuHostOptions.cs" />
         <Compile Include="../../../src/hosts/OahuExceptionDescription.cs" Link="Host/OahuExceptionDescription.cs" />
+        <ProjectReference Include="../../../src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj"
+                          OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+        <Compile Include="../../analyzers/AdamE.Oahu.Generated.Tests/Library.cs" Link="Library.cs" />
+        <Compile Include="../../../src/windows/AdamE.Oahu.WinUI/MountRegistry.cs" Link="Host/MountRegistry.cs" />
+        <Compile Include="../../../src/windows/AdamE.Oahu.WinUI/OahuScreenLease.cs" Link="Host/OahuScreenLease.cs" />
     </ItemGroup>
 </Project>

@@ -26,6 +26,19 @@ internal sealed partial class WinUIThreadHost(
             OutputDebugString(OahuExceptionDescription.DescribeFailure(failure) + "\n");
     }
 
+    // A factory failure or the last outgoing view can release resources outside the core's close.
+    internal void ReportCleanupFailure(OahuFailure failure)
+    {
+        try
+        {
+            ReportFailure(failure);
+        }
+        catch (Exception fault)
+        {
+            HandleFatalFault(fault);
+        }
+    }
+
     public void HandleFatalFault(Exception cause)
     {
         if (options?.OnFault is { } report)

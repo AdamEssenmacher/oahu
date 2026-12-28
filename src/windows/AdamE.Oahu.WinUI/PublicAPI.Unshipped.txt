@@ -7,6 +7,14 @@ AdamE.Oahu.OahuHostOptions.OnFault.get -> System.Action<System.Exception!>?
 AdamE.Oahu.OahuHostOptions.OnFault.init -> void
 AdamE.Oahu.OahuHostOptions.OnTrace.get -> System.Action<AdamE.Oahu.Hosting.OahuTraceEvent>?
 AdamE.Oahu.OahuHostOptions.OnTrace.init -> void
+AdamE.Oahu.OahuScreenLease<TContract>
+AdamE.Oahu.OahuScreenLease<TContract>.Dispose() -> void
+AdamE.Oahu.OahuScreenLease<TContract>.ViewModel.get -> TContract!
 AdamE.Oahu.OahuScreens
 static AdamE.Oahu.OahuScreens.Initialize() -> void
 static AdamE.Oahu.OahuScreens.Initialize(AdamE.Oahu.OahuHostOptions! options) -> void
+static AdamE.Oahu.OahuScreens.Mount<TContract>(System.Func<AdamE.Oahu.OahuScope!, TContract!>! factory) -> AdamE.Oahu.OahuMount!
+static AdamE.Oahu.OahuScreens.Mount<TContract>(TContract! viewModel) -> AdamE.Oahu.OahuMount!
+static AdamE.Oahu.OahuScreens.Mount<TContract>(TContract! viewModel, System.IDisposable! owned) -> AdamE.Oahu.OahuMount!
+static AdamE.Oahu.OahuScreens.OpenScreens.get -> System.Collections.Generic.IReadOnlyList<AdamE.Oahu.Hosting.OahuOpenScreen>!
+static AdamE.Oahu.OahuScreens.Resolve<TContract>(long id) -> AdamE.Oahu.OahuScreenLease<TContract!>?
