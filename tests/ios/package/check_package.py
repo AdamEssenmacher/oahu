@@ -32,7 +32,7 @@ SLICES = {
 NUGET_FILES = ("[Content_Types].xml", "_rels/", "package/")
 # The repository's SDK pin, which MSBuild, run outside the repository, would not find; absent from an exported copy.
 GLOBAL_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "global.json")
-TOP_LEVEL = ("lib/", "buildTransitive/", "xcframeworks/", "swift/", "README.md")
+TOP_LEVEL = ("lib/", "buildTransitive/", "xcframeworks/", "swift/", "README.md", "icon.png")
 
 
 def check_framework(package, names, module, bundle_version):
