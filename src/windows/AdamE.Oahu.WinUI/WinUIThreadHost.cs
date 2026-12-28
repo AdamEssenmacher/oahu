@@ -16,7 +16,38 @@ internal sealed partial class WinUIThreadHost(
     public bool IsOnThread => Environment.CurrentManagedThreadId == _threadId;
 
     // DispatcherQueue already serializes posts at normal priority and reports refusal during shutdown.
-    public bool TryPost(Action action) => tryEnqueue(action);
+    public bool TryPost(Action action) => tryEnqueue(() => Run(action));
+
+    // A posted loop turn can deliver several sources and several rounds of changes. Finish its
+    // refreshes before the next dispatcher item, without changing the core or posting another turn.
+    [ThreadStatic]
+    private static List<Action>? t_refreshes;
+
+    internal static void AfterDelivery(Action refresh)
+    {
+        if (t_refreshes is { } pending) pending.Add(refresh);
+        else refresh();
+    }
+
+    private void Run(Action action)
+    {
+        var outer = t_refreshes;
+        var pending = new List<Action>();
+        t_refreshes = pending;
+        try { action(); }
+        finally { t_refreshes = outer; }
+
+        // The loop has returned, so it can no longer report a throwing refresh for us.
+        try
+        {
+            foreach (var refresh in pending) refresh();
+        }
+        catch (Exception error)
+        {
+            try { HandleFatalFault(error); }
+            catch { OahuLoop.EndProcess(error); }
+        }
+    }
 
     public void ReportFailure(OahuFailure failure)
     {

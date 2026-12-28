@@ -97,25 +97,25 @@ public sealed partial class PlannerWindow
         new ButtonAutomationPeer(TitleAt(2)).Invoke();
         await Until(() => Editor?.IsLoaded == true, "mounted task editor");
         var editor = Editor!;
-        Require(ReferenceEquals(task.ViewModel, editor.Model) && editor.Deliveries > 0
+        Require(ReferenceEquals(task.ViewModel, editor.Model) && editor.Refreshes == 1
             && ((TextBox)editor.FindName("Draft")).Text == "Check the proof", "same mounted detail and replay");
         new ButtonAutomationPeer((Button)editor.FindName("Completion")).Invoke();
         await CheckAgenda(false);
         await Until(() => StorageLabel.Text == "Changes saved", "reopen saved");
         editor.Hide();
         await Until(() => Editor == null, "closing editor");
-        var deliveries = editor.Deliveries;
+        var refreshes = editor.Refreshes;
         var detail = task.ViewModel;
         Require(detail.Phase.Current == EditPhase.Idle, "draft discarded");
         detail.BeginEdit();
         detail.DraftTitle.Edit("Detached draft");
         detail.DraftMinutes.Edit(90);
         await Task.Yield();
-        Require(detail.HasChanges.Current && detail.CanSave.Current && editor.Deliveries == deliveries,
+        Require(detail.HasChanges.Current && detail.CanSave.Current && editor.Refreshes == refreshes,
             "closed editor received a draft change");
         detail.Discard();
         await Task.Yield();
-        Require(editor.Deliveries == deliveries, "closed editor received discard");
+        Require(editor.Refreshes == refreshes, "closed editor received discard");
         await CheckFavorites();
     }
 
@@ -136,8 +136,10 @@ public sealed partial class PlannerWindow
         new ButtonAutomationPeer(TitleAt(0)).Invoke();
         await Until(() => Editor?.IsLoaded == true, "favorite editor");
         var editor = Editor!;
+        Require(editor.Refreshes == 1, "one initial editor refresh");
         editor.ChangeDraft();
         await Until(() => editor.IsPrimaryButtonEnabled, "save enabled");
+        Require(editor.Refreshes == 2, "one refresh for both edits and their derived states");
         editor.ClickSave();
         await Until(() => editor.PrimaryButtonText == "Retry" && editor.IsPrimaryButtonEnabled, "failed save");
         Require(editor.Model.DraftTitle.Current == "Prepare beds" && Rows[0].Task.Title == "Prepare the soil"

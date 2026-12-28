@@ -7,6 +7,12 @@ AdamE.Oahu.OahuHostOptions.OnFault.get -> System.Action<System.Exception!>?
 AdamE.Oahu.OahuHostOptions.OnFault.init -> void
 AdamE.Oahu.OahuHostOptions.OnTrace.get -> System.Action<AdamE.Oahu.Hosting.OahuTraceEvent>?
 AdamE.Oahu.OahuHostOptions.OnTrace.init -> void
+AdamE.Oahu.OahuObservations
+AdamE.Oahu.OahuObservations.Dispose() -> void
+AdamE.Oahu.OahuObservations.Observe<T>(AdamE.Oahu.IOahuEvents<T>! events, System.Action<T>! onEvent) -> void
+AdamE.Oahu.OahuObservations.Observe<T>(AdamE.Oahu.IOahuKeyedList<T>! list) -> void
+AdamE.Oahu.OahuObservations.Observe<T>(AdamE.Oahu.IOahuState<T>! state) -> void
+static AdamE.Oahu.OahuObservations.Attach(System.Action! refresh, System.Action<AdamE.Oahu.OahuObservations!>! observe) -> AdamE.Oahu.OahuObservations!
 AdamE.Oahu.OahuScreenLease<TContract>
 AdamE.Oahu.OahuScreenLease<TContract>.Dispose() -> void
 AdamE.Oahu.OahuScreenLease<TContract>.ViewModel.get -> TContract!

@@ -19,7 +19,8 @@ public sealed partial class PlannerWindow : Window
 {
     private readonly OahuMount _gallery;
     private readonly OahuScreenLease<IGalleryViewModel> _lease;
-    private readonly List<IDisposable> _subscriptions = [];
+    private OahuObservations? _observations;
+    private (IReadOnlyList<TaskRow> Tasks, IReadOnlyList<AgendaRow> Agenda, int Section, string Search) _shown;
     private readonly CancellationTokenSource _lifetime = new();
     private int _total;
     private int _completed;
@@ -75,7 +76,7 @@ public sealed partial class PlannerWindow : Window
         Closed += (_, _) =>
         {
             _closed = true;
-            foreach (var subscription in _subscriptions) subscription.Dispose();
+            _observations?.Dispose();
             _lifetime.Cancel();
             _lifetime.Dispose();
             _lease.Dispose();
@@ -88,18 +89,18 @@ public sealed partial class PlannerWindow : Window
         Shell.Loaded -= Open;
         double scale = Shell.XamlRoot.RasterizationScale;
         AppWindow.Resize(new SizeInt32((int)(960 * scale), (int)(660 * scale)));
-        void Observe<T>(IObservable<T> source) =>
-            _subscriptions.Add(source.Subscribe(new Observer<T>(_ => Refresh())));
-
-        Observe(Model.Selection);
-        Observe(Model.Project);
-        Observe(Model.OpenMinutes);
-        Observe(Model.CanUndoDelete);
-        Observe(Model.StudioTasks);
-        Observe(Model.StudioAgenda);
-        Observe(Model.HomeTasks);
-        Observe(Model.HomeAgenda);
-        Observe(Model.Storage);
+        _observations = OahuObservations.Attach(Refresh, view =>
+        {
+            view.Observe(Model.Selection);
+            view.Observe(Model.Project);
+            view.Observe(Model.OpenMinutes);
+            view.Observe(Model.CanUndoDelete);
+            view.Observe(Model.StudioTasks);
+            view.Observe(Model.StudioAgenda);
+            view.Observe(Model.HomeTasks);
+            view.Observe(Model.HomeAgenda);
+            view.Observe(Model.Storage);
+        });
         await Load(false);
     }
 
@@ -139,6 +140,18 @@ public sealed partial class PlannerWindow : Window
         WorkspacePicker.SelectedIndex = (int)Model.Selection.Current;
         var tasks = ProjectTasks.Items;
         var agenda = Agenda.Items;
+        // Items are immutable snapshots. A storage update alone needn't join and filter the lists again.
+        var inputs = (tasks, agenda, Sections.SelectedIndex, Search.Text);
+        if (inputs != _shown)
+        {
+            RefreshRows(tasks, agenda);
+            _shown = inputs;
+        }
+        Bindings.Update();
+    }
+
+    private void RefreshRows(IReadOnlyList<TaskRow> tasks, IReadOnlyList<AgendaRow> agenda)
+    {
         _total = tasks.Count;
         _completed = tasks.Count(t => t.Completed);
         // The board owns scheduling and sort order. Join by key to obtain the current task mount.
@@ -157,7 +170,6 @@ public sealed partial class PlannerWindow : Window
             index++;
         }
         while (Rows.Count > index) Rows.RemoveAt(Rows.Count - 1);
-        Bindings.Update();
     }
 
     private void ChangeWorkspace(object sender, SelectionChangedEventArgs args)
@@ -212,11 +224,4 @@ public sealed partial class PlannerWindow : Window
             if (editor.DeleteRequested) Model.DeleteTasks(new[] { task.Key }.ToOahuList());
         }
     }
-}
-
-internal sealed class Observer<T>(Action<T> receive) : IObserver<T>
-{
-    public void OnNext(T value) => receive(value);
-    public void OnError(Exception error) => throw error;
-    public void OnCompleted() { }
 }

@@ -12,6 +12,7 @@
         <ProjectReference Include="../../../src/core/AdamE.Oahu/AdamE.Oahu.csproj" />
         <!-- Run the host with a manual queue on every OS. The Windows probe exercises the real dispatcher. -->
         <Compile Include="../../../src/windows/AdamE.Oahu.WinUI/WinUIThreadHost.cs" Link="Host/WinUIThreadHost.cs" />
+        <Compile Include="../../../src/windows/AdamE.Oahu.WinUI/OahuObservations.cs" Link="Host/OahuObservations.cs" />
         <Compile Include="../../../src/windows/AdamE.Oahu.WinUI/OahuHostOptions.cs" Link="Host/OahuHostOptions.cs" />
         <Compile Include="../../../src/hosts/OahuExceptionDescription.cs" Link="Host/OahuExceptionDescription.cs" />
         <ProjectReference Include="../../../src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj"

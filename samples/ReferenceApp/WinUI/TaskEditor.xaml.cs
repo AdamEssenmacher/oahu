@@ -1,3 +1,4 @@
+using AdamE.Oahu;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
@@ -5,12 +6,12 @@ namespace ReferenceApp.WinUI;
 
 public sealed partial class TaskEditor : ContentDialog, IDisposable
 {
-    private readonly List<IDisposable> _subscriptions = [];
+    private readonly OahuObservations _observations;
     private bool _composing;
     private bool _writing;
     private bool _confirmDiscard;
     internal bool DeleteRequested { get; private set; }
-    internal int Deliveries { get; private set; }
+    internal int Refreshes { get; private set; }
     internal ITaskDetailViewModel Model { get; }
     internal string CompletionText => Model.Completed.Current ? "Reopen task" : "Complete task";
     internal string FavoriteText => Model.IsFavorite.Current ? "Remove favorite" : "Add to favorites";
@@ -21,21 +22,21 @@ public sealed partial class TaskEditor : ContentDialog, IDisposable
         InitializeComponent();
         Model.BeginEdit();
 
-        void Observe<T>(IObservable<T> source) =>
-            _subscriptions.Add(source.Subscribe(new Observer<T>(_ => Refresh())));
-
-        Observe(Model.Completed);
-        Observe(Model.IsFavorite);
-        Observe(Model.DraftTitle);
-        Observe(Model.DraftMinutes);
-        Observe(Model.CanSave);
-        Observe(Model.Phase);
-        Observe(Model.HasChanges);
+        _observations = OahuObservations.Attach(Refresh, view =>
+        {
+            view.Observe(Model.Completed);
+            view.Observe(Model.IsFavorite);
+            view.Observe(Model.DraftTitle);
+            view.Observe(Model.DraftMinutes);
+            view.Observe(Model.CanSave);
+            view.Observe(Model.Phase);
+            view.Observe(Model.HasChanges);
+        });
     }
 
     private void Refresh()
     {
-        Deliveries++;
+        Refreshes++;
         Bindings.Update();
         bool saving = Model.Phase.Current == EditPhase.Saving;
         IsPrimaryButtonEnabled = Model.CanSave.Current && !_composing;
@@ -126,8 +127,7 @@ public sealed partial class TaskEditor : ContentDialog, IDisposable
 
     public void Dispose()
     {
-        foreach (var subscription in _subscriptions) subscription.Dispose();
-        _subscriptions.Clear();
+        _observations.Dispose();
         Model.Discard();
     }
 }

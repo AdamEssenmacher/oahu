@@ -201,6 +201,43 @@ The [app project](AdamE.Oahu.WinUI.Conformance/AdamE.Oahu.WinUI.Conformance.cspr
 in Debug but the published Arm64 app failed to set `ItemsSource` with `0x80070057`. The view needs
 no handwritten unsafe code or custom collection type.
 
+## Group observations for a view
+
+The [planner](../../samples/ReferenceApp/WinUI/PlannerWindow.xaml.cs) uses one group for its window
+and the [task editor](../../samples/ReferenceApp/WinUI/TaskEditor.xaml.cs) owns another. A view
+with ordinary compiled bindings can pass the generated update method directly. In a window, after
+`InitializeComponent()`, for example, observe the sources read by the XAML.
+
+```csharp
+var observations = OahuObservations.Attach(Bindings.Update, view =>
+{
+    view.Observe(Model.Project);
+    view.Observe(Model.OpenMinutes);
+    view.Observe(Model.Storage);
+});
+Closed += (_, _) => observations.Dispose();
+```
+
+Register sources synchronously inside the second argument. State, editable and keyed list replays
+share one initial refresh before `Attach` returns. For later changes the WinUI host runs each pending
+refresh once after the posted loop action returns, before the next dispatcher item. Read `Current`
+or `Items` in the refresh. A custom source delivering outside a host turn refreshes immediately.
+For a list where every operation matters, keep an ordinary batch subscription as in the history view.
+
+For an event, use `view.Observe(Model.Saved, value => ShowNotice(value))`. Each occurrence runs
+its callback in order, even for equal values. Events alone never request another refresh. Keep
+callbacks synchronous. A failure in setup or the first refresh unwinds the subscriptions and reaches
+the caller. An exception in an event handler or a later host refresh is fatal.
+
+Dispose on the UI thread before releasing a lease. Disposal stops observations and suppresses an
+outstanding refresh. For a reusable control, dispose on unload or model replacement and make a
+fresh attachment on reload. Cancellation of the view's operations stays with the view.
+
+The [dispatcher probe](AdamE.Oahu.WinUI.DispatcherProbe/Program.cs) checks grouped changes, equal
+events and disposal during delivery. The [planner check](PlannerCheck.cs) verifies that the dialog
+refreshes once for its seven initial subscriptions, once for both draft edits together, and never
+again after disposal.
+
 ## Child screens
 
 Choose **Open library** in the counter window. Open **Emma**, then **Persuasion**. **Back** should

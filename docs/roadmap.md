@@ -126,6 +126,30 @@ The work lands on the `windows` branch, which follows `main`. Until it merges, a
 
   The [first-screen guide](getting-started-winui.md) uses a local WinUI package with a transitive core dependency. The [Windows checks](../tests/windows/README.md#qualify-a-windows-build) cover the dispatcher, the standalone counter, conformance and the reference planner. Windows 11 Arm64 in UTM ran the Arm64 builds natively and the x64 builds under Windows emulation in Debug and Native AOT. The same suite [passed on native x64 Windows Server 2025](https://github.com/AdamEssenmacher/oahu/actions/runs/52333823463) in an interactive GitHub Actions session, including the UI Automation and text composition checks. The package remains experimental pending the [separate Windows preview](release.md#windows-preview).
 
+### Optional WinUI helpers
+
+Keep ordinary compiled bindings, direct C# calls and the existing contracts. Keep the first screen
+and conformance counter as examples that work without helpers. Run each change through the
+[Windows checks](../tests/windows/README.md#qualify-a-windows-build) in Debug and published Native AOT
+on both native Arm64 and native x64.
+
+- [x] **37. Observation and view lifetime.** Give one view attachment its own subscriptions with
+  [OahuObservations](../tests/windows/README.md#group-observations-for-a-view). Refresh once on
+  attachment and once after related changes in a host turn. Deliver each event separately. Check
+  disposal during delivery, replacement, setup failures and independent views. Use the helper in the
+  planner and task editor, and skip the row join when only the storage label changes.
+- [ ] **38. Text editing.** Share the [tested editing behavior](../tests/windows/README.md#text-editing)
+  between the conformance fields and the planner title. Attach a WinUI text box to an
+  `IOahuEditable<string>` and expose composition status so the dialog can decide when to enable Save.
+  Check refusal, transformation, selection, external changes during composition and recycled controls.
+- [ ] **39. Keyed list presentation.** Evaluate a direct adapter from an Oahu keyed list to a WinUI
+  collection. Check movement, removal, selection by key and recycled editors. Compare with the
+  existing history and planner views. Add public API only if several views benefit. Keep joins,
+  filtering and scheduling in the app.
+- [ ] **40. Reference app and guide review.** Compare the resulting views with the ordinary WinUI
+  implementation from milestone 36. Review cleanup, refresh counts, test coverage and public API.
+  Show where each optional helper earns its place and how to adopt it one view at a time.
+
 ## Building and diagnosing an app's screens
 
 These need no new platform. Each starts in C# and covers iOS and Android together.

@@ -29,7 +29,7 @@ internal static class Program
         Check(!queue.TryEnqueue(() => { }), "The dispatcher still accepted work after shutdown.");
         state.Set(44);
         Check(values is [41, 42, 43], "Delivery continued after shutdown.");
-        Console.WriteLine("PASS WinUI initialization, deferred delivery, UI thread after await and shutdown");
+        Console.WriteLine("PASS WinUI initialization, deferred delivery, UI thread after await, grouped refresh, events, disposal and shutdown");
     }
 
     private static async Task CheckAsync(DispatcherQueue queue, StateSource<int> state, List<int> values)
@@ -47,11 +47,44 @@ internal static class Program
             state.Set(43);
             await Task.Yield();
             Check(values is [41, 42, 43], "The change after await was not delivered.");
+            await CheckObservations();
         }
         finally
         {
             queue.EnqueueEventLoopExit();
         }
+    }
+
+    private static async Task CheckObservations()
+    {
+        var count = new StateSource<int>(1);
+        var doubled = OahuState.Derive(count, n => n * 2);
+        var saved = new EventSource<int>();
+        var events = new List<int>();
+        var snapshots = new List<(int, int)>();
+        using var view = OahuObservations.Attach(() => snapshots.Add((count.Current, doubled.Current)), group =>
+        {
+            group.Observe(count);
+            group.Observe(doubled);
+            group.Observe(saved, value =>
+            {
+                events.Add(value);
+                if (value == 0) group.Dispose();
+            });
+        });
+        Check(snapshots is [(1, 2)], "Expected one synchronous initial refresh.");
+        count.Set(2);
+        saved.Publish(2);
+        saved.Publish(2);
+        Check(snapshots.Count == 1 && events.Count == 0, "An observation ran inline.");
+        await Task.Yield();
+        Check(snapshots is [(1, 2), (2, 4)] && events is [2, 2], "Expected one refresh and two equal events.");
+
+        count.Set(3);
+        saved.Publish(0);
+        saved.Publish(3);
+        await Task.Yield();
+        Check(snapshots.Count == 2 && events is [2, 2, 0], "Disposed observations received deferred work.");
     }
 
     private static void RejectInitialization(Action initialize)
