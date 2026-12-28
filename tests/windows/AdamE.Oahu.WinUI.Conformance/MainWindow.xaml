@@ -8,6 +8,9 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <Grid x:Name="Root" />
-        <Button Grid.Row="1" Content="Open library" Margin="24,0,24,20" Click="OpenLibrary" />
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8" Margin="24,0,24,20">
+            <Button Content="Open library" Click="OpenLibrary" />
+            <Button Content="Edit text" Click="OpenEditor" />
+        </StackPanel>
     </Grid>
 </Window>

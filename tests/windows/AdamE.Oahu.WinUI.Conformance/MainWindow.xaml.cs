@@ -18,6 +18,8 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) => View.Close();
     }
 
+    private void OpenEditor(object sender, RoutedEventArgs args) => new EditingWindow().Activate();
+
     private void OpenLibrary(object sender, RoutedEventArgs args)
     {
         var library = new LibraryWindow(title => OahuScreens.Mount<IBookViewModel>(new Book(title)));

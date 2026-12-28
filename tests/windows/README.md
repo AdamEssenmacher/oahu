@@ -72,6 +72,11 @@ Windows 11 SDK. Run the following from the repository root in PowerShell.
 .\tests\windows\run-conformance.ps1
 ```
 
+Keep the desktop unlocked and let the test windows keep keyboard focus. The runner uses the Visual
+Studio C++ tools to build a [test input DLL](TextInput.cpp) in its output directory. It sends text
+through Windows Text Services to the focused WinUI control and starts and ends compositions there.
+It requires no additional keyboard layout. The interactive app runs without the DLL.
+
 The [runner](run-conformance.ps1) builds Debug and publishes Release with Native AOT. Each run gets
 a new directory under `artifacts/winui`, printed at startup. A missing compiled XAML file or resource
 index fails the publish check. Each process has 45 seconds to exit and must write its own result.
@@ -88,6 +93,9 @@ The runner checks the exit code and the exact result for both scenarios in each 
 - **Child screens.** The [library check](AdamE.Oahu.WinUI.Conformance/ChildScreenCheck.cs) opens three
   books and shows the last in two windows. It checks the contract, open screens, trace events, a pop of
   two books, **Back**, reopening a book with a fresh ID and closing the library with a book still open.
+- **Text editing.** The [editing check](AdamE.Oahu.WinUI.Conformance/EditingCheck.cs) types into a
+  title and a recycled draft field. It checks the actual text, model value, caret, selection and
+  proposal count. It also checks a composition across a model update and a move before delivery.
 - **Fault.** A count observer throws in a separate process. The fault handler writes the expected
   result only if it receives that same exception instance. The runner requires both that result and a
   nonzero exit code. An unrelated crash or a timeout fails the check.
@@ -160,3 +168,33 @@ Release child views before the parent. Closing a mount withdraws the ID immediat
 leave `OahuScreens.OpenScreens` and report `ScreenClosed` while an outgoing view still displays it.
 The scope or owned resource stays alive until that last view releases its lease. The two-window check
 verifies this order by recording when the final title observer unsubscribes and when the scope closes.
+
+## Text editing
+
+Choose **Edit text**. The title and drafts use the reference app's [editing contract](../../samples/ReferenceApp/Contracts/Editing.cs)
+and [model](../../samples/ReferenceApp/Shared/Examples/Editing.cs). The policy applies to every field.
+
+1. Under **Accept**, type `Mary`. Switch to **Uppercase**, select `ar` and type `i`. The title becomes
+   `MIY` with the caret after the I. The model line follows on the next delivery.
+2. Under **Refuse**, replace a selection. Under **Letters only**, insert a digit between letters.
+   The previous text and selection should return even when the model sends no notification.
+3. Choose **Replace from model**. The title changes to `From C#` under any policy.
+4. Scroll down, edit a draft, scroll back up and choose **Move first to end**. Each title should
+   stay with its draft number.
+
+[EditingWindow.xaml](AdamE.Oahu.WinUI.Conformance/EditingWindow.xaml) uses compiled `x:Bind` for the
+model command, row source and labels. The [window code](AdamE.Oahu.WinUI.Conformance/EditingWindow.xaml.cs)
+handles `TextChanging` synchronously. After `Edit`, it reads `Current` immediately. Accepted text stays
+in place. For a correction the window writes the settled text under a guard and restores the selection.
+
+Each realized editor subscribes to its own title. When `ItemsRepeater` clears an element, the window
+removes that subscription and the event handlers. The next draft gets a new subscription on the same
+control. On Arm64, `ObservableCollection.Move` left the wrong text in the editor at the original
+index. The window removes the draft and appends the same object. The check makes the move before
+the uppercase edit is delivered, then types into the field at the old index and checks both models.
+
+Between `TextCompositionStarted` and `TextCompositionEnded`, the input method owns the text.
+Intermediate values stay in the control. The window submits the committed text once. If the model
+changed during composition, the window shows that newer value at the end and discards the stale edit.
+The test drives the real composition events through Windows Text Services. It does not exercise a
+particular language's candidate window or keyboard layout.

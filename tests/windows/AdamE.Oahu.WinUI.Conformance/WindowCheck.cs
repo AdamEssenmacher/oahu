@@ -43,6 +43,7 @@ internal sealed partial class WindowCheck(string result, bool fault)
                 await CheckHistory(first.View);
                 await CheckLifetime(first);
                 await CheckChildren();
+                await CheckEditing();
                 await CheckTwoWindows(first);
             }
             catch (Exception error)
@@ -181,11 +182,11 @@ internal sealed partial class WindowCheck(string result, bool fault)
             && view.List.Items.Count == 2, "closed window detached");
         Require(second.View.Deliveries == 2 && second.View.Displayed == "43" && second.View.Notifications == 1
             && second.View.List.Items.Count == 3, "remaining window");
-        File.WriteAllText(result, $"PASS {App.BuildName} replay click delivery edit list events replace unload reload cancel close children trace cleanup");
+        File.WriteAllText(result, $"PASS {App.BuildName} replay click delivery edit list events replace unload reload cancel close children trace cleanup text selection composition recycle");
         second.Close();
     }
 
-    private static Task WhenLoaded(CounterView view)
+    private static Task WhenLoaded(FrameworkElement view)
     {
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         view.Loaded += (_, _) => ready.TrySetResult();

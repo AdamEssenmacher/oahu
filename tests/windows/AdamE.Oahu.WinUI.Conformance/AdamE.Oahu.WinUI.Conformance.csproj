@@ -22,6 +22,8 @@
         <ProjectReference Include="../../../src/windows/AdamE.Oahu.WinUI/AdamE.Oahu.WinUI.csproj" />
         <Compile Include="../../../samples/ReferenceApp/Contracts/Counter.cs" Link="Contracts/Counter.cs" />
         <Compile Include="../../../samples/ReferenceApp/Shared/Examples/Counter.cs" Link="Shared/Counter.cs" />
+        <Compile Include="../../../samples/ReferenceApp/Contracts/Editing.cs" Link="Contracts/Editing.cs" />
+        <Compile Include="../../../samples/ReferenceApp/Shared/Examples/Editing.cs" Link="Shared/Editing.cs" />
         <ProjectReference Include="../../../src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj"
                           OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
         <Compile Include="../../analyzers/AdamE.Oahu.Generated.Tests/Library.cs" Link="Library.cs" />
@@ -30,7 +32,7 @@
     <!-- Windows App SDK 2.7 generates these files but can omit them from an unpackaged Native AOT publish. -->
     <Target Name="PublishXamlResources" AfterTargets="ComputeFilesToPublish" Condition="'$(PublishAot)' == 'true'">
         <ItemGroup>
-            <_XamlResource Include="$(TargetDir)App.xbf;$(TargetDir)MainWindow.xbf;$(TargetDir)CounterView.xbf;$(TargetDir)LibraryWindow.xbf;$(TargetDir)BookView.xbf;$(TargetDir)$(AssemblyName).pri" />
+            <_XamlResource Include="$(TargetDir)App.xbf;$(TargetDir)MainWindow.xbf;$(TargetDir)CounterView.xbf;$(TargetDir)LibraryWindow.xbf;$(TargetDir)BookView.xbf;$(TargetDir)EditingWindow.xbf;$(TargetDir)$(AssemblyName).pri" />
             <ResolvedFileToPublish Include="@(_XamlResource)" Exclude="@(ResolvedFileToPublish)">
                 <RelativePath>%(_XamlResource.Filename)%(_XamlResource.Extension)</RelativePath>
                 <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
