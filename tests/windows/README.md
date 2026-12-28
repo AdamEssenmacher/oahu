@@ -38,3 +38,21 @@ calling thread. It needs no window or interactive desktop. It checks initializat
 after the caller returns, resumption on the same thread after an await and a change during shutdown.
 Expect a line beginning with `PASS WinUI` and exit code zero. A hung probe fails after 30 seconds.
 The Windows build job runs this separately from the portable tests.
+
+## Repeating the check in UTM
+
+The Windows 11 Arm64 test guest used UTM 5.0.9 with four virtual CPUs, 8 GiB of memory, the hypervisor
+enabled and the default QEMU machine properties. The Release probe passed on five consecutive cold
+starts. With eight virtual CPUs this guest repeatedly stalled at Windows Boot Manager. If that happens,
+stop the guest and try four cores under **System → CPU Cores**.
+
+Check `dotnet --version` from the checkout so that the SDK is selected against [global.json](../../global.json).
+After the first successful Release run, shut Windows down fully, start the guest again and repeat the
+probe with the same build.
+
+```powershell
+dotnet run --project tests/windows/AdamE.Oahu.WinUI.DispatcherProbe -c Release --no-build
+```
+
+Count a cold start as successful only when the guest boots and the probe prints its pass line and exits
+with code zero. UTM can report a running VM while the firmware is still on the boot screen.
