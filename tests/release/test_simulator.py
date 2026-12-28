@@ -189,6 +189,7 @@ esac
             self.check_run(65, first, second, again=["testA", "testB"])
         # testA passed the first time, so only the second run's own count shows that it did not run.
         self.check_run(1, first, suite(names=["testB"]), again=["testA", "testB"])
+        self.check_run(1, first, suite(names=["testB", "testC"]), again=["testA", "testB"])
 
     def test_other_failures_are_left_as_they_are(self):
         for name, log in {
@@ -198,6 +199,12 @@ esac
             "a crash beside a time-out": suite({"testA": QUIT}, crashed=["testB"]),
             "a crash of the last test, after which nothing starts again": "".join(
                 suite({"testA": QUIT}, crashed=["testC"]).rsplit(RESTART, 1)),
+            "a restart after a test that passed, and none after the time-out": "".join(
+                suite({"testC": QUIT}).rsplit(RESTART, 1)).replace("testA]' passed (1.0 seconds).\n",
+                                                                   "testA]' passed (1.0 seconds).\n" + RESTART),
+            "two restarts after one time-out": suite({"testB": QUIT}).replace(RESTART, RESTART * 2),
+            "a restart while the next test runs": suite({"testA": QUIT}).replace(
+                RESTART, "").replace("testB]' started.\n", "testB]' started.\n" + RESTART),
             "a runner that restarted without a failed test": suite({"testA": QUIT}, extra=RESTART),
             "a runner that broke off": suite({"testA": QUIT}, extra="Testing failed:\n\tReferenceAppTests-Runner (3) "
                                              "encountered an error (Early unexpected exit)\n\n"),

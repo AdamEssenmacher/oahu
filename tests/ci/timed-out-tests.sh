@@ -7,8 +7,8 @@
 # quit, or a query was not answered in time. Any other failure prints nothing: a failed check, a test that crashed, or
 # a test runner that broke off.
 #
-# With "restarts" as $4, the test runner may have started again, but no more often than tests timed out. The reference
-# app's runner does so after every failed test, whatever failed. A test that crashed it has no message, and is refused.
+# With "restarts" as $4, the test runner may have started again right after a test that timed out. The reference app's
+# runner does so after every failed test, whatever failed. After anything else a restart prints nothing.
 #
 # A hang of the app itself gives the same messages, so the second run repeats what hung, and a hang that comes back
 # fails. An app that did not quit may have been left running by an earlier test, so the test that launched it runs
@@ -28,9 +28,13 @@ if grep -Eq '^Testing failed:|encountered an error' "$log" ||
     grep -Evq "error: $test : ($launch|$quit|$query)" "$work/errors"; then exit 0; fi
 sed -E "s/^.*error: $test : .*$/\1/" "$work/errors" | sort -u > "$work/timed-out"
 
-allowed=0
-if [[ $restarts == restarts ]]; then allowed=$(wc -l < "$work/timed-out"); fi
-if (( $(grep -c 'Restarting after unexpected exit' "$log" || true) > allowed )); then exit 0; fi
+# Each restart has to follow the end of a test that timed out, with no other test or restart between them.
+sed -nE -e "s/^.*Test Case '$test' failed \(.*$/\1/p" -e "s/^.*Test Case '.*' started.*$/-/p" \
+    -e 's/^.*Restarting after unexpected exit.*$/restart/p' "$log" > "$work/ends"
+if ! awk -v allowed="$restarts" 'FILENAME == ARGV[1] { timed[$0]; next }
+    $0 != "restart" { ended = $0; next }
+    allowed != "restarts" || !(ended in timed) { exit 1 }
+    { ended = "-" }' "$work/timed-out" "$work/ends"; then exit 0; fi
 
 # xcodebuild's own list of failing tests has to hold the same names, so a test that crashed, which has no message, or
 # a line this does not know refuses the run. Other output can come between the list's heading and its names.

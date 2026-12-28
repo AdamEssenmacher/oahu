@@ -99,14 +99,17 @@ fi
 cat artifacts/results.txt
 # XCTest can print every pass before returning an error. Check its status explicitly.
 if (( status != 0 )); then exit "$status"; fi
-# A test run once more may have passed before, so each name counts once, and the second run has to pass all of its own.
-passed_in() { sed -nE 's/^Test Case (.*) passed \(.*/\1/p' "$1" | sort -u | wc -l | tr -d ' '; }
-passed=$(passed_in artifacts/results.txt)
+# A test run once more may have passed before, so each name counts once, and the second run has to pass its own tests.
+passed_in() { sed -nE 's/^Test Case (.*) passed \(.*/\1/p' "$1" | sort -u; }
+passed=$(passed_in artifacts/results.txt | wc -l | tr -d ' ')
 if [[ $count -le 0 || $passed != "$count" ]]; then
     echo "Expected $count passing simulator tests, found $passed" >&2
     exit 1
 fi
-if (( ${#again[@]} > 0 )) && [[ $(passed_in "$work/again.log") != "${#again[@]}" ]]; then
-    echo "Expected ${#again[@]} passing tests in the second run" >&2
-    exit 1
+if (( ${#again[@]} > 0 )); then
+    expected=$(printf "'-[ReferenceAppTests.ReferenceAppTests %s]'\n" "${again[@]}" | sort -u)
+    if [[ $(passed_in "$work/again.log") != "$expected" ]]; then
+        echo "The second run did not pass exactly ${again[*]}" >&2
+        exit 1
+    fi
 fi
