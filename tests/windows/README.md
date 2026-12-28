@@ -45,6 +45,11 @@ packaged first screen with `run-guide.ps1 -Runtime win-x64 -BuildOnly`. This ver
 executable architecture and XAML resources without opening windows. The full release check below
 requires an interactive desktop.
 
+Pushes to the `windows` branch also run the [WinUI workflow](../../.github/workflows/winui.yml).
+It runs the portable tests in Debug and Release, then calls the full native x64 command below on
+`windows-2025`. The job prints the session, OS, host and target. It must open the windows, drive
+the controls and check the results in both builds to pass.
+
 ## Qualify a Windows build
 
 Use a clean checkout and a signed-in, unlocked Windows desktop. Install the [WinUI and C++ tools](#run-the-winui-conformance-app)
@@ -82,12 +87,21 @@ the Arm64 SDK, sets up the x64 linker with `vcvarsall.bat arm64_amd64` and runs 
 under Windows emulation. The runner labels this result `(emulated)`. A native x64 release check
 still requires x64 Windows. The individual runners also accept `-Runtime win-arm64` or `-Runtime win-x64`.
 
-### Tested configuration
+### Tested configurations
 
 The Windows 11 Arm64 guest in UTM used Windows 11 IoT Enterprise LTSC 24H2 (26100.10251),
 .NET SDK 11.0.101, Visual Studio Community 2026 18.12.1, MSVC 14.52.37025 and Windows SDK
 10.0.26100.0. The apps reference Windows App SDK 2.7.0 and Microsoft.Windows.SDK.BuildTools
-10.0.26100.9457. The [roadmap](../../docs/roadmap.md#windows) tracks the remaining release gates.
+10.0.26100.9457.
+
+The [native x64 run](https://github.com/AdamEssenmacher/oahu/actions/runs/52333823463) used
+Windows Server 2025 Datacenter 24H2 (26100.34034), runner image `windows-2025-vs2026`
+version 20261213.340.1, .NET SDK 11.0.101 and Visual Studio 2026 18.13.0. The runner had an
+interactive desktop. Both builds passed the same checks as the Arm64 guest, including the
+counter buttons, text composition and planner restart. This is x64 coverage on Windows Server.
+The Windows 11 guest runs on Arm64.
+
+The [roadmap](../../docs/roadmap.md#windows) tracks the remaining release gates.
 
 ## Repeating the check in UTM
 
