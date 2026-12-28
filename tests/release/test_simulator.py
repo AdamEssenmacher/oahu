@@ -196,6 +196,8 @@ esac
             "a failed check beside a time-out": suite({"testA": QUIT, "testB": CHECK}),
             "a crash": suite(crashed=["testB"]),
             "a crash beside a time-out": suite({"testA": QUIT}, crashed=["testB"]),
+            "a crash of the last test, after which nothing starts again": "".join(
+                suite({"testA": QUIT}, crashed=["testC"]).rsplit(RESTART, 1)),
             "a runner that restarted without a failed test": suite({"testA": QUIT}, extra=RESTART),
             "a runner that broke off": suite({"testA": QUIT}, extra="Testing failed:\n\tReferenceAppTests-Runner (3) "
                                              "encountered an error (Early unexpected exit)\n\n"),
