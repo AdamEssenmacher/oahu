@@ -3,6 +3,7 @@ from copy import deepcopy
 from datetime import date
 from io import BytesIO
 from pathlib import Path
+import runpy
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -27,6 +28,14 @@ def archive(entries):
 
 
 class CandidateTests(unittest.TestCase):
+    def test_ios_package_root_files_match_exactly(self):
+        checker = runpy.run_path(str(candidate.ROOT / "tests/ios/package/check_package.py"))
+        manifest = "AdamE.Oahu.iOS.nuspec"
+        allowed = {manifest, "README.md", "icon.png", "[Content_Types].xml", "_rels/.rels",
+                   "lib/net11.0-ios/AdamE.Oahu.iOS.dll"}
+        extra = {"icon.png.bak", "icon.png/extra", "README.md.old", "[Content_Types].xml.bak", "lib.old/file"}
+        self.assertEqual(sorted(extra), checker["unexpected_files"](allowed | extra, manifest))
+
     def test_inventory_and_versions(self):
         expected = candidate.inventory(VERSION)
         self.assertEqual(9, len(expected))
