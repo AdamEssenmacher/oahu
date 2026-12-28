@@ -1,37 +1,15 @@
-using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using ReferenceApp;
+using static WinUITests.TextInput;
 
 namespace AdamE.Oahu.WinUI.Conformance;
 
 internal sealed partial class WindowCheck
 {
-    private enum InputMode { CheckFocus = -1, Insert, Compose }
-
-    [LibraryImport("OahuTestInput.dll", StringMarshalling = StringMarshalling.Utf16)]
-    private static partial int Input(string? value, InputMode mode);
-
-    private static void TypeText(string? text, bool composing = false)
-    {
-        int hr = Input(text, composing ? InputMode.Compose : InputMode.Insert);
-        Require(hr == 0, $"Text Services edit failed (0x{hr:X8})");
-    }
-
-    private static async Task Focus(TextBox box)
-    {
-        Require(box.Focus(FocusState.Programmatic), "editor focus");
-        // WinUI can report keyboard focus before Text Services has a document.
-        for (int i = 0; i < 100; i++)
-        {
-            await Task.Delay(16);
-            if (box.FocusState != FocusState.Unfocused && Input(box.Text, InputMode.CheckFocus) == 0) return;
-        }
-        throw new InvalidOperationException($"Text Services did not focus '{box.Text}'");
-    }
-
     private static async Task CheckEditing()
     {
+        CheckBindingLifetime();
         var window = new EditingWindow();
         var box = window.Editor;
         var loaded = WhenLoaded(box);
@@ -100,6 +78,27 @@ internal sealed partial class WindowCheck
         model.Title.Edit("closed");
         await Task.Yield();
         Require(box.Text == "From C#", "editor detached on close");
+    }
+
+    private static void CheckBindingLifetime()
+    {
+        var box = new TextBox();
+        var first = new EditableSource<string>("first");
+        var second = new EditableSource<string>("second");
+        var binding = OahuTextBox.Bind(box, first);
+        Require(box.Text == "first", "binding replay");
+        bool rejected = false;
+        try { using var duplicate = OahuTextBox.Bind(box, second); }
+        catch (InvalidOperationException) { rejected = true; }
+        Require(rejected && box.Text == "first", "duplicate binding");
+        binding.Dispose();
+        binding.Dispose();
+        box.Text = "detached";
+        Require(first.Current == "first", "detached input");
+        using var replacement = OahuTextBox.Bind(box, second);
+        Require(box.Text == "second" && !replacement.IsComposing, "replacement binding");
+        box.Text = "edited";
+        Require(first.Current == "first" && second.Current == "edited", "only the new target receives edits");
     }
 
     private static async Task CheckRecycling(EditingWindow window)

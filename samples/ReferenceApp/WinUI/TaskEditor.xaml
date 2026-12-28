@@ -5,8 +5,7 @@
     Title="Edit task" CloseButtonText="Close" PrimaryButtonText="Save"
     PrimaryButtonClick="Save" Closing="CheckDraft">
     <StackPanel Spacing="14" MinWidth="340">
-        <TextBox x:Name="Draft" Header="Title" TextChanging="ChangeTitle"
-                 TextCompositionStarted="StartComposition" TextCompositionEnded="EndComposition" />
+        <TextBox x:Name="Draft" Header="Title" TextChanging="DraftChanging" />
         <NumberBox x:Name="Minutes" Header="Minutes" Minimum="15" Maximum="480" SmallChange="15"
                    SpinButtonPlacementMode="Inline" ValueChanged="ChangeMinutes" />
         <CheckBox x:Name="FailNext" Content="Fail next save" />

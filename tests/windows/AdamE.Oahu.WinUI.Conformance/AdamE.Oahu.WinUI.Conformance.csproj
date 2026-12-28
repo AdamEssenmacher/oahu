@@ -20,6 +20,7 @@
         <PackageReference Include="Microsoft.WindowsAppSDK" />
         <PackageReference Include="Microsoft.Windows.SDK.BuildTools" />
         <ProjectReference Include="../../../src/windows/AdamE.Oahu.WinUI/AdamE.Oahu.WinUI.csproj" />
+        <Compile Include="../TextInput.cs" Link="TextInput.cs" />
         <Compile Include="../../../samples/ReferenceApp/Contracts/Counter.cs" Link="Contracts/Counter.cs" />
         <Compile Include="../../../samples/ReferenceApp/Shared/Examples/Counter.cs" Link="Shared/Counter.cs" />
         <Compile Include="../../../samples/ReferenceApp/Contracts/Editing.cs" Link="Contracts/Editing.cs" />

@@ -14,6 +14,18 @@ function Assert-WinUIBinary([string] $Path, [string] $Runtime) {
     }
 }
 
+function Build-TextInput([string] $output, [string] $Runtime) {
+    # Keep the Text Services fixture out of the app project and its normal publish.
+    Push-Location $output
+    try {
+        & "$PSScriptRoot/build-text-input.cmd" $Runtime
+        if ($LASTEXITCODE) { throw "Text input fixture build failed ($LASTEXITCODE)." }
+    } finally {
+        Pop-Location
+    }
+    Assert-WinUIBinary "$output/OahuTestInput.dll" $Runtime
+}
+
 function New-WinUIFeed([string] $repo, [string] $output, [string] $version) {
     $feed = Join-Path $output 'feed'
     New-Item -ItemType Directory -Path $feed | Out-Null

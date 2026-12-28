@@ -12,6 +12,10 @@ For several sources, use `OahuObservations.Attach(Bindings.Update, view => { vie
 Register each source in the callback. The group refreshes once at attachment and once for related
 changes in each host turn. Dispose the group when the view detaches.
 
+For a string editable, call `OahuTextBox.Bind(Draft, Model.DraftTitle)` after initializing the
+controls. Keep the returned attachment and dispose it when the view closes or the row is recycled.
+Use its `CompositionChanged` event and `IsComposing` property to pause Save during text composition.
+
 To set diagnostics, pass `OahuHostOptions` on the first call. By default, failures and faults
 go to the Windows debugger. A loop fault ends the process. Handle exceptions from direct
 calls to your view model in the calling code.

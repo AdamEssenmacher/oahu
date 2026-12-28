@@ -38,7 +38,7 @@ function Invoke-WindowCheck([string] $Build, [string] $Mode) {
             if ($code -eq 0 -or $message -cne "FAULT $expected observer") {
                 throw "$Build did not report the deliberate fault and terminate."
             }
-        } elseif ($code -ne 0 -or $message -cne "PASS $expected replay click delivery edit list events replace unload reload cancel close children trace cleanup text selection composition recycle") {
+        } elseif ($code -ne 0 -or $message -cne "PASS $expected replay click delivery edit list events replace unload reload cancel close children trace cleanup text binding selection composition recycle") {
             throw "$Build failed the conformance check."
         }
     } finally {
@@ -48,18 +48,9 @@ function Invoke-WindowCheck([string] $Build, [string] $Mode) {
 
 Push-Location $repo
 try {
-    # Keep the Text Services fixture out of the app project and its normal publish.
-    Push-Location $output
-    try {
-        & "$PSScriptRoot/build-text-input.cmd" $Runtime
-        if ($LASTEXITCODE) { throw "Text input fixture build failed ($LASTEXITCODE)." }
-    } finally {
-        Pop-Location
-    }
-
+    Build-TextInput $output $Runtime
     dotnet build $project -r $Runtime -c Debug -o "$output/Debug" -warnaserror
     if ($LASTEXITCODE) { throw "Debug build failed ($LASTEXITCODE)." }
-    Assert-WinUIBinary "$output/OahuTestInput.dll" $Runtime
     Assert-WinUIBinary "$output/Debug/$name.exe" $Runtime
     Copy-Item "$output/OahuTestInput.dll" "$output/Debug/"
     Invoke-WindowCheck Debug check

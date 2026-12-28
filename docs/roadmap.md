@@ -138,7 +138,7 @@ on both native Arm64 and native x64.
   attachment and once after related changes in a host turn. Deliver each event separately. Check
   disposal during delivery, replacement, setup failures and independent views. Use the helper in the
   planner and task editor, and skip the row join when only the storage label changes.
-- [ ] **38. Text editing.** Share the [tested editing behavior](../tests/windows/README.md#text-editing)
+- [x] **38. Text editing.** Share [OahuTextBox](../tests/windows/README.md#text-editing)
   between the conformance fields and the planner title. Attach a WinUI text box to an
   `IOahuEditable<string>` and expose composition status so the dialog can decide when to enable Save.
   Check refusal, transformation, selection, external changes during composition and recycled controls.

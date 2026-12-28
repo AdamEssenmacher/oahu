@@ -24,6 +24,6 @@
         <ProjectReference Include="../../core/AdamE.Oahu/AdamE.Oahu.csproj" PrivateAssets="contentfiles" />
         <Compile Include="../../hosts/OahuExceptionDescription.cs" Link="OahuExceptionDescription.cs" />
         <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
-        <PackageReference Include="Microsoft.WindowsAppSDK.InteractiveExperiences" />
+        <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" />
     </ItemGroup>
 </Project>

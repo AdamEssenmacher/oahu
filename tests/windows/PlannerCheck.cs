@@ -3,6 +3,7 @@ using AdamE.Oahu;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
+using WinUITests;
 
 namespace ReferenceApp.WinUI;
 
@@ -30,7 +31,7 @@ public partial class App
                 window.Close();
                 if (OahuScreens.OpenScreens.Count != 0) throw new InvalidOperationException("Leaked mounts.");
                 File.WriteAllText(result, $"PASS {BuildName} " + (restart
-                    ? "restart 120 editor reopen 180 detached favorite retry 135" : "fresh 180 completed moved 120 saved"));
+                    ? "restart 120 editor reopen 180 detached favorite composition retry 135" : "fresh 180 completed moved 120 saved"));
             }
             catch (Exception error)
             {
@@ -102,6 +103,7 @@ public sealed partial class PlannerWindow
         new ButtonAutomationPeer((Button)editor.FindName("Completion")).Invoke();
         await CheckAgenda(false);
         await Until(() => StorageLabel.Text == "Changes saved", "reopen saved");
+        var closedTitle = (TextBox)editor.FindName("Draft");
         editor.Hide();
         await Until(() => Editor == null, "closing editor");
         var refreshes = editor.Refreshes;
@@ -113,10 +115,39 @@ public sealed partial class PlannerWindow
         await Task.Yield();
         Require(detail.HasChanges.Current && detail.CanSave.Current && editor.Refreshes == refreshes,
             "closed editor received a draft change");
+        Require(closedTitle.Text == "Check the proof", "closed text box received a draft change");
         detail.Discard();
         await Task.Yield();
         Require(editor.Refreshes == refreshes, "closed editor received discard");
         await CheckFavorites();
+    }
+
+    private static async Task CheckComposition(TaskEditor editor)
+    {
+        var box = (TextBox)editor.FindName("Draft");
+        var title = editor.Model.DraftTitle;
+        await TextInput.Focus(box);
+        box.SelectAll();
+        TextInput.TypeText("marked", composing: true);
+        await Task.Yield();
+        Require(!editor.IsPrimaryButtonEnabled && box.Text == "marked" && title.Current == "Prepare beds",
+            "save blocked while the input method owns the title");
+        title.Edit("External title");
+        await Task.Yield();
+        Require(!editor.IsPrimaryButtonEnabled && box.Text == "marked", "external update left marked text intact");
+        TextInput.TypeText(null, composing: true);
+        await Task.Yield();
+        Require(editor.IsPrimaryButtonEnabled && box.Text == "External title" && title.Current == box.Text,
+            "external title won at commit and save resumed");
+
+        box.SelectAll();
+        TextInput.TypeText("Prepare beds", composing: true);
+        await Task.Yield();
+        Require(!editor.IsPrimaryButtonEnabled && title.Current == "External title", "second composition");
+        TextInput.TypeText(null, composing: true);
+        await Task.Yield();
+        Require(editor.IsPrimaryButtonEnabled && title.Current == "Prepare beds" && box.Text == title.Current,
+            "committed title ready to save");
     }
 
     private async Task CheckFavorites()
@@ -140,6 +171,7 @@ public sealed partial class PlannerWindow
         editor.ChangeDraft();
         await Until(() => editor.IsPrimaryButtonEnabled, "save enabled");
         Require(editor.Refreshes == 2, "one refresh for both edits and their derived states");
+        await CheckComposition(editor);
         editor.ClickSave();
         await Until(() => editor.PrimaryButtonText == "Retry" && editor.IsPrimaryButtonEnabled, "failed save");
         Require(editor.Model.DraftTitle.Current == "Prepare beds" && Rows[0].Task.Title == "Prepare the soil"

@@ -24,3 +24,8 @@ static AdamE.Oahu.OahuScreens.Mount<TContract>(TContract! viewModel) -> AdamE.Oa
 static AdamE.Oahu.OahuScreens.Mount<TContract>(TContract! viewModel, System.IDisposable! owned) -> AdamE.Oahu.OahuMount!
 static AdamE.Oahu.OahuScreens.OpenScreens.get -> System.Collections.Generic.IReadOnlyList<AdamE.Oahu.Hosting.OahuOpenScreen>!
 static AdamE.Oahu.OahuScreens.Resolve<TContract>(long id) -> AdamE.Oahu.OahuScreenLease<TContract!>?
+AdamE.Oahu.OahuTextBox
+AdamE.Oahu.OahuTextBox.CompositionChanged -> System.EventHandler?
+AdamE.Oahu.OahuTextBox.Dispose() -> void
+AdamE.Oahu.OahuTextBox.IsComposing.get -> bool
+static AdamE.Oahu.OahuTextBox.Bind(Microsoft.UI.Xaml.Controls.TextBox! box, AdamE.Oahu.IOahuEditable<string!>! source) -> AdamE.Oahu.OahuTextBox!

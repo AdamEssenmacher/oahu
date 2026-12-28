@@ -272,6 +272,28 @@ verifies this order by recording when the final title observer unsubscribes and 
 
 ## Text editing
 
+The [task editor](../../samples/ReferenceApp/WinUI/TaskEditor.xaml.cs) and the
+[conformance window](AdamE.Oahu.WinUI.Conformance/EditingWindow.xaml.cs) share
+[OahuTextBox](../../src/windows/AdamE.Oahu.WinUI/OahuTextBox.cs). Leave the text box's
+`Text` property unbound in XAML. After initializing the controls, attach the editable on the UI thread.
+
+```csharp
+var title = OahuTextBox.Bind(Draft, Model.DraftTitle);
+void UpdateSave() => IsPrimaryButtonEnabled = Model.CanSave.Current && !title.IsComposing;
+title.CompositionChanged += (_, _) => UpdateSave();
+var save = OahuObservations.Attach(UpdateSave, view => view.Observe(Model.CanSave));
+```
+
+The two notifications cover different changes. Starting composition disables Save even if the model
+has a valid draft. Ending composition reports the settled value before the dialog evaluates Save.
+The model can also change whether saving is allowed independently of text input.
+
+Dispose both attachments on the UI thread before discarding the draft or releasing its lease.
+Only one Oahu attachment can own a text box at a time. For a repeater, bind in `ElementPrepared`
+and dispose in `ElementClearing`, including when the next row would use the same text.
+
+### Try the editing checks
+
 Choose **Edit text**. The title and drafts use the reference app's [editing contract](../../samples/ReferenceApp/Contracts/Editing.cs)
 and [model](../../samples/ReferenceApp/Shared/Examples/Editing.cs). The policy applies to every field.
 
@@ -284,9 +306,8 @@ and [model](../../samples/ReferenceApp/Shared/Examples/Editing.cs). The policy a
    stay with its draft number.
 
 [EditingWindow.xaml](AdamE.Oahu.WinUI.Conformance/EditingWindow.xaml) uses compiled `x:Bind` for the
-model command, row source and labels. The [window code](AdamE.Oahu.WinUI.Conformance/EditingWindow.xaml.cs)
-handles `TextChanging` synchronously. After `Edit`, it reads `Current` immediately. Accepted text stays
-in place. For a correction the window writes the settled text under a guard and restores the selection.
+model command, row source and labels. The helper handles `TextChanging` synchronously. After `Edit`, it reads `Current` immediately. Accepted text stays
+in place. For a correction the helper writes the settled text under a guard and restores the selection.
 
 Each realized editor subscribes to its own title. When `ItemsRepeater` clears an element, the window
 removes that subscription and the event handlers. The next draft gets a new subscription on the same
@@ -324,7 +345,9 @@ For each build, the [check](PlannerCheck.cs) starts two processes sharing one fr
    editor uses the existing mount and reopen the task. Check that 180 minutes returns. Close
    the dialog, edit the still-mounted draft and verify the closed editor receives no updates.
    Switch to **Home**, search for a task and star it. Open it from **Favorites**, edit the title
-   and duration, simulate a failed save and retry. The Home total should change from 120 to 135
+   and duration, then compose a title through Windows Text Services. Save stays disabled while
+   composing. A concurrent model change wins at commit. Compose a second title, commit it, simulate
+   a failed save and retry. The Home total should change from 120 to 135
    minutes only after the retry succeeds. Studio should still show 180 minutes.
 
 Closing the planner must leave no open screens in either process.

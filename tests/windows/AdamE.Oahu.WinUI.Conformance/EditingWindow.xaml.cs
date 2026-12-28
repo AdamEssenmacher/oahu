@@ -16,7 +16,7 @@ public sealed partial class EditingWindow : Window
     internal int Proposals { get; private set; }
     internal ItemsRepeater List => Drafts;
     internal ScrollViewer Scroller => Scroll;
-    private readonly Dictionary<TextBox, Field> _fields = [];
+    private readonly Dictionary<TextBox, OahuTextBox> _fields = [];
 
     internal EditingWindow()
     {
@@ -30,9 +30,13 @@ public sealed partial class EditingWindow : Window
         Title = $"Oahu Text editing ({App.BuildName})";
         AppWindow.Resize(new SizeInt32(600, 560));
         Attach(TitleBox, Model.Title);
+        var status = OahuObservations.Attach(() => Status.Text = $"Model · {Model.Title.Current}",
+            view => view.Observe(Model.Title));
         Closed += (_, _) =>
         {
+            status.Dispose();
             Drafts.ElementPrepared -= PrepareRow;
+            Drafts.ElementClearing -= ClearRow;
             foreach (var box in _fields.Keys.ToArray()) Detach(box);
         };
     }
@@ -65,114 +69,23 @@ public sealed partial class EditingWindow : Window
         Detach(Box(args.Element));
 
     private void Attach(TextBox box, IOahuEditable<string> title) =>
-        _fields.Add(box, new Field(this, box, title));
+        _fields.Add(box, OahuTextBox.Bind(box, new CountedTitle(this, title)));
 
     private void Detach(TextBox box)
     {
         if (_fields.Remove(box, out var field)) field.Dispose();
     }
 
-    // One attachment per realized TextBox. Its source stays with the draft even if the list moves it.
-    private sealed class Field : IObserver<string>, IDisposable
+    // Count proposals at the contract boundary, including refusals that produce no notification.
+    private sealed class CountedTitle(EditingWindow window, IOahuEditable<string> title) : IOahuEditable<string>
     {
-        private readonly EditingWindow _window;
-        private readonly TextBox _box;
-        private readonly IOahuEditable<string> _title;
-        private readonly IDisposable _subscription;
-        private string? _compositionBase;
-        private bool _writing;
-        private int _start;
-        private int _length;
+        public string Current => title.Current;
+        public IDisposable Subscribe(IObserver<string> observer) => title.Subscribe(observer);
 
-        internal Field(EditingWindow window, TextBox box, IOahuEditable<string> title)
+        public void Edit(string value)
         {
-            _window = window;
-            _box = box;
-            _title = title;
-            _subscription = title.Subscribe(this);
-            box.Select(box.Text.Length, 0);
-            RememberSelection();
-            box.SelectionChanged += Selected;
-            box.TextChanging += Changing;
-            box.TextCompositionStarted += Started;
-            box.TextCompositionEnded += Ended;
+            window.Proposals++;
+            title.Edit(value);
         }
-
-        public void Dispose()
-        {
-            _subscription.Dispose();
-            _box.SelectionChanged -= Selected;
-            _box.TextChanging -= Changing;
-            _box.TextCompositionStarted -= Started;
-            _box.TextCompositionEnded -= Ended;
-        }
-
-        private void Selected(object sender, RoutedEventArgs args)
-        {
-            if (!_writing && _compositionBase == null && _box.Text == _title.Current)
-                RememberSelection();
-        }
-
-        private void RememberSelection() => (_start, _length) = (_box.SelectionStart, _box.SelectionLength);
-
-        private void Changing(TextBox sender, TextBoxTextChangingEventArgs args)
-        {
-            if (args.IsContentChanging && !_writing && _compositionBase == null)
-                Submit();
-        }
-
-        private void Started(TextBox sender, TextCompositionStartedEventArgs args)
-        {
-            RememberSelection();
-            _compositionBase = _title.Current;
-        }
-
-        private void Ended(TextBox sender, TextCompositionEndedEventArgs args)
-        {
-            var before = _compositionBase;
-            _compositionBase = null;
-            // Preserve an external replacement that arrived while the IME owned the text.
-            if (before == _title.Current) Submit();
-            else Show(_title.Current);
-        }
-
-        private void Submit()
-        {
-            var before = _title.Current;
-            if (_box.Text == before) return;
-            _window.Proposals++;
-            _title.Edit(_box.Text);
-            var settled = _title.Current;
-            // A refusal sends no notification. Restore the selection that the input replaced.
-            if (settled != before) RememberSelection();
-            Show(settled);
-        }
-
-        private void Show(string value)
-        {
-            if (_box.Text == value) return;
-            _writing = true;
-            try
-            {
-                _box.Text = value;
-                int start = Math.Min(_start, value.Length);
-                _box.Select(start, Math.Min(_length, value.Length - start));
-                RememberSelection();
-            }
-            finally { _writing = false; }
-        }
-
-        public void OnNext(string value)
-        {
-            if (_box == _window.TitleBox) _window.Status.Text = $"Model · {value}";
-            if (_compositionBase == null)
-            {
-                RememberSelection();
-                Show(_title.Current);
-            }
-        }
-
-        public void OnError(Exception error) => throw error;
-        public void OnCompleted() { }
     }
 }

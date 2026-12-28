@@ -18,6 +18,8 @@
         <PackageReference Include="AdamE.Oahu.WinUI" Version="$(OahuVersion)" />
         <ProjectReference Include="../Contracts/Contracts.csproj" />
         <ProjectReference Include="../Shared/Shared.csproj" />
+        <Compile Include="../../../tests/windows/TextInput.cs" Link="TextInput.cs"
+                 Condition="'$(CheckPlanner)' == 'true'" />
         <Compile Include="../../../tests/windows/PlannerCheck.cs" Link="PlannerCheck.cs"
                  Condition="'$(CheckPlanner)' == 'true'" />
     </ItemGroup>

@@ -15,6 +15,7 @@ Write-Output "Planner results: $output"
 function Test-Planner([string] $build) {
     $folder = Join-Path $output $build
     Assert-WinUIBinary "$folder/ReferenceApp.WinUI.exe" $Runtime
+    Copy-Item "$output/OahuTestInput.dll" $folder
     $name = if ($build -eq 'NativeAOT') { 'Native AOT' } else { 'Debug' }
     $fixture = [Guid]::NewGuid().ToString('N')
     $file = Join-Path $env:LOCALAPPDATA "Oahu/Planner/test-$fixture.json"
@@ -39,7 +40,7 @@ function Test-Planner([string] $build) {
             $message = [IO.File]::ReadAllText($result)
             Write-Output "$message (exit $code)"
             $expected = if ($phase -eq 'complete') { 'fresh 180 completed moved 120 saved' }
-                        else { 'restart 120 editor reopen 180 detached favorite retry 135' }
+                        else { 'restart 120 editor reopen 180 detached favorite composition retry 135' }
             if ($code -ne 0 -or $message -cne "PASS $name $expected") { throw "$build --$phase failed." }
             if (!(Test-Path $file)) { throw 'No planner on disk.' }
             Copy-Item $file "$output/$build-$phase.json"
@@ -53,6 +54,7 @@ function Test-Planner([string] $build) {
 Push-Location $repo
 try {
     New-WinUIFeed $repo $output $version
+    Build-TextInput $output $Runtime
     $settings = @("-p:OahuVersion=$version", "-p:RestoreConfigFile=$output/NuGet.config", '-warnaserror')
     dotnet build $project -r $Runtime -c Debug -o "$output/Debug" -p:CheckPlanner=true @settings
     if ($LASTEXITCODE) { throw 'Planner Debug build failed.' }

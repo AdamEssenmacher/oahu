@@ -7,8 +7,8 @@ namespace ReferenceApp.WinUI;
 public sealed partial class TaskEditor : ContentDialog, IDisposable
 {
     private readonly OahuObservations _observations;
-    private bool _composing;
-    private bool _writing;
+    private readonly OahuTextBox _title;
+    private bool _writingMinutes;
     private bool _confirmDiscard;
     internal bool DeleteRequested { get; private set; }
     internal int Refreshes { get; private set; }
@@ -22,16 +22,27 @@ public sealed partial class TaskEditor : ContentDialog, IDisposable
         InitializeComponent();
         Model.BeginEdit();
 
-        _observations = OahuObservations.Attach(Refresh, view =>
+        try
         {
-            view.Observe(Model.Completed);
-            view.Observe(Model.IsFavorite);
-            view.Observe(Model.DraftTitle);
-            view.Observe(Model.DraftMinutes);
-            view.Observe(Model.CanSave);
-            view.Observe(Model.Phase);
-            view.Observe(Model.HasChanges);
-        });
+            _title = OahuTextBox.Bind(Draft, Model.DraftTitle);
+            _title.CompositionChanged += (_, _) => UpdateSave();
+            _observations = OahuObservations.Attach(Refresh, view =>
+            {
+                view.Observe(Model.Completed);
+                view.Observe(Model.IsFavorite);
+                view.Observe(Model.DraftTitle);
+                view.Observe(Model.DraftMinutes);
+                view.Observe(Model.CanSave);
+                view.Observe(Model.Phase);
+                view.Observe(Model.HasChanges);
+            });
+        }
+        catch
+        {
+            _title?.Dispose();
+            Model.Discard();
+            throw;
+        }
     }
 
     private void Refresh()
@@ -39,7 +50,7 @@ public sealed partial class TaskEditor : ContentDialog, IDisposable
         Refreshes++;
         Bindings.Update();
         bool saving = Model.Phase.Current == EditPhase.Saving;
-        IsPrimaryButtonEnabled = Model.CanSave.Current && !_composing;
+        UpdateSave();
         IsEnabled = !saving;
         PrimaryButtonText = Model.Phase.Current == EditPhase.Failed ? "Retry" : "Save";
         Message.Text = Model.Phase.Current switch
@@ -49,45 +60,24 @@ public sealed partial class TaskEditor : ContentDialog, IDisposable
             _ when string.IsNullOrWhiteSpace(Model.DraftTitle.Current) => "Enter a title.",
             _ => Model.HasChanges.Current ? "Unsaved changes" : "No changes"
         };
-        _writing = true;
+        _writingMinutes = true;
         try
         {
-            if (!_composing && Draft.Text != Model.DraftTitle.Current) Draft.Text = Model.DraftTitle.Current;
             if (Minutes.Value != Model.DraftMinutes.Current) Minutes.Value = Model.DraftMinutes.Current;
         }
-        finally { _writing = false; }
+        finally { _writingMinutes = false; }
     }
 
-    private void StartComposition(TextBox sender, TextCompositionStartedEventArgs args)
-    {
-        _composing = true;
-        IsPrimaryButtonEnabled = false;
-    }
+    private void UpdateSave() => IsPrimaryButtonEnabled = Model.CanSave.Current && !_title.IsComposing;
 
-    private void EndComposition(TextBox sender, TextCompositionEndedEventArgs args)
+    private void DraftChanging(TextBox sender, TextBoxTextChangingEventArgs args)
     {
-        _composing = false;
-        SubmitTitle();
-        IsPrimaryButtonEnabled = Model.CanSave.Current;
-    }
-
-    private void ChangeTitle(TextBox sender, TextBoxTextChangingEventArgs args)
-    {
-        if (!_writing && !_composing && args.IsContentChanging) SubmitTitle();
-    }
-
-    private void SubmitTitle()
-    {
-        var title = Model.DraftTitle;
-        if (Draft.Text == title.Current) return;
-        title.Edit(Draft.Text);
-        if (Draft.Text != title.Current) Draft.Text = title.Current;
-        _confirmDiscard = false;
+        if (args.IsContentChanging) _confirmDiscard = false;
     }
 
     private void ChangeMinutes(NumberBox sender, NumberBoxValueChangedEventArgs args)
     {
-        if (_writing) return;
+        if (_writingMinutes) return;
         if (double.IsFinite(args.NewValue)) Model.DraftMinutes.Edit((int)args.NewValue);
         if (sender.Value != Model.DraftMinutes.Current) sender.Value = Model.DraftMinutes.Current;
         _confirmDiscard = false;
@@ -127,6 +117,7 @@ public sealed partial class TaskEditor : ContentDialog, IDisposable
 
     public void Dispose()
     {
+        _title.Dispose();
         _observations.Dispose();
         Model.Discard();
     }
