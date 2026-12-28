@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net11.0-windows10.0.26100.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <IsAotCompatible>true</IsAotCompatible>
+        <GenerateDocumentationFile>true</GenerateDocumentationFile>
+        <CsWinRTAotOptimizerEnabled>true</CsWinRTAotOptimizerEnabled>
+        <!-- Compile the host everywhere. Only Windows has makepri.exe for the resource index. -->
+        <EnableWindowsTargeting>true</EnableWindowsTargeting>
+        <AppxGeneratePriEnabled Condition="!$([MSBuild]::IsOSPlatform('Windows'))">false</AppxGeneratePriEnabled>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="../../core/AdamE.Oahu/AdamE.Oahu.csproj" />
+        <Compile Include="../../hosts/OahuExceptionDescription.cs" Link="OahuExceptionDescription.cs" />
+        <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
+        <PackageReference Include="Microsoft.WindowsAppSDK.InteractiveExperiences" />
+    </ItemGroup>
+</Project>
