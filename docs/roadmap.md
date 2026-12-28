@@ -142,10 +142,9 @@ on both native Arm64 and native x64.
   between the conformance fields and the planner title. Attach a WinUI text box to an
   `IOahuEditable<string>` and expose composition status so the dialog can decide when to enable Save.
   Check refusal, transformation, selection, external changes during composition and recycled controls.
-- [ ] **39. Keyed list presentation.** Evaluate a direct adapter from an Oahu keyed list to a WinUI
-  collection. Check movement, removal, selection by key and recycled editors. Compare with the
-  existing history and planner views. Add public API only if several views benefit. Keep joins,
-  filtering and scheduling in the app.
+- [x] **39. Keyed list presentation.** [Compare a direct adapter](../tests/windows/README.md#keyed-list-presentation)
+  with history, recycled draft editors and the planner. Keep the adapter in conformance tests.
+  Only history consumes one list directly. The planner owns its joins, order, filtering and refresh timing.
 - [ ] **40. Reference app and guide review.** Compare the resulting views with the ordinary WinUI
   implementation from milestone 36. Review cleanup, refresh counts, test coverage and public API.
   Show where each optional helper earns its place and how to adopt it one view at a time.

@@ -38,7 +38,7 @@ function Invoke-WindowCheck([string] $Build, [string] $Mode) {
             if ($code -eq 0 -or $message -cne "FAULT $expected observer") {
                 throw "$Build did not report the deliberate fault and terminate."
             }
-        } elseif ($code -ne 0 -or $message -cne "PASS $expected replay click delivery edit list events replace unload reload cancel close children trace cleanup text binding selection composition recycle") {
+        } elseif ($code -ne 0 -or $message -cne "PASS $expected replay click delivery edit list keyed-selection key-reuse events replace unload reload cancel close children trace cleanup text binding selection composition recycle") {
             throw "$Build failed the conformance check."
         }
     } finally {

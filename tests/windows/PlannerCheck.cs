@@ -31,7 +31,7 @@ public partial class App
                 window.Close();
                 if (OahuScreens.OpenScreens.Count != 0) throw new InvalidOperationException("Leaked mounts.");
                 File.WriteAllText(result, $"PASS {BuildName} " + (restart
-                    ? "restart 120 editor reopen 180 detached favorite composition retry 135" : "fresh 180 completed moved 120 saved"));
+                    ? "restart 120 editor reopen 180 detached filtered favorite composition retry 135" : "fresh 180 completed moved 120 saved"));
             }
             catch (Exception error)
             {
@@ -164,6 +164,11 @@ public sealed partial class PlannerWindow
         Sections.SelectedIndex = 2;
         Shell.UpdateLayout();
         Require(Rows.Count == 1 && Rows[0].Task.MountId == id, "favorite kept its task mount");
+        Search.Text = "no matching favorite";
+        await Until(() => Rows.Count == 0, "search hides the favorite");
+        Search.Text = "";
+        await Until(() => Rows.Count == 1 && Rows[0].Task.Key == "home-soil" && Rows[0].Task.MountId == id
+            && Tasks.TryGetElement(0) != null, "clearing search restores the same mounted task");
         new ButtonAutomationPeer(TitleAt(0)).Invoke();
         await Until(() => Editor?.IsLoaded == true, "favorite editor");
         var editor = Editor!;

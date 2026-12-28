@@ -201,6 +201,29 @@ The [app project](AdamE.Oahu.WinUI.Conformance/AdamE.Oahu.WinUI.Conformance.cspr
 in Debug but the published Arm64 app failed to set `ItemsSource` with `0x80070057`. The view needs
 no handwritten unsafe code or custom collection type.
 
+## Keyed list presentation
+
+**Keep the ordinary WinUI code.** Of the three views we tried, only history gets simpler with a
+direct adapter. [KeyedRows](AdamE.Oahu.WinUI.Conformance/KeyedRows.cs) stays in the conformance
+app. Revisit a package helper when a second view needs the same mapping and selection rules.
+
+- **History** displays every source row in source order. The [comparison](AdamE.Oahu.WinUI.Conformance/KeyedRowsCheck.cs)
+  feeds one source to two single-selection lists with the same compiled template. The adapter replaces
+  the view's operation switch and selection restoration. Each list owns its selection. Track the key
+  through moves and replacements, using ordinal equality. A remove or clear ends selection even if
+  the same key returns in that batch. Looking only at the final snapshot would miss that distinction.
+- **Drafts** already own their editor models. [The recycling check](AdamE.Oahu.WinUI.Conformance/EditingCheck.cs)
+  runs both ways. To use the adapter we had to introduce a keyed source and a lookup back to the live
+  drafts. We still had to remove and reinsert the same draft so the repeater prepares its editor
+  again. The view's existing remove and add does this directly.
+- **Planner** joins tasks and agenda entries by key. A section chooses the ordering and search can
+  hide a task without removing it from either source. Mirroring both lists would still leave that work
+  in the view. [The planner check](PlannerCheck.cs) hides a favorite, restores it with the same task
+  mount and opens its editor. Keep the grouped refresh over the two snapshots.
+
+Run `run-conformance.ps1` for history and drafts and `run-reference.ps1` for the planner, or run
+`run-release.ps1` for both apps in Debug and Native AOT.
+
 ## Group observations for a view
 
 The [planner](../../samples/ReferenceApp/WinUI/PlannerWindow.xaml.cs) uses one group for its window

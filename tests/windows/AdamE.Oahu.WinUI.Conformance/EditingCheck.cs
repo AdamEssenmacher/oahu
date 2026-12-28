@@ -78,6 +78,7 @@ internal sealed partial class WindowCheck
         model.Title.Edit("closed");
         await Task.Yield();
         Require(box.Text == "From C#", "editor detached on close");
+        await CheckKeyedEditors();
     }
 
     private static void CheckBindingLifetime()
@@ -101,7 +102,29 @@ internal sealed partial class WindowCheck
         Require(first.Current == "first" && second.Current == "edited", "only the new target receives edits");
     }
 
-    private static async Task CheckRecycling(EditingWindow window)
+    // A contract row can name a draft. The view still owns the live editor model for that key.
+    private sealed record DraftKey(string Key) : IOahuKeyed;
+
+    private static async Task CheckKeyedEditors()
+    {
+        var window = new EditingWindow();
+        try
+        {
+            var drafts = window.Rows.ToDictionary(row => row.Key);
+            var source = new KeyedListSource<DraftKey>();
+            source.Reconcile(window.Rows.Select(row => new DraftKey(row.Key)).ToArray());
+            using var attachment = KeyedRows.ForEditors(source, window.Rows, item => drafts[item.Key]);
+            var loaded = WhenLoaded(window.Editor);
+            window.Activate();
+            await loaded;
+            await Focus(window.Editor);
+            window.SelectPolicy(EditPolicy.Uppercase);
+            await CheckRecycling(window, source);
+        }
+        finally { window.Close(); }
+    }
+
+    private static async Task CheckRecycling(EditingWindow window, KeyedListSource<DraftKey>? source = null)
     {
         var rows = window.Rows;
         var list = window.List;
@@ -147,9 +170,11 @@ internal sealed partial class WindowCheck
         int index = rows.IndexOf(draft);
         var next = rows[index + 1];
         var untouched = next.Model.Title.Current;
-        window.MoveToEnd(draft);
+        if (source == null) window.MoveToEnd(draft);
+        else source.Apply((ListOp<DraftKey>[])[new ListOp<DraftKey>.Move(index, rows.Count - 1)]);
         await Task.Yield();
         list.UpdateLayout();
+        Require(ReferenceEquals(rows[^1], draft), "move keeps the same draft");
         Require(rows[index] == next && next.Model.Title.Current == untouched && draft.Model.Title.Current == "DRAFT"
             && old.Model.Title.Current == "From C#" && window.Proposals == edits + 1, "move preserves edit target");
         var replacement = EditingWindow.Box(list.TryGetElement(index));

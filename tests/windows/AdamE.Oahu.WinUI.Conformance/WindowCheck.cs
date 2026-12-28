@@ -41,6 +41,7 @@ internal sealed partial class WindowCheck(string result, bool fault)
                 await Task.Yield();
                 await CheckCounter(first.View);
                 await CheckHistory(first.View);
+                await CheckKeyedRows(first.View);
                 await CheckLifetime(first);
                 await CheckChildren();
                 await CheckEditing();
@@ -182,7 +183,7 @@ internal sealed partial class WindowCheck(string result, bool fault)
             && view.List.Items.Count == 2, "closed window detached");
         Require(second.View.Deliveries == 2 && second.View.Displayed == "43" && second.View.Notifications == 1
             && second.View.List.Items.Count == 3, "remaining window");
-        File.WriteAllText(result, $"PASS {App.BuildName} replay click delivery edit list events replace unload reload cancel close children trace cleanup text binding selection composition recycle");
+        File.WriteAllText(result, $"PASS {App.BuildName} replay click delivery edit list keyed-selection key-reuse events replace unload reload cancel close children trace cleanup text binding selection composition recycle");
         second.Close();
     }
 
