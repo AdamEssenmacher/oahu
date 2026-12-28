@@ -58,7 +58,8 @@ internal sealed partial class WindowCheck
             var source = new KeyedListSource<SavedCount>();
             var a = new SavedCount("é", 1);
             var b = new SavedCount("e\u0301", 2);
-            source.Reconcile([a, b]);
+            SavedCount[] initial = [a, b];
+            source.Reconcile(initial);
             using var next = KeyedRows.ForHistory(source, rows, list);
             list.SelectedIndex = 0;
             source.Apply((Change[])[new Change.Move(0, 1), new Change.Replace(1, a with { Value = 9 })]);
@@ -68,11 +69,11 @@ internal sealed partial class WindowCheck
                 && HasLabel(list.ContainerFromIndex(1), "9"), "ordinal key and rendered replacement");
             source.Apply((Change[])[new Change.Remove(1), new Change.Insert(0, a)]);
             await Task.Yield();
-            Require(list.SelectedIndex == -1 && rows.SequenceEqual([a, b]), "reused key starts unselected");
+            Require(list.SelectedIndex == -1 && rows.SequenceEqual(initial), "reused key starts unselected");
             list.SelectedIndex = 0;
             source.Apply((Change[])[new Change.Clear(), new Change.Insert(0, a)]);
             await Task.Yield();
-            Require(list.SelectedIndex == -1 && rows.SequenceEqual([a]), "clear retires selection before insert");
+            Require(list.SelectedIndex == -1 && rows.Count == 1 && rows[0] == a, "clear retires selection before insert");
         }
         finally { window.Close(); }
     }
