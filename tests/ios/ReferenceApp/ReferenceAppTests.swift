@@ -868,12 +868,13 @@ final class ReferenceAppTests: XCTestCase {
         // The sheet names an extension's cell after the app that holds it.
         let cell = app.cells["ReferenceApp"].firstMatch
         // The cell exists while the sheet still slides in, and a tap then does nothing. It is hittable once the sheet
-        // is in place.
-        XCTAssertTrue(cell.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        // is in place. The first share sheet a new simulator opens takes about ten times longer than the next ones,
+        // and on a slow machine the extension's own sheet can stay blank for more than 30 s while its process starts.
+        XCTAssertTrue(cell.wait(for: \.isHittable, toEqual: true, timeout: 60))
         cell.tap()
 
         let link = app.staticTexts["share.link"]
-        XCTAssertTrue(link.waitForExistence(timeout: 30))
+        XCTAssertTrue(link.waitForExistence(timeout: 90))
         XCTAssertTrue(link.wait(for: \.label, toEqual: "oahu-reference://task/studio-proof", timeout: 5))
 
         func shows(_ field: XCUIElement, _ text: String, line: UInt = #line) {
@@ -1006,7 +1007,14 @@ final class ReferenceAppTests: XCTestCase {
         // onMove. The hold at the target gives a slow app time to follow the drag first.
         handles.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             .press(forDuration: 0.5, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 2)
-        XCTAssertGreaterThan(proof.frame.minY, app.buttons["Update references"].frame.minY)
+        // The rows' frames are read one after the other, so while the list settles the first can be from before the
+        // move and the second from after it. Read both again until they agree on the new order.
+        let update = app.buttons["Update references"]
+        let deadline = ContinuousClock.now + .seconds(5)
+        while proof.frame.minY <= update.frame.minY, ContinuousClock.now < deadline {
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        XCTAssertGreaterThan(proof.frame.minY, update.frame.minY)
         app.buttons["Done"].tap()
 
         review.tap()
