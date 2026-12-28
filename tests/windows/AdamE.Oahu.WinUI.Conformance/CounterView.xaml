@@ -1,0 +1,55 @@
+<UserControl
+    x:Class="AdamE.Oahu.WinUI.Conformance.CounterView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:AdamE.Oahu.WinUI.Conformance">
+    <Grid Padding="24" ColumnSpacing="24">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
+            <TextBlock Text="Counter" HorizontalAlignment="Center" Style="{ThemeResource SubtitleTextBlockStyle}" />
+            <TextBlock x:Name="CountText" Text="{x:Bind Model.Counter.Count.Current}"
+                       HorizontalAlignment="Center" Style="{ThemeResource DisplayTextBlockStyle}"
+                       AutomationProperties.LiveSetting="Polite" />
+            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,12,0,0">
+                <Button x:Name="IncrementButton" Content="Increment" Click="IncrementClicked"
+                        Style="{ThemeResource AccentButtonStyle}" />
+                <Button x:Name="ResetButton" Content="Reset" Click="{x:Bind Model.Counter.Reset}" />
+            </StackPanel>
+        </StackPanel>
+        <Grid Grid.Column="1" RowSpacing="12" MinWidth="380">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <TextBlock Text="Saved counts" Style="{ThemeResource SubtitleTextBlockStyle}" />
+            <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="16">
+                <Button Content="Save count" Click="SaveClicked" IsEnabled="{x:Bind CanChange}" />
+                <CheckBox x:Name="LockBox" Content="Lock list" ToolTipService.ToolTip="Save a count before locking the list."
+                          Click="LockClicked"
+                          IsChecked="{x:Bind Model.Locked.Current}" />
+            </StackPanel>
+            <ListView x:Name="History" Grid.Row="2" ItemsSource="{x:Bind Rows}"
+                      AutomationProperties.Name="Saved counts" SelectionMode="Single">
+                <ListView.ItemTemplate>
+                    <DataTemplate x:DataType="local:SavedCount">
+                        <TextBlock Text="{x:Bind Value}" />
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+            <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="6">
+                <Button Content="Move to top" Click="MoveClicked" IsEnabled="{x:Bind CanChange}" />
+                <Button Content="Update" Click="UpdateClicked" IsEnabled="{x:Bind CanChange}" />
+                <Button Content="Remove" Click="RemoveClicked" IsEnabled="{x:Bind CanChange}" />
+                <Button Content="Clear" Click="{x:Bind Model.Clear}" IsEnabled="{x:Bind CanChange}" />
+            </StackPanel>
+            <TextBlock x:Name="Notice" Grid.Row="4" AutomationProperties.LiveSetting="Polite"
+                       Style="{ThemeResource CaptionTextBlockStyle}" />
+        </Grid>
+    </Grid>
+</UserControl>

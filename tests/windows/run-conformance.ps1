@@ -33,7 +33,7 @@ function Invoke-WindowCheck([string] $Build, [string] $Mode) {
             if ($code -eq 0 -or $message -cne "FAULT $expected observer") {
                 throw "$Build did not report the deliberate fault and terminate."
             }
-        } elseif ($code -ne 0 -or $message -cne "PASS $expected replay click delivery close") {
+        } elseif ($code -ne 0 -or $message -cne "PASS $expected replay click delivery edit list events replace unload reload cancel close") {
             throw "$Build failed the counter check."
         }
     } finally {
@@ -50,7 +50,7 @@ try {
 
     dotnet publish $project -c Release -o "$output/NativeAOT" -warnaserror
     if ($LASTEXITCODE) { throw "Native AOT publish failed ($LASTEXITCODE)." }
-    foreach ($file in @('App.xbf', 'MainWindow.xbf', "$name.pri")) {
+    foreach ($file in @('App.xbf', 'MainWindow.xbf', 'CounterView.xbf', "$name.pri")) {
         if (!(Test-Path -LiteralPath "$output/NativeAOT/$file" -PathType Leaf)) {
             throw "Native AOT publish omitted $file."
         }

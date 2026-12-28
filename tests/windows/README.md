@@ -78,8 +78,13 @@ index fails the publish check. Each process has 45 seconds to exit and must writ
 The runner checks the exit code and the exact result for both scenarios in each build.
 
 - **Counter.** A WinUI automation peer invokes **Increment**. Inside the click handler, the model has
-  reached 42 while the label still shows 41. The observer then updates the label to 42. A second window
-  observes the same model. After the first closes, only the second receives 43.
+  reached 42 while the label still shows 41. The observer then updates the label to 42.
+- **History.** The check toggles the lock on an empty list and a populated list, then unlocks it from
+  the model. Saving 42 twice must produce two events and two distinct rows. The check selects the
+  second, moves it, replaces its value, removes the other row and reads the rendered label before clearing.
+- **Lifetime.** The check replaces the model during a save, removes the control from the visual tree
+  and adds it back. It verifies replay, event counts and the target of **Reset**. It closes one of two
+  windows during another save. Only the remaining window receives the next count and save.
 - **Fault.** A count observer throws in a separate process. The fault handler writes the expected
   result only if it receives that same exception instance. The runner requires both that result and a
   nonzero exit code. An unrelated crash or a timeout fails the check.
@@ -91,3 +96,32 @@ from the printed directory. An SSH session alone cannot display the windows.
 To try either build by hand, run `AdamE.Oahu.WinUI.Conformance.exe` from its `Debug` or `NativeAOT`
 folder without arguments. The title identifies the build. **Increment** advances the count and **Reset**
 returns it to 41.
+
+**Save count** adds a row. Select it to move it to the top, replace it with the current count or
+remove it. **Lock list** prevents changes. The model refuses to lock an empty list.
+
+## What ordinary WinUI bindings cover
+
+[CounterView.xaml](AdamE.Oahu.WinUI.Conformance/CounterView.xaml) uses compiled `x:Bind` for the count,
+the lock, button availability, **Reset**, **Clear**, the list and its typed row template. The
+[code-behind](AdamE.Oahu.WinUI.Conformance/CounterView.xaml.cs) owns four subscriptions. Neither the
+reference counter nor the WinUI host needs a binding API.
+
+- **Values.** The XAML compiler rejected `Mode=OneWay` on the path to `Count.Current` with WMC1506.
+  Oahu states notify an `IObserver<T>`. WinUI cannot infer a property change from that subscription.
+  The view uses the default one-time binding and calls `Bindings.Update()` on delivery. This rereads
+  all bound values on this small control. It does not subscribe to each property automatically.
+- **Edits.** The checkbox proposes a value with `Edit` on click, then refreshes from `Current` even
+  if the model refused the proposal. Setting the checkbox from the model does not send another click.
+- **Rows.** An `ObservableCollection<SavedCount>` receives insert, move, replace, remove and clear
+  operations in order. In the Arm64 test, moving the selected row without restoring selection failed
+  the selection check. The view remembers the selected key across a batch and restores it afterwards.
+  Removing the selected row or clearing the list ends that selection.
+- **Events and lifetime.** Each save notification updates the notice once. Each attachment gets a
+  new cancellation token. On model replacement, unload or window close, the view unsubscribes before
+  cancelling pending work. Reloading replays the current state and rows. Past events stay in the past.
+
+The [app project](AdamE.Oahu.WinUI.Conformance/AdamE.Oahu.WinUI.Conformance.csproj) enables
+`AllowUnsafeBlocks` for C#/WinRT's generated collection code. Without it, the same collection worked
+in Debug but the published Arm64 app failed to set `ItemsSource` with `0x80070057`. The view needs
+no handwritten unsafe code or custom collection type.

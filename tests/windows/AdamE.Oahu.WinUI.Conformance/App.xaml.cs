@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using Microsoft.UI.Xaml;
-using ReferenceApp;
 
 namespace AdamE.Oahu.WinUI.Conformance;
 
@@ -24,9 +23,12 @@ public partial class App : Application
         if (check is null)
             OahuScreens.Initialize();
         else
+        {
             OahuScreens.Initialize(new OahuHostOptions { OnFault = check.OnFault });
+            UnhandledException += (_, e) => check.Fail(e.Exception);
+        }
 
-        _window = new MainWindow(new Counter());
+        _window = new MainWindow(new CounterSession());
         check?.Start(_window);
         _window.Activate();
     }
