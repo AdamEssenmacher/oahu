@@ -48,9 +48,14 @@ internal sealed record Evidence(string Restore, string? Reason, string[] Package
                 return Result(frameworks.Length == 0 ? "stale" : "ambiguous", "Expected one matching restored framework.");
             var framework = frameworks[0];
             var requested = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var explicitReferences = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (framework.Value.TryGetProperty("dependencies", out var direct))
                 foreach (var dependency in direct.EnumerateObject())
+                {
                     requested.Add(dependency.Name, dependency.Value.GetProperty("version").GetString()!);
+                    if (!dependency.Value.TryGetProperty("autoReferenced", out var auto) || !auto.GetBoolean())
+                        explicitReferences.Add(dependency.Name);
+                }
 
             var targets = new List<RestoreTarget>();
             var references = new HashSet<string>(StringComparer.Ordinal);
@@ -90,13 +95,15 @@ internal sealed record Evidence(string Restore, string? Reason, string[] Package
             if (targets.DistinctBy(t => t.Name, StringComparer.OrdinalIgnoreCase).Count() != targets.Count)
                 return Result("ambiguous", "Duplicate restore target.");
 
-            string? reason = null;
+            string? reason = explicitReferences.Except(host.PackageReferences, StringComparer.OrdinalIgnoreCase).Any()
+                ? "Restore includes a reference no longer declared by the project." : null;
             foreach (var (id, version) in host.RequestedPackages)
             {
                 if (!requested.TryGetValue(id, out var recorded) ||
-                    version.Length > 0 && (!VersionRange.TryParse(version, out var range) ||
-                    !VersionRange.TryParse(recorded, out var previous) || !range.Equals(previous)) ||
-                    targets.Any(t => !t.Libraries.ContainsKey(id)))
+                    !VersionRange.TryParse(recorded, out var previous) ||
+                    version.Length > 0 && (!VersionRange.TryParse(version, out var range) || !range.Equals(previous)) ||
+                    targets.Any(t => !t.Libraries.TryGetValue(id, out var library) ||
+                        !previous.Satisfies(NuGetVersion.Parse(library.Version))))
                 {
                     reason = $"Restore does not match the reference to {id} {version}.";
                     break;

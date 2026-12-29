@@ -18,6 +18,12 @@ internal sealed record VersionReport(Host Host, Evidence Evidence, PackageVersio
         var version = host.RuntimeVersion;
         var source = version is null ? "unknown" : "OahuAndroidVersion";
         bool available = Directory.Exists(folder);
+        if (host.Platform == "android" && folder is not null && version is not null)
+        {
+            bool HasArtifact(string name, string extension) =>
+                File.Exists(Path.Combine(folder, "com", "adamessenmacher", "oahu", name, version, $"{name}-{version}.{extension}"));
+            available = HasArtifact("oahu-runtime", "jar") && HasArtifact("oahu-compose", "aar");
+        }
         if (host.Platform == "ios" && folder is not null)
         {
             available = new[] { "OahuRuntime", "OahuSwiftUI" }.All(name =>
@@ -41,6 +47,8 @@ internal static class Versions
     {
         var targets = Inspection.Select(options, report).Select(VersionReport.Read).ToList();
         report.Data["targets"] = targets;
+        if (options.Check)
+            VersionChecks.Validate(targets, report);
         foreach (var target in targets)
         {
             var host = target.Host;
@@ -48,7 +56,7 @@ internal static class Versions
             report.Lines.Add($"{host.Project} ({host.Framework}, {host.Configuration})");
             report.Lines.Add($"  SDK {host.Sdk}  Minimum OS {host.MinimumOS ?? "unknown"}  OahuVersion {host.OahuVersion ?? "unset"}");
             report.Lines.Add($"  Restore {evidence.Restore}  {host.Assets}");
-            if (evidence.Restore != "present")
+            if (!options.Check && evidence.Restore != "present")
                 report.Warn("OAHUCLI005", $"Restore evidence is {evidence.Restore}. {evidence.Reason}", host.Project,
                     host.Framework, $"dotnet restore {Inspection.Quote(host.Project)}");
             foreach (var (id, version) in host.RequestedPackages.OrderBy(p => p.Key, StringComparer.Ordinal))
@@ -62,7 +70,7 @@ internal static class Versions
                 report.Lines.Add($"  Gradle     {native.State}  {native.Path}");
                 foreach (var (id, version) in native.Dependencies.OrderBy(d => d.Key, StringComparer.Ordinal))
                     report.Lines.Add($"    {id} {version}");
-                if (native.State != "present")
+                if (!options.Check && native.State != "present")
                     report.Warn("OAHUCLI030", $"Gradle evidence is {native.State}.", native.Path, host.Framework,
                         $"dotnet build {Inspection.Quote(host.Project)} -f {host.Framework} -c {host.Configuration}");
             }

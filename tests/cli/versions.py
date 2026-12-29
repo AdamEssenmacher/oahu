@@ -82,6 +82,27 @@ def check(root, cli):
     assert cli(app, "versions")["outcome"] == "warning" and assets.read_text() == "{"
     assets.write_bytes(original)
     print("PASS versions", flush=True)
+    for name, kind in (("oahu-runtime", "jar"), ("oahu-compose", "aar")):
+        artifact = app / "maven/com/adamessenmacher/oahu" / name / "1.0.0" / (name + "-1.0.0." + kind)
+        artifact.parent.mkdir(parents=True)
+        artifact.touch()
+    assert cli(app, "versions", "--check")["data"]["consistent"]
+    packages["AdamE.Oahu/2.0.0"] = packages.pop("AdamE.Oahu/1.0.0")
+    inspect()
+    bad = cli(app, "versions", "--check", exit_code=1)
+    assert not bad["data"]["consistent"] and any(d["code"] == "OAHUCLI007" for d in bad["diagnostics"])
+    packages["AdamE.Oahu/1.0.0"] = packages.pop("AdamE.Oahu/2.0.0")
+    packages["Xamarin.Foo/1.2.3.4"] = {"type": "package"}
+    packages["AdamE.Oahu.Android/1.0.0"]["dependencies"]["Xamarin.Foo"] = "1.2.3.4"
+    nuspec = cache / "xamarin.foo/1.2.3.4/xamarin.foo.nuspec"
+    nuspec.parent.mkdir(parents=True)
+    nuspec.write_text("<package><metadata><tags>artifact_versioned=a:b:1.2.3</tags></metadata></package>")
+    inspect()
+    cli(app, "versions", "--check")
+    write_pom(dependency.replace("1.2.3", "2.0"))
+    assert cli(app, "versions", "--check", exit_code=1)["diagnostics"][-1]["code"] == "OAHUCLI032"
+    write_pom(dependency)
+    print("PASS versions --check", flush=True)
 
 if __name__ == "__main__":
     def invoke(cwd, *args, exit_code=0):

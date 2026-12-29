@@ -57,6 +57,14 @@ dotnet tool run oahu versions --platform android --configuration Release --json
 
 The command reads the selected hosts without restoring, building or running Gradle. Each entry in `data.targets` includes the evaluated host and its requested packages, restore evidence, resolved OAHU packages with their target names and native runtime provenance. The Swift version comes from the restored iOS package only when the configured XCFramework folder matches it. A custom folder can have an unknown version. Android lists direct Maven dependencies from the last matching build. A warning flags incomplete evidence.
 
+### Check consistency after a build
+
+```sh
+dotnet tool run oahu versions --check --json
+```
+
+Run after building the selected configuration. This read-only check exits 1 for unusable restore evidence, missing or inconsistent OAHU packages across hosts or runtime identifiers, unverifiable native runtimes and unsupported deployment targets. It also requires current Gradle evidence for enabled Android screen modules. It compares direct Maven versions in the POM with the runtime and exact `artifact_versioned` tags on restored Xamarin binding packages. Unmapped third-party artifacts are outside the comparison. Use `data.consistent` and diagnostics for automation. OAHUCLI030 covers Gradle evidence, OAHUCLI031 deployment targets and OAHUCLI032 Android binding metadata or version conflicts.
+
 ## Generate native code
 
 Choose one host. Generation restores by default, builds the contract and preview inputs, then calls the project's own `OahuGenerateNative` target. This works before you implement the new host's screens.

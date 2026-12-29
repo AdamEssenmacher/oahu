@@ -38,6 +38,7 @@ internal sealed record Options(string Command, string? Project, string[] Platfor
             "[--framework <tfm>] [--configuration <name>] [--json]" +
             (command == "preview run" || gallery ? $" [--out <{output}>] [--appearance light|dark|both] [--device <name or UDID>] [--shutdown] [--no-restore]" : "") +
             (gallery ? "\n       oahu preview gallery --from <directory|previews.json> [--out <directory|file.html>] [--json]" : "") +
+            (command == "versions" ? " [--check]" : "") +
             (command == "generate" ? " [--check] [--no-restore]" : "");
     }
 
@@ -65,7 +66,7 @@ internal sealed record Options(string Command, string? Project, string[] Platfor
             }
             if (values.ContainsKey(key))
                 throw new Usage($"Repeated option {key}.");
-            if (key == "--json" || (run && key == "--all") ||
+            if (key == "--json" || (command == "versions" && key == "--check") || (run && key == "--all") ||
                 (render && key is "--shutdown" or "--no-restore") || (command == "generate" && key is "--check" or "--no-restore"))
                 values.Add(key, "");
             else if ((gallery && key == "--from") || (render && key is "--appearance" or "--out" or "--device") ||
