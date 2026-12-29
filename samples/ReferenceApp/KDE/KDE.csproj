@@ -1,5 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
-    <Import Project="../../../src/core/AdamE.Oahu/buildTransitive/AdamE.Oahu.props" />
     <PropertyGroup>
         <TargetFramework>net11.0</TargetFramework>
         <OutputType>Exe</OutputType>
@@ -10,8 +9,9 @@
         <OahuQtModule>OahuPlanner</OahuQtModule>
     </PropertyGroup>
     <ItemGroup>
+        <PackageReference Include="AdamE.Oahu.Qt" Version="$(OahuVersion)" />
+        <PackageReference Include="AdamE.Oahu.Build" Version="$(OahuVersion)" PrivateAssets="all" />
         <ProjectReference Include="../Contracts/Contracts.csproj" />
         <ProjectReference Include="../Shared/Shared.csproj" />
     </ItemGroup>
-    <Import Project="../../../tests/qt/RepositoryApp.targets" />
 </Project>

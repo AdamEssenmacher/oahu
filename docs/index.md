@@ -12,7 +12,9 @@ In the [reference app](../samples/ReferenceApp/README.md), complete a task in **
 
 The counter isolates the connection between a native control and C# state. Build it on [iOS](getting-started-ios.md) or [Android](getting-started-android.md), then [test it without a device](getting-started-testing.md). For editing, validation and cancellation, [pick an example in Explore](../samples/ReferenceApp/README.md#explore-one-technique).
 
-On Linux, [run the experimental KDE counter](../tests/qt/README.md) and compare the same QML backed by a native C++ model and by Oahu.
+On Linux, [build a Qt Quick counter from local packages](getting-started-qt.md).
+Then [run the planner on KDE](../samples/ReferenceApp/README.md#run-on-kde) or compare
+the [same QML backed by a native C++ model and by Oahu](../tests/qt/README.md#try-the-kde-counter).
 
 ## Understand how it fits together
 

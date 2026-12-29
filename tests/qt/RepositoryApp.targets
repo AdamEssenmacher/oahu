@@ -1,4 +1,8 @@
 <Project>
+    <PropertyGroup>
+        <OahuQtRuntimeDirectory>$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '../../src/qt/OahuQt'))</OahuQtRuntimeDirectory>
+    </PropertyGroup>
+    <Import Project="$(MSBuildThisFileDirectory)../../src/build/AdamE.Oahu.Build/buildTransitive/AdamE.Oahu.Build.props" />
     <!-- Use the same tool and runner as a packaged build, from project outputs in this checkout. -->
     <ItemGroup>
         <ProjectReference Include="$(MSBuildThisFileDirectory)../../src/qt/AdamE.Oahu.Qt/AdamE.Oahu.Qt.csproj" />

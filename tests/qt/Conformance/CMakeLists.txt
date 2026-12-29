@@ -3,7 +3,7 @@ project(OahuConformance LANGUAGES CXX)
 
 find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Qml Quick Test)
 qt_standard_project_setup(REQUIRES 6.8)
-add_subdirectory(../../../src/qt/OahuQt runtime)
+add_subdirectory("${OAHU_QT_RUNTIME}" runtime)
 
 set(model "${GENERATED}/SessionViewModel.h")
 qt_add_library(oahu-qt SHARED)

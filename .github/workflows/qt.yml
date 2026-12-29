@@ -11,8 +11,12 @@ permissions:
 
 jobs:
   conformance:
-    name: Qt wire, sessions, screens, editing, previews and KDE planner
-    runs-on: ubuntu-latest
+    name: Qt and KDE on ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     container: fedora:45
     timeout-minutes: 25
     env:
@@ -25,7 +29,8 @@ jobs:
       - name: Install the build tools and distribution Qt
         run: |
           dnf install -y git tar gzip findutils diffutils which libicu krb5-libs openssl-libs \
-            cmake ninja-build gcc-c++ clang zlib-ng-compat-devel qt6-qtbase-devel qt6-qtdeclarative-devel
+            cmake ninja-build gcc-c++ clang zlib-ng-compat-devel qt6-qtbase-devel qt6-qtdeclarative-devel \
+            google-noto-sans-fonts
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -38,7 +43,11 @@ jobs:
         run: bash tests/qt/editing.sh
       - name: Check incremental builds, native fixture previews and Native AOT publish
         run: bash tests/qt/build-preview.sh
-      - name: Install the KDE controls, icons and fonts
-        run: dnf install -y kf6-kirigami kf6-qqc2-desktop-style breeze-icon-theme google-noto-sans-fonts
+      - name: Build the packaged Qt Quick counter outside the checkout without KDE
+        run: bash tests/qt/package.sh
+      - name: Install the KDE controls and icons
+        run: dnf install -y kf6-kirigami kf6-qqc2-desktop-style breeze-icon-theme
       - name: Check the shared planner across restarts
-        run: bash tests/qt/planner.sh
+        run: |
+          bash tests/qt/planner.sh Debug
+          bash tests/qt/planner.sh Release

@@ -7,6 +7,16 @@ and the [reference planner](#try-the-kde-planner) use Kirigami and KDE's desktop
 The [host](../../src/qt/AdamE.Oahu.Qt) and its
 [native library](../../src/qt/OahuQt) use Qt.
 
+## Try the local packages
+
+Start with the [first Qt Quick screen](../../docs/getting-started-qt.md) for an
+independent app without KDE. From the repository root on Linux, run
+`bash tests/qt/package.sh` to pack and test it in Debug and Native AOT.
+To test an existing feed, run `bash tests/qt/package.sh /path/to/feed 0.0.0-local`
+with the matching version. The check uses a fresh cache, compares the three restored
+packages with the originals and runs the published app with only its own bridge.
+It also checks that omitting the generator gives a build error.
+
 ## Try the KDE counter
 
 From a terminal on a Linux desktop, use the matching Linux Arm64 or x64 .NET 11 SDK
@@ -108,7 +118,9 @@ editable values and keyed lists. Events stay silent and awaited calls finish imm
 
 Set `OahuQtProject` to the directory containing the app's `CMakeLists.txt` and
 `OahuQtModule` to the QML module URI. The generator owns `qt/generated` under the
-SDK intermediate directory. The build passes its absolute path to CMake as `GENERATED`.
+SDK intermediate directory. The build passes its absolute path to CMake as `GENERATED`
+and the directory of the runtime sources as `OAHU_QT_RUNTIME`. Use
+`add_subdirectory("${OAHU_QT_RUNTIME}" runtime)` in the top-level CMake project.
 The Ninja tree defaults to `qt/build` alongside it. If you set `OahuQtBuildDirectory`,
 use a separate directory for each project, configuration and runtime identifier.
 
@@ -340,11 +352,13 @@ Records and union fields are checked by the codec at runtime. The QML tools chec
 the generated properties, signals and method signatures up to the map boundary.
 A module name such as `App.Screens` has dot-separated parts, each beginning with an uppercase
 ASCII letter followed by ASCII letters, digits or underscores. Name collisions fail generation.
-The host has no published package. See the
-[remaining KDE milestones](../../docs/roadmap.md#kde-on-linux).
+The Qt package is a local preview candidate. See the
+[KDE roadmap](../../docs/roadmap.md#kde-on-linux).
 
 The desktop checks have run on Fedora KDE 45 Arm64 in UTM under Wayland with Qt 6.11.2,
 Kirigami 6.31, .NET SDK 11.0.101, CMake 4.3, Ninja 1.13 and Clang 23. The Alerts preview,
 live screen, mounted editor, counter and planner passed under Wayland with Qt 6.12.1.
 The offscreen conformance suite and planner checks ran in clean Fedora 45 Arm64
-containers with Qt 6.12.1. Linux x64 and the minimum Qt version still need verification.
+containers with Qt 6.12.1. The [packaged counter and planner](../../docs/getting-started-qt.md#tested-configurations)
+also ran offscreen on Ubuntu 26.04 x64 under emulation with Qt 6.10.2.
+Qt 6.8, the minimum version declared by CMake, remains unverified.

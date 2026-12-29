@@ -3,7 +3,7 @@ project(OahuPlanner LANGUAGES CXX)
 
 find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Qml Quick QuickControls2 Test)
 qt_standard_project_setup(REQUIRES 6.8)
-add_subdirectory(../../../src/qt/OahuQt runtime)
+add_subdirectory("${OAHU_QT_RUNTIME}" runtime)
 
 set(models Gallery TaskDetail Inbox Digest Counter Editing Controls Loads PasswordForm)
 foreach(name IN LISTS models)

@@ -3,7 +3,7 @@ project(OahuCounter LANGUAGES CXX)
 
 find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Qml Quick QuickControls2 Test)
 qt_standard_project_setup(REQUIRES 6.8)
-add_subdirectory(../../../src/qt/OahuQt runtime)
+add_subdirectory("${OAHU_QT_RUNTIME}" runtime)
 
 qt_add_library(oahu-qt SHARED)
 qt_add_qml_module(oahu-qt URI OahuCounter NO_PLUGIN

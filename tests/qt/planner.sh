@@ -17,17 +17,16 @@ app=samples/ReferenceApp/KDE
 work="$PWD/artifacts/qt/Planner"
 build="$work/$configuration"
 
-# Contracts and Shared consume the core package, just as in the mobile apps.
-# Use a checkout-specific prerelease version to avoid a stale 0.0.0-local
-# in the user's NuGet cache. The Qt host and generator build from source.
+# Keep the cached host, generator and core in sync after source edits.
 fingerprint=$(
     find Directory.Build.props Directory.Packages.props global.json src/core/AdamE.Oahu src/analyzers/AdamE.Oahu.Analyzers \
+        src/qt src/hosts src/build \
         \( -name bin -o -name obj \) -prune -o -type f -print0 |
         sort -z | xargs -0 sha256sum | sha256sum
 )
 version="0.0.0-kde-g${fingerprint:0:16}"
-dotnet pack src/core/AdamE.Oahu -c Release -o "$work/feed" -p:Version="$version"
-options=(-c "$configuration" -p:OahuVersion="$version" -p:Version="$version"
+bash tests/qt/pack.sh "$work/feed" "$version"
+options=(-c "$configuration" -p:OahuVersion="$version"
     -p:RestoreConfigFile="$PWD/$app/NuGet.config" -p:OahuQtBuildDirectory="$build")
 if [[ $configuration == Release ]]; then
     dotnet publish "$app" "${options[@]}" -o "$work/app"

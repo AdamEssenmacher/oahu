@@ -27,7 +27,9 @@ On Fedora 45 the desktop packages are `kf6-kirigami`, `kf6-qqc2-desktop-style` a
 bash tests/qt/planner.sh Debug --run
 ```
 
-The script packs the core locally and builds the Qt host and generator from this checkout.
+The script packs the core, the Qt host and the generator into a local NuGet feed.
+The [first screen guide](../../docs/getting-started-qt.md) explains how to consume
+those packages in your own project.
 The desktop app uses the original [Contracts](Contracts/Contracts.csproj) and
 [Shared](Shared/Shared.csproj) projects. It saves changes in
 `$XDG_DATA_HOME/oahu/planner/planner.json`, normally `~/.local/share/oahu/planner/planner.json`.

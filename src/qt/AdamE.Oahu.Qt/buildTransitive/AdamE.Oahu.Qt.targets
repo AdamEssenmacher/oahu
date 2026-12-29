@@ -1,4 +1,16 @@
 <Project>
+    <PropertyGroup>
+        <OahuQtRuntimeDirectory Condition="'$(OahuQtRuntimeDirectory)' == ''">$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', 'OahuQt'))</OahuQtRuntimeDirectory>
+    </PropertyGroup>
+
+    <Target Name="_OahuCheckQtPackages" BeforeTargets="PrepareForBuild"
+            Condition="'$(OahuQtProject)' != '' and '$(DesignTimeBuild)' != 'true'">
+        <Error Condition="'$(OahuNativeToolPath)' == ''"
+               Text="Add a direct PackageReference to AdamE.Oahu.Build at the same version as AdamE.Oahu.Qt to generate the QML models." />
+        <Error Condition="!Exists('$(OahuQtRuntimeDirectory)/CMakeLists.txt')"
+               Text="The Oahu Qt runtime is missing from $(OahuQtRuntimeDirectory). Restore AdamE.Oahu.Qt or check OahuQtRuntimeDirectory." />
+    </Target>
+
     <!-- Build one QML module for the current Linux host. Each SDK intermediate folder owns
          its generated headers and CMake cache. CMake and Ninja decide which objects changed. -->
     <Target Name="_OahuQtLanguage" BeforeTargets="_OahuNativeFolders;_OahuResolveReferences"
@@ -20,7 +32,7 @@
         <PropertyGroup>
             <_OahuQtPreviews>OFF</_OahuQtPreviews>
             <_OahuQtPreviews Condition="'$(Configuration)' == 'Debug' and '@(_OahuPreviewCapture)' != ''">ON</_OahuQtPreviews>
-            <_OahuQtEnvironment>OAHU_PREVIEWS=$(_OahuQtPreviews);OAHU_PROJECT=$([MSBuild]::Escape('$(OahuQtProject)'));OAHU_BUILD=$([MSBuild]::Escape('$(OahuQtBuildDirectory)'));OAHU_GENERATED=$([MSBuild]::Escape('$(_OahuQtGenerated)'));OAHU_CONFIGURATION=$([MSBuild]::Escape('$(Configuration)'))</_OahuQtEnvironment>
+            <_OahuQtEnvironment>OAHU_PREVIEWS=$(_OahuQtPreviews);OAHU_PROJECT=$([MSBuild]::Escape('$(OahuQtProject)'));OAHU_BUILD=$([MSBuild]::Escape('$(OahuQtBuildDirectory)'));OAHU_GENERATED=$([MSBuild]::Escape('$(_OahuQtGenerated)'));OAHU_CONFIGURATION=$([MSBuild]::Escape('$(Configuration)'));OAHU_RUNTIME=$([MSBuild]::Escape('$(OahuQtRuntimeDirectory)'))</_OahuQtEnvironment>
         </PropertyGroup>
         <!-- Reconfiguring on every build rewrites the QML resources. Ninja already watches
              CMakeLists.txt. Rerun configuration explicitly when its command inputs change. -->
@@ -34,7 +46,7 @@
     <Target Name="_OahuConfigureQt" DependsOnTargets="_OahuPrepareQt"
             Inputs="$(OahuQtBuildDirectory)/oahu-config.txt;$(MSBuildThisFileFullPath)"
             Outputs="$(OahuQtBuildDirectory)/oahu-configured">
-        <Exec Command="cmake -G Ninja -S &quot;$OAHU_PROJECT&quot; -B &quot;$OAHU_BUILD&quot; -DOAHU_QT_PREVIEWS:BOOL=$OAHU_PREVIEWS -DGENERATED=&quot;$OAHU_GENERATED&quot; -DCMAKE_BUILD_TYPE=&quot;$OAHU_CONFIGURATION&quot;"
+        <Exec Command="cmake -G Ninja -S &quot;$OAHU_PROJECT&quot; -B &quot;$OAHU_BUILD&quot; -DOAHU_QT_RUNTIME:PATH=&quot;$OAHU_RUNTIME&quot; -DOAHU_QT_PREVIEWS:BOOL=$OAHU_PREVIEWS -DGENERATED=&quot;$OAHU_GENERATED&quot; -DCMAKE_BUILD_TYPE=&quot;$OAHU_CONFIGURATION&quot;"
               EnvironmentVariables="$(_OahuQtEnvironment)" />
         <Touch Files="$(OahuQtBuildDirectory)/oahu-configured" AlwaysCreate="true" />
     </Target>

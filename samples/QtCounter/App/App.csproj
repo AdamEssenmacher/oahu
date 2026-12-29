@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <Nullable>enable</Nullable>
+        <OutputType>Exe</OutputType>
+        <PublishAot Condition="'$(Configuration)' == 'Release'">true</PublishAot>
+        <OahuQtProject>.</OahuQtProject>
+        <OahuQtModule>FirstScreen</OahuQtModule>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="../Shared/Shared.csproj" />
+        <PackageReference Include="AdamE.Oahu.Qt" />
+        <PackageReference Include="AdamE.Oahu.Build" PrivateAssets="all" />
+    </ItemGroup>
+</Project>

@@ -163,10 +163,23 @@ landed on `kde`. Milestones 19–40 cover macOS, Blazor and Windows on their own
   the move and the saved total on two relaunches. They also exercise editing, deletion
   and undo, the inbox and recovery with a backup of the damaged file.
 
-- [ ] **47. Package and guide.** Build a first screen outside the checkout from the packed
+- [x] **47. Package and guide.** Build a first screen outside the checkout from the packed
   packages. Run it with Qt Quick alone and run the Kirigami app on Plasma. Check Debug and
   Native AOT on Linux Arm64 and x64. Document the tested Qt versions, QML imports and
   deployment dependencies before proposing a preview release.
+
+  The [first screen guide](getting-started-qt.md) uses the local core, build and Qt
+  packages. The [isolated counter check](../tests/qt/package.sh) and the
+  [Kirigami planner](../samples/ReferenceApp/README.md#run-on-kde) passed in Debug
+  and Native AOT on Fedora 45 Arm64 with Qt 6.12.1 and Ubuntu 26.04 x64 with Qt 6.10.2.
+  The Arm64 planner ran on Plasma Wayland. The x64 tests ran offscreen under Docker
+  emulation. The [Qt workflow](../.github/workflows/qt.yml) requests runners for
+  both architectures.
+
+  **Preview proposal.** Keep the first Qt preview opt-in for Linux Arm64 and x64.
+  Ship the C++ runtime sources with the host so apps build against their system Qt.
+  Confirm the native CI results and choose the minimum supported Qt version before including
+  the host in a public release. The existing mobile release feed is unchanged.
 
 ## Building and diagnosing an app's screens
 

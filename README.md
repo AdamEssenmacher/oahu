@@ -4,7 +4,9 @@
 
 > **Status** Oahu is in preview, and its APIs can still change. The current targets are .NET 11, iOS 17+, and Android 9+ (API 28). [Follow the roadmap](https://github.com/AdamEssenmacher/oahu/blob/main/docs/roadmap.md).
 
-**KDE on Linux** · On this branch, [open the reference planner](samples/ReferenceApp/README.md#run-on-kde)
+**Qt on Linux** · [Build a first Qt Quick screen](docs/getting-started-qt.md) outside
+the checkout from local NuGet packages. The experimental host supports Linux Arm64
+and x64 with or without KDE. [Open the KDE reference planner](samples/ReferenceApp/README.md#run-on-kde)
 with `bash tests/qt/planner.sh Debug --run`. Complete a task in Agenda, restart the app and
 reopen the task in its editor. The planner uses the same C# projects as the mobile apps.
 For a smaller example, [run the experimental Kirigami counter](tests/qt/README.md)

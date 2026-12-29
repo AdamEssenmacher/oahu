@@ -14,7 +14,7 @@ for package in sorted(Path(sys.argv[1]).glob("*.nupkg")):
         package_id = nuspec.findtext("{*}metadata/{*}id")
         missing_ids.discard(package_id)
         # Restore ignores a dependency's exclude today, so only the manifest shows the core's assets held back.
-        if package_id == "AdamE.Oahu.Testing":
+        if package_id in ("AdamE.Oahu.Testing", "AdamE.Oahu.Qt"):
             core = nuspec.findall(".//{*}dependencies//{*}dependency[@id='AdamE.Oahu']")
             if not core:
                 errors.append(f"No AdamE.Oahu dependency in {package.name}")
@@ -23,7 +23,20 @@ for package in sorted(Path(sys.argv[1]).glob("*.nupkg")):
                     errors.append(
                         f"The AdamE.Oahu dependency in {package.name} restricts its assets "
                         f"(include={dependency.get('include')!r}, exclude={dependency.get('exclude')!r}), "
-                        "so a test project may lose the core's analyzer, generator and build props")
+                        "so a consumer may lose the core's analyzer, generator and build props")
+        # The Qt host carries source for both Linux architectures. Its consumer builds
+        # the bridge against the installed Qt. Mobile-only feeds need no Qt package.
+        if package_id == "AdamE.Oahu.Qt":
+            names = archive.namelist()
+            runtime = ["CMakeLists.txt", "application.cpp", "oahu-qt.h", "preview.h"]
+            for unit in ["keyedlist", "model", "mount", "textbinding", "wire"]:
+                runtime.extend([unit + ".h", unit + ".cpp"])
+            for name in ["lib/net11.0/AdamE.Oahu.Qt.dll", "lib/net11.0/AdamE.Oahu.Qt.xml",
+                         "buildTransitive/AdamE.Oahu.Qt.targets", *("OahuQt/" + path for path in runtime)]:
+                if name not in names:
+                    errors.append(f"Missing {name} in {package.name}")
+            if any(name.endswith((".o", ".so", ".a")) for name in names):
+                errors.append(f"Compiled native code in {package.name}")
         if package_id == "AdamE.Oahu" and "analyzers/dotnet/cs/AdamE.Oahu.Analyzers.dll" not in archive.namelist():
             errors.append(f"No contract analyzer in {package.name}")
         if package_id == "AdamE.Oahu" and "buildTransitive/AdamE.Oahu.props" not in archive.namelist():

@@ -5,10 +5,19 @@
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <IsAotCompatible>true</IsAotCompatible>
         <GenerateDocumentationFile>true</GenerateDocumentationFile>
+        <IsPackable>true</IsPackable>
+        <PackageId>AdamE.Oahu.Qt</PackageId>
+        <Description>Experimental Oahu host for Qt Quick on Linux. Includes the .NET host, MSBuild targets and C++ runtime sources to build against the application's Qt installation.</Description>
+        <PackageTags>oahu;mvvm;dotnet;linux;qt;qml;kde</PackageTags>
     </PropertyGroup>
     <ItemGroup>
-        <ProjectReference Include="../../core/AdamE.Oahu/AdamE.Oahu.csproj" />
+        <ProjectReference Include="../../core/AdamE.Oahu/AdamE.Oahu.csproj" PrivateAssets="contentfiles" />
         <Compile Include="../../hosts/OahuExceptionDescription.cs" Link="OahuExceptionDescription.cs" />
         <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
+    </ItemGroup>
+    <!-- Compile against the consumer's own Qt headers and libraries on either Linux architecture. -->
+    <ItemGroup>
+        <None Update="buildTransitive/AdamE.Oahu.Qt.targets" Pack="true" PackagePath="buildTransitive/AdamE.Oahu.Qt.targets" />
+        <None Include="../OahuQt/CMakeLists.txt;../OahuQt/*.cpp;../OahuQt/*.h" Pack="true" PackagePath="OahuQt/" />
     </ItemGroup>
 </Project>
