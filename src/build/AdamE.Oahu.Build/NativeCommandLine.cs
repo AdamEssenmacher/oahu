@@ -48,9 +48,10 @@ namespace AdamE.Oahu.Build;
 internal static class NativeCommandLine
 {
     /// <summary>The command line's form, as a message gives it.</summary>
-    internal const string Usage =
-        "AdamE.Oahu.Build --assembly <path>... [--reference <path>...] [--previews <capture.json>...] [--swift-out <dir> --swift-module <Name>] " +
-        "[--kotlin-out <dir> --kotlin-package <a.b.c> [--kotlin-previews-out <dir>]] [--check] [@file.rsp]";
+    internal const string Usage = "AdamE.Oahu.Build " + Inputs + "[--swift-out <dir> --swift-module <Name>] " + KotlinAndChecks;
+    internal const string CliArguments = Inputs + "[--swift-out <dir> [--swift-module <Name>]] " + KotlinAndChecks;
+    private const string Inputs = "--assembly <path>... [--reference <path>...] [--previews <capture.json>...] ";
+    private const string KotlinAndChecks = "[--kotlin-out <dir> --kotlin-package <a.b.c> [--kotlin-previews-out <dir>]] [--check] [@file.rsp]";
 
     // Each language's folder option and name option, and the emitter option its name is.
     private static readonly (string Language, string Out, string Name, string Option)[] Languages =

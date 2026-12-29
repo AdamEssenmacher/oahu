@@ -20,6 +20,8 @@ dotnet tool run oahu -- --help
 
 After checking out a solution with a committed manifest, use `dotnet tool restore` with access to the same package source. For a tool installed on PATH, replace `dotnet tool run oahu` with `oahu` in the examples.
 
+Run \`dotnet tool run oahu help <command>\` for options, platform restrictions and an example. Both \`help preview run\` and \`preview run --help\` describe the same command. For assembly generation use \`help generate native\`.
+
 ## Plan adoption in an existing application
 
 ```sh

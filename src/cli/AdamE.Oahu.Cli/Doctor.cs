@@ -45,8 +45,6 @@ internal static class Doctor
         var results = new List<object>();
         report.Data["targets"] = results;
         var selected = options.Platforms.SingleOrDefault();
-        if (selected is not (null or "android" or "ios"))
-            throw new Usage("Choose --platform ios or --platform android.");
         if (options.Project is null && selected is not null && options.Framework is null &&
             !Directory.EnumerateFiles(".").Any(p => Path.GetExtension(p).ToLowerInvariant() is ".csproj" or ".sln" or ".slnx"))
         {

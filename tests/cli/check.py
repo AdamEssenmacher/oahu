@@ -275,7 +275,21 @@ with tempfile.TemporaryDirectory(prefix="oahu cli ") as tmp:
     run(root, "dotnet", "tool", "install", "AdamE.Oahu.Cli", "--tool-path", root / "tools",
         "--source", package, "--version", "0.1.0-cli.1")
     TOOL = root / "tools" / ("oahu.exe" if os.name == "nt" else "oahu")
-    assert "Usage: oahu" in run(root, TOOL, "--help")
+    overview = run(root, TOOL, "--help")
+    assert "Usage: oahu" in overview
+    for name in ("init", "doctor", "inspect", "versions", "generate", "generate native",
+                 "preview list", "preview run", "preview gallery"):
+        topic = name.split()
+        help_text = run(root, TOOL, *topic, "--help")
+        assert name in overview and "Example: oahu " + name in help_text and "--json" in help_text
+        assert run(root, TOOL, "help", *topic) == help_text
+    assert "--configuration" not in run(root, TOOL, "init", "--help")
+    for invalid in (("init", "--configuration", "Debug", "--platform", "ios"),
+                    ("versions", "--align-android", "--platform", "ios"),
+                    ("preview", "run", "--platform", "android", "--all", "--shutdown"),
+                    ("inspect", "--device", "A"), ("generate", "--dry-run"), ("doctor", "--check")):
+        cli(root, *invalid, exit_code=2)
+    print("PASS command help, examples and option rules", flush=True)
     assert cli(root, "--version")["data"]["version"] == "0.1.0-cli.1"
     assert cli(root, "unknown", exit_code=2)["diagnostics"][0]["code"] == "OAHUCLI022"
 
