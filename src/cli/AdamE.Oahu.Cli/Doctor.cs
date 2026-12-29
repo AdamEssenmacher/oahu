@@ -75,6 +75,8 @@ internal static class Doctor
                 ProjectChecks(health, host);
             if (platform == "android")
                 Android.Check(health);
+            if (platform == "ios")
+                Apple.Check(health);
             results.Add(new
             {
                 platform, project = host?.Project, framework = host?.Framework,
