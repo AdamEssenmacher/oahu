@@ -23,6 +23,23 @@ internal static class Guidance
         $"dotnet tool run oahu {command} --project {Inspection.Quote(host.Project)}" +
         $" --framework {Inspection.Quote(host.Framework)} --configuration {Inspection.Quote(host.Configuration)}";
 
+    internal static string? Adoption(Host host)
+    {
+        if (!host.Application || !host.Enabled || host.Modules.Length != 0 ||
+            host.PackageReferences.Contains("AdamE.Oahu.Build", StringComparer.OrdinalIgnoreCase))
+            return null;
+        var version = NuGet.Versioning.NuGetVersion.TryParse(host.OahuVersion, out _)
+            ? "" : OperatingSystem.IsWindows() ? " --version \"$env:OAHU_VERSION\"" : " --version \"$OAHU_VERSION\"";
+        return $"dotnet tool run oahu init --project {Inspection.Quote(host.Project)} --framework {Inspection.Quote(host.Framework)}" +
+            $" --platform {host.Platform}{version} --dry-run";
+    }
+
+    internal static string Build(Host host) =>
+        $"dotnet build {Inspection.Quote(host.Project)} -f {Inspection.Quote(host.Framework)} -c {Inspection.Quote(host.Configuration)}";
+
+    internal static string Why(Host host, string id) =>
+        $"{ForHost("versions", host)} --why {Inspection.Quote(id)}";
+
     internal static string Restore(Host host) =>
         $"dotnet restore {Inspection.Quote(host.Project)} {Inspection.Quote("-p:Configuration=" + host.Configuration)}";
 
@@ -52,6 +69,14 @@ internal static class Guidance
             _ when advice is not null => Restore(host) + " --verbosity detailed",
             _ => null
         };
+        if (code is "NU1605" or "NU1107")
+        {
+            var package = Regex.Match(line, @"(?:package downgrade:|conflict detected for)\s+([A-Za-z0-9_][A-Za-z0-9_.-]*)",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant).Groups[1].Value.TrimEnd('.');
+            if (package.Length > 0 && Evidence.Read(host) is { Restore: "present" } evidence &&
+                evidence.Graphs.Any(g => g.Libraries.TryGetValue(package, out var item) && item.Type == "package"))
+                fix = Why(host, package);
+        }
         var message = advice is null ? line : $"{line}\n{advice}";
         if (match.Groups[1].Value == "warning")
         {

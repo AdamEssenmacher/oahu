@@ -12,6 +12,8 @@ internal sealed record Host(string Project, string Framework, string Platform, s
     string[] PackageReferences, string? AndroidSdk, string? JavaSdk, string? RecommendedXcode, string Assets, string Work, Dictionary<string, string> RequestedPackages,
     string[] IgnoredBindings)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool Application { get; init; }
     public string DirectoryName => Path.GetDirectoryName(Project)!;
     public string CaptureFolder => Path.Combine(Work, "previews");
     public string NativeOutput => Path.Combine(Work, Platform == "ios" ? "swift/xcodebuild.log" : "gradle/module.aar");
@@ -98,10 +100,7 @@ internal static class Inspection
         void Add(string file, JsonElement evaluation)
         {
             var host = ReadHost(file, options.Configuration, evaluation, projects.FromSolution && options.Command != "init");
-            var properties = evaluation.GetProperty("Properties");
-            // The Android SDK changes OutputType to Library even for executable apps.
-            if (options.Command == "init" && properties.GetProperty("OutputType").GetString() is not ("Exe" or "WinExe") &&
-                !string.Equals(properties.GetProperty("AndroidApplication").GetString(), "true", StringComparison.OrdinalIgnoreCase))
+            if (options.Command == "init" && host?.Application != true)
                 return;
             if (host is not null && (options.Platforms.Length == 0 || options.Platforms.Contains(host.Platform)) &&
                 (options.Framework is null || host.Framework.Equals(options.Framework, StringComparison.OrdinalIgnoreCase)))
@@ -184,6 +183,11 @@ internal static class Inspection
             ios ? null : Prop("OahuAndroidVersion"), inputs, Enabled(ios ? "OahuSwift" : "OahuKotlin"),
             Enabled("OahuPreviews"), references, modules, packages, Prop("AndroidSdkDirectory"), Prop("JavaSdkDirectory"), Prop("RecommendedXcodeVersion"),
             Full(Prop("ProjectAssetsFile") ?? "obj/project.assets.json"), Full(Path.Combine(Prop("IntermediateOutputPath") ?? "obj", "oahu")), requested,
-            Items("OahuIgnoreAndroidDependencyVersion").Select(i => Value(i, "Identity")).ToArray());
+            Items("OahuIgnoreAndroidDependencyVersion").Select(i => Value(i, "Identity")).ToArray())
+        {
+            // Android's SDK can report Library even for executable apps.
+            Application = Prop("OutputType") is "Exe" or "WinExe" ||
+                string.Equals(Prop("AndroidApplication"), "true", StringComparison.OrdinalIgnoreCase)
+        };
     }
 }

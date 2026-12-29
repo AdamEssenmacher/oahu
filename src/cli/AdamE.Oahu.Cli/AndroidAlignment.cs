@@ -52,7 +52,7 @@ internal static class AndroidAlignment
             if (evidence.Restore != "present")
             {
                 report.Error("OAHUCLI005", $"Restore evidence is {evidence.Restore}. {evidence.Reason}", host.Project,
-                    host.Framework, $"dotnet restore {Inspection.Quote(host.Project)}");
+                    host.Framework, Guidance.Restore(host));
                 continue;
             }
             var bindings = Bindings.Read(evidence, host.IgnoredBindings);

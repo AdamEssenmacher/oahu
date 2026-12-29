@@ -22,7 +22,7 @@ internal static class Generation
         if (!host.Enabled || host.Modules.Length != 1)
         {
             report.Error("OAHUCLI004", "Enable native generation and configure one OahuGradleModule or OahuSwiftPackage.",
-                host.Project, host.Framework, Guidance.ForHost("doctor", host));
+                host.Project, host.Framework, Guidance.Adoption(host) ?? Guidance.ForHost("doctor", host));
             return;
         }
 

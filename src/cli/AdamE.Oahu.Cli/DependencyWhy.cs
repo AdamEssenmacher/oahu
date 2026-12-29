@@ -22,7 +22,7 @@ internal static class DependencyWhy
             var evidence = Evidence.Read(host);
             if (evidence.Restore != "present")
                 report.Warn("OAHUCLI005", $"Restore evidence is {evidence.Restore}. {evidence.Reason}", host.Project,
-                    host.Framework, $"dotnet restore {Inspection.Quote(host.Project)}");
+                    host.Framework, Guidance.Restore(host));
             if (!maven)
                 Trace(host, evidence, query, traces, report);
             if (host.Platform == "android")
