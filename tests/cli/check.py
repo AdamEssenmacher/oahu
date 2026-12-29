@@ -72,12 +72,16 @@ def render(app, host, fixture):
     cmd = ("preview", "run", "--project", host["project"], "--no-restore")
     output = app / "test output" / "preview.png"
     device = ("--shutdown",) if host["platform"] == "ios" else ()
+    if device and args.device:
+        device += ("--device", args.device)
     result = cli(app, *cmd, fixture["id"], *device, "--out", output, "--appearance", "dark")
     shot = result["data"]["renders"][0]
     assert output == Path(shot["screenshot"]) and output.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
     assert shot["width"] > 0 and shot["height"] > 0 and shot["scale"] > 0
     assert Path(shot["log"]).is_file() and shot["appearance"] == "dark"
     assert not any(d["code"] == "OAHUCLI027" for d in result["diagnostics"])
+    if device:
+        assert isinstance(shot["device"]["owned"], bool)
     saved = output.read_bytes()
     folder = output.parent / host["platform"]
     result = cli(app, *cmd, "--all", *device, "--out", folder)["data"]
@@ -217,6 +221,7 @@ def native(root, args):
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--native", nargs="+", choices=("ios", "android"))
 parser.add_argument("--legacy-build", action="store_true", help="Expect a build package without write reporting")
+parser.add_argument("--device", help="Select an existing iOS simulator by UDID or unique name")
 parser.add_argument("--render", action="store_true", help="Exercise each selected native renderer")
 parser.add_argument("--template", type=Path)
 parser.add_argument("--feed", type=Path)
@@ -244,6 +249,7 @@ with tempfile.TemporaryDirectory(prefix="oahu cli ") as tmp:
         cli(root, "generate", "native", *invalid, exit_code=2)
     cli(root, "generate", "native", "--assembly", "absent.dll", "--swift-out", "out", exit_code=1)
     assert not (root / "out").exists()
+    print(run(ROOT, "dotnet", "run", "--project", "tests/cli/Simulator", "-c", "Release").strip(), flush=True)
     gallery(root)
     app = root / "Hand Written"
     app.mkdir()

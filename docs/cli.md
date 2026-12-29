@@ -109,7 +109,9 @@ The tool continues after individual failures and returns 1 for errors or an empt
 
 On macOS, the tool runs a generated SwiftPM test on a simulator. The screen is a SwiftUI view named after the generated model with a `Screen` suffix and a `model:` initializer. It can be internal. The harness imports the module with `@testable`, places the screen in a NavigationStack and renders the simulator window at its native scale.
 
-By default it reuses or creates a simulator named **OAHU Preview**. Use `--device` with an available simulator UDID or unique name. Run `xcrun simctl list devices available` to find one. `--shutdown` shuts down a simulator booted for this run, including on a render failure. Previously booted devices stay running.
+By default the CLI creates or reuses an **OAHU Preview** simulator. It records the UDID and runtime under `~/Library/Application Support/AdamE.Oahu/PreviewSimulators`. Only matching, available devices with the expected name are eligible for automatic reuse. Unavailable and untracked devices are left intact. To reuse a simulator from an older CLI, select it explicitly with `--device` and an available UDID or unique name from `xcrun simctl list devices available`. Explicit selection never creates or claims a device.
+
+An iOS preview session holds a per-user lock from selection through batch cleanup. Another session waits up to four minutes. `--shutdown` only shuts down devices successfully booted by this run, including on a render failure. Previously booted and booting devices stay running. Each iOS render reports `device.owned`, `device.created` and whether the device was already `booted`.
 
 ## Review a preview gallery
 
