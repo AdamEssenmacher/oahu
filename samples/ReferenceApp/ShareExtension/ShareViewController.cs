@@ -10,18 +10,40 @@ public sealed class ShareViewController : UIViewController
 {
     private OahuContainer? _screen;
 
+    // Diagnostic build only. Record fixed stage names in the extension's own container.
+    private static void TraceShare(string stage)
+    {
+        try
+        {
+            File.AppendAllText(Path.Combine(Path.GetTempPath(), "share-stages.txt"),
+                $"{DateTime.UtcNow:HH:mm:ss.fff} {stage}\n");
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
     public override void ViewDidLoad()
     {
+        TraceShare("loading");
         base.ViewDidLoad();
         var note = new ShareNote(Complete);
         _screen = OahuScreens.CreateContainer<IShareNoteViewModel>(note);
+        TraceShare("container");
         var child = _screen.ViewController;
         AddChildViewController(child);
         child.View!.Frame = View!.Bounds;
         child.View.AutoresizingMask = UIViewAutoresizing.FlexibleDimensions;
         View.AddSubview(child.View);
         child.DidMoveToParentViewController(this);
+        TraceShare("attached");
         ReadLink(note);
+        TraceShare("requested");
+    }
+
+    public override void ViewDidAppear(bool animated)
+    {
+        base.ViewDidAppear(animated);
+        TraceShare("appeared");
     }
 
     // Done ends the request. The system does not call ViewDidDisappear after it.
@@ -32,6 +54,7 @@ public sealed class ShareViewController : UIViewController
     public override void ViewDidDisappear(bool animated)
     {
         base.ViewDidDisappear(animated);
+        TraceShare("disappeared");
         if (PresentedViewController is null)
             Close();
     }
@@ -50,6 +73,7 @@ public sealed class ShareViewController : UIViewController
             .FirstOrDefault(attachment => attachment.CanLoadObject(typeof(NSUrl)));
         if (provider is null)
         {
+            TraceShare("unavailable");
             note.Receive(null);
             return;
         }
@@ -58,7 +82,11 @@ public sealed class ShareViewController : UIViewController
         provider.LoadObject<NSUrl>((url, _) =>
         {
             var link = url?.AbsoluteString;
-            BeginInvokeOnMainThread(() => note.Receive(link));
+            BeginInvokeOnMainThread(() =>
+            {
+                TraceShare("received");
+                note.Receive(link);
+            });
         });
     }
 }

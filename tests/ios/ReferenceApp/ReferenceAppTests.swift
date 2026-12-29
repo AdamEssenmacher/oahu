@@ -856,6 +856,9 @@ final class ReferenceAppTests: XCTestCase {
     @MainActor
     func testShareExtension() {
         continueAfterFailure = false
+        func trace(_ message: String) {
+            print("SHARE \(Date().formatted(.iso8601.time(includingFractionalSeconds: true))) \(message)")
+        }
         let app = sampleApp()
         app.launch()
         defer { app.terminate() }
@@ -865,17 +868,29 @@ final class ReferenceAppTests: XCTestCase {
         let share = app.buttons["Share task link"]
         XCTAssertTrue(share.waitForExistence(timeout: 5))
         share.tap()
+        trace("sheet tapped")
         // The sheet names an extension's cell after the app that holds it.
         let cell = app.cells["ReferenceApp"].firstMatch
         // The cell exists while the sheet still slides in, and a tap then does nothing. It is hittable once the sheet
         // is in place. The first share sheet a new simulator opens takes about ten times longer than the next ones,
         // and on a slow machine the extension's own sheet can stay blank for more than 30 s while its process starts.
-        XCTAssertTrue(cell.wait(for: \.isHittable, toEqual: true, timeout: 60))
+        guard cell.wait(for: \.isHittable, toEqual: true, timeout: 60) else {
+            trace("cell never hittable, exists \(cell.exists)")
+            return XCTFail("Share cell unavailable after 60 s")
+        }
         cell.tap()
+        trace("cell tapped")
 
         let link = app.staticTexts["share.link"]
-        XCTAssertTrue(link.waitForExistence(timeout: 90))
+        guard link.waitForExistence(timeout: 90) else {
+            trace("link absent after 90 s")
+            trace("cell exists \(cell.exists), hittable \(cell.exists && cell.isHittable)")
+            trace("form title \(app.navigationBars["Oahu note"].exists), note \(app.descendants(matching: .any)["share.note"].firstMatch.exists)")
+            return XCTFail("Share link element absent after 90 s")
+        }
+        trace("link visible")
         XCTAssertTrue(link.wait(for: \.label, toEqual: "oahu-reference://task/studio-proof", timeout: 5))
+        trace("link correct")
 
         func shows(_ field: XCUIElement, _ text: String, line: UInt = #line) {
             let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", text), object: field)
