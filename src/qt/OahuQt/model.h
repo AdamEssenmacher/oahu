@@ -1,49 +1,62 @@
 #pragma once
 
 #include "oahu-qt.h"
+#include "keyedlist.h"
+#include <QColor>
 #include <QObject>
+#include <QtQml/qqmlregistration.h>
 #include <QQmlApplicationEngine>
 #include <QWindow>
+#include <functional>
 #include <memory>
 
 namespace Oahu {
 
+// Connect the QML handlers before starting collection. Events sent while a
+// handler drains the backlog join the queue behind the older occurrences.
+class Events {
+public:
+    void push(const QVariant &value);
+    void collect(std::function<void(const QVariant &)> send);
+
+private:
+    QList<QVariant> queue_;
+    std::function<void(const QVariant &)> send_;
+    bool draining_ = false;
+    void drain();
+};
+
 class Model : public QObject {
+    Q_OBJECT
+    QML_ANONYMOUS
 public:
     bool openWindow(const QString &uri, const QString &component, const QVariantMap &properties);
     void closeWindow();
-    void connectPort(const OahuPort &port)
-    {
-        port_ = port;
-        subscribe();
-    }
-    void deliver(int stream, const uint8_t *bytes, int size)
-    {
-        if (pendingReplay_ == stream)
-            pendingReplay_ = -1;
-        receive(stream, bytes, size);
-    }
-    virtual void complete(int64_t) { fault("Completion for an unknown Qt call."); }
+    bool connectPort(const OahuPort &port);
+    void deliver(int stream, const uint8_t *bytes, int size) noexcept;
+    void complete(int64_t call) noexcept;
 
 protected:
+    explicit Model(const Wire::Schema &schema) : schema_(schema) {}
     bool eventFilter(QObject *watched, QEvent *event) override;
     virtual void subscribe() = 0;
-    virtual void receive(int stream, const uint8_t *bytes, int size) = 0;
-    void observe(int stream)
-    {
-        pendingReplay_ = stream;
-        port_.subscribe(port_.context, stream);
-        if (pendingReplay_ != -1)
-            fault("A Qt state did not replay its current value.");
-    }
-    void run(int member) { port_.run(port_.context, member, nullptr, 0); }
-    int readInt(const uint8_t *bytes, int size) const;
-    [[noreturn]] void fault(const char *message) const;
+    virtual void receive(int stream, QByteArrayView bytes) = 0;
+    virtual void finished(const QString &) {}
+    void observe(int stream, bool replay = true);
+    void run(int member, QStringView type = {}, const QVariant &argument = {});
+    QString runAwaited(int member, QStringView type = {}, const QVariant &argument = {});
+    void cancelCall(const QString &id);
 
 private:
+    const Wire::Schema &schema_;
     int pendingReplay_ = -1;
+    QList<int> subscriptions_;
+    int64_t lastCall_ = 0;
+    QHash<int64_t, bool> pending_; // True once cancellation was requested.
+    bool failed_ = false;
     OahuPort port_{};
     std::unique_ptr<QQmlApplicationEngine> engine_;
+    void fault(const char *message);
 };
 
 // The app supplies the window, the generated model supplies its contract hash.
@@ -60,8 +73,7 @@ const OahuProvider *provider()
         [](void *model, const OahuPort *port) -> int32_t {
             try {
                 auto *target = static_cast<T *>(model);
-                target->connectPort(*port);
-                return show(target);
+                return target->connectPort(*port) && show(target);
             } catch (...) { return 0; }
         },
         [](void *model, int32_t stream, const uint8_t *bytes, int32_t size) noexcept {

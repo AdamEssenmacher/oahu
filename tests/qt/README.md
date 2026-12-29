@@ -1,4 +1,4 @@
-# Run the KDE counter
+# Qt on Linux
 
 On the `kde` branch, the experimental Linux host runs a Qt Quick window backed by the reference
 app's [counter](../../samples/ReferenceApp/Shared/Examples/Counter.cs). The [QML](Counter/Main.qml)
@@ -6,7 +6,7 @@ is identical in the .NET app and a [native C++ comparison](Counter/native.h). Ki
 desktop style belong to this example. The [host](../../src/qt/AdamE.Oahu.Qt) and its
 [native library](../../src/qt/OahuQt) use Qt.
 
-## Try it
+## Try the KDE counter
 
 From a terminal on a Linux desktop, use the matching Linux Arm64 or x64 .NET 11 SDK
 (11.0.101 or later), CMake 3.24 or later, Ninja, a C++20 compiler and shared Qt 6.8 or
@@ -23,7 +23,7 @@ dotnet run --project tests/qt/Counter
 Click **Increment** to change 41 to 42. **Reset** restores 41. Close the window to exit.
 If the VM has no usable graphics acceleration, set `QT_QUICK_BACKEND=software` for that command.
 
-## Run the checks
+## Run the counter checks
 
 ```sh
 bash tests/qt/run.sh Debug
@@ -36,7 +36,7 @@ To run without a desktop, prefix the command with
 `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software`. This also needs the installed KDE QML modules.
 Set `OAHU_QT_CAPTURE` to an absolute PNG filename to save the surviving window after its last click.
 
-- Both builds check the shared [integer vectors](../conformance/wire-format), run `qmllint`
+- Both builds check the shared [wire vectors](../conformance/wire-format), run `qmllint`
   on both forms of the screen and use Qt Test to click the visible controls.
 - The [dispatcher probe](Counter/Program.cs) checks ordered posts from the UI thread and a
   worker, deferred state delivery, continuation on the UI thread and refusal after shutdown.
@@ -49,6 +49,35 @@ Set `OAHU_QT_CAPTURE` to an absolute PNG filename to save the surviving window a
 - Two child processes deliberately report a fault on a worker, once while Qt is running and
   once after shutdown. The runner checks the handler, the fail-fast diagnostic and exit status
   134. The resulting aborts are expected. Logs are in `artifacts/qt/<configuration>`.
+
+## Headless conformance
+
+Run these from the repository root on Linux. They use Qt Quick, Widgets and Qt Test with
+the offscreen platform plugin and the software renderer. The [Linux job](../../.github/workflows/qt.yml)
+lists the Fedora packages. These tests work without Kirigami or a desktop session.
+
+```sh
+bash tests/qt/conformance.sh
+bash tests/qt/conformance.sh Release
+```
+
+The default build uses Debug. Release publishes Native AOT and needs Clang and the zlib
+development files. To exercise the same screen on a Wayland desktop, set
+`QT_QPA_PLATFORM=wayland`.
+
+- The [vector runner](Conformance/vectors.cpp) reads the shared declarations and checks
+  the [C++ codec](../../src/qt/OahuQt/wire.cpp) against every vector. It checks exact bytes,
+  floating-point bits and the cause of each refusal or malformed input.
+- The [session player](Conformance/sessions.cpp) uses the header generated from the
+  [recorded contract](../conformance/sessions/Contract.cs). Its port checks the contract
+  hash, ordered subscriptions, replay, calls made during delivery, settled edits,
+  event collection, list snapshots, fault reporting and close. Additional checks cover
+  out-of-order completions, repeated cancellation, malformed messages and persistent indexes.
+- The [live screen](Conformance/Probe.qml) runs against a [C# implementation](Conformance/Program.cs)
+  of that same interface. It exercises QML bindings, a list delegate, signed 64-bit extremes,
+  a failed method, synchronous and pending calls, explicit cancellation and cancellation on
+  close. The build compiles the generated model and runs `qmllint` on its use in QML.
+  A lint warning fails the check.
 
 ## How the screen connects
 
@@ -71,14 +100,57 @@ Call `OahuScreens.Run` once on the process main thread. Inside it, call
 `OahuScreens.Open<ICounterViewModel>(model)` once per window. The host keeps the screen alive
 until the window closes, its owner is disposed on the Qt thread, or the event loop ends.
 
+## Generated model API
+
+Oahu emits one uncreatable QObject type per contract. Its header includes the declarations
+that the codec uses to read and write records in field order, enums in declaration order
+and unions in case order. Add `DEPENDENCIES QtQml.Models` to the QML module for keyed
+lists, as in the [conformance project](Conformance/CMakeLists.txt).
+
+| Contract member | Use from QML |
+| --- | --- |
+| `IOahuState<Reading> Level` | Bind to `session.level`. Field names use lower camel case, such as `session.level.total`. |
+| `IOahuEditable<string> Title` | Propose `session.editTitle(text)` and read the settled `session.title`. Only a delivery from C# changes the property. |
+| `IOahuEvents<Notice> Notices` | Attach `onNotices(value)` in `Connections`, then call `session.collectNotices()`. Unit signals take no argument. |
+| `IOahuKeyedList<Entry> Entries` | Bind a `ListView`'s `model` to `session.entries`. Delegates receive `key` and `item` roles. |
+| `void Choose(Shade? shade)` | Call `session.choose("Dark")` or `session.choose(null)`. |
+| `Task Load(Query query, CancellationToken cancellation)` | Call `session.load({text: "milk", limit: 3})` or keep the string returned by `session.awaitLoad(...)`. |
+
+Before collection starts, the model holds the newest 64 occurrences per events stream.
+The first collect call drains them in order. Later events go directly to connected handlers.
+Repeating the collect call has no effect.
+
+An awaited call returns the empty string when it finishes synchronously. Otherwise, match
+the returned ID against `onCompleted(id)`. Call `session.cancelCall(id)` to ask for
+cancellation. Completion still waits for the task to end. The host reports method failures
+separately. Close cancels outstanding calls and ends completion delivery.
+
+| Value | Qt representation |
+| --- | --- |
+| Boolean, integer, double, string, color, bytes | `bool`, `int`, `double`, `QString`, `QColor`, `QByteArray` |
+| Long, instant, duration, time of day | Canonical decimal strings for signed 64-bit integers, Unix milliseconds, duration ticks and ticks since midnight. Keep IDs as strings through QML. |
+| Day | Integer days since 1970-01-01 |
+| Nullable | `QVariant` with an invalid variant for absence |
+| List | `QVariantList` |
+| Record or union | `QVariantMap` with lower camel case fields. A union also carries the case name in `$case`. |
+| Enum | Declared member name as a string |
+
+The list model validates each whole batch against a temporary snapshot. A rejected batch
+reports the failing operation's zero-based index and the list size there. It sends no Qt
+model notifications. A move uses Qt's row move API. Multiple moves in one permutation
+remap persistent indexes by key. A compound change of membership uses one model reset,
+so views see only the final rows. A reset invalidates persistent indexes.
+
 ## Current limits
 
-The emitter accepts non-null `IOahuState<int>` properties and parameterless `void` methods.
+Records and union fields are checked by the codec at runtime. The QML tools check
+the generated properties, signals and method signatures up to the map boundary.
 A module name such as `App.Screens` has dot-separated parts, each beginning with an uppercase
-ASCII letter followed by ASCII letters, digits or underscores. Unsupported contracts and
+ASCII letter followed by ASCII letters, digits or underscores. Name collisions and captured
 preview fixtures fail generation. The host has no published package. See the
 [remaining KDE milestones](../../docs/roadmap.md#kde-on-linux).
 
 The desktop checks have run on Fedora KDE 45 Arm64 in UTM under Wayland with Qt 6.11.2,
-Kirigami 6.31, .NET SDK 11.0.101, CMake 4.3, Ninja 1.13 and Clang 23. Linux x64 and the
-minimum Qt version still need verification.
+Kirigami 6.31, .NET SDK 11.0.101, CMake 4.3, Ninja 1.13 and Clang 23. The offscreen
+checks also ran in a clean Fedora 45 Arm64 container with Qt 6.12.1. Linux x64 and
+the minimum Qt version still need verification.

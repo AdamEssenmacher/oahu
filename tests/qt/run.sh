@@ -27,8 +27,8 @@ if [[ ${2:-} == --run ]]; then
     exec "$executable"
 fi
 
-cmake --build "$work/build" --target native-counter integer-vectors all_qmllint
-"$work/build/integer-vectors" tests/conformance/wire-format/vectors.json
+cmake --build "$work/build" --target native-counter wire-vectors all_qmllint
+"$work/build/wire-vectors" tests/conformance/wire-format/vectors.json
 ulimit -c 0
 timeout 45 "$work/build/native-counter" --check
 for mode in loop mismatch failed-open check; do

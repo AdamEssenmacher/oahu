@@ -1,30 +1,39 @@
 #pragma once
-#include <cstddef>
-#include <cstdint>
-#include <optional>
-#include <span>
+
+#include <QVariant>
+#include <QByteArrayView>
+#include <stdexcept>
 
 namespace Oahu::Wire {
 
-// Consume a whole integer state message. The wire format allows redundant zero
-// groups up to ten bytes, even though a writer needs at most five for an int.
-inline std::optional<int32_t> readInt(std::span<const uint8_t> bytes)
-{
-    uint64_t value = 0;
-    if (bytes.size() > 10)
-        return {};
-    for (std::size_t at = 0; at < bytes.size(); ++at) {
-        const auto part = bytes[at];
-        if (at == 9 && part > 1)
-            return {};
-        value |= uint64_t(part & 127) << (7 * at);
-        if (!(part & 128)) {
-            if (value > UINT32_MAX || at + 1 != bytes.size())
-                return {};
-            return int32_t(value >> 1) ^ -int32_t(value & 1);
-        }
-    }
-    return {};
-}
+// The generated table contains names, never pointers into itself. Recursive
+// records and forward references therefore use the same representation.
+struct Field { QString name, type; };
+struct Case { QString name; QList<Field> fields; };
+struct Type {
+    enum Kind { Record, Enum, Union } kind;
+    QList<Field> fields;
+    QStringList members;
+    QList<Case> cases;
+};
+using Schema = QHash<QString, Type>;
+
+struct Operation {
+    enum Tag { Insert, Remove, Move, Replace, Clear } tag;
+    int index = 0;
+    int to = 0;
+    QVariantMap item;
+    bool operator==(const Operation &) const = default;
+};
+using Batch = QList<Operation>;
+
+struct Error : std::runtime_error { using std::runtime_error::runtime_error; };
+
+// Each call consumes or produces exactly one message. No view escapes a read
+// and a failed write never exposes a partial message to the host.
+QVariant decode(const Schema &schema, QStringView type, QByteArrayView bytes);
+QByteArray encode(const Schema &schema, QStringView type, const QVariant &value);
+Batch decodeBatch(const Schema &schema, QStringView row, QByteArrayView bytes);
+QByteArray encodeBatch(const Schema &schema, QStringView row, const Batch &batch);
 
 }

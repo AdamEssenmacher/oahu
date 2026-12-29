@@ -22,7 +22,5 @@ qt_add_qml_module(native-counter URI OahuCounter NO_IMPORT_SCAN
 target_link_libraries(native-counter PRIVATE Qt6::Widgets Qt6::Quick Qt6::QuickControls2 Qt6::Test)
 target_compile_features(native-counter PRIVATE cxx_std_20)
 
-add_executable(integer-vectors integers.cpp)
-target_include_directories(integer-vectors PRIVATE ../../../src/qt/OahuQt)
-target_compile_features(integer-vectors PRIVATE cxx_std_20)
-target_link_libraries(integer-vectors PRIVATE Qt6::Core)
+add_executable(wire-vectors ../Conformance/vectors.cpp)
+target_link_libraries(wire-vectors PRIVATE oahu-qt-runtime)

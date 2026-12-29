@@ -118,16 +118,21 @@ landed on `kde`. Milestones 19–40 cover macOS, Blazor and Windows on their own
   The [counter checks](../tests/qt/README.md) passed on Fedora KDE 45 Arm64 under Wayland
   in Debug and from a clean Native AOT publish. They cover both forms of the same QML,
   a failed open with a pending change, and faults on a worker before and after shutdown.
-  The Release checks also passed offscreen. The [emitter](../src/build/AdamE.Oahu.Build/Emitters/Qt)
-  currently generates non-null integer states and parameterless void methods. The build
-  runs CMake and copies the native library beside the app. An unchanged build reuses it.
+  The Release checks also passed offscreen. The build runs CMake and copies the native library
+  beside the app. An unchanged build reuses it.
 
-- [ ] **43. Qt runtime and generator.** Check the C++ codec against the shared
+- [x] **43. Qt runtime and generator.** Check the C++ codec against the shared
   [wire vectors](../tests/conformance/wire-format) and play the [recorded sessions](../tests/conformance/sessions)
   through generated models. Cover edits, events, awaited calls, cancellation and fault reporting.
   Keep 64-bit IDs exact through QML. Verify that a `QAbstractListModel` preserves row identity
   on moves and rejects an invalid batch before changing any rows. Compile the generated types
   and check their use from QML with `qmllint`. Run these checks in Linux CI without a desktop.
+
+  The [Qt checks](../tests/qt/README.md#headless-conformance) passed on Fedora 45 Arm64
+  in Debug and Native AOT. They run all 562 wire vectors, both sessions and a live Qt Quick
+  screen backed by the session contract. The [Linux job](../.github/workflows/qt.yml) runs
+  the Debug checks with the offscreen platform plugin.
+
 - [ ] **44. Building and previewing screens.** Run generation and the app's CMake build from
   `dotnet build` and `dotnet publish`. Check clean and incremental builds. Use the same
   [C# fixtures](previews.md) to preview a QML screen in a native process without .NET.

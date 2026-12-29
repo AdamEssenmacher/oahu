@@ -54,12 +54,36 @@ public sealed class NativeToolQtTests : IDisposable
         Assert.Equal(header, File.ReadAllText(path));
     }
 
+    [Fact]
+    public void Generates_nullable_values_edits_events_and_both_forms_of_task_calls()
+    {
+        var assembly = Contract("""
+            IOahuState<int?> Count { get; }
+            IOahuEditable<string> Title { get; }
+            IOahuEvents<long> Changes { get; }
+            IOahuEvents<OahuUnit> Pings { get; }
+            void Add(int amount);
+            System.Threading.Tasks.Task Save(long id, System.Threading.CancellationToken token);
+            """);
+        Assert.Equal((0, ""), Generate(assembly, "App.Screens"));
+        var header = File.ReadAllText(Path.Combine(Output, "TallyViewModel.h"));
+        Assert.Contains("Q_PROPERTY(QVariant count READ count NOTIFY countChanged FINAL)", header, StringComparison.Ordinal);
+        Assert.Contains("void editTitle(QString value) { run(0, u\"string\", value); }", header, StringComparison.Ordinal);
+        Assert.Contains("Q_SIGNAL void changes(QString value);", header, StringComparison.Ordinal);
+        Assert.Contains("Q_SIGNAL void pings();", header, StringComparison.Ordinal);
+        Assert.Contains("Q_INVOKABLE void collectPings()", header, StringComparison.Ordinal);
+        Assert.Contains("void add(int value) { run(1, u\"int\", value); }", header, StringComparison.Ordinal);
+        Assert.Contains("void save(QString value) { run(2, u\"long\", value); }", header, StringComparison.Ordinal);
+        Assert.Contains("QString awaitSave(QString value) { return runAwaited(2, u\"long\", value); }", header, StringComparison.Ordinal);
+        Assert.Contains("void cancelCall(QString id)", header, StringComparison.Ordinal);
+        Assert.Equal((0, ""), Generate(assembly, "App.Screens", "--check"));
+    }
+
     [Theory]
-    [InlineData("IOahuState<string> Count { get; }", "App", "OAHU501")]
-    [InlineData("IOahuState<int?> Count { get; }", "App", "OAHU501")]
-    [InlineData("IOahuEditable<int> Count { get; }", "App", "OAHU501")]
-    [InlineData("void Add(int amount);", "App", "OAHU501")]
-    [InlineData("System.Threading.Tasks.Task Save();", "App", "OAHU501")]
+    [InlineData("IOahuEditable<int> Count { get; } void EditCount();", "App", "OAHU231")]
+    [InlineData("IOahuEvents<int> Hits { get; } void CollectHits();", "App", "OAHU231")]
+    [InlineData("System.Threading.Tasks.Task Save(); void AwaitSave();", "App", "OAHU231")]
+    [InlineData("System.Threading.Tasks.Task Save(); void Completed();", "App", "OAHU231")]
     [InlineData("void DeleteLater();", "App", "OAHU230")]
     [InlineData("IOahuState<int> Value_0 { get; }", "App", "OAHU230")]
     [InlineData("void Signals();", "App", "OAHU230")]
