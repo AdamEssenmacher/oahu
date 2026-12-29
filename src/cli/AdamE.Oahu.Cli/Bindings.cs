@@ -11,7 +11,7 @@ internal sealed record Bindings(List<Binding> Entries, List<string> Problems)
     // Binding releases may have an extra version component. Use their declared upstream coordinates.
     private static readonly Regex Coordinate = new(@"\Aartifact_versioned=([A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+):([A-Za-z0-9_.+-]+)\z");
 
-    public static Bindings Read(Evidence evidence)
+    public static Bindings Read(Evidence evidence, string[]? ignored = null)
     {
         var result = new Bindings([], []);
         var packages = evidence.Graphs.SelectMany(graph => graph.Libraries.Values
@@ -20,6 +20,8 @@ internal sealed record Bindings(List<Binding> Entries, List<string> Problems)
         foreach (var package in packages)
         {
             var (id, version) = package.Key;
+            if (ignored?.Contains(id, StringComparer.OrdinalIgnoreCase) == true)
+                continue;
             if (!Regex.IsMatch(id, @"\A[A-Za-z0-9_.-]+\z"))
                 continue;
             var name = id.ToLowerInvariant();

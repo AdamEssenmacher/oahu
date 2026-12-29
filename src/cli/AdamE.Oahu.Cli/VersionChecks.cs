@@ -47,7 +47,7 @@ internal static class VersionChecks
                     $"dotnet build {Inspection.Quote(host.Project)} -f {host.Framework} -c {host.Configuration}");
                 continue;
             }
-            var bindings = Bindings.Read(evidence);
+            var bindings = Bindings.Read(evidence, host.IgnoredBindings);
             foreach (var problem in bindings.Problems)
                 Error("OAHUCLI032", problem, restore);
             foreach (var (artifact, selected) in native.Dependencies)

@@ -9,7 +9,8 @@ internal sealed record Host(string Project, string Framework, string Platform, s
     string? RuntimeIdentifier, string Sdk, string? MinimumOS, string? TargetVersion, string? OahuVersion,
     string? Generator, string? RuntimeFolder, string? RuntimeVersion, string[] RestoreInputs,
     bool Enabled, bool PreviewsEnabled, Reference[] References, Module[] Modules,
-    string[] PackageReferences, string? AndroidSdk, string? JavaSdk, string? RecommendedXcode, string Assets, string Work, Dictionary<string, string> RequestedPackages)
+    string[] PackageReferences, string? AndroidSdk, string? JavaSdk, string? RecommendedXcode, string Assets, string Work, Dictionary<string, string> RequestedPackages,
+    string[] IgnoredBindings)
 {
     public string DirectoryName => Path.GetDirectoryName(Project)!;
     public string CaptureFolder => Path.Combine(Work, "previews");
@@ -111,7 +112,7 @@ internal static class Inspection
             "OahuSwiftModule,OahuSwiftGeneratedFolder,OahuKotlin,OahuKotlinGeneratedFolder,OahuKotlinPreviewsFolder," +
             "OahuPreviews,SupportedOSPlatformVersion,TargetPlatformVersion,AndroidSdkDirectory,JavaSdkDirectory,RecommendedXcodeVersion";
         List<string> args = ["msbuild", project, "-nologo", "-tl:off", "-p:Configuration=" + configuration,
-            "-getProperty:" + properties, "-getItem:ProjectReference,PackageReference,PackageVersion,OahuSwiftPackage,OahuGradleModule"];
+            "-getProperty:" + properties, "-getItem:ProjectReference,PackageReference,PackageVersion,OahuSwiftPackage,OahuGradleModule,OahuIgnoreAndroidDependencyVersion"];
         if (framework is not null)
             args.Add("-p:TargetFramework=" + framework);
         var result = Tools.Run(Path.GetDirectoryName(project)!, 120, "dotnet", args.ToArray());
@@ -175,6 +176,7 @@ internal static class Inspection
             Prop("OahuVersion"), Prop("OahuNativeToolPath"), runtime is null ? null : Full(runtime),
             ios ? null : Prop("OahuAndroidVersion"), inputs, Enabled(ios ? "OahuSwift" : "OahuKotlin"),
             Enabled("OahuPreviews"), references, modules, packages, Prop("AndroidSdkDirectory"), Prop("JavaSdkDirectory"), Prop("RecommendedXcodeVersion"),
-            Full(Prop("ProjectAssetsFile") ?? "obj/project.assets.json"), Full(Path.Combine(Prop("IntermediateOutputPath") ?? "obj", "oahu")), requested);
+            Full(Prop("ProjectAssetsFile") ?? "obj/project.assets.json"), Full(Path.Combine(Prop("IntermediateOutputPath") ?? "obj", "oahu")), requested,
+            Items("OahuIgnoreAndroidDependencyVersion").Select(i => Value(i, "Identity")).ToArray());
     }
 }

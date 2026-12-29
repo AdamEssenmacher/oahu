@@ -7,7 +7,8 @@ namespace AdamE.Oahu.Cli;
 internal sealed class Usage(string message) : Exception(message);
 
 internal sealed record Options(string Command, string? Project, string[] Platforms, string? Framework,
-    string Configuration, bool Check, bool NoRestore, string? Id, string Appearance, string? Output, string? Device, bool Shutdown, string? From, string? Why)
+    string Configuration, bool Check, bool NoRestore, string? Id, string Appearance, string? Output, string? Device, bool Shutdown, string? From,
+    string? Why, bool AlignAndroid, bool DryRun)
 {
     private static readonly Dictionary<string, string> Commands = new()
     {
@@ -38,7 +39,7 @@ internal sealed record Options(string Command, string? Project, string[] Platfor
             "[--framework <tfm>] [--configuration <name>] [--json]" +
             (command == "preview run" || gallery ? $" [--out <{output}>] [--appearance light|dark|both] [--device <name or UDID>] [--shutdown] [--no-restore]" : "") +
             (gallery ? "\n       oahu preview gallery --from <directory|previews.json> [--out <directory|file.html>] [--json]" : "") +
-            (command == "versions" ? " [--check | --why <package|group:artifact>]" : "") +
+            (command == "versions" ? " [--check | --why <package|group:artifact> | --align-android [--dry-run]]" : "") +
             (command == "generate" ? " [--check] [--no-restore]" : "");
     }
 
@@ -66,7 +67,7 @@ internal sealed record Options(string Command, string? Project, string[] Platfor
             }
             if (values.ContainsKey(key))
                 throw new Usage($"Repeated option {key}.");
-            if (key == "--json" || (command == "versions" && key == "--check") || (run && key == "--all") ||
+            if (key == "--json" || (command == "versions" && key is "--check" or "--align-android" or "--dry-run") || (run && key == "--all") ||
                 (render && key is "--shutdown" or "--no-restore") || (command == "generate" && key is "--check" or "--no-restore"))
                 values.Add(key, "");
             else if ((command == "versions" && key == "--why") || (gallery && key == "--from") || (render && key is "--appearance" or "--out" or "--device") ||
@@ -95,8 +96,14 @@ internal sealed record Options(string Command, string? Project, string[] Platfor
             else
                 throw new Usage($"Unexpected argument '{key}'. Run oahu {command} --help.");
         }
-        if (values.ContainsKey("--why") && values.ContainsKey("--check"))
-            throw new Usage("Use either --why or --check.");
+        bool align = values.ContainsKey("--align-android");
+        bool dryRun = values.ContainsKey("--dry-run");
+        if (values.Keys.Count(k => k is "--check" or "--why" or "--align-android") > 1)
+            throw new Usage("Choose one of --check, --why or --align-android.");
+        if (dryRun && !align)
+            throw new Usage("--dry-run requires --align-android.");
+        if (align && platforms.Any(p => p != "android"))
+            throw new Usage("--align-android requires an Android host.");
         if (values.ContainsKey("--from") && values.Keys.Any(k => k is not ("--from" or "--out" or "--json")))
             throw new Usage("--from reads a saved batch. Only --out and --json can be combined with it.");
         if (run && (batch ? id is not null : string.IsNullOrWhiteSpace(id)))
@@ -119,7 +126,7 @@ internal sealed record Options(string Command, string? Project, string[] Platfor
             values.GetValueOrDefault("--framework"), render ? "Debug" : values.GetValueOrDefault("--configuration", "Debug"),
             values.ContainsKey("--check"), values.ContainsKey("--no-restore"), id, appearance, output,
             values.GetValueOrDefault("--device"), values.ContainsKey("--shutdown"), values.GetValueOrDefault("--from"),
-            values.GetValueOrDefault("--why"));
+            values.GetValueOrDefault("--why"), align, dryRun);
     }
 }
 
@@ -160,6 +167,7 @@ internal static class Program
                     case "preview gallery": PreviewGallery.Run(options, report); break;
                     case "preview run": PreviewRun.Run(options, report); break;
                     case "preview list": PreviewList.Run(options, report); break;
+                    case "versions" when options.AlignAndroid: AndroidAlignment.Run(options, report); break;
                     case "versions" when options.Why is not null: DependencyWhy.Run(options, report); break;
                     case "versions": Versions.Run(options, report); break;
                     case "inspect": Inspection.Run(options, report); break;

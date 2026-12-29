@@ -149,6 +149,14 @@ def native(root, args):
         assert fixture["id"] in Path(fixture["catalog"]).read_text().splitlines()[fixture["line"] - 1]
         status = cli(app, "doctor", "--project", host["project"])
         assert status["data"]["targets"][0]["build"] == "ok", status
+        versions_report = cli(app, "versions", "--project", host["project"])["data"]["targets"][0]
+        assert versions_report["runtime"]["available"]
+        assert versions_report["runtime"]["version"] == host["oahuVersion"]
+        if platform == "android":
+            dry = cli(app, "versions", "--project", host["project"], "--align-android", "--dry-run")
+            planned = dry["data"]["alignment"]
+            assert planned["modules"][0]["constraints"] and len(planned["changes"]) == 2
+            assert not (Path(module["path"]) / "oahu-host-versions.gradle").exists()
         if args.render:
             render(app, host, fixture)
         file = next(folder.rglob("CounterViewModel." + ("swift" if platform == "ios" else "kt")))

@@ -1,5 +1,6 @@
 """Exercise restore and native evidence without requiring mobile workloads."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -128,6 +129,61 @@ def check(root, cli):
     for invalid in ("a:b:c", ":b", "a:", "a:b --scan"):
         cli(app, "versions", "--why", invalid, exit_code=2)
     print("PASS Android dependency mapping", flush=True)
+    command = ("versions", "--align-android")
+    for invalid in (("--dry-run",), ("--align-android", "--check"), ("--align-android", "--why", "X"),
+                    ("--align-android", "--platform", "ios")):
+        cli(app, "versions", *invalid, exit_code=2)
+    script = module / "oahu-host-versions.gradle"
+    build = module / "build.gradle.kts"
+    original = b'\xef\xbb\xbf// App settings\r\nval glob = "**/*Previews.kt"\r\n'
+    build.write_bytes(original)
+    os.utime(pom, (1, 1))
+    log = pom.with_name("gradle.log")
+    log.write_text("BUILD FAILED\n")
+    assert inspect()["native"]["state"] == "stale"
+    log.write_text("> Task :Screens:oahuHandBack\nBUILD SUCCESSFUL in 3s\n")
+    assert inspect()["native"]["state"] == "present"
+    lock = module / "gradle.lockfile"
+    lock.write_text("a:b:1.1.0=debugRuntimeClasspath\n")
+    dry = cli(app, *command, "--dry-run")
+    assert dry["diagnostics"][0]["code"] == "OAHUCLI037"
+    assert build.read_bytes() == original and not script.exists()
+    plan = dry["data"]["alignment"]
+    assert len(plan["changes"]) == 2 and plan["dryRun"]
+    assert len(plan["modules"][0]["constraints"]) == 1
+    applied = cli(app, *command)
+    assert applied["data"]["alignment"]["changes"] == plan["changes"]
+    assert build.read_bytes() == original + b'apply(from = "oahu-host-versions.gradle")\r\n'
+    saved = script.read_bytes()
+    assert b"implementation('a:b:1.2.3')" in saved and b"Xamarin.Foo 1.2.3.4" in saved
+    assert not cli(app, *command)["data"]["alignment"]["changes"]
+    script.write_bytes(saved + b"// user changes")
+    cli(app, *command, exit_code=1)
+    assert script.read_bytes() == saved + b"// user changes"
+    script.write_bytes(saved)
+    build.write_text('/*\napply(from = "oahu-host-versions.gradle")\n*/\n')
+    cli(app, *command, exit_code=1)
+    groovy = module / "build.gradle"
+    build.rename(groovy)
+    groovy.write_text("// owned")
+    cli(app, *command)
+    assert groovy.read_text() == "// owned\napply from: 'oahu-host-versions.gradle'\n"
+    assert not cli(app, *command)["data"]["alignment"]["changes"]
+    packages["Xamarin.Other/1.0.0"] = {"type": "package"}
+    other = cache / "xamarin.other/1.0.0/xamarin.other.nuspec"
+    other.parent.mkdir(parents=True)
+    other.write_text("<package><metadata><tags>artifact_versioned=a:b:2.0.0</tags></metadata></package>")
+    inspect()
+    conflict = cli(app, *command, exit_code=1)
+    assert conflict["diagnostics"][0]["code"] == "OAHUCLI035" and script.read_bytes() == saved
+    project.write_text(project.read_text().replace("</ItemGroup>",
+        '<OahuIgnoreAndroidDependencyVersion Include="Xamarin.Other" /></ItemGroup>'))
+    inspect()
+    assert not cli(app, *command)["data"]["alignment"]["changes"]
+    assets.write_text("{}")
+    assert cli(app, *command, exit_code=1)["diagnostics"][0]["code"] == "OAHUCLI005"
+    assert script.read_bytes() == saved
+    print("PASS Android alignment", flush=True)
 
 if __name__ == "__main__":
     def invoke(cwd, *args, exit_code=0):
