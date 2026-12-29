@@ -73,6 +73,8 @@ dotnet tool run oahu preview run CounterViewModel.Incremented --platform ios --o
 dotnet tool run oahu preview run CounterViewModel.Incremented --appearance dark --json
 ```
 
+On Android the command runs a temporary Compose unit test under Robolectric with native graphics. It uses a 411 × 914 dp viewport at 3× density, Material 3 and a vertical layout for screens that emit multiple controls. The screen composable must be in the generated model's Kotlin package. The first run may download test dependencies and the API 35 Robolectric runtime. This choice is independent of the app's compile SDK. No emulator is required.
+
 Use an ID from `preview list`. The command refreshes Debug captures and native sources, prepares the native dependencies and renders the corresponding screen by convention. For example, the model CounterViewModel uses CounterViewModelScreen. A render executes your project, fixtures, native build tools and screen code. Run only in trusted workspaces. Use `--no-restore` when .NET dependencies are already restored. Native build tools may still download dependencies.
 
 Select a single matching host for `--out`. The command replaces the requested PNG after a successful render. Otherwise every matching host writes to its intermediate `oahu/preview-run/<platform>/renders/<appearance>` directory. Each entry of `data.renders` includes the fixture, device, light or dark appearance, pixel dimensions, scale, logical size, screenshot path and log. A failed render reports a diagnostic and returns 1. Missing IDs use OAHUCLI024, native failures OAHUCLI025, missing screens OAHUCLI026 and apparently blank images OAHUCLI027 (warning).
