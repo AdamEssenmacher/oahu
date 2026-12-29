@@ -11,11 +11,12 @@ permissions:
 
 jobs:
   conformance:
-    name: Qt wire, sessions, screens, editing and previews
+    name: Qt wire, sessions, screens, editing, previews and KDE planner
     runs-on: ubuntu-latest
     container: fedora:45
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
+      LANG: C.UTF-8
       DOTNET_NOLOGO: true
       DOTNET_CLI_TELEMETRY_OPTOUT: true
       QT_QPA_PLATFORM: offscreen
@@ -37,3 +38,7 @@ jobs:
         run: bash tests/qt/editing.sh
       - name: Check incremental builds, native fixture previews and Native AOT publish
         run: bash tests/qt/build-preview.sh
+      - name: Install the KDE controls, icons and fonts
+        run: dnf install -y kf6-kirigami kf6-qqc2-desktop-style breeze-icon-theme google-noto-sans-fonts
+      - name: Check the shared planner across restarts
+        run: bash tests/qt/planner.sh

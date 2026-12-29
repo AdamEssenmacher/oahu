@@ -2,8 +2,9 @@
 
 On the `kde` branch, the experimental Linux host runs a Qt Quick window backed by the reference
 app's [counter](../../samples/ReferenceApp/Shared/Examples/Counter.cs). The [QML](Counter/Main.qml)
-is identical in the .NET app and a [native C++ comparison](Counter/native.h). Kirigami and KDE's
-desktop style belong to this example. The [host](../../src/qt/AdamE.Oahu.Qt) and its
+is identical in the .NET app and a [native C++ comparison](Counter/native.h). The counter
+and the [reference planner](#try-the-kde-planner) use Kirigami and KDE's desktop style.
+The [host](../../src/qt/AdamE.Oahu.Qt) and its
 [native library](../../src/qt/OahuQt) use Qt.
 
 ## Try the KDE counter
@@ -22,6 +23,27 @@ dotnet run --project tests/qt/Counter
 
 Click **Increment** to change 41 to 42. **Reset** restores 41. Close the window to exit.
 If the VM has no usable graphics acceleration, set `QT_QUICK_BACKEND=software` for that command.
+
+## Try the KDE planner
+
+With the same tools and the Breeze icons installed, run the
+[reference app](../../samples/ReferenceApp/README.md#run-on-kde) from the repository root.
+
+```sh
+bash tests/qt/planner.sh Debug --run
+```
+
+Omit `--run` to run QML lint and [drive the UI](../../samples/ReferenceApp/KDE/checks.cpp)
+against disposable planner files. Use `Release` for Native AOT. The checks default to
+offscreen software rendering. Set `QT_QPA_PLATFORM=wayland` in a Plasma session to see
+the windows. Set `OAHU_QT_CAPTURE` to an existing directory to save the initial Agenda,
+the completed task and its editor as PNGs.
+
+The [board](../../samples/ReferenceApp/KDE/Board.qml) binds directly to the C# agenda.
+The agenda has its own sort order. To open a task, the
+[list model](../../samples/ReferenceApp/KDE/tasks.h) resolves its key in the full workspace
+and passes the mount ID to the editor. A search filter or a row move cannot change which
+task opens.
 
 ## Preview the Alerts screen
 
@@ -290,9 +312,11 @@ The first collect call drains them in order. Later events go directly to connect
 Repeating the collect call has no effect.
 
 An awaited call returns the empty string when it finishes synchronously. Otherwise, match
-the returned ID against `onCompleted(id)`. Call `session.cancelCall(id)` to ask for
-cancellation. Completion still waits for the task to end. The host reports method failures
-separately. Close cancels outstanding calls and ends completion delivery.
+the returned ID against `onCompleted(id)`. If a contract already defines `Completed`,
+the completion handler is `onCallCompleted(id)` so the contract keeps its name.
+Call `session.cancelCall(id)` to ask for cancellation. Completion still waits for the task
+to end. The host reports method failures separately. Close cancels outstanding calls
+and ends completion delivery.
 
 | Value | Qt representation |
 | --- | --- |
@@ -321,6 +345,6 @@ The host has no published package. See the
 
 The desktop checks have run on Fedora KDE 45 Arm64 in UTM under Wayland with Qt 6.11.2,
 Kirigami 6.31, .NET SDK 11.0.101, CMake 4.3, Ninja 1.13 and Clang 23. The Alerts preview,
-live screen, mounted editor and counter passed under Wayland with Qt 6.12.1. The offscreen conformance suite
-ran in a clean Fedora 45 Arm64 container with Qt 6.12.1. Linux x64 and the minimum Qt
-version still need verification.
+live screen, mounted editor, counter and planner passed under Wayland with Qt 6.12.1.
+The offscreen conformance suite and planner checks ran in clean Fedora 45 Arm64
+containers with Qt 6.12.1. Linux x64 and the minimum Qt version still need verification.

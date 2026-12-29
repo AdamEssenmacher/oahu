@@ -168,7 +168,7 @@ void Model::complete(int64_t call) noexcept
     if (!pending_.remove(call))
         return fault("Completion for an unknown Qt call.");
     try {
-        finished(QString::number(call));
+        oahuCallCompleted(QString::number(call));
     } catch (...) {
         fault("Qt completion handler failed.");
     }

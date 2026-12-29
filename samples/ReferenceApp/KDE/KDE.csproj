@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <Import Project="../../../src/core/AdamE.Oahu/buildTransitive/AdamE.Oahu.props" />
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <OutputType>Exe</OutputType>
+        <AssemblyName>OahuPlanner</AssemblyName>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <PublishAot Condition="'$(Configuration)' == 'Release'">true</PublishAot>
+        <OahuQtProject>.</OahuQtProject>
+        <OahuQtModule>OahuPlanner</OahuQtModule>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="../Contracts/Contracts.csproj" />
+        <ProjectReference Include="../Shared/Shared.csproj" />
+    </ItemGroup>
+    <Import Project="../../../tests/qt/RepositoryApp.targets" />
+</Project>

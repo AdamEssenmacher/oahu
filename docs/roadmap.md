@@ -153,10 +153,16 @@ landed on `kde`. Milestones 19–40 cover macOS, Blazor and Windows on their own
   drive Qt key and input method events through the live screen. They also close the parent
   with a child still mounted and verify that its scope releases the child.
 
-- [ ] **46. KDE reference app.** Run the [reference planner](../samples/ReferenceApp/README.md)
+- [x] **46. KDE reference app.** Run the [reference planner](../samples/ReferenceApp/README.md#run-on-kde)
   with its contracts and shared project unchanged. Complete **Check the proof** in Agenda.
   Check that the row moves, the remaining work falls from 180 to 120 minutes and the saved
   total survives a restart. Reopen the task in its editor and verify the return to 180.
+
+  The [planner checks](../tests/qt/planner.sh) passed on Fedora KDE 45 Arm64 under
+  Wayland with Qt 6.12.1 in Debug and Native AOT. They check the same keyed row after
+  the move and the saved total on two relaunches. They also exercise editing, deletion
+  and undo, the inbox and recovery with a backup of the damaged file.
+
 - [ ] **47. Package and guide.** Build a first screen outside the checkout from the packed
   packages. Run it with Qt Quick alone and run the Kirigami app on Plasma. Check Debug and
   Native AOT on Linux Arm64 and x64. Document the tested Qt versions, QML imports and

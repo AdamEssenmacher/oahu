@@ -1,8 +1,8 @@
 # Oahu reference app
 
-This task management app has native iOS and Android UIs backed by one [shared C# application](Shared/Shared.csproj). In **Projects**, create and schedule tasks and track what remains. In **Favorites**, open the same tasks with a separate navigation history. **Explore** has smaller examples you can try individually.
+This task management app has native iOS and Android UIs and an experimental KDE planner backed by one [shared C# application](Shared/Shared.csproj). On mobile, use **Projects** to create and schedule tasks, **Favorites** to open the same tasks with a separate navigation history and **Explore** to try smaller examples.
 
-[Try the native previews](#try-the-native-previews) · [Run on iOS](#run-the-example) · [Run on Android](#run-on-android) · [Test the planner without a mobile SDK](Guides/architecture.md#test-without-a-mobile-sdk)
+[Try the native previews](#try-the-native-previews) · [Run on iOS](#run-the-example) · [Run on Android](#run-on-android) · [Run on KDE](#run-on-kde) · [Test the planner without a mobile SDK](Guides/architecture.md#test-without-a-mobile-sdk)
 
 ## Start with the planner
 
@@ -11,6 +11,41 @@ This task management app has native iOS and Android UIs backed by one [shared C#
 3. Wait for **Changes saved**, then quit and relaunch the app. Return to Agenda. The total is still 120 minutes. Tap the task title, choose **Reopen task** and go back. The total returns to 180 minutes.
 
 Each installation saves its own planner locally. Changes stay on that device.
+
+## Run on KDE
+
+The [KDE app](KDE/KDE.csproj) opens directly in **Studio → Agenda**. Use the checkbox
+beside **Check the proof** and follow the [planner steps](#start-with-the-planner).
+Click a title to edit the task. The sidebar also has **All tasks**, **Favorites** and
+**Inbox**. The mobile Explore examples and external task links have no desktop UI yet.
+
+On Linux, install the [Qt and .NET build tools](../../tests/qt/README.md#try-the-kde-counter).
+On Fedora 45 the desktop packages are `kf6-kirigami`, `kf6-qqc2-desktop-style` and
+`breeze-icon-theme`. From the repository root, run
+
+```sh
+bash tests/qt/planner.sh Debug --run
+```
+
+The script packs the core locally and builds the Qt host and generator from this checkout.
+The desktop app uses the original [Contracts](Contracts/Contracts.csproj) and
+[Shared](Shared/Shared.csproj) projects. It saves changes in
+`$XDG_DATA_HOME/oahu/planner/planner.json`, normally `~/.local/share/oahu/planner/planner.json`.
+If the stored data is invalid, **Recover planner** asks for confirmation and keeps a backup
+beside the original before restoring the examples.
+
+To [test the planner](../../tests/qt/README.md#try-the-kde-planner) without touching your
+tasks, omit `--run`. Each command checks the UI across separate launches using temporary files.
+
+```sh
+bash tests/qt/planner.sh Debug
+bash tests/qt/planner.sh Release
+```
+
+Release publishes a Native AOT executable in `artifacts/qt/Planner/app`. Keep
+`OahuPlanner` and `liboahu-qt.so` together. The target machine needs compatible system
+Qt libraries including Qt Test, the Quick Controls and Kirigami QML modules, KDE's
+desktop style and a Qt platform plugin for the display.
 
 ## One action in two native screens
 

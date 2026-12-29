@@ -19,7 +19,7 @@ internal sealed class QtEmitter : INativeEmitter
 
     // Reserve the generated model's own names and names with special meaning in Qt, QML or C++.
     private static readonly string[] Reserved = (
-        "contractName contractHash moduleUri schema observe deliver run runAwaited cancelCall finished fault receive subscribe complete connectPort openWindow closeWindow eventFilter detaching " +
+        "contractName contractHash moduleUri schema observe deliver run runAwaited cancelCall oahuCallCompleted fault receive subscribe complete connectPort openWindow closeWindow eventFilter detaching " +
         "objectName objectNameChanged destroyed deleteLater parent children metaObject isWidgetType isWindowType isQuickItemType thread signalsBlocked dynamicPropertyNames signals slots emit property signal id " +
         "on default readonly required import alias function var let const return class new this super delete typeof extends in " +
         "if else while for switch case break catch continue do false finally true throw try void with yield debugger export " +
@@ -49,7 +49,7 @@ internal sealed class QtEmitter : INativeEmitter
                 "value_" + Number(stream.Number))), ignoreCase: false);
             var valid = true;
             if (model.Members.Any(m => m.ReturnsTask))
-                valid &= context.Names.Declare(scope, "completed", origin, "the call completion signal");
+                valid &= context.Names.Declare(scope, CompletionSignal(model), origin, "the call completion signal");
 
             foreach (var stream in model.Streams)
             {
@@ -87,6 +87,12 @@ internal sealed class QtEmitter : INativeEmitter
 
     private static string MethodName(MemberModel method) =>
         method.Kind == MemberKind.Edit ? "edit" + method.Name : NameTable.LowerCamel(method.Name);
+
+    // Keep the existing signal unless the contract itself owns "completed".
+    // A second collision is still an ordinary name diagnostic.
+    private static string CompletionSignal(ContractModel model) =>
+        model.Streams.Any(s => NameTable.LowerCamel(s.Name) == "completed") ||
+        model.Members.Any(m => MethodName(m) == "completed") ? "callCompleted" : "completed";
 
     private static string NativeType(ContractModel model, ValueTypeModel type) => type.IsNullable ? "QVariant" : type.Kind switch
     {
@@ -183,8 +189,9 @@ internal sealed class QtEmitter : INativeEmitter
         if (model.Members.Any(m => m.ReturnsTask))
         {
             Line("    Q_INVOKABLE void cancelCall(QString id) { ::Oahu::Model::cancelCall(id); }");
-            Line("    Q_SIGNAL void completed(QString id);");
-            Line("    void finished(const QString &id) override { Q_EMIT completed(id); }");
+            var completion = CompletionSignal(model);
+            Line($"    Q_SIGNAL void {completion}(QString id);");
+            Line($"    void oahuCallCompleted(const QString &id) override {{ Q_EMIT {completion}(id); }}");
         }
 
         Line("private:");

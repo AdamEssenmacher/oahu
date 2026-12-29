@@ -4,7 +4,10 @@
 
 > **Status** Oahu is in preview, and its APIs can still change. The current targets are .NET 11, iOS 17+, and Android 9+ (API 28). [Follow the roadmap](https://github.com/AdamEssenmacher/oahu/blob/main/docs/roadmap.md).
 
-**KDE on Linux** · On this branch, [run the experimental Kirigami counter](tests/qt/README.md)
+**KDE on Linux** · On this branch, [open the reference planner](samples/ReferenceApp/README.md#run-on-kde)
+with `bash tests/qt/planner.sh Debug --run`. Complete a task in Agenda, restart the app and
+reopen the task in its editor. The planner uses the same C# projects as the mobile apps.
+For a smaller example, [run the experimental Kirigami counter](tests/qt/README.md)
 with `dotnet run --project tests/qt/Counter`. Its QML works with either a native C++ model
 or a generated Qt model backed by the same C# counter as the mobile apps.
 [Preview the Alerts screen](tests/qt/README.md#preview-the-alerts-screen) from the reference

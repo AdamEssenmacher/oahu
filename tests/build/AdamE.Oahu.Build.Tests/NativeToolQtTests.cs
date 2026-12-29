@@ -63,6 +63,7 @@ public sealed class NativeToolQtTests : IDisposable
             IOahuEditable<string> Title { get; }
             IOahuEvents<long> Changes { get; }
             IOahuEvents<OahuUnit> Pings { get; }
+            IOahuEvents<string> Finished { get; }
             void Add(int amount);
             System.Threading.Tasks.Task Save(long id, System.Threading.CancellationToken token);
             """);
@@ -72,12 +73,25 @@ public sealed class NativeToolQtTests : IDisposable
         Assert.Contains("void editTitle(QString value) { run(0, u\"string\", value); }", header, StringComparison.Ordinal);
         Assert.Contains("Q_SIGNAL void changes(QString value);", header, StringComparison.Ordinal);
         Assert.Contains("Q_SIGNAL void pings();", header, StringComparison.Ordinal);
+        Assert.Contains("Q_SIGNAL void finished(QString value);", header, StringComparison.Ordinal);
+        Assert.Contains("void oahuCallCompleted(const QString &id) override", header, StringComparison.Ordinal);
         Assert.Contains("Q_INVOKABLE void collectPings()", header, StringComparison.Ordinal);
         Assert.Contains("void add(int value) { run(1, u\"int\", value); }", header, StringComparison.Ordinal);
         Assert.Contains("void save(QString value) { run(2, u\"long\", value); }", header, StringComparison.Ordinal);
         Assert.Contains("QString awaitSave(QString value) { return runAwaited(2, u\"long\", value); }", header, StringComparison.Ordinal);
         Assert.Contains("void cancelCall(QString id)", header, StringComparison.Ordinal);
         Assert.Equal((0, ""), Generate(assembly, "App.Screens", "--check"));
+    }
+
+    [Fact]
+    public void A_completed_state_keeps_its_name_beside_async_calls()
+    {
+        var assembly = Contract("IOahuState<bool> Completed { get; } System.Threading.Tasks.Task Save();");
+        Assert.Equal((0, ""), Generate(assembly, "App.Screens"));
+        var header = File.ReadAllText(Path.Combine(Output, "TallyViewModel.h"));
+        Assert.Contains("Q_PROPERTY(bool completed READ completed NOTIFY completedChanged FINAL)", header, StringComparison.Ordinal);
+        Assert.Contains("Q_SIGNAL void callCompleted(QString id);", header, StringComparison.Ordinal);
+        Assert.Contains("Q_EMIT callCompleted(id);", header, StringComparison.Ordinal);
     }
 
     private string Capture(string assembly, params (string Id, string Name)[] entries)
@@ -147,9 +161,10 @@ public sealed class NativeToolQtTests : IDisposable
     [InlineData("IOahuEditable<int> Count { get; } void EditCount();", "App", "OAHU231")]
     [InlineData("IOahuEvents<int> Hits { get; } void CollectHits();", "App", "OAHU231")]
     [InlineData("System.Threading.Tasks.Task Save(); void AwaitSave();", "App", "OAHU231")]
-    [InlineData("System.Threading.Tasks.Task Save(); void Completed();", "App", "OAHU231")]
+    [InlineData("System.Threading.Tasks.Task Save(); void Completed(); void CallCompleted();", "App", "OAHU231")]
     [InlineData("void DeleteLater();", "App", "OAHU230")]
     [InlineData("void Detaching();", "App", "OAHU230")]
+    [InlineData("void OahuCallCompleted();", "App", "OAHU230")]
     [InlineData("IOahuState<int> Value_0 { get; }", "App", "OAHU230")]
     [InlineData("void Signals();", "App", "OAHU230")]
     [InlineData("IOahuState<int> Count { get; } void CountChanged();", "App", "OAHU231")]

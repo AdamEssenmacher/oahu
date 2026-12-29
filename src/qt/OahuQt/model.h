@@ -42,7 +42,7 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
     virtual void subscribe() = 0;
     virtual void receive(int stream, QByteArrayView bytes) = 0;
-    virtual void finished(const QString &) {}
+    virtual void oahuCallCompleted(const QString &) {}
     void observe(int stream, bool replay = true);
     void run(int member, QStringView type = {}, const QVariant &argument = {});
     QString runAwaited(int member, QStringView type = {}, const QVariant &argument = {});
