@@ -98,6 +98,26 @@ On macOS, the tool runs a generated SwiftPM test on a simulator. The screen is a
 
 By default it reuses or creates a simulator named **OAHU Preview**. Use `--device` with an available simulator UDID or unique name. Run `xcrun simctl list devices available` to find one. `--shutdown` shuts down a simulator booted for this run, including on a render failure. Previously booted devices stay running.
 
+## Review a preview gallery
+
+```sh
+dotnet tool run oahu preview gallery --appearance both --out artifacts/review --shutdown
+dotnet tool run oahu preview gallery --platform android --out android.html
+```
+
+Open the resulting HTML file in a browser. Each fixture groups its platform and appearance variants. Search by name, ID, contract, source or host. Select a screenshot to enlarge it, click the image to toggle native size and use the arrow keys to move between visible renders. Escape closes the viewer. The HTML embeds its PNGs and needs no server or internet connection. Check fixture data and screenshots before sharing the file.
+
+A fresh gallery uses the same Debug build and native tests as `preview run --all`. The default location is `artifacts/oahu/previews/index.html` under the working directory. A directory passed to `--out` contains `index.html`, `previews.json` and the PNGs. With `--out android.html`, the PNGs and manifest go in `android.previews` beside the page. Choose a dedicated output directory. Existing unrelated HTML pages are preserved.
+
+### Review a saved batch
+
+```sh
+dotnet tool run oahu preview run --all --appearance both --out artifacts/screens --shutdown
+dotnet tool run oahu preview gallery --from artifacts/screens --out review.html --json
+```
+
+Pass a batch directory or its `previews.json` to `--from`. Keep the PNG files next to the manifest. This mode skips project evaluation and native tools, so you can copy a batch from CI. Only `--out` and `--json` apply in this mode. Omitting `--out` writes `index.html` beside the manifest. The report gives the page path in `data.gallery`. An incomplete batch, missing screenshot or mismatched dimensions fail the command and leave a previously generated page unchanged.
+
 ## Use in automation
 
 With `--json`, stdout contains a single JSON document even for a failed command. Schema version 1 includes `command`, `project`, `outcome`, `data` and `diagnostics`. Diagnostics have a code, severity, message and, where available, path, framework, suggested fix and documentation link. Review suggested commands before running them.
@@ -118,5 +138,6 @@ Inspection and doctor return `data.targets`. Generation returns `data.generation
 | OAHUCLI022 | Arguments, project or target selection |
 | OAHUCLI023–024 | Preview capture, catalog or fixture selection |
 | OAHUCLI025–027 | Native render, missing screen or blank image |
+| OAHUCLI028 | Gallery manifest, screenshots or output |
 
 The tool forwards coded build diagnostics. See the [OAHU diagnostic reference](diagnostics.md) for generator errors.

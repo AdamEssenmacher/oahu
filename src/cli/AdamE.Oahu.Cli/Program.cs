@@ -7,10 +7,11 @@ namespace AdamE.Oahu.Cli;
 internal sealed class Usage(string message) : Exception(message);
 
 internal sealed record Options(string Command, string? Project, string[] Platforms, string? Framework,
-    string Configuration, bool Check, bool NoRestore, string? Id, string Appearance, string? Output, string? Device, bool Shutdown)
+    string Configuration, bool Check, bool NoRestore, string? Id, string Appearance, string? Output, string? Device, bool Shutdown, string? From)
 {
     private static readonly Dictionary<string, string> Commands = new()
     {
+        ["preview gallery"] = "Build a standalone HTML gallery from fresh renders or a saved batch.",
         ["preview run"] = "Render one Debug fixture to a PNG or all fixtures to a directory.",
         ["preview list"] = "List captured preview fixtures and their generated catalogs.",
         ["generate"] = "Generate native models for one host. --check checks sources without rewriting them. --no-restore uses existing assets.",
@@ -22,17 +23,20 @@ internal sealed record Options(string Command, string? Project, string[] Platfor
     {
         if (command is null)
             return "Usage: oahu <command> [options]\n" +
-                string.Join("\n", Commands.Select(pair => $"  {pair.Key,-12} {pair.Value}")) +
+                string.Join("\n", Commands.Select(pair => $"  {pair.Key,-16} {pair.Value}")) +
                 "\n  --version    Print tool version\n  --help       Show help";
         if (command == "preview")
             return string.Join("\n", Commands.Keys.Where(k => k.StartsWith("preview ", StringComparison.Ordinal)).Select(Help));
         if (!Commands.TryGetValue(command, out var description))
             throw new Usage($"Unknown command '{command}'. Run oahu --help.");
         string usage = command == "preview run" ? "preview run (<id> | --all)" : command;
+        bool gallery = command == "preview gallery";
+        string output = gallery ? "directory|file.html" : "file.png|directory";
         return $"{description}\nUsage: oahu {usage} [--project <project, solution or folder>] " +
-            (command == "preview run" ? "[--platform <platform> ...] " : "[--platform <platform>] ") +
+            (command == "preview run" || gallery ? "[--platform <platform> ...] " : "[--platform <platform>] ") +
             "[--framework <tfm>] [--configuration <name>] [--json]" +
-            (command == "preview run" ? " [--out <file.png|directory>] [--appearance light|dark|both] [--device <name or UDID>] [--shutdown] [--no-restore]" : "") +
+            (command == "preview run" || gallery ? $" [--out <{output}>] [--appearance light|dark|both] [--device <name or UDID>] [--shutdown] [--no-restore]" : "") +
+            (gallery ? "\n       oahu preview gallery --from <directory|previews.json> [--out <directory|file.html>] [--json]" : "") +
             (command == "generate" ? " [--check] [--no-restore]" : "");
     }
 
@@ -41,15 +45,17 @@ internal sealed record Options(string Command, string? Project, string[] Platfor
         var command = args[0];
         if (!Commands.ContainsKey(command))
             throw new Usage($"Unknown command '{command}'. Run oahu --help.");
-        bool render = command == "preview run";
-        bool batch = render && args.TakeWhile(a => a != "--").Contains("--all");
+        bool gallery = command == "preview gallery";
+        bool run = command == "preview run";
+        bool render = gallery || run;
+        bool batch = gallery || run && args.TakeWhile(a => a != "--").Contains("--all");
         string? id = null;
         var platforms = new List<string>();
         var values = new Dictionary<string, string>();
         for (int i = 1; i < args.Length; i++)
         {
             var key = args[i];
-            if (render && id is null && (!key.StartsWith('-') || key == "--"))
+            if (run && id is null && (!key.StartsWith('-') || key == "--"))
             {
                 if (key == "--" && ++i == args.Length)
                     throw new Usage("Expected a preview ID after --.");
@@ -58,13 +64,15 @@ internal sealed record Options(string Command, string? Project, string[] Platfor
             }
             if (values.ContainsKey(key))
                 throw new Usage($"Repeated option {key}.");
-            if (key == "--json" || (render && key == "--all") || (render && key is "--shutdown" or "--no-restore") || (command == "generate" && key is "--check" or "--no-restore"))
+            if (key == "--json" || (run && key == "--all") ||
+                (render && key is "--shutdown" or "--no-restore") || (command == "generate" && key is "--check" or "--no-restore"))
                 values.Add(key, "");
-            else if ((render && key is "--appearance" or "--out" or "--device") || key is "--project" or "--platform" or "--framework" or "--configuration")
+            else if ((gallery && key == "--from") || (render && key is "--appearance" or "--out" or "--device") ||
+                     key is "--project" or "--platform" or "--framework" or "--configuration")
             {
                 if (++i == args.Length || args[i].StartsWith('-') || string.IsNullOrWhiteSpace(args[i]))
                     throw new Usage($"{key} requires a value.");
-                if (key is not ("--project" or "--out" or "--device") && !Regex.IsMatch(args[i], @"\A[a-zA-Z0-9_][a-zA-Z0-9_.-]*\z"))
+                if (key is not ("--project" or "--out" or "--device" or "--from") && !Regex.IsMatch(args[i], @"\A[a-zA-Z0-9_][a-zA-Z0-9_.-]*\z"))
                     throw new Usage($"Invalid value for {key}: {args[i]}.");
                 values.Add(key, args[i]);
                 if (key == "--platform")
@@ -83,14 +91,17 @@ internal sealed record Options(string Command, string? Project, string[] Platfor
             else
                 throw new Usage($"Unexpected argument '{key}'. Run oahu {command} --help.");
         }
-        if (render && (batch ? id is not null : string.IsNullOrWhiteSpace(id)))
+        if (values.ContainsKey("--from") && values.Keys.Any(k => k is not ("--from" or "--out" or "--json")))
+            throw new Usage("--from reads a saved batch. Only --out and --json can be combined with it.");
+        if (run && (batch ? id is not null : string.IsNullOrWhiteSpace(id)))
             throw new Usage("Supply either one fixture ID from oahu preview list or --all.");
         var appearance = values.GetValueOrDefault("--appearance", "light");
         if (appearance is not ("dark" or "light") && !(batch && appearance == "both"))
             throw new Usage("Choose --appearance light or dark. Batch renders also accept both.");
         if (render && !values.GetValueOrDefault("--configuration", "Debug").Equals("Debug", StringComparison.OrdinalIgnoreCase))
             throw new Usage("Native preview catalogs require Debug.");
-        if (values.TryGetValue("--out", out var output))
+        var output = values.GetValueOrDefault("--out");
+        if (run && output is not null)
         {
             bool png = output.EndsWith(".png", StringComparison.OrdinalIgnoreCase);
             if (batch && (png || File.Exists(output)))
@@ -101,7 +112,7 @@ internal sealed record Options(string Command, string? Project, string[] Platfor
         return new(command, values.GetValueOrDefault("--project"), platforms.ToArray(),
             values.GetValueOrDefault("--framework"), render ? "Debug" : values.GetValueOrDefault("--configuration", "Debug"),
             values.ContainsKey("--check"), values.ContainsKey("--no-restore"), id, appearance, output,
-            values.GetValueOrDefault("--device"), values.ContainsKey("--shutdown"));
+            values.GetValueOrDefault("--device"), values.ContainsKey("--shutdown"), values.GetValueOrDefault("--from"));
     }
 }
 
@@ -139,6 +150,7 @@ internal static class Program
                 report.Project = Path.GetFullPath(options.Project ?? ".");
                 switch (options.Command)
                 {
+                    case "preview gallery": PreviewGallery.Run(options, report); break;
                     case "preview run": PreviewRun.Run(options, report); break;
                     case "preview list": PreviewList.Run(options, report); break;
                     case "inspect": Inspection.Run(options, report); break;

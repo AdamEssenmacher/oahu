@@ -1,0 +1,158 @@
+<!doctype html><!-- OAHU preview gallery -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<title>Preview gallery · OAHU</title>
+<style>
+:root { color-scheme: light dark; --bg:#f5f7fa; --card:white; --ink:#17243e; --muted:#55647a; --line:#dce2eb; --blue:#245bd8; --tint:#edf3ff }
+@media (prefers-color-scheme:dark) {
+    :root { --bg:#10151f; --card:#1c2433; --ink:#edf3ff; --muted:#b1bdd2; --line:#364358; --blue:#94baff; --tint:#233959 }
+}
+* { box-sizing:border-box }
+[hidden] { display:none !important }
+body { margin:0; color:var(--ink); background:var(--bg); font:15px/1.5 system-ui,sans-serif }
+header, main, form { width:min(1120px, 92%); margin:auto }
+header, form, .label, .bar, .brand { display:flex; align-items:center; gap:12px }
+header { padding:32px 0 22px; flex-wrap:wrap }
+h1,h2,p { margin:0; overflow-wrap:anywhere }
+.brand { font-size:15px; letter-spacing:.13em; font-weight:800; gap:9px }
+h1 { font-size:24px; font-weight:650; letter-spacing:-.04em; padding-left:20px; margin-left:6px; border-left:1px solid var(--line) }
+#count { margin-left:auto; color:var(--muted); font-variant-numeric:tabular-nums }
+nav { position:sticky; top:0; z-index:1; background:var(--bg); border-bottom:1px solid var(--line) }
+form { padding:10px 0 16px; flex-wrap:wrap }
+button, input, select { background:var(--card); color:inherit; border:1px solid var(--line); font:inherit; border-radius:9px; min-height:42px; padding:8px 14px; min-width:0 }
+input { flex:1 1 270px; padding-left:40px; background-position:13px center; background-repeat:no-repeat;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%23677e99' stroke-width='2'%3E%3Ccircle cx='10' cy='10' r='7'/%3E%3Cpath d='M15 15l6 6'/%3E%3C/svg%3E") }
+button,select { cursor:pointer }
+select { padding-right:24px }
+button:hover, select:hover { border-color:var(--blue) }
+button:focus-visible, input:focus-visible, select:focus-visible { outline:3px solid var(--blue); outline-offset:2px }
+#clear { color:var(--blue); background:transparent; border-color:transparent; font-weight:600 }
+section { padding:26px 0 30px; border-bottom:1px solid var(--line) }
+h2 { letter-spacing:-.035em; font-size:21px }
+.identity,.source,.size,.caption { color:var(--muted); overflow-wrap:anywhere; font-size:13px }
+.identity,.source { font:13px/1.6 ui-monospace,monospace }
+.source { margin-top:14px }
+.grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:16px; margin-top:18px }
+.shot { display:flex; flex-direction:column; align-items:center; border-radius:16px; padding:15px 16px; cursor:zoom-in; box-shadow:0 2px 4px #12305c06 }
+.label { font-weight:650; width:100%; justify-content:space-between }
+.mode { background:var(--tint); color:var(--blue); font-weight:600; font-size:12px; padding:3px 10px; border-radius:20px }
+[data-mode="Dark"] .mode { background:#26334b; color:#f2f6ff }
+.shot img { display:block; width:auto; height:auto; max-width:100%; max-height:min(48vh,440px); margin:16px auto; border-radius:9px; box-shadow:0 0 0 1px #65749a38,0 5px 14px #193d7212 }
+.caption { margin-top:auto; font-size:12px }
+.size { font-variant-numeric:tabular-nums; font-size:12px }
+#empty { padding:70px 0; text-align:center }
+dialog { background:var(--card); border:none; color:inherit; border-radius:18px; padding:18px; max-width:96vw; max-height:96dvh }
+dialog::backdrop { background:#081224c9 }
+.bar { justify-content:space-between; margin-bottom:14px }
+.bar:last-child { margin:14px 0 0 }
+#large { display:block; max-height:calc(94dvh - 170px); max-width:100%; margin:auto; cursor:zoom-in }
+#large.zoom { max-height:none; max-width:none; cursor:zoom-out }
+#viewport { overflow:auto; max-height:calc(94dvh - 170px) }
+@media (max-width:950px) { .grid { grid-template-columns:repeat(2,minmax(0,1fr)) } }
+@media (max-width:640px) {
+    header { padding:19px 0 5px; gap:6px }
+    h1 { font-size:19px; padding-left:10px }
+    #count { margin:0; width:100%; font-size:13px }
+    form,.grid { gap:8px }
+    form { padding-bottom:10px }
+    input { flex-basis:100% }
+    select, #clear { font-size:13px; padding:4px 6px }
+    select { flex:1 }
+    .shot { padding:10px 8px }
+    .label { gap:3px; font-size:13px }
+    .mode { font-size:11px; padding:3px 6px }
+    .size, .caption { font-size:11px }
+    .caption { text-wrap:balance }
+    .source { font-size:11px }
+}
+@media (max-width:350px) { .grid { grid-template-columns:1fr } }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">
+    <rect width="34" height="34" rx="10" fill="#245bd8"/>
+    <path d="M6 18Q11 8 17 15T28 12M6 24Q11 14 17 21T28 18" stroke="white" fill="none" stroke-width="2.6" stroke-linecap="round"/>
+  </svg>OAHU</div>
+  <h1>Preview gallery</h1>
+  <p id="count" aria-live="polite"></p>
+</header>
+<nav aria-label="Filters" hidden>
+  <form role="search">
+    <input type="search" aria-label="Search previews" placeholder="Search fixtures, contracts or hosts">
+    <select id="platform" aria-label="Platform"><option value="">All platforms</option></select>
+    <select id="mode" aria-label="Appearance"><option value="">All appearances</option></select>
+    <button id="clear" type="button">Reset</button>
+  </form>
+</nav>
+<main>
+  <!-- fixtures -->
+  <p id="empty" hidden>No matching previews. Try another search or reset the filters.</p>
+</main>
+<dialog aria-labelledby="title">
+  <div class="bar"><strong id="title"></strong><button id="close" autofocus>Close</button></div>
+  <div id="viewport"><img id="large" alt=""></div>
+  <div class="bar"><button id="previous">Previous</button><span id="info"></span><button id="next">Next</button></div>
+</dialog>
+<script>
+const find = selector => document.querySelector(selector);
+const shots = Array.from(document.querySelectorAll('.shot'));
+const sections = Array.from(document.querySelectorAll('section'));
+const platform = find('#platform'), mode = find('#mode'), search = find('input');
+const dialog = find('dialog'), large = find('#large');
+let visible = shots, current;
+for (const select of [platform, mode]) {
+    const values = new Set(shots.map(shot => shot.dataset[select.id]));
+    for (const value of values) select.add(new Option(value, value));
+    select.hidden = values.size < 2;
+}
+function filter() {
+    const term = search.value.trim().toLowerCase();
+    for (const section of sections) {
+        const matches = ['h2', '.identity', '.source'].some(s => section.querySelector(s).textContent.toLowerCase().includes(term));
+        for (const shot of section.querySelectorAll('.shot')) {
+            shot.hidden = (platform.value && shot.dataset.platform !== platform.value) ||
+                (mode.value && shot.dataset.mode !== mode.value) || !(matches || shot.textContent.toLowerCase().includes(term));
+        }
+        section.hidden = !section.querySelector('.shot:not([hidden])');
+    }
+    visible = shots.filter(shot => !shot.hidden);
+    const total = sections.filter(section => !section.hidden).length;
+    find('#count').textContent = total + (total === 1 ? ' fixture' : ' fixtures') + ' · ' +
+        visible.length + (visible.length === 1 ? ' render' : ' renders');
+    find('#empty').hidden = visible.length > 0;
+}
+function show(index) {
+    current = (index + visible.length) % visible.length;
+    const shot = visible[current], image = shot.querySelector('img');
+    large.classList.remove('zoom');
+    large.src = image.src;
+    large.alt = image.alt;
+    find('#title').textContent = image.alt;
+    find('#info').textContent = shot.querySelector('.size').textContent;
+    find('#previous').disabled = find('#next').disabled = visible.length === 1;
+    if (!dialog.open) dialog.showModal();
+}
+for (const shot of shots) shot.onclick = () => show(visible.indexOf(shot));
+find('#previous').onclick = () => show(current - 1);
+find('#next').onclick = () => show(current + 1);
+find('#close').onclick = () => dialog.close();
+large.onclick = () => large.classList.toggle('zoom');
+dialog.onkeydown = event => {
+    if (event.key === 'ArrowLeft') show(current - 1);
+    if (event.key === 'ArrowRight') show(current + 1);
+};
+find('form').onsubmit = event => event.preventDefault();
+find('form').oninput = filter;
+find('#clear').onclick = () => {
+    find('form').reset();
+    filter();
+};
+find('nav').hidden = false;
+filter();
+</script>
+</body>
+</html>

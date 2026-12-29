@@ -7,9 +7,10 @@
         <PackAsTool>true</PackAsTool>
         <ToolCommandName>oahu</ToolCommandName>
         <IncludeSymbols>false</IncludeSymbols>
-        <Description>Inspect, diagnose and generate native code for OAHU projects.</Description>
+        <Description>Inspect OAHU projects, generate native code and render native previews.</Description>
     </PropertyGroup>
     <ItemGroup>
+        <EmbeddedResource Include="PreviewGallery.html" />
         <None Remove="$(MSBuildThisFileDirectory)../../../README.md" />
         <None Update="README.md" Pack="true" PackagePath="/" />
     </ItemGroup>
