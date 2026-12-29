@@ -8,7 +8,7 @@ To test real native generation, use the separately packed template nupkg and mat
 python3 tests/cli/check.py --template "$TEMPLATE" --feed "$FEED" --native ios android
 ```
 
-The test generates a solution outside the checkout, inspects it before restore, checks missing output, generates sources, edits a generated model, checks drift, then renames the contract to exercise stale files. It verifies both generation and the non-writing check via the host's own build package. No emulator or simulator needs to be running for the generation checks.
+The test generates a solution outside the checkout, inspects it before restore, checks missing output, generates sources, edits a generated model, checks drift, then renames the contract to exercise stale files. It verifies both generation and the non-writing check via the host's own build package. Use a matching AdamE.Oahu.Build package to compare checks with actual writes, or pass `--legacy-build` to check compatibility with a package that predates write reports. The test also emits both languages directly from the compiled contract assembly. No emulator or simulator needs to be running for the generation checks.
 
 Add `--render` to exercise the selected native renderers. Install their prerequisites first. The iOS test uses the OAHU Preview simulator and requests shutdown after each command. The Android test runs under Robolectric. Each test checks a single dark render and a batch of two light fixtures, including metrics, separate logs, the portable manifest and the resulting gallery. It also verifies that an unknown ID leaves an existing PNG untouched. Use only the platforms implemented on the branch under test.
 

@@ -139,7 +139,7 @@ With `--json`, stdout contains a single JSON document even for a failed command.
 - Exit 1 indicates a failed check, evaluation or build.
 - Exit 2 indicates invalid arguments or an ambiguous or missing selection.
 
-Inspection and doctor return `data.targets`. Generation returns `data.generation`. Its `current` value is null if the build could not establish freshness. A completed check lists proposed `create`, `update` and `remove` operations in `files`. A write has no per-file report and returns null for `files`.
+Inspection and doctor return `data.targets`. Generation returns `data.generation`. Its `current` value is null if the build could not establish freshness. Both `generate` and `generate native` list operations in `files`. Each entry contains an absolute `path` and a `change` of `create`, `update` or `remove`. A check describes proposed changes. A successful write reports actual changes, including owned markers and preview catalogs. An empty array means no changes. A null value means no reliable report, including writes with older build packages. Project generation uses the installed AdamE.Oahu.Build package and never substitutes the CLI generator.
 
 | Diagnostic | What to check |
 | --- | --- |

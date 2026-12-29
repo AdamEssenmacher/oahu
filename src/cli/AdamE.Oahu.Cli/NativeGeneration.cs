@@ -25,9 +25,13 @@ internal static class NativeGeneration
         if (result.ExitCode == 1)
             report.Error("OAHU217", "Generated sources are out of date. Run the same command without --check.");
         report.Lines.AddRange(result.Lines);
+        if (!request.Check)
+            foreach (var file in result.Changes)
+                report.Lines.Add($"{file.Change} {NativeDiagnostic.OneLine(file.Path)}");
         report.Data["generation"] = new
         {
             request.Check,
+            files = result.ExitCode == 2 ? null : result.Changes.ToArray(),
             current = result.ExitCode == 2 ? (bool?)null : result.ExitCode == 0,
             assemblies = request.Assemblies.ToArray(),
             outputs = request.Languages.Select(l => new { l.Language, l.Folder, l.Options, l.PreviewsFolder }),

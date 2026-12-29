@@ -19,7 +19,7 @@
     <Target Name="OahuFilterGeneratorFiles" AfterTargets="ComputeFilesToPublish">
         <ItemGroup>
             <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
-                Condition="$([System.String]::Copy('%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)').StartsWith('AdamE.Oahu.Build')) and '%(ResolvedFileToPublish.Extension)' != '.dll'" />
+                Condition="$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').StartsWith('AdamE.Oahu.Build')) and '%(ResolvedFileToPublish.Extension)' != '.dll'" />
         </ItemGroup>
     </Target>
 </Project>

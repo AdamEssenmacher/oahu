@@ -110,6 +110,9 @@ def direct(app):
     assert missing["project"] is None and not folder.exists()
     assert missing["diagnostics"][-1]["code"] == "OAHU217"
     result = cli(app, *cmd)["data"]["generation"]
+    assert result["files"] == missing["data"]["generation"]["files"]
+    assert {f["change"] for f in result["files"]} == {"create"}
+    assert cli(app, *cmd)["data"]["generation"]["files"] == []
     assert result["current"] and {o["language"] for o in result["outputs"]} == {"swift", "kotlin"}
     assert (swift / "CounterViewModel.swift").exists() and list(kotlin.rglob("CounterViewModel.kt"))
     assert cli(app, *cmd, "--check")["data"]["generation"]["current"]
@@ -156,7 +159,12 @@ def native(root, args):
         assert not folder.exists(), folder
         assert {f["change"] for f in missing["data"]["generation"]["files"]} == {"create"}
         assert any(d["code"] == "OAHU217" and d["fix"] for d in missing["diagnostics"])
-        cli(app, *cmd, "--no-restore")
+        created = cli(app, *cmd, "--no-restore")["data"]["generation"]["files"]
+        if args.legacy_build:
+            assert created is None
+        else:
+            assert created == missing["data"]["generation"]["files"], created
+            assert cli(app, *cmd, "--no-restore")["data"]["generation"]["files"] == []
         assert cli(app, *cmd, "--check", "--no-restore")["data"]["generation"]["current"]
         previews = cli(app, "preview", "list", "--project", host["project"])["data"]["previews"]
         assert len(previews) == 2
@@ -175,7 +183,9 @@ def native(root, args):
         changed = cli(app, *cmd, "--check", exit_code=1)
         assert file.read_bytes() == before
         assert {"path": str(file), "change": "update"} in changed["data"]["generation"]["files"]
-        cli(app, *cmd)
+        updated = cli(app, *cmd)["data"]["generation"]["files"]
+        if not args.legacy_build:
+            assert updated == changed["data"]["generation"]["files"], updated
         assert file.read_bytes() == saved
 
     direct(app)
@@ -197,13 +207,16 @@ def native(root, args):
         cmd = ("generate", "--project", host["project"], "--no-restore")
         stale = cli(app, *cmd, "--check", exit_code=1)
         assert {"create", "remove"} <= {f["change"] for f in stale["data"]["generation"]["files"]}
-        cli(app, *cmd)
+        written = cli(app, *cmd)["data"]["generation"]["files"]
+        if not args.legacy_build:
+            assert written == stale["data"]["generation"]["files"], written
         assert cli(app, *cmd, "--check")["data"]["generation"]["files"] == []
         print("PASS generation", host["platform"], flush=True)
 
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--native", nargs="+", choices=("ios", "android"))
+parser.add_argument("--legacy-build", action="store_true", help="Expect a build package without write reporting")
 parser.add_argument("--render", action="store_true", help="Exercise each selected native renderer")
 parser.add_argument("--template", type=Path)
 parser.add_argument("--feed", type=Path)
