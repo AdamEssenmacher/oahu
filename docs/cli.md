@@ -77,6 +77,12 @@ Use an ID from `preview list`. The command refreshes Debug captures and native s
 
 Select a single matching host for `--out`. The command replaces the requested PNG after a successful render. Otherwise every matching host writes to its intermediate `oahu/preview-run/<platform>/renders/<appearance>` directory. Each entry of `data.renders` includes the fixture, device, light or dark appearance, pixel dimensions, scale, logical size, screenshot path and log. A failed render reports a diagnostic and returns 1. Missing IDs use OAHUCLI024, native failures OAHUCLI025, missing screens OAHUCLI026 and apparently blank images OAHUCLI027 (warning).
 
+### SwiftUI on iOS
+
+On macOS, the tool runs a generated SwiftPM test on a simulator. The screen is a SwiftUI view named after the generated model with a `Screen` suffix and a `model:` initializer. It can be internal. The harness imports the module with `@testable`, places the screen in a NavigationStack and renders the simulator window at its native scale.
+
+By default it reuses or creates a simulator named **OAHU Preview**. Use `--device` with an available simulator UDID or unique name. Run `xcrun simctl list devices available` to find one. `--shutdown` shuts down a simulator booted for this run, including on a render failure. Previously booted devices stay running.
+
 ## Use in automation
 
 With `--json`, stdout contains a single JSON document even for a failed command. Schema version 1 includes `command`, `project`, `outcome`, `data` and `diagnostics`. Diagnostics have a code, severity, message and, where available, path, framework, suggested fix and documentation link. Review suggested commands before running them.
