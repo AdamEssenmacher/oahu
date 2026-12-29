@@ -87,6 +87,9 @@ public sealed class TaskBoard
         if (from >= 0 && from != move.To && move.To >= 0 && move.To < _entries.Count)
         {
             _entries.Move(from, move.To);
+            File.AppendAllText(
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "move.log"),
+                $"{DateTime.UtcNow:HH:mm:ss.fff}Z csharp move {from} to {move.To}: {string.Join(", ", _entries.Select(e => e.Task.Saved.Title))}\n");
             _changed();
         }
     }

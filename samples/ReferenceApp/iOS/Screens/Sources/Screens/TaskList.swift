@@ -19,23 +19,34 @@ struct TaskList: View {
     @State private var favoritesOnly = false
     @State private var marked: Set<OahuKey> = []
     @State private var mode = EditMode.inactive
+    @State private var plain = PlainTasks()
 
     var body: some View {
+        let _ = moveLog("body \(PlainTasks.on ? plain.order : model.tasks.map(\.title).joined(separator: ", "))")
         @Bindable var navigation = navigation
         let filtering = favoritesOnly || !query.isEmpty
         let matches = filtering ? model.tasks.filter {
             (!favoritesOnly || $0.isFavorite) && (query.isEmpty || $0.title.localizedCaseInsensitiveContains(query))
         } : nil
         List(selection: mode.isEditing ? $marked : nil) {
-            if let matches {
+            if PlainTasks.on {
+                // The same list with an array of its own and SwiftUI's onMove alone.
+                ForEach(plain.tasks) { plainRow($0) }
+                    .onMove { offsets, to in
+                        moveLog("drop \(Array(offsets)) to \(to)")
+                        plain.tasks.move(fromOffsets: offsets, toOffset: to)
+                        moveLog("model \(plain.order)")
+                    }
+            } else if let matches {
                 ForEach(matches) { row($0) }
             } else {
                 ForEach(model.tasks) { row($0) }
-                    .onMoveRow(in: { model.tasks }) { from, to in
+                    .loggedMoveRow(in: { model.tasks }) { from, to in
                         model.moveTask(TaskMove(key: model.tasks[from].key, to: Int32(to)))
                     }
             }
         }
+        .onAppear { if PlainTasks.on, plain.tasks.isEmpty { plain.load(model.tasks) } }
         .overlay {
             if matches?.isEmpty ?? model.tasks.isEmpty {
                 ContentUnavailableView("No matching tasks", systemImage: "checklist")
@@ -73,6 +84,17 @@ struct TaskList: View {
                 NewTask(model: model, workspace: model.selection)
             }
         }
+    }
+
+    private func plainRow(_ task: PlainTasks.Row) -> some View {
+        NavigationLink(value: ProjectRoute.task(task.id, visit: 0)) {
+            Label(task.title, systemImage: task.isFavorite ? "star.fill" : "doc.text")
+                .strikethrough(false)
+                .accessibilityValue("")
+        }
+        .tag(task.id)
+        .contextMenu { Button("Nothing") {} }
+        .swipeActions { Button("Delete", systemImage: "trash", role: .destructive) {} }
     }
 
     private func row(_ task: TaskRow) -> some View {
