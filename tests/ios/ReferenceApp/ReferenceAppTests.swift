@@ -850,6 +850,114 @@ final class ReferenceAppTests: XCTestCase {
         XCTAssertTrue(app.buttons["Share task link"].waitForExistence(timeout: 5))
     }
 
+    // Experiment, not for main. The steps before the drag and before the tap are those of the real tests, with nothing
+    // added, as another look at the screen would change the timing. XCTest records a video.
+    @MainActor
+    private func say(_ text: String) {
+        let time = Date().formatted(.iso8601.time(includingFractionalSeconds: true))
+        print("PROBE \(time) \(text)")
+    }
+
+    @MainActor
+    private func shot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    @MainActor
+    func testProbeMove() {
+        let app = sampleApp()
+        app.launch()
+        defer { app.terminate() }
+        app.tabBars.buttons["Projects"].tap()
+        app.buttons["Field guide"].tap()
+        app.buttons["Check the proof"].tap()
+        app.buttons["Add to Favorites"].tap()
+        app.navigationBars["Task"].buttons.firstMatch.tap()
+        app.tabBars.buttons["Favorites"].tap()
+        app.buttons["Check the proof"].tap()
+        app.tabBars.buttons["Projects"].tap()
+        app.buttons["Edit"].tap()
+
+        let handles = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Reorder"))
+        XCTAssertEqual(handles.count, 3)
+        let target = handles.element(boundBy: 2).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
+        say("drag begins")
+        handles.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.5, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 2)
+        say("drag returned")
+        let names = ["Check the proof", "Review illustrations", "Update references"]
+        func rows() -> [(String, CGFloat)] {
+            names.flatMap { name in
+                app.buttons.matching(NSPredicate(format: "label == %@", name)).allElementsBoundByIndex
+                    .map { (name, $0.frame.minY) }
+            }
+        }
+        func order(_ rows: [(String, CGFloat)]) -> [String] { rows.sorted { $0.1 < $1.1 }.map(\.0) }
+        let expected = ["Review illustrations", "Update references", "Check the proof"]
+        var last = rows()
+        for wait in [0, 0.5, 1, 3, 5] {
+            Thread.sleep(forTimeInterval: wait)
+            last = rows()
+            say("rows \(last.map { "\($0.0)=\($0.1)" }.joined(separator: ", "))")
+        }
+        let moved = order(last) == expected
+        if !moved {
+            shot("move-wrong")
+            print(app.debugDescription)
+            app.buttons["Done"].tap()
+            Thread.sleep(forTimeInterval: 2)
+            say("after Done \(rows().map { "\($0.0)=\($0.1)" }.joined(separator: ", "))")
+            shot("move-after-done")
+        }
+        say(moved ? "RESULT move ok" : "RESULT move WRONG \(order(last))")
+        XCTAssertTrue(moved)
+    }
+
+    @MainActor
+    func testProbeShare() {
+        let app = sampleApp()
+        app.launch()
+        defer { app.terminate() }
+        app.buttons["Projects"].firstMatch.tap()
+        app.buttons["Field guide"].tap()
+        app.buttons["Check the proof"].tap()
+        let share = app.buttons["Share task link"]
+        XCTAssertTrue(share.waitForExistence(timeout: 5))
+        share.tap()
+        say("share tapped")
+        let cell = app.cells["ReferenceApp"].firstMatch
+        guard cell.wait(for: \.isHittable, toEqual: true, timeout: 60) else {
+            shot("cell-never-hittable")
+            print(app.debugDescription)
+            say("RESULT share NO CELL")
+            return XCTFail("The cell was never hittable")
+        }
+        cell.tap()
+        say("cell tapped")
+        let link = app.staticTexts["share.link"]
+        for step in 1...4 {
+            if link.waitForExistence(timeout: 15) {
+                say("RESULT share ok, within \(step * 15) s")
+                return
+            }
+            // The loop samples the extension's process when it reads this line.
+            say("STUCK \(step * 15) s, cell \(cell.exists ? "exists, hittable \(cell.isHittable), \(cell.frame)" : "gone")")
+            shot("share-stuck-\(step * 15)")
+        }
+        print(app.debugDescription)
+        if cell.exists, cell.isHittable {
+            cell.tap()
+            say("cell tapped again")
+        }
+        let second = link.waitForExistence(timeout: 30)
+        shot("share-after-second-tap")
+        say("RESULT share STUCK, second tap \(second ? "opened it" : "did not open it")")
+        XCTFail("The extension did not show within 60 s")
+    }
+
     // The share sheet runs the extension in a process of its own, where OahuSettled finds its field from UIKit's
     // editing notifications and not from the application. The caret is what tells: a field it did not find still shows
     // the settled text, with the caret at the end.

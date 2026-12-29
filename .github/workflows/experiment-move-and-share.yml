@@ -1,0 +1,36 @@
+# Experiment, not for main: what is on screen when the move and share tests fail on a hosted simulator.
+name: Experiment, move and share
+on:
+  push:
+    branches: [agent/experiment-move-and-share]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  loop:
+    runs-on: xcode-27
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      # The application of candidate run 52425773079, which both tests failed on.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: simulator
+          path: artifacts
+          run-id: 52425773079
+          github-token: ${{ github.token }}
+      - run: |
+          ditto -x -k artifacts/ReferenceApp.zip artifacts
+          bash tests/experiment/loop.sh artifacts/ReferenceApp.app evidence 55
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: evidence-${{ matrix.copy }}
+          path: evidence
+          retention-days: 7
