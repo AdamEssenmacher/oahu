@@ -61,4 +61,10 @@ with tempfile.TemporaryDirectory(prefix="oahu cli ") as tmp:
     assert cli(root, "inspect")["data"]["targets"][0]["host"]["project"] == str(project)
     (root / "Other.slnx").write_text("<Solution />")
     cli(root, "inspect", exit_code=2)
+
+    doctor = cli(app, "doctor", exit_code=1)
+    assert doctor["data"]["targets"][0]["build"] == "blocked"
+    assert any("Fixtures.csproj" in d["message"] and d["docs"] for d in doctor["diagnostics"])
+    assert not (app / "obj").exists()
+    cli(app, "doctor", "--platform", "unknown", exit_code=2)
     print("PASS installed CLI")
