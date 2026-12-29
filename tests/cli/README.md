@@ -16,7 +16,15 @@ The test generates a solution outside the checkout, inspects it before restore, 
 
 Add `--render` to exercise the selected native renderers. Install their prerequisites first. The simulator lifecycle test uses a fake inventory and a temporary lock directory. The iOS render test uses the managed OAHU Preview simulator (or an explicit `--device <UDID>`) and requests shutdown after each command. The Android test runs under Robolectric. Each test checks a single dark render and a batch of two light fixtures, including metrics, separate logs, the portable manifest and the resulting gallery. It also verifies that an unknown ID leaves an existing PNG untouched and a close typo suggests a scoped command. The basic suite exercises restore diagnostics through an MSBuild fixture without contacting a failing feed. Use only the platforms implemented on the branch under test.
 
+## Build the evaluation ZIP
+
+On macOS with the build prerequisites for both native platforms, run `python3 src/cli/pack-preview.py`. The script builds Swift XCFrameworks, both hosts, core, testing, build, the CLI and the separate templates. The default template commit is pinned to the separate templates branch. Fetch that branch if needed, or pass `--templates-ref` with a trusted local revision. No checkout is changed. The output is `artifacts/cli/OAHU-0.1.0-cli.8.zip`. This is separate from runtime release automation.
+
+Use `--version 0.1.0-cli.9` for a subsequent local preview. To package already tested files without rebuilding, use `--packages PATH` with the template nupkg at the root and the six tool and runtime nupkgs under `feed/`. The script checks package identities and versions, the app template pin and the tool contents. It only includes the selected packages and guides. Extract the archive and check `SHA256SUMS` before testing.
+
 ## Verify a distribution
+
+Run `python3 tests/cli/distribution.py artifacts/cli/OAHU-0.1.0-cli.8.zip` to check the manifest, package selection and preservation of an existing ZIP when an input has the wrong identity.
 
 Pass `--tool-package /absolute/path/AdamE.Oahu.Cli.VERSION.nupkg` to install the exact package under test from an isolated source. Run with the template and feed from the same distribution. Add `--native-only` to repeat just the mobile portion. For compatibility testing, use an older template and its matching feed with the new CLI and `--legacy-build`.
 
