@@ -155,4 +155,6 @@ Inspection and doctor return `data.targets`. Generation returns `data.generation
 | OAHUCLI025–027 | Native render, missing screen or blank image |
 | OAHUCLI028 | Gallery manifest, screenshots or output |
 
+For a misspelled preview ID the CLI suggests a unique nearby fixture and a command scoped to the selected project. An ambiguous or distant match suggests listing previews. Neither case renders a substitute. Restore errors preserve the NuGet code and include guidance for missing sources, downgrades and conflicts. Review the dependency paths and source mapping before retrying. Suggested commands use shell quoting on Unix and PowerShell quoting on Windows.
+
 The tool forwards coded build diagnostics. See the [OAHU diagnostic reference](diagnostics.md) for generator errors.

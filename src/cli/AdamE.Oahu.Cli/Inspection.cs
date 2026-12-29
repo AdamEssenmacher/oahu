@@ -86,7 +86,7 @@ internal static class Inspection
             report.Lines.Add($"  Native build output: {(evidence.NativeOutputExists ? "present" : "missing")}  {host.NativeOutput}");
             if (evidence.Restore != "present")
                 report.Warn("OAHUCLI005", $"Restore evidence is {evidence.Restore}.", host.Project, host.Framework,
-                    $"dotnet restore {Quote(host.Project)}");
+                    Guidance.Restore(host));
         }
     }
 
