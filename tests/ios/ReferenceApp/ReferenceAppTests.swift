@@ -866,18 +866,21 @@ final class ReferenceAppTests: XCTestCase {
         add(attachment)
     }
 
-    /// Drags the first row to the end, four times in each launch, in Oahu's list and in a plain one by turns.
+    /// One first drag per launch after the same 14 predecessors. Plain SwiftUI always goes first.
+    /// Swap the order of the two binding settings on paired runners.
     @MainActor
-    func testMoveLoop() {
-        let minutes = Double(ProcessInfo.processInfo.environment["MOVE_MINUTES"] ?? "") ?? 3
-        let end = Date().addingTimeInterval(minutes * 60)
-        var launches = 0
+    func testMoveLoop() throws {
+        let first = try XCTUnwrap(ProcessInfo.processInfo.environment["FIRST_BINDING"])
+        guard first == "selected" || first == "unbound" else { return XCTFail("Missing binding condition") }
+        let second = first == "selected" ? "unbound" : "selected"
+        let sequence = [("plain", first), ("oahu", first), ("plain", second), ("oahu", second)]
         var wrong = 0
-        while Date() < end {
-            launches += 1
-            let arm = launches % 2 == 1 ? "oahu" : "plain"
+        for (offset, pair) in sequence.enumerated() {
+            let (arm, binding) = pair
+            let trial = "\(arm) \(offset + 1).1"
             let app = sampleApp()
             app.launchEnvironment["OAHU_PLAIN_LIST"] = arm == "plain" ? "1" : "0"
+            app.launchEnvironment["OAHU_NO_SELECTION"] = binding == "unbound" ? "1" : "0"
             app.launch()
             app.tabBars.buttons["Projects"].tap()
             app.buttons["Field guide"].tap()
@@ -888,37 +891,45 @@ final class ReferenceAppTests: XCTestCase {
             app.buttons["Check the proof"].tap()
             app.tabBars.buttons["Projects"].tap()
             app.buttons["Edit"].tap()
-            var expected = ["Check the proof", "Review illustrations", "Update references"]
-            for drag in 1...4 {
-                let handles = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Reorder"))
-                guard handles.count == 3 else {
-                    say("RESULT \(arm) \(launches).\(drag) NO HANDLES \(handles.count)")
-                    break
-                }
-                let target = handles.element(boundBy: 2).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
-                handles.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-                    .press(forDuration: 0.5, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 2)
-                expected.append(expected.removeFirst())
-                var seen: [(String, CGFloat)] = []
-                func right() -> Bool {
-                    seen = expected.flatMap { name in
-                        app.buttons.matching(NSPredicate(format: "label == %@", name)).allElementsBoundByIndex
-                            .map { (name, $0.frame.minY) }
-                    }.sorted { $0.1 < $1.1 }
-                    // A row still lifted is further from its neighbour than the others are.
-                    return seen.map(\.0) == expected && abs((seen[2].1 - seen[1].1) - (seen[1].1 - seen[0].1)) < 2
-                }
-                var good = right()
-                for _ in 0..<5 where !good {
-                    Thread.sleep(forTimeInterval: 1)
-                    good = right()
-                }
-                say("RESULT \(arm) \(launches).\(drag) \(good ? "ok" : "WRONG") "
-                    + seen.map { "\($0.0)=\(Int($0.1))" }.joined(separator: ", "))
-                if !good {
-                    wrong += 1
-                    shot("wrong-\(arm)-\(launches)-\(drag)")
-                    break
+            let expected = ["Review illustrations", "Update references", "Check the proof"]
+            let handles = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Reorder"))
+            guard handles.count == 3 else {
+                say("RESULT \(trial) NO HANDLES \(handles.count) \(binding)")
+                wrong += 1
+                shot("missing-\(arm)-\(binding)")
+                app.terminate()
+                continue
+            }
+            let target = handles.element(boundBy: 2).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
+            handles.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.5, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 2)
+            var seen: [(String, CGFloat)] = []
+            func right() -> Bool {
+                seen = expected.flatMap { name in
+                    app.buttons.matching(NSPredicate(format: "label == %@", name)).allElementsBoundByIndex
+                        .map { (name, $0.frame.minY) }
+                }.sorted { $0.1 < $1.1 }
+                // A row still lifted is further from its neighbour than the others are.
+                return seen.map(\.0) == expected && abs((seen[2].1 - seen[1].1) - (seen[1].1 - seen[0].1)) < 2
+            }
+            var good = right()
+            for _ in 0..<5 where !good {
+                Thread.sleep(forTimeInterval: 1)
+                good = right()
+            }
+            func positions() -> String {
+                seen.map { "\($0.0)=\(Int($0.1))" }.joined(separator: ", ")
+            }
+            say("RESULT \(trial) \(good ? "ok" : "WRONG") \(positions()) \(binding)")
+            if !good {
+                wrong += 1
+                shot("wrong-\(arm)-\(binding)")
+                if app.buttons["Done"].exists {
+                    app.buttons["Done"].tap()
+                    Thread.sleep(forTimeInterval: 2)
+                    let settled = right()
+                    say("AFTER DONE \(trial) \(binding) settled \(settled) \(positions())")
+                    shot("done-\(arm)-\(binding)")
                 }
             }
             app.terminate()

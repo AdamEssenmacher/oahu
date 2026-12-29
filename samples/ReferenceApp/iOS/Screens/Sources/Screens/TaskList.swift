@@ -20,6 +20,7 @@ struct TaskList: View {
     @State private var marked: Set<OahuKey> = []
     @State private var mode = EditMode.inactive
     @State private var plain = PlainTasks()
+    private static let allowsSelection = ProcessInfo.processInfo.environment["OAHU_NO_SELECTION"] != "1"
 
     var body: some View {
         let _ = moveLog("body \(PlainTasks.on ? plain.order : model.tasks.map(\.title).joined(separator: ", "))")
@@ -28,7 +29,7 @@ struct TaskList: View {
         let matches = filtering ? model.tasks.filter {
             (!favoritesOnly || $0.isFavorite) && (query.isEmpty || $0.title.localizedCaseInsensitiveContains(query))
         } : nil
-        List(selection: mode.isEditing ? $marked : nil) {
+        List(selection: mode.isEditing && Self.allowsSelection ? $marked : nil) {
             if PlainTasks.on {
                 // The same list with an array of its own and SwiftUI's onMove alone.
                 ForEach(plain.tasks) { plainRow($0) }
@@ -46,7 +47,10 @@ struct TaskList: View {
                     }
             }
         }
-        .onAppear { if PlainTasks.on, plain.tasks.isEmpty { plain.load(model.tasks) } }
+        .onAppear {
+            moveLog("plain \(PlainTasks.on) selection \(Self.allowsSelection)")
+            if PlainTasks.on, plain.tasks.isEmpty { plain.load(model.tasks) }
+        }
         .overlay {
             if matches?.isEmpty ?? model.tasks.isEmpty {
                 ContentUnavailableView("No matching tasks", systemImage: "checklist")
