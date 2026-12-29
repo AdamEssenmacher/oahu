@@ -66,6 +66,8 @@ The tool checks the SDK, workloads, referenced projects, host packages, generato
 
 Each host has separate build, run and preview results. For instance, a missing simulator or disconnected Android device is a run warning. The device checks use `xcrun simctl list` or `adb devices`. No device boots and no application launches. Preview checks look for configured fixtures and captures. They do not render the UI.
 
+When a selected application lacks a module and build package, doctor suggests an `init --dry-run` command. Set `OAHU_VERSION` to an exact runtime package version if the application has no pin. Use `versions --check` to investigate inconsistent packages and `versions --why` for a dependency path. If current Gradle evidence disagrees with an unambiguous binding version, review the suggested `--align-android --dry-run` plan. These checks never apply a plan or invoke Gradle.
+
 ## Inspect a solution
 
 ```sh
@@ -243,6 +245,7 @@ Inspection and doctor return `data.targets`. Generation returns `data.generation
 | OAHUCLI030–032 | Gradle evidence, deployment targets and binding versions |
 | OAHUCLI033–034 | Missing dependency path or unavailable Gradle insight |
 | OAHUCLI035–037 | Conflicting constraints, file ownership or dependency locks |
+| OAHUCLI038 | Existing project or managed initialization files |
 
 For a misspelled preview ID the CLI suggests a unique nearby fixture and a command scoped to the selected project. An ambiguous or distant match suggests listing previews. Neither case renders a substitute. Restore errors preserve the NuGet code and include guidance for missing sources, downgrades and conflicts. Review the dependency paths and source mapping before retrying. Suggested commands use shell quoting on Unix and PowerShell quoting on Windows.
 

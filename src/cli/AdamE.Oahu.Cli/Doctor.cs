@@ -93,8 +93,9 @@ internal static class Doctor
     private static void ProjectChecks(Health health, Host host)
     {
         var restore = Guidance.Restore(host);
-        var evidence = Evidence.Read(host);
-        health.Verify("build", "restore", evidence.Restore == "present", evidence.Restore, "OAHUCLI005", restore, optional: true);
+        var target = VersionReport.Read(host);
+        var evidence = target.Evidence;
+        health.Verify("build", "restore", evidence.Restore == "present", $"{evidence.Restore} {evidence.Reason}".TrimEnd(), "OAHUCLI005", restore, optional: true);
         foreach (var reference in host.References)
         {
             bool found = File.Exists(reference.Path);
@@ -120,20 +121,28 @@ internal static class Doctor
             if (host.Enabled && host.Modules.Length > 0)
             {
                 var folder = host.RuntimeFolder;
-                bool present = folder is not null && (host.Platform == "ios"
-                    ? File.Exists(Path.Combine(folder, "OahuRuntime.xcframework", "Info.plist")) &&
-                      File.Exists(Path.Combine(folder, "OahuSwiftUI.xcframework", "Info.plist"))
-                    : host.RuntimeVersion is not null && Directory.Exists(folder));
+                bool present = target.Runtime.Available;
                 health.Verify("build", "native runtime", present,
                     present ? folder! : $"Check the native runtime package and path {folder ?? "(unset)"}.", "OAHUCLI006", restore);
             }
             bool consistent = VersionChecks.Consistent(host, evidence);
             health.Verify("build", "package versions", consistent,
                 $"Expected {host.OahuVersion ?? "consistent versions"}, resolved {string.Join(", ", evidence.Packages)}",
-                "OAHUCLI007", optional: true);
+                "OAHUCLI007", Guidance.ForHost("versions", host) + " --check", optional: true);
+            if (host.Enabled && evidence.Native is { } native)
+            {
+                if (native.State is not ("missing" or "present"))
+                    health.Verify("build", "Gradle evidence", false, native.State, "OAHUCLI030", Guidance.Build(host), optional: true);
+                foreach (var issue in VersionChecks.AndroidIssues(host, evidence, target.Runtime))
+                    health.Verify("build", "Gradle dependencies", false, issue.Message, issue.Code, issue.Fix, optional: true);
+            }
         }
         var item = host.Platform == "ios" ? "OahuSwiftPackage" : "OahuGradleModule";
-        health.Verify("build", item, host.Modules.Length == 1, host.Modules.Length == 1 ? host.Modules[0].Path : $"Expected one {item}, found {host.Modules.Length}.", "OAHUCLI004");
+        var adoption = Guidance.Adoption(host);
+        string detail = host.Modules.Length == 1 ? host.Modules[0].Path : $"Expected one {item}, found {host.Modules.Length}.";
+        if (adoption is not null && adoption.Contains("--version", StringComparison.Ordinal))
+            detail += " Set OAHU_VERSION to the exact runtime version before reviewing setup.";
+        health.Verify("build", item, host.Modules.Length == 1, detail, "OAHUCLI004", adoption);
         health.Verify("build", "native generation", host.Enabled, host.Enabled ? "enabled" : "disabled in this project",
             "OAHUCLI004", optional: true);
         bool fixtures = host.PreviewsEnabled && host.References.Any(r => r.Preview);

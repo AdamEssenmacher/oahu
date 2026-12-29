@@ -58,7 +58,7 @@ internal static class Versions
             report.Lines.Add($"  Restore {evidence.Restore}  {host.Assets}");
             if (!options.Check && evidence.Restore != "present")
                 report.Warn("OAHUCLI005", $"Restore evidence is {evidence.Restore}. {evidence.Reason}", host.Project,
-                    host.Framework, $"dotnet restore {Inspection.Quote(host.Project)}");
+                    host.Framework, Guidance.Restore(host));
             foreach (var (id, version) in host.RequestedPackages.OrderBy(p => p.Key, StringComparer.Ordinal))
                 report.Lines.Add($"  Requested  {id} {version}");
             foreach (var package in target.Packages)
@@ -72,7 +72,7 @@ internal static class Versions
                     report.Lines.Add($"    {id} {version}");
                 if (!options.Check && native.State != "present")
                     report.Warn("OAHUCLI030", $"Gradle evidence is {native.State}.", native.Path, host.Framework,
-                        $"dotnet build {Inspection.Quote(host.Project)} -f {host.Framework} -c {host.Configuration}");
+                        Guidance.Build(host));
             }
         }
     }

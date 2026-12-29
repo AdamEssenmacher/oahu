@@ -92,6 +92,9 @@ def check(root, cli):
     inspect()
     bad = cli(app, "versions", "--check", exit_code=1)
     assert not bad["data"]["consistent"] and any(d["code"] == "OAHUCLI007" for d in bad["diagnostics"])
+    assert any("--why" in (d["fix"] or "") and "AdamE.Oahu" in d["fix"] for d in bad["diagnostics"])
+    doctor = cli(app, "doctor", exit_code=1)
+    assert any("versions" in (d["fix"] or "") and "--check" in d["fix"] for d in doctor["diagnostics"])
     packages["AdamE.Oahu/1.0.0"] = packages.pop("AdamE.Oahu/2.0.0")
     packages["Xamarin.Foo/1.2.3.4"] = {"type": "package"}
     packages["AdamE.Oahu.Android/1.0.0"]["dependencies"]["Xamarin.Foo"] = "1.2.3.4"
@@ -101,7 +104,15 @@ def check(root, cli):
     inspect()
     cli(app, "versions", "--check")
     write_pom(dependency.replace("1.2.3", "2.0"))
-    assert cli(app, "versions", "--check", exit_code=1)["diagnostics"][-1]["code"] == "OAHUCLI032"
+    mismatch = cli(app, "versions", "--check", exit_code=1)["diagnostics"][-1]
+    assert mismatch["code"] == "OAHUCLI032" and "--align-android --dry-run" in mismatch["fix"]
+    checks = cli(app, "doctor", exit_code=1)["diagnostics"]
+    assert any(d["code"] == "OAHUCLI032" and d["fix"] == mismatch["fix"] for d in checks)
+    assert not (module / "oahu-host-versions.gradle").exists()
+    assets.write_text("{}")
+    checks = cli(app, "doctor", exit_code=1)["diagnostics"]
+    assert not any("--align-android" in (d["fix"] or "") for d in checks)
+    inspect()
     write_pom(dependency)
     print("PASS versions --check", flush=True)
     packages["AdamE.Oahu/1.0.0"]["dependencies"] = {"AdamE.Oahu.Android": "1.0.0", "Xamarin.Foo": "1.0.0"}

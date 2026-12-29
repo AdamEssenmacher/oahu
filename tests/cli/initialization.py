@@ -68,6 +68,11 @@ def check(root, cli):
     (app / "Program.cs").write_text("// original app\n")
     (repo / "Shop.slnx").write_text('<Solution><Project Path="Shop.iOS/Shop.iOS.csproj" /></Solution>')
     before = snapshot(repo)
+    doctor = cli(app, "doctor", exit_code=1)
+    setup = next(d for d in doctor["diagnostics"] if d["code"] == "OAHUCLI004" and d["fix"])
+    assert "init --project" in setup["fix"] and "--platform ios" in setup["fix"]
+    assert "OAHU_VERSION" in setup["fix"] and setup["fix"].endswith("--dry-run")
+    assert "--configuration" not in setup["fix"]
     cmd = ("init", "--platform", "ios", "--version", "1.2.3")
     for invalid in ((), ("--platform", "unknown"), ("--platform", "ios"), ("--platform", "android"),
                     (*cmd[1:], "--contracts", "Missing"), (*cmd[1:], "--kotlin-package", "a.b")):
@@ -109,6 +114,8 @@ def check(root, cli):
     enabled = cli(app, *cmd, "--agent-instructions")["data"]["init"]
     assert proposed["changes"] == enabled["changes"]
     assert "Shop.Contracts" in guide.read_text() and "preview gallery" in guide.read_text()
+    assert all(s in guide.read_text() for s in ("data.generation.files", "--why", "preview run", "--framework"))
+    assert "--align-android" not in guide.read_text()
     assert "SwiftUI" in guide.read_text() and "dotnet test" not in guide.read_text()
     assert root_file.read_text().count("<!-- oahu-init:") == 1
     assert claude.read_text() == "@AGENTS.md\n"

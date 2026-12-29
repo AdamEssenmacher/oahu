@@ -97,6 +97,7 @@ internal sealed partial class Initialization
     {
         string project = Inspection.Quote(Path.GetFileName(host.Project));
         string cli = "dotnet tool run oahu";
+        string selection = $"--project {project} --framework {Inspection.Quote(host.Framework)}";
         string screens = host.Modules.Length == 1 ? Relative(host.Modules[0].Path) : state.Scaffold!;
         var lines = new List<string>
         {
@@ -120,16 +121,23 @@ internal sealed partial class Initialization
             : $"- Implement a `<Model>Screen` composable with a model parameter in `{state.KotlinPackage}`. Mount the container's View.");
         lines.Add("- Retain the container for the lifetime of the screen and dispose it on teardown.");
         lines.AddRange(["", "## Verify changes", "", "```sh",
-            $"{cli} doctor --project {project}", $"{cli} generate --project {project}",
-            $"{cli} generate --project {project} --check --no-restore",
-            $"dotnet build {project}", $"{cli} versions --project {project} --check"]);
+            $"{cli} inspect {selection} --json", $"{cli} doctor {selection}", $"{cli} generate {selection} --json",
+            $"{cli} generate {selection} --check --no-restore",
+            $"dotnet build {project} -f {Inspection.Quote(host.Framework)}", $"{cli} versions {selection} --check"]);
         if (state.Previews is not null)
-            lines.AddRange([$"{cli} preview list --project {project}",
-                $"{cli} preview gallery --project {project} --appearance both" + (host.Platform == "ios" ? " --shutdown" : "")]);
+            lines.AddRange([$"{cli} preview list {selection}",
+                $"{cli} preview gallery {selection} --appearance both" + (host.Platform == "ios" ? " --shutdown" : "")]);
         var tests = Regex.Replace(name, @"\.(ios|android)$", "", RegexOptions.IgnoreCase) + ".Tests";
         if (File.Exists(Full($"../{tests}/{tests}.csproj")))
             lines.Add($"dotnet test --project {Inspection.Quote($"../{tests}/{tests}.csproj")}");
-        lines.AddRange(["```", "", "Review the [OAHU guides](https://github.com/AdamEssenmacher/oahu/tree/main/docs) for the public APIs.", ""]);
+        lines.AddRange(["```", "",
+            "Review `data.generation.files` for changed paths and `diagnostics` for suggested fixes. A null file list means no report was available.",
+            $"Trace package dependencies with `{cli} versions {selection} --why <package>`."]);
+        if (host.Platform == "android")
+            lines.Add($"Review `{cli} versions {selection} --align-android --dry-run` before changing Gradle constraints.");
+        if (state.Previews is not null)
+            lines.Add($"Render a listed fixture with `{cli} preview run <id> {selection}`.");
+        lines.AddRange(["", "Review the [OAHU guides](https://github.com/AdamEssenmacher/oahu/tree/main/docs) for the public APIs.", ""]);
         return string.Join("\n", lines);
     }
 }
