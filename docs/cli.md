@@ -1,0 +1,82 @@
+# Check an OAHU project from the command line
+
+The optional `AdamE.Oahu.Cli` tool helps you prepare a machine, see how a host is configured and refresh its native models. The application still builds with the .NET SDK on its own. Use the tool only in trusted projects. MSBuild evaluation loads the project's SDK and imports. Generation builds project references and can execute preview fixtures.
+
+## Install a local build
+
+Use .NET SDK 11.0.101 or later in the 11.0 series. The tool is packaged independently of the runtime. To build it, run the following from the CLI worktree.
+
+```sh
+dotnet pack src/cli/AdamE.Oahu.Cli -c Release -o artifacts/cli -p:Version=0.1.0-cli.2
+CLI_FEED="$PWD/artifacts/cli"
+```
+
+In the consuming solution, use your existing local tool manifest or create one with `dotnet new tool-manifest`. Set `CLI_FEED` to the absolute path of the directory containing the tool package. If NuGet source mapping restricts `AdamE.Oahu*` to a local feed, put the tool in that feed and use it as `CLI_FEED`.
+
+```sh
+dotnet tool install AdamE.Oahu.Cli --version 0.1.0-cli.2 --source "$CLI_FEED"
+dotnet tool run oahu -- --help
+```
+
+After checking out a solution with a committed manifest, use `dotnet tool restore` with access to the same package source. For a tool installed on PATH, replace `dotnet tool run oahu` with `oahu` in the examples.
+
+## Check the machine or host
+
+In a directory without a project or solution, use `doctor --platform ios` or `doctor --platform android` to check prerequisites before creating an app. In a solution, use these commands to include project checks.
+
+```sh
+dotnet tool run oahu doctor
+dotnet tool run oahu doctor --project MyApp.Android
+dotnet tool run oahu doctor --platform ios --json
+```
+
+The tool checks the SDK, workloads, referenced projects, host packages, generator and native runtime locations. It checks the [Android](getting-started-android.md) SDK, JDK, Gradle scripts and wrapper, or the [iOS](getting-started-ios.md) deployment target, Swift package, selected Xcode and SDK. Use the project’s normal build to verify the complete toolchain.
+
+Each host has separate build, run and preview results. For instance, a missing simulator or disconnected Android device is a run warning. The device checks use `xcrun simctl list` or `adb devices`. No device boots and no application launches. Preview checks look for configured fixtures and captures. They do not render the UI.
+
+## Inspect a solution
+
+```sh
+dotnet tool run oahu inspect
+dotnet tool run oahu inspect --project MyApp.slnx --configuration Release --json
+dotnet tool run oahu inspect --project MyApp.iOS --framework net11.0-ios
+```
+
+By default, the tool selects the single solution in the current directory, or a single C# project if there is no solution. Use `--project` with a directory, a project, a `.sln` or a `.slnx` to disambiguate. Solution inspection considers iOS and Android projects that reference the OAHU build package or declare an OAHU native module. Filter by platform or target framework. The default configuration is Debug.
+
+Inspection uses MSBuild evaluation and reads existing files. It never runs restore, compilation or generation. It reports evaluated references and module settings, expected output paths, resolved OAHU packages, preview captures and native build evidence for the selected configuration and runtime identifier.
+
+Restore evidence can be missing, unreadable, stale or present. A mismatched framework or project, Directory.Build.props or Directory.Packages.props file newer than the assets file suggests stale evidence. Presence alone cannot establish freshness. A native log or AAR only shows that the file exists. Run the generation check to compare generated sources.
+
+## Generate native code
+
+Choose one host. Generation restores by default, builds the contract and preview inputs, then calls the project's own `OahuGenerateNative` target. This works before you implement the new host's screens.
+
+```sh
+dotnet tool run oahu generate --platform ios
+dotnet tool run oahu generate --project MyApp.Android
+dotnet tool run oahu generate --project MyApp.Android --check --no-restore --json
+```
+
+`--no-restore` requires prepared assets for the host and its references. `--check` invokes `OahuCheckNative`. It leaves the generated source directories untouched. It can still restore dependencies, compile inputs and refresh intermediate preview captures. A missing, changed or obsolete file produces `OAHU217` and exit code 1. Generate first if your checkout ignores the generated folders.
+
+## Use in automation
+
+With `--json`, stdout contains a single JSON document even for a failed command. Schema version 1 includes `command`, `project`, `outcome`, `data` and `diagnostics`. Diagnostics have a code, severity, message and, where available, path, framework, suggested fix and documentation link. Review suggested commands before running them.
+
+- Exit 0 means success, including warnings.
+- Exit 1 indicates a failed check, evaluation or build.
+- Exit 2 indicates invalid arguments or an ambiguous or missing selection.
+
+Inspection and doctor return `data.targets`. Generation returns `data.generation`. Its `current` value is null if the build could not establish freshness. A completed check lists proposed `create`, `update` and `remove` operations in `files`. A write has no per-file report and returns null for `files`.
+
+| Diagnostic | What to check |
+| --- | --- |
+| OAHUCLI001–003 | Tool execution, MSBuild evaluation, SDK and workload |
+| OAHUCLI004–008 | Host configuration, restore, packages, versions and previews |
+| OAHUCLI010–013 | JDK, Android SDK, device and Gradle |
+| OAHUCLI014–016 | Swift project, Xcode and simulator |
+| OAHUCLI017 | Generation failed without a coded build error |
+| OAHUCLI022 | Arguments, project or target selection |
+
+The tool forwards coded build diagnostics. See the [OAHU diagnostic reference](diagnostics.md) for generator errors.

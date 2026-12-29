@@ -7,7 +7,8 @@ internal sealed record Module(string Path, string Name, string Generated, string
 
 internal sealed record Host(string Project, string Framework, string Platform, string Configuration,
     string? RuntimeIdentifier, string Sdk, string? MinimumOS, string? TargetVersion, string? OahuVersion,
-    string? Generator, bool Enabled, bool PreviewsEnabled, Reference[] References, Module[] Modules,
+    string? Generator, string? RuntimeFolder, string? RuntimeVersion, string[] RestoreInputs,
+    bool Enabled, bool PreviewsEnabled, Reference[] References, Module[] Modules,
     string[] PackageReferences, string? AndroidSdk, string? JavaSdk, string? RecommendedXcode, string Assets, string Work)
 {
     public string DirectoryName => Path.GetDirectoryName(Project)!;
@@ -40,7 +41,8 @@ internal sealed record Evidence(string Restore, string[] Packages, string[] Capt
                             packages.Add(item.Name);
                 }
                 state = target.Value.ValueKind != JsonValueKind.Object ||
-                    File.GetLastWriteTimeUtc(host.Project) > File.GetLastWriteTimeUtc(host.Assets) ? "stale" : "present";
+                    host.RestoreInputs.Any(path => File.GetLastWriteTimeUtc(path) > File.GetLastWriteTimeUtc(host.Assets))
+                    ? "stale" : "present";
             }
             catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException or
                                               KeyNotFoundException or InvalidOperationException)
@@ -67,6 +69,8 @@ internal static class Inspection
             report.Lines.Add($"{host.Project} ({host.Framework}, {host.Configuration}, {host.RuntimeIdentifier ?? "default RID"})");
             report.Lines.Add($"  Restore: {evidence.Restore}  {host.Assets}");
             report.Lines.Add($"  OAHU: {host.OahuVersion ?? "(no version property)"}  SDK: {host.Sdk}");
+            if (host.RuntimeFolder is not null)
+                report.Lines.Add($"  Native runtime: {host.RuntimeFolder}");
             foreach (var package in evidence.Packages)
                 report.Lines.Add($"  Resolved: {package}");
             foreach (var reference in host.References)
@@ -131,6 +135,7 @@ internal static class Inspection
     {
         const string properties = "TargetFramework,TargetFrameworks,TargetPlatformIdentifier,NETCoreSdkVersion," +
             "RuntimeIdentifier,IntermediateOutputPath,ProjectAssetsFile,OahuVersion,OahuNativeToolPath,OahuSwift," +
+            "OahuAndroidMavenRepository,OahuAndroidVersion,OahuSwiftRuntimeFolder,DirectoryBuildPropsPath,DirectoryPackagesPropsPath," +
             "OahuSwiftModule,OahuSwiftGeneratedFolder,OahuKotlin,OahuKotlinGeneratedFolder,OahuKotlinPreviewsFolder," +
             "OahuPreviews,SupportedOSPlatformVersion,TargetPlatformVersion,AndroidSdkDirectory,JavaSdkDirectory,RecommendedXcodeVersion";
         List<string> args = ["msbuild", project, "-nologo", "-tl:off", "-p:Configuration=" + configuration,
@@ -180,9 +185,13 @@ internal static class Inspection
         var references = Items("ProjectReference").Select(i => new Reference(Value(i, "FullPath"),
             Value(i, "OahuPreview").Equals("true", StringComparison.OrdinalIgnoreCase),
             !Value(i, "ReferenceOutputAssembly").Equals("false", StringComparison.OrdinalIgnoreCase))).ToArray();
+        var runtime = Prop(ios ? "OahuSwiftRuntimeFolder" : "OahuAndroidMavenRepository");
+        var inputs = new[] { project, Prop("DirectoryBuildPropsPath"), Prop("DirectoryPackagesPropsPath") }
+            .OfType<string>().Select(Full).ToArray();
         return new(project, Prop("TargetFramework")!, platform, configuration, Prop("RuntimeIdentifier"),
             Prop("NETCoreSdkVersion") ?? "", Prop("SupportedOSPlatformVersion"), Prop("TargetPlatformVersion"),
-            Prop("OahuVersion"), Prop("OahuNativeToolPath"), Enabled(ios ? "OahuSwift" : "OahuKotlin"),
+            Prop("OahuVersion"), Prop("OahuNativeToolPath"), runtime is null ? null : Full(runtime),
+            ios ? null : Prop("OahuAndroidVersion"), inputs, Enabled(ios ? "OahuSwift" : "OahuKotlin"),
             Enabled("OahuPreviews"), references, modules, packages, Prop("AndroidSdkDirectory"), Prop("JavaSdkDirectory"), Prop("RecommendedXcodeVersion"),
             Full(Prop("ProjectAssetsFile") ?? "obj/project.assets.json"), Full(Path.Combine(Prop("IntermediateOutputPath") ?? "obj", "oahu")));
     }

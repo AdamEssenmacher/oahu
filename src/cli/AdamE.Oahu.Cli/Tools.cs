@@ -15,8 +15,11 @@ internal static class Tools
     {
         var start = new ProcessStartInfo(tool)
         {
-            WorkingDirectory = directory, UseShellExecute = false, RedirectStandardOutput = true,
-            RedirectStandardError = true, RedirectStandardInput = true
+            WorkingDirectory = directory,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            RedirectStandardInput = true
         };
         foreach (string arg in args)
             start.ArgumentList.Add(arg);
