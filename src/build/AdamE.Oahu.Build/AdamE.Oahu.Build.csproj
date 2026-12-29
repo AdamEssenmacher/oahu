@@ -48,6 +48,7 @@
 
     <ItemGroup>
         <InternalsVisibleTo Include="AdamE.Oahu.Build.Tests" />
+        <InternalsVisibleTo Include="AdamE.Oahu.Cli" />
     </ItemGroup>
 
     <!--
