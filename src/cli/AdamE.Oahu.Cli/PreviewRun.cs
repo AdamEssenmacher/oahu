@@ -19,11 +19,14 @@ internal sealed record PreviewRequest(Host Host, Fixture Fixture, Options Option
     public string Execute(string directory, string tool, params string[] args)
     {
         var result = Tools.Run(directory, 600, tool, args);
-        File.AppendAllText(Log, $"{tool} {string.Join(' ', args)}\n{result.Text}\n");
+        // Avoid putting the user's full simulator inventory in a successful build log.
+        if (result.ExitCode != 0 || args is not ["simctl", "list", ..])
+            File.AppendAllText(Log, $"{tool} {string.Join(' ', args)}\n{result.Text}\n");
         if (result.ExitCode == 0)
             return result.Output;
         var errors = result.Text.Split('\n').Where(s => s.Contains("error:", StringComparison.OrdinalIgnoreCase) ||
-            s.StartsWith("e: ", StringComparison.Ordinal) || s.StartsWith('>')).Take(5);
+            s.StartsWith("e: ", StringComparison.Ordinal) || s.Contains("Exception:", StringComparison.Ordinal) ||
+            s.StartsWith("> ", StringComparison.Ordinal) && !s.StartsWith("> Task ", StringComparison.Ordinal)).Take(8);
         var detail = string.Join("\n", errors);
         if (detail.Length == 0)
             detail = string.Join("\n", result.Text.Split('\n').TakeLast(6));
@@ -54,13 +57,16 @@ internal static partial class PreviewRun
         var ids = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var host in hosts)
         {
-            if (!renderers.TryGetValue(host.Platform, out var renderer))
-            {
-                report.Error("OAHUCLI025", $"This build has no {host.Platform} renderer.", host.Project, host.Framework);
-                continue;
-            }
             if (!host.Enabled || !host.PreviewsEnabled || !host.References.Any(r => r.Preview))
                 continue;
+            if (!renderers.TryGetValue(host.Platform, out var renderer))
+            {
+                if (options.Platform is null && hosts.Any(h => renderers.ContainsKey(h.Platform)))
+                    report.Warn("OAHUCLI025", $"Skipping {host.Platform}. This build lacks its renderer.", host.Project, host.Framework);
+                else
+                    report.Error("OAHUCLI025", $"This build has no {host.Platform} renderer.", host.Project, host.Framework);
+                continue;
+            }
             List<string> args = ["build", host.Project, "-f", host.Framework, "-c", "Debug",
                 "-t:OahuGenerateNative;" + renderer.Prepare, "-tl:off", "--nologo"];
             if (options.NoRestore)
@@ -99,9 +105,9 @@ internal static partial class PreviewRun
         string log = Path.Combine(work, "render.log");
         string path = Path.Combine(work, "output.png");
         var request = new PreviewRequest(host, fixture, options, work, path, log);
-        using var gate = new FileStream(Path.Combine(work, "render.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         try
         {
+            using var gate = new FileStream(Path.Combine(work, "render.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             File.WriteAllText(log, "");
             File.Delete(path);
             File.Delete(path + ".json");

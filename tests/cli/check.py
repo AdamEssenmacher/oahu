@@ -35,6 +35,8 @@ def render(app, host, fixture):
     assert Path(shot["log"]).is_file() and shot["appearance"] == "dark"
     assert not any(d["code"] == "OAHUCLI027" for d in result["diagnostics"])
     saved = output.read_bytes()
+    light = cli(app, *cmd, fixture["id"], *device)["data"]["renders"][0]
+    assert light["appearance"] == "light" and Path(light["screenshot"]).read_bytes() != saved
     bad = cli(app, *cmd, "Missing.ID", "--out", output, exit_code=1)
     assert bad["diagnostics"][-1]["code"] == "OAHUCLI024" and saved == output.read_bytes()
     print("PASS render", host["platform"], flush=True)
@@ -97,6 +99,9 @@ def native(root, args):
 
     entries = cli(app, "preview", "list")["data"]["previews"]
     assert len(entries) == len(targets)
+    if args.render and len(targets) > 1:
+        cli(app, "preview", "run", "CounterViewModel.Incremented", "--out", "both.png", exit_code=2)
+        assert not (app / "both.png").exists()
     props = app / "Directory.Build.props"
     saved_props = props.stat()
     os.utime(props, (saved_props.st_atime, saved_props.st_mtime + 3600))
