@@ -867,7 +867,7 @@ final class ReferenceAppTests: XCTestCase {
     }
 
     @MainActor
-    func testProbeMove() {
+    func testMoveOpenTaskAndDeleteSelection() {
         let app = sampleApp()
         app.launch()
         defer { app.terminate() }
@@ -917,7 +917,7 @@ final class ReferenceAppTests: XCTestCase {
     }
 
     @MainActor
-    func testProbeShare() {
+    func testShareExtension() {
         let app = sampleApp()
         app.launch()
         defer { app.terminate() }
@@ -961,59 +961,6 @@ final class ReferenceAppTests: XCTestCase {
     // The share sheet runs the extension in a process of its own, where OahuSettled finds its field from UIKit's
     // editing notifications and not from the application. The caret is what tells: a field it did not find still shows
     // the settled text, with the caret at the end.
-    @MainActor
-    func testShareExtension() {
-        continueAfterFailure = false
-        let app = sampleApp()
-        app.launch()
-        defer { app.terminate() }
-        app.buttons["Projects"].firstMatch.tap()
-        app.buttons["Field guide"].tap()
-        app.buttons["Check the proof"].tap()
-        let share = app.buttons["Share task link"]
-        XCTAssertTrue(share.waitForExistence(timeout: 5))
-        share.tap()
-        // The sheet names an extension's cell after the app that holds it.
-        let cell = app.cells["ReferenceApp"].firstMatch
-        // The cell exists while the sheet still slides in, and a tap then does nothing. It is hittable once the sheet
-        // is in place. The first share sheet a new simulator opens takes about ten times longer than the next ones,
-        // and on a slow machine the extension's own sheet can stay blank for more than 30 s while its process starts.
-        XCTAssertTrue(cell.wait(for: \.isHittable, toEqual: true, timeout: 60))
-        cell.tap()
-
-        let link = app.staticTexts["share.link"]
-        XCTAssertTrue(link.waitForExistence(timeout: 90))
-        XCTAssertTrue(link.wait(for: \.label, toEqual: "oahu-reference://task/studio-proof", timeout: 5))
-
-        func shows(_ field: XCUIElement, _ text: String, line: UInt = #line) {
-            let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", text), object: field)
-            XCTAssertEqual(XCTWaiter().wait(for: [shown], timeout: 5), .completed,
-                           "\(String(describing: field.value))", line: line)
-        }
-        let note = app.descendants(matching: .any)["share.note"].firstMatch
-        note.tap()
-        note.typeText("Read this")
-        shows(note, "Read this")
-
-        let label = app.textFields["Label"]
-        label.tap()
-        label.typeText("ab1c")
-        shows(label, "ABC")
-        let managed = app.staticTexts["share.managed"]
-        XCTAssertTrue(managed.wait(for: \.label, toEqual: "Managed: ABC", timeout: 5))
-        // The simulator can drop an arrow key, in a plain TextField too. More of them than letters reach the start.
-        for _ in 0..<8 { label.typeKey(.leftArrow, modifierFlags: []) }
-        label.typeText("x")
-        shows(label, "XABC")
-        label.typeText("y")
-        shows(label, "XYABC")
-        XCTAssertTrue(managed.wait(for: \.label, toEqual: "Managed: XYABC", timeout: 5))
-
-        app.buttons["Done"].tap()
-        XCTAssertTrue(link.waitForNonExistence(timeout: 10))
-        XCTAssertTrue(share.wait(for: \.isHittable, toEqual: true, timeout: 10))
-    }
-
     @MainActor
     func testWorkspaceDrawer() {
         continueAfterFailure = false
@@ -1087,76 +1034,6 @@ final class ReferenceAppTests: XCTestCase {
         XCTAssertTrue(summary.wait(for: \.label, toEqual: "Daily · 50% · 1x", timeout: 5))
         XCTAssertTrue(app.buttons["Lower maximum to 30%"].isEnabled)
         XCTAssertEqual(slider.value as? String, "50 percent")
-    }
-
-    @MainActor
-    func testMoveOpenTaskAndDeleteSelection() {
-        continueAfterFailure = false
-        let app = sampleApp()
-        app.launch()
-        defer { app.terminate() }
-        app.tabBars.buttons["Projects"].tap()
-        app.buttons["Field guide"].tap()
-        app.buttons["Check the proof"].tap()
-        app.buttons["Add to Favorites"].tap()
-        app.navigationBars["Task"].buttons.firstMatch.tap()
-        app.tabBars.buttons["Favorites"].tap()
-        app.buttons["Check the proof"].tap()
-        app.tabBars.buttons["Projects"].tap()
-        app.buttons["Edit"].tap()
-
-        let proof = app.buttons["Check the proof"]
-        let review = app.buttons["Review illustrations"]
-        // Older iOS versions label every handle "Reorder". Newer ones append the task title.
-        let handles = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Reorder"))
-        XCTAssertEqual(handles.count, 3)
-        let target = handles.element(boundBy: 2).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
-        // If the app stalls until the finger has lifted, the row drops back where it was and SwiftUI never calls
-        // onMove. The hold at the target gives a slow app time to follow the drag first.
-        handles.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .press(forDuration: 0.5, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 2)
-        // The rows' frames are read one after the other, so while the list settles the first can be from before the
-        // move and the second from after it. Read both again until they agree on the new order.
-        let update = app.buttons["Update references"]
-        let deadline = ContinuousClock.now + .seconds(5)
-        while proof.frame.minY <= update.frame.minY, ContinuousClock.now < deadline {
-            Thread.sleep(forTimeInterval: 0.1)
-        }
-        XCTAssertGreaterThan(proof.frame.minY, update.frame.minY)
-        app.buttons["Done"].tap()
-
-        review.tap()
-        app.buttons["Add to Favorites"].tap()
-        app.navigationBars["Task"].buttons.firstMatch.tap()
-        app.tabBars.buttons["Favorites"].tap()
-        XCTAssertTrue(app.staticTexts["Check the proof"].waitForExistence(timeout: 5))
-        app.tabBars.buttons["Projects"].tap()
-        app.buttons["Edit"].tap()
-        // Tap the native selection circles alongside the disabled navigation links.
-        for row in [proof, review] {
-            row.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.5)).tap()
-        }
-        XCTAssertTrue(app.buttons["Delete selected"].isEnabled)
-        app.buttons["Delete selected"].tap()
-        XCTAssertTrue(proof.waitForNonExistence(timeout: 5))
-        XCTAssertFalse(review.exists)
-        XCTAssertTrue(app.buttons["Update references"].exists)
-        app.tabBars.buttons["Favorites"].tap()
-        XCTAssertTrue(app.staticTexts["Task deleted"].waitForExistence(timeout: 5))
-        app.navigationBars["Task"].buttons.firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["No favorites"].waitForExistence(timeout: 5))
-
-        app.tabBars.buttons["Projects"].tap()
-        app.buttons["Undo Delete"].tap()
-        XCTAssertTrue(proof.waitForExistence(timeout: 5))
-        XCTAssertLessThan(review.frame.minY, app.buttons["Update references"].frame.minY)
-        XCTAssertGreaterThan(proof.frame.minY, app.buttons["Update references"].frame.minY)
-        app.tabBars.buttons["Favorites"].tap()
-        XCTAssertTrue(app.staticTexts["favorites.count"].wait(for: \.label, toEqual: "2 favorites", timeout: 5))
-        proof.tap()
-        XCTAssertTrue(app.buttons["Remove from Favorites"].waitForExistence(timeout: 5))
-        app.buttons["Remove from Favorites"].tap()
-        XCTAssertTrue(app.buttons["Add to Favorites"].waitForExistence(timeout: 5))
     }
 
     @MainActor
