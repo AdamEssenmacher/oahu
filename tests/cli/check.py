@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+from zipfile import ZipFile
+import xml.etree.ElementTree as ET
 
 import versions
 import initialization
@@ -71,12 +73,16 @@ def gallery(root):
     print("PASS offline gallery", flush=True)
 
 
+def device_args(platform):
+    if platform != "ios":
+        return ()
+    return ("--shutdown", "--device", args.device) if args.device else ("--shutdown",)
+
+
 def render(app, host, fixture):
     cmd = ("preview", "run", "--project", host["project"], "--no-restore")
     output = app / "test output" / "preview.png"
-    device = ("--shutdown",) if host["platform"] == "ios" else ()
-    if device and args.device:
-        device += ("--device", args.device)
+    device = device_args(host["platform"])
     result = cli(app, *cmd, fixture["id"], *device, "--out", output, "--appearance", "dark")
     shot = result["data"]["renders"][0]
     assert output == Path(shot["screenshot"]) and output.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
@@ -133,6 +139,39 @@ def direct(app):
     cli(app, *cmd, "--swift-module", "CustomScreens", "--check")
     cli(app, *cmd, "--assembly", "absent.dll", exit_code=1)
     print("PASS direct Swift and Kotlin generation", flush=True)
+
+
+def verify_adoption(folder, platform, template, state):
+    # Supply the screen as an app developer would, keeping all generated models untouched.
+    host = cli(folder, "inspect")["data"]["targets"][0]["host"]
+    suffix = "swift" if platform == "ios" else "kt"
+    screen = "CounterViewModelScreen." + suffix
+    package = Path(template["modules"][0]["path"])
+    source = next(package.rglob(screen)).read_text()
+    if platform == "android":
+        source = source.replace("package " + template["modules"][0]["name"], "package " + state["kotlinPackage"])
+    path = Path(host["modules"][0]["generated"]).parent / screen
+    path.write_text(source)
+    run(folder, "dotnet", "build", host["project"], "-f", host["framework"], "--no-restore", "-tl:off")
+    assert cli(folder, "versions", "--check")["data"]["consistent"]
+    shot = cli(folder, "preview", "run", "CounterViewModel.Incremented", "--no-restore",
+               *device_args(platform))["data"]["renders"][0]
+    assert shot["fixture"]["platform"] == platform and Path(shot["screenshot"]).is_file()
+    assert path.read_text() == source
+    print("PASS adopted host build, versions and preview", platform, flush=True)
+
+
+def combined_gallery(app, platforms):
+    out = app / "combined gallery"
+    data = cli(app, "preview", "gallery", "--platform", *platforms, "--out", out, "--no-restore",
+               *device_args("ios"))["data"]
+    assert data["summary"] == dict(planned=4, succeeded=4, failed=0)
+    manifest = json.loads((out / "previews.json").read_text())
+    assert manifest["complete"]
+    assert {(r["platform"], r["id"]) for r in manifest["renders"]} == {
+        (platform, "CounterViewModel." + fixture) for platform in platforms for fixture in ("Initial", "Incremented")}
+    assert Path(data["gallery"]).read_text().count("data:image/png;base64,") == 4
+    print("PASS combined gallery", flush=True)
 
 
 def native(root, args):
@@ -196,7 +235,12 @@ def native(root, args):
             planned = dry["data"]["alignment"]
             assert planned["modules"][0]["constraints"] and len(planned["changes"]) == 2
             assert not (Path(module["path"]) / "oahu-host-versions.gradle").exists()
+        paths = cli(app, "versions", "--project", host["project"], "--why", "AdamE.Oahu.Build")["data"]["paths"]
+        assert paths and all(p["path"][-1]["id"] == "AdamE.Oahu.Build" for p in paths)
         if args.render:
+            run(app, "dotnet", "build", host["project"], "-f", host["framework"], "--no-restore", "-tl:off")
+            assert cli(app, "versions", "--project", host["project"], "--check")["data"]["consistent"]
+            print("PASS template build and dependency checks", platform, flush=True)
             render(app, host, fixture)
         file = next(folder.rglob("CounterViewModel." + ("swift" if platform == "ios" else "kt")))
         saved = file.read_bytes()
@@ -216,6 +260,8 @@ def native(root, args):
     if args.render and len(targets) > 1:
         cli(app, "preview", "run", "CounterViewModel.Incremented", "--out", "both.png", exit_code=2)
         assert not (app / "both.png").exists()
+        assert cli(app, "versions", "--check")["data"]["consistent"]
+        combined_gallery(app, args.native)
     # Adopt a stock application without touching its entry point or existing resources.
     for platform in args.native:
         name = "Existing." + ("iOS" if platform == "ios" else "Android")
@@ -233,6 +279,14 @@ def native(root, args):
         cli(folder, "generate")
         assert cli(folder, "generate", "--check", "--no-restore")["data"]["generation"]["current"]
         assert len(cli(folder, "preview", "list")["data"]["previews"]) == 2
+        guide = folder / ".oahu" / name / platform / "AGENTS.md"
+        assert "data.generation.files" in guide.read_text()
+        assert ("--align-android --dry-run" in guide.read_text()) == (platform == "android")
+        if args.render:
+            template = next(t["host"] for t in targets if t["host"]["platform"] == platform)
+            verify_adoption(folder, platform, template, plan["state"])
+        cli(folder, "init", "--platform", platform, "--no-agent-instructions")
+        assert not guide.exists() and all(f.read_bytes() == content for f, content in sources.items())
         print("PASS existing app", platform, flush=True)
     props = app / "Directory.Build.props"
     saved_props = props.stat()
@@ -259,9 +313,13 @@ parser.add_argument("--native", nargs="+", choices=("ios", "android"))
 parser.add_argument("--legacy-build", action="store_true", help="Expect a build package without write reporting")
 parser.add_argument("--device", help="Select an existing iOS simulator by UDID or unique name")
 parser.add_argument("--render", action="store_true", help="Exercise each selected native renderer")
+parser.add_argument("--tool-package", type=Path, help="Test an existing CLI nupkg instead of building the tool")
+parser.add_argument("--native-only", action="store_true", help="Skip the basic suite when repeating native workflows")
 parser.add_argument("--template", type=Path)
 parser.add_argument("--feed", type=Path)
 args = parser.parse_args()
+if args.native_only and not args.native:
+    parser.error("--native-only needs --native")
 if args.render and not args.native:
     parser.error("--render needs --native")
 if args.native and (not args.template or not args.feed):
@@ -270,11 +328,23 @@ if args.native and (not args.template or not args.feed):
 with tempfile.TemporaryDirectory(prefix="oahu cli ") as tmp:
     root = Path(tmp).resolve()
     package = root / "package"
-    run(ROOT, "dotnet", "pack", "src/cli/AdamE.Oahu.Cli", "-c", "Release",
-        "-p:Version=0.1.0-cli.1", "-o", package)
+    version = "0.1.0-cli.1"
+    if args.tool_package:
+        with ZipFile(args.tool_package) as archive:
+            metadata = ET.fromstring(archive.read("AdamE.Oahu.Cli.nuspec"))
+            version = metadata.findtext(".//{*}version")
+        package.mkdir()
+        (package / f"AdamE.Oahu.Cli.{version}.nupkg").write_bytes(args.tool_package.read_bytes())
+    else:
+        run(ROOT, "dotnet", "pack", "src/cli/AdamE.Oahu.Cli", "-c", "Release",
+            "-p:Version=" + version, "-o", package)
     run(root, "dotnet", "tool", "install", "AdamE.Oahu.Cli", "--tool-path", root / "tools",
-        "--source", package, "--version", "0.1.0-cli.1")
+        "--source", package, "--version", version)
     TOOL = root / "tools" / ("oahu.exe" if os.name == "nt" else "oahu")
+    assert cli(root, "--version")["data"]["version"] == version
+    if args.native_only:
+        native(root, args)
+        raise SystemExit(0)
     overview = run(root, TOOL, "--help")
     assert "Usage: oahu" in overview
     for name in ("init", "doctor", "inspect", "versions", "generate", "generate native",
@@ -290,7 +360,6 @@ with tempfile.TemporaryDirectory(prefix="oahu cli ") as tmp:
                     ("inspect", "--device", "A"), ("generate", "--dry-run"), ("doctor", "--check")):
         cli(root, *invalid, exit_code=2)
     print("PASS command help, examples and option rules", flush=True)
-    assert cli(root, "--version")["data"]["version"] == "0.1.0-cli.1"
     assert cli(root, "unknown", exit_code=2)["diagnostics"][0]["code"] == "OAHUCLI022"
 
     assert "--assembly" in run(root, TOOL, "help", "generate", "native")

@@ -109,6 +109,9 @@ def check(root, cli):
     checks = cli(app, "doctor", exit_code=1)["diagnostics"]
     assert any(d["code"] == "OAHUCLI032" and d["fix"] == mismatch["fix"] for d in checks)
     assert not (module / "oahu-host-versions.gradle").exists()
+    trace = cli(app, "versions", "--why", "Xamarin.Foo")["data"]
+    assert trace["paths"][0]["path"][-1]["id"] == "Xamarin.Foo"
+    assert trace["android"][0]["lastBuild"] == "2.0"
     assets.write_text("{}")
     checks = cli(app, "doctor", exit_code=1)["diagnostics"]
     assert not any("--align-android" in (d["fix"] or "") for d in checks)
