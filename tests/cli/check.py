@@ -1,5 +1,7 @@
 """Pack and exercise an installed tool without touching the user's tool manifest."""
+import argparse
 import json
+from xml.sax.saxutils import quoteattr
 import os
 from pathlib import Path
 import subprocess
@@ -21,6 +23,77 @@ def cli(cwd, *args, exit_code=0):
     assert (data["outcome"] == "failed") == (exit_code != 0)
     return data
 
+
+def native(root, args):
+    # Install the independent template nupkg in an isolated hive. No checkout or tool manifest is required.
+    run(root, "dotnet", "new", "install", args.template.resolve(), "--debug:custom-hive", root / "hive")
+    work = root / "consumer"
+    work.mkdir()
+    feed = quoteattr(str(args.feed.resolve()))
+    (work / "NuGet.config").write_text(f"""<configuration>
+      <packageSources><clear/><add key="local" value={feed}/>
+        <add key="nuget" value="https://api.nuget.org/v3/index.json"/></packageSources>
+      <packageSourceMapping><clear/>
+        <packageSource key="local"><package pattern="AdamE.Oahu*"/></packageSource>
+        <packageSource key="nuget"><package pattern="*"/></packageSource>
+      </packageSourceMapping></configuration>""")
+    run(work, "dotnet", "new", "oahu-app", "--debug:custom-hive", root / "hive", "--no-update-check",
+        "-n", "MyApp", "--platform", *args.native)
+    app = work / "MyApp"
+    targets = cli(app, "inspect")["data"]["targets"]
+    assert {t["host"]["platform"] for t in targets} == set(args.native)
+    assert all(t["evidence"]["restore"] == "missing" for t in targets)
+    if len(targets) > 1:
+        cli(app, "generate", exit_code=2)
+    for target in targets:
+        host = target["host"]
+        platform = host["platform"]
+        cmd = ("generate", "--platform", platform)
+        module = host["modules"][0]
+        folder = Path(module["generated"])
+        missing = cli(app, *cmd, "--check", exit_code=1)
+        assert not folder.exists(), folder
+        assert {f["change"] for f in missing["data"]["generation"]["files"]} == {"create"}
+        assert any(d["code"] == "OAHU217" and d["fix"] for d in missing["diagnostics"])
+        cli(app, *cmd, "--no-restore")
+        assert cli(app, *cmd, "--check", "--no-restore")["data"]["generation"]["current"]
+        status = cli(app, "doctor", "--project", host["project"])
+        assert status["data"]["targets"][0]["build"] == "ok", status
+        file = next(folder.rglob("CounterViewModel." + ("swift" if platform == "ios" else "kt")))
+        saved = file.read_bytes()
+        file.write_bytes(saved + b"// drift\n")
+        before = file.read_bytes()
+        changed = cli(app, *cmd, "--check", exit_code=1)
+        assert file.read_bytes() == before
+        assert {"path": str(file), "change": "update"} in changed["data"]["generation"]["files"]
+        cli(app, *cmd)
+        assert file.read_bytes() == saved
+
+    props = app / "Directory.Build.props"
+    saved_props = props.stat()
+    os.utime(props, (saved_props.st_atime, saved_props.st_mtime + 3600))
+    assert all(t["evidence"]["restore"] == "stale" for t in cli(app, "inspect")["data"]["targets"])
+    os.utime(props, ns=(saved_props.st_atime_ns, saved_props.st_mtime_ns))
+    for project in ("Contracts", "Shared", "Previews"):
+        for file in (app / ("MyApp." + project)).glob("*.cs"):
+            file.write_text(file.read_text().replace("Counter", "Orders"))
+    for target in targets:
+        host = target["host"]
+        cmd = ("generate", "--project", host["project"], "--no-restore")
+        stale = cli(app, *cmd, "--check", exit_code=1)
+        assert {"create", "remove"} <= {f["change"] for f in stale["data"]["generation"]["files"]}
+        cli(app, *cmd)
+        assert cli(app, *cmd, "--check")["data"]["generation"]["files"] == []
+        print("PASS generation", host["platform"], flush=True)
+
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--native", nargs="+", choices=("ios", "android"))
+parser.add_argument("--template", type=Path)
+parser.add_argument("--feed", type=Path)
+args = parser.parse_args()
+if args.native and (not args.template or not args.feed):
+    parser.error("--native needs --template and --feed")
 
 with tempfile.TemporaryDirectory(prefix="oahu cli ") as tmp:
     root = Path(tmp).resolve()
@@ -55,8 +128,8 @@ with tempfile.TemporaryDirectory(prefix="oahu cli ") as tmp:
     assert host["references"][0]["preview"]
     assert not (app / "obj").exists()
     assert not cli(root, "inspect", "--project", project, "--configuration", "Release")["data"]["targets"][0]["host"]["references"]
-    for args in (("--platform", "ios"), ("--framework", "net9.0"), ("--foo",), ("--project",)):
-        cli(app, "inspect", *args, exit_code=2)
+    for invalid in (("--platform", "ios"), ("--framework", "net9.0"), ("--foo",), ("--project",)):
+        cli(app, "inspect", *invalid, exit_code=2)
     (root / "App.slnx").write_text('<Solution><Project Path="Hand Written/App.csproj" /></Solution>')
     assert cli(root, "inspect")["data"]["targets"][0]["host"]["project"] == str(project)
     (root / "Other.slnx").write_text("<Solution />")
@@ -103,4 +176,16 @@ with tempfile.TemporaryDirectory(prefix="oahu cli ") as tmp:
     apple_checks = cli(apple, "doctor", exit_code=1)["diagnostics"]
     assert any("Package.swift" in d["message"] for d in apple_checks)
     assert any("17.0" in d["message"] for d in apple_checks)
+
+    assert "--check" in run(root, TOOL, "generate", "--help")
+    cli(app, "inspect", "--check", exit_code=2)
+    cli(app, "doctor", "--no-restore", exit_code=2)
+    broken = cli(app, "generate", "--no-restore", "--check", exit_code=1)
+    assert broken["data"]["generation"]["current"] is None
+    assert broken["diagnostics"]
+    (root / "Combined.slnx").write_text(
+        '<Solution><Project Path="Hand Written/App.csproj" /><Project Path="Apple/Host.csproj" /></Solution>')
+    cli(root, "generate", "--project", "Combined.slnx", exit_code=2)
+    if args.native:
+        native(root, args)
     print("PASS installed CLI")

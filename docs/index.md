@@ -10,6 +10,8 @@ In the [reference app](../samples/ReferenceApp/README.md), complete a task in **
 
 ## Build a first screen
 
+[Check your setup with the optional OAHU CLI](cli.md), inspect an existing host or generate its native models.
+
 The counter isolates the connection between a native control and C# state. Build it on [iOS](getting-started-ios.md) or [Android](getting-started-android.md), then [test it without a device](getting-started-testing.md). For editing, validation and cancellation, [pick an example in Explore](../samples/ReferenceApp/README.md#explore-one-technique).
 
 ## Understand how it fits together

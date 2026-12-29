@@ -1,5 +1,13 @@
 # AdamE.Oahu.Cli
 
-Install this optional .NET 11 tool using a local tool manifest. Run
-`dotnet tool run oahu -- --help` to list commands. Run it only in trusted projects.
-Evaluating a project uses its SDK, imports and MSBuild configuration.
+Install this optional .NET 11 tool using a local tool manifest. Use it only with trusted projects. Evaluation loads the project's SDK and imports. Generation builds the inputs and can run C# preview fixtures.
+
+```sh
+dotnet tool run oahu -- --help
+dotnet tool run oahu doctor --platform android
+dotnet tool run oahu inspect --project MyApp.iOS --json
+dotnet tool run oahu generate --project MyApp.iOS
+dotnet tool run oahu generate --project MyApp.iOS --check --no-restore
+```
+
+Select a project, solution or directory with `--project`. Use `--platform`, `--framework` and `--configuration` to narrow the selection. Generation requires one host. The check compares generated sources without rewriting them. All commands accept `--json`. Exit codes are 0 for success including warnings, 1 for failure and 2 for usage errors.

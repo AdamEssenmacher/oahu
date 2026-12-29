@@ -11,6 +11,7 @@ internal sealed record Options(string Command, string? Project, string? Platform
 {
     private static readonly Dictionary<string, string> Commands = new()
     {
+        ["generate"] = "Generate native models for one host. --check checks sources without rewriting them. --no-restore uses existing assets.",
         ["doctor"] = "Check host configuration and prerequisites. Use --platform ios or android before creating an app.",
         ["inspect"] = "Read evaluated host settings and existing build outputs.",
     };
@@ -24,7 +25,8 @@ internal sealed record Options(string Command, string? Project, string? Platform
         if (!Commands.TryGetValue(command, out var description))
             throw new Usage($"Unknown command '{command}'. Run oahu --help.");
         return $"{description}\nUsage: oahu {command} [--project <project, solution or folder>] " +
-            "[--platform <platform>] [--framework <tfm>] [--configuration <name>] [--json]";
+            "[--platform <platform>] [--framework <tfm>] [--configuration <name>] [--json]" +
+            (command == "generate" ? " [--check] [--no-restore]" : "");
     }
 
     public static Options Parse(string[] args)
@@ -38,7 +40,7 @@ internal sealed record Options(string Command, string? Project, string? Platform
             var key = args[i];
             if (values.ContainsKey(key))
                 throw new Usage($"Repeated option {key}.");
-            if (key == "--json")
+            if (key == "--json" || (command == "generate" && key is "--check" or "--no-restore"))
                 values.Add(key, "");
             else if (key is "--project" or "--platform" or "--framework" or "--configuration")
             {
@@ -89,6 +91,7 @@ internal static class Program
                 {
                     case "inspect": Inspection.Run(options, report); break;
                     case "doctor": Doctor.Run(options, report); break;
+                    case "generate": Generation.Run(options, report); break;
                     default: throw new Usage("Run oahu --help.");
                 }
             }
@@ -140,9 +143,12 @@ internal sealed class Report
         {
             Console.WriteLine(JsonSerializer.Serialize(new
             {
-                schemaVersion = 1, command, Project,
+                schemaVersion = 1,
+                command,
+                Project,
                 outcome = Failed ? "failed" : diagnostics.Count > 0 ? "warning" : "ok",
-                Data, diagnostics
+                Data,
+                diagnostics
             }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true }));
             return;
         }

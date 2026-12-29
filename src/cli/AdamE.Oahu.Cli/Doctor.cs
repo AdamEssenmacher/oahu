@@ -79,8 +79,12 @@ internal static class Doctor
                 Apple.Check(health);
             results.Add(new
             {
-                platform, project = host?.Project, framework = host?.Framework,
-                build = health.Status("build"), run = health.Status("run"), preview = health.Status("preview"),
+                platform,
+                project = host?.Project,
+                framework = host?.Framework,
+                build = health.Status("build"),
+                run = health.Status("run"),
+                preview = health.Status("preview"),
                 health.Checks
             });
             report.Lines.Add($"  Build: {health.Status("build")}  Run: {health.Status("run")}  Preview: {health.Status("preview")}");
@@ -114,8 +118,21 @@ internal static class Doctor
         {
             health.Verify("build", "generator", File.Exists(host.Generator), host.Generator ?? "The build package was not imported.",
                 "OAHUCLI006", restore);
+            if (host.Enabled && host.Modules.Length > 0)
+            {
+                var folder = host.RuntimeFolder;
+                bool present = folder is not null && (host.Platform == "ios"
+                    ? File.Exists(Path.Combine(folder, "OahuRuntime.xcframework", "Info.plist")) &&
+                      File.Exists(Path.Combine(folder, "OahuSwiftUI.xcframework", "Info.plist"))
+                    : host.RuntimeVersion is not null && Directory.Exists(folder));
+                health.Verify("build", "native runtime", present,
+                    present ? folder! : $"Check the native runtime package and path {folder ?? "(unset)"}.", "OAHUCLI006", restore);
+            }
             var versions = evidence.Packages.Select(p => p.Split('/')[1]).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-            health.Verify("build", "package versions", versions.Length == 1 && (host.OahuVersion is null || versions[0].Equals(host.OahuVersion, StringComparison.OrdinalIgnoreCase)),
+            bool consistent = versions.Length == 1 &&
+                (host.OahuVersion is null || versions[0].Equals(host.OahuVersion, StringComparison.OrdinalIgnoreCase)) &&
+                (host.RuntimeVersion is null || versions[0].Equals(host.RuntimeVersion, StringComparison.OrdinalIgnoreCase));
+            health.Verify("build", "package versions", consistent,
                 $"Expected {host.OahuVersion ?? "consistent versions"}, resolved {string.Join(", ", evidence.Packages)}",
                 "OAHUCLI007", optional: true);
         }
