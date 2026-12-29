@@ -11,6 +11,7 @@ internal sealed record Options(string Command, string? Project, string? Platform
 {
     private static readonly Dictionary<string, string> Commands = new()
     {
+        ["preview list"] = "List captured preview fixtures and their generated catalogs.",
         ["generate"] = "Generate native models for one host. --check checks sources without rewriting them. --no-restore uses existing assets.",
         ["doctor"] = "Check host configuration and prerequisites. Use --platform ios or android before creating an app.",
         ["inspect"] = "Read evaluated host settings and existing build outputs.",
@@ -22,6 +23,8 @@ internal sealed record Options(string Command, string? Project, string? Platform
             return "Usage: oahu <command> [options]\n" +
                 string.Join("\n", Commands.Select(pair => $"  {pair.Key,-12} {pair.Value}")) +
                 "\n  --version    Print tool version\n  --help       Show help";
+        if (command == "preview")
+            return string.Join("\n", Commands.Keys.Where(k => k.StartsWith("preview ", StringComparison.Ordinal)).Select(Help));
         if (!Commands.TryGetValue(command, out var description))
             throw new Usage($"Unknown command '{command}'. Run oahu --help.");
         return $"{description}\nUsage: oahu {command} [--project <project, solution or folder>] " +
@@ -68,6 +71,10 @@ internal static class Program
     {
         if (args is ["--", ..])
             args = args[1..];
+        if (args is ["preview", var action, ..] && !action.StartsWith('-'))
+            args = ["preview " + action, .. args[2..]];
+        if (args is ["help", "preview", var sub, ..] && !sub.StartsWith('-'))
+            args = ["help", "preview " + sub, .. args[3..]];
         bool json = args.Contains("--json");
         var report = new Report();
         var command = args.FirstOrDefault() ?? "help";
@@ -89,6 +96,7 @@ internal static class Program
                 report.Project = Path.GetFullPath(options.Project ?? ".");
                 switch (options.Command)
                 {
+                    case "preview list": PreviewList.Run(options, report); break;
                     case "inspect": Inspection.Run(options, report); break;
                     case "doctor": Doctor.Run(options, report); break;
                     case "generate": Generation.Run(options, report); break;
