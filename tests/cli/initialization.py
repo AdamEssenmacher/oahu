@@ -46,6 +46,9 @@ def check(root, cli):
     assert applied["changes"] == plan["changes"]
     assert project.read_bytes().startswith(before["Shop.iOS/Shop.iOS.csproj"].split(b"</Project>")[0])
     assert (app / "Program.cs").read_text() == "// original app\n"
+    manifest = app / "Screens/Package.swift"
+    assert "OahuSwiftUI" in manifest.read_text()
+    manifest.write_text(manifest.read_text() + "// app dependency\n")
     current = snapshot(repo)
     assert not cli(app, "init", "--platform", "ios")["data"]["init"]["changes"]
     assert current == snapshot(repo)
@@ -72,6 +75,14 @@ def check(root, cli):
     assert 'Version="' not in (second / ".oahu/Other.iOS/ios/Oahu.props").read_text()
     assert not cli(second, *cmd)["data"]["init"]["changes"]
     cli(second, "init", "--platform", "ios", "--version", "2.0.0", exit_code=1)
+    collision = repo / "Unmanaged.iOS"
+    (collision / "Screens").mkdir(parents=True)
+    (collision / "Screens/Package.swift").write_text("// existing")
+    (collision / "Unmanaged.csproj").write_bytes(before["Shop.iOS/Shop.iOS.csproj"])
+    saved = snapshot(collision)
+    cli(collision, *cmd, "--raise-minimum", exit_code=1)
+    assert saved == snapshot(collision)
+    print("PASS Swift package setup and collision handling", flush=True)
     print("PASS managed integration, central versions and file ownership", flush=True)
 
 if __name__ == "__main__":
