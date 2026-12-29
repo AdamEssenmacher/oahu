@@ -5,8 +5,7 @@ using AdamE.Oahu.Analyzers.Model;
 namespace AdamE.Oahu.Build;
 
 /// <summary>
-/// The emitters compiled into this build of the tool, by language: Kotlin's, of milestone 16 of the roadmap, and
-/// Swift's, of milestone 9. A run that asks for a language with no entry here is
+/// The emitters compiled into this build of the tool, by language. A run that asks for a language with no entry here is
 /// <see cref="NativeRules.NoEmitter"/>.
 /// </summary>
 internal static class NativeEmitters
@@ -17,6 +16,7 @@ internal static class NativeEmitters
             StringComparer.Ordinal,
             [
                 new(NativeLanguage.Kotlin.Name, () => new Emitters.Kotlin.KotlinEmitter()),
+                new(NativeLanguage.Qt.Name, () => new Emitters.Qt.QtEmitter()),
                 new(NativeLanguage.Swift.Name, () => new Emitters.Swift.SwiftEmitter()),
             ]);
 }
