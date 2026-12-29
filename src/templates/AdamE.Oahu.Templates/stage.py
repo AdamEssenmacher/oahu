@@ -82,7 +82,9 @@ def configuration(host):
         })
     return {
         "author": "Adam Essenmacher", "identity": "AdamE.Oahu.Templates." + kind.title(),
-        "name": "OAHU native " + kind, "shortName": "oahu-" + kind, "classifications": ["OAHU"],
+        # The SDK shows the template name, but omits the choices when --platform is missing.
+        "name": f"OAHU native {kind} ({', '.join(PLATFORMS.values())})",
+        "shortName": "oahu-" + kind, "classifications": ["OAHU"],
         "tags": {"language": "C#", "type": "project"}, "preferNameDirectory": not host,
         "symbols": symbols,
         "forms": {

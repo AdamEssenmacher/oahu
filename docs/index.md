@@ -10,6 +10,8 @@ In the [reference app](../samples/ReferenceApp/README.md), complete a task in **
 
 ## Build a first screen
 
+[Create an app with dotnet new](templates.md) to start with a working counter, native previews and tests. This branch also includes a template for adding a host later.
+
 The counter isolates the connection between a native control and C# state. Build it on [iOS](getting-started-ios.md) or [Android](getting-started-android.md), then [test it without a device](getting-started-testing.md). For editing, validation and cancellation, [pick an example in Explore](../samples/ReferenceApp/README.md#explore-one-technique).
 
 ## Understand how it fits together
