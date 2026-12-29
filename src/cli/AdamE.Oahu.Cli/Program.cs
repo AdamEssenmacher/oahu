@@ -11,6 +11,7 @@ internal sealed record Options(string Command, string? Project, string? Platform
 {
     private static readonly Dictionary<string, string> Commands = new()
     {
+        ["doctor"] = "Check host configuration and prerequisites. Use --platform ios or android before creating an app.",
         ["inspect"] = "Read evaluated host settings and existing build outputs.",
     };
 
@@ -87,6 +88,7 @@ internal static class Program
                 switch (options.Command)
                 {
                     case "inspect": Inspection.Run(options, report); break;
+                    case "doctor": Doctor.Run(options, report); break;
                     default: throw new Usage("Run oahu --help.");
                 }
             }
