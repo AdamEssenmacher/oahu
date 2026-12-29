@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -30,6 +31,14 @@ internal sealed record PreviewBatch(int SchemaVersion, bool Complete, List<Previ
         var json = JsonSerializer.SerializeToUtf8Bytes(this, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true });
         WriteFile(path, json);
         report.Show("manifest", path);
+    }
+
+    public static (int Width, int Height) ReadDimensions(ReadOnlySpan<byte> png)
+    {
+        if (png.Length < 45 || !png[..8].SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }) ||
+            !png[12..16].SequenceEqual("IHDR"u8) || !png[^8..^4].SequenceEqual("IEND"u8))
+            throw new InvalidDataException("Missing or incomplete preview PNG.");
+        return (BinaryPrimitives.ReadInt32BigEndian(png[16..]), BinaryPrimitives.ReadInt32BigEndian(png[20..]));
     }
 
     public static void WriteFile(string path, byte[] bytes)

@@ -1,5 +1,6 @@
 """Pack and exercise an installed tool without touching the user's tool manifest."""
 import argparse
+import base64
 import json
 from xml.sax.saxutils import quoteattr
 import os
@@ -22,6 +23,49 @@ def cli(cwd, *args, exit_code=0):
     assert data["schemaVersion"] == 1
     assert (data["outcome"] == "failed") == (exit_code != 0)
     return data
+
+
+def gallery(root):
+    # A saved batch can be inspected without a project, SDK workload or native toolchain.
+    folder = root / "saved batch"
+    folder.mkdir()
+    image = folder / "test.png"
+    png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    image.write_bytes(base64.b64decode(png))
+    item = dict(id="Counter.Initial", title="<script>test</script>", contract="IModel", source="A & B",
+                host="Sample.App", framework="net11.0-ios", platform="ios", appearance="light",
+                screenshot=image.name, width=1, height=1, scale=1)
+    manifest = folder / "previews.json"
+    manifest.write_text(json.dumps(dict(schemaVersion=1, complete=True, renders=[item])))
+    result = cli(root, "preview", "gallery", "--from", folder)
+    assert result["project"] is None
+    page = Path(result["data"]["gallery"])
+    saved = page.read_text()
+    assert "data:image/png;base64," + png in saved and str(root) not in saved
+    assert "&lt;script&gt;test&lt;/script&gt;" in saved and "<script>test</script>" not in saved
+    assert "A &amp; B" in saved
+    other = root / "elsewhere.html"
+    cmd = ("preview", "gallery", "--from", manifest, "--out", other)
+    cli(root, *cmd)
+    assert other.read_text() == saved
+    other.write_text("existing page")
+    cli(root, *cmd, exit_code=2)
+    assert other.read_text() == "existing page"
+    for invalid in (("--all",), ("Some",), ("--out", "page.png"), ("--from", folder, "--platform", "ios"),
+                    ("--from", folder, "--shutdown"), ("--from", folder, "--no-restore")):
+        cli(root, "preview", "gallery", *invalid, exit_code=2)
+    for updates in (dict(complete=False), dict(schemaVersion=2), dict(renders=[]), dict(renders=[item, item]),
+                    dict(renders=[dict(item, screenshot="../test.png")]), dict(renders=[dict(item, width=42)]),
+                    dict(renders=[dict(item, screenshot="missing.png")]), dict(renders=[None])):
+        batch = dict(schemaVersion=1, complete=True, renders=[item])
+        manifest.write_text(json.dumps({**batch, **updates}))
+        result = cli(root, "preview", "gallery", "--from", folder, exit_code=1)
+        assert result["diagnostics"][0]["code"] == "OAHUCLI028"
+        assert page.read_text() == saved and "gallery" not in result["data"]
+    manifest.write_text("{")
+    cli(root, "preview", "gallery", "--from", folder, exit_code=1)
+    assert page.read_text() == saved
+    print("PASS offline gallery", flush=True)
 
 
 def render(app, host, fixture):
@@ -48,6 +92,8 @@ def render(app, host, fixture):
     assert [folder / r["screenshot"] for r in manifest["renders"]] == [
         Path(light["screenshot"]), Path(initial["screenshot"])]
     assert str(app) not in json.dumps(manifest)
+    gallery_path = cli(app, "preview", "gallery", "--from", folder)["data"]["gallery"]
+    assert Path(gallery_path).read_text().count("data:image/png;base64,") == 2
     bad = cli(app, *cmd, "Missing.ID", "--out", output, exit_code=1)
     assert bad["diagnostics"][-1]["code"] == "OAHUCLI024" and saved == output.read_bytes()
     print("PASS render", host["platform"], flush=True)
@@ -159,6 +205,7 @@ with tempfile.TemporaryDirectory(prefix="oahu cli ") as tmp:
     assert cli(root, "--version")["data"]["version"] == "0.1.0-cli.1"
     assert cli(root, "unknown", exit_code=2)["diagnostics"][0]["code"] == "OAHUCLI022"
 
+    gallery(root)
     app = root / "Hand Written"
     app.mkdir()
     project = app / "App.csproj"

@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -147,10 +146,7 @@ internal static partial class PreviewRun
                 throw new InvalidDataException("Invalid generated model name.");
             var device = renderer.Render(request);
             var bytes = File.ReadAllBytes(path);
-            if (bytes.Length < 24 || !bytes.AsSpan(0, 8).SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }))
-                throw new InvalidDataException("The renderer returned no valid PNG.");
-            int width = BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(16));
-            int height = BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(20));
+            var (width, height) = PreviewBatch.ReadDimensions(bytes);
             using var metrics = JsonDocument.Parse(File.ReadAllText(path + ".json"));
             double scale = metrics.RootElement.GetProperty("scale").GetDouble();
             if (width <= 0 || height <= 0 || !double.IsFinite(scale) || scale <= 0)
