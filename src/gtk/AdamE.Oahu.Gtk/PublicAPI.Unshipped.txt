@@ -9,4 +9,6 @@ AdamE.Oahu.OahuHostOptions.OnTrace.get -> System.Action<AdamE.Oahu.Hosting.OahuT
 AdamE.Oahu.OahuHostOptions.OnTrace.init -> void
 AdamE.Oahu.OahuScreens
 static AdamE.Oahu.OahuScreens.Exit(int code = 0) -> void
+static AdamE.Oahu.OahuScreens.Open<TContract>(TContract! viewModel) -> System.IDisposable!
+static AdamE.Oahu.OahuScreens.OpenScreens.get -> System.Collections.Generic.IReadOnlyList<AdamE.Oahu.Hosting.OahuOpenScreen>!
 static AdamE.Oahu.OahuScreens.Run(System.Action! start, AdamE.Oahu.OahuHostOptions? options = null) -> int

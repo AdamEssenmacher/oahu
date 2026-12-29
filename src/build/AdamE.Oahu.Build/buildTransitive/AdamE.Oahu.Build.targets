@@ -4,8 +4,8 @@
 
             <OahuNativeLanguage Include="swift" Folder="Screens/Sources/Screens/Generated" Name="Screens" />
 
-        Its Folder is the folder the generator owns for it, relative to the project's folder; its Name is the Swift module
-        or the Kotlin package the files are of. OahuGenerateNative writes every language in one run of the generator,
+        Its Folder is the folder the generator owns for it, relative to the project's folder; its Name is the Swift module,
+        Vala namespace or Kotlin package the files are of. OahuGenerateNative writes every language in one run of the generator,
         before the compiler runs. A target that needs the generated files, as one that builds them, orders itself after
         OahuGenerateNative by that name, which stays as it is.
 
@@ -470,6 +470,7 @@
                 <NameOption>name</NameOption>
                 <NameOption Condition="'%(Identity)' == 'swift'">module</NameOption>
                 <NameOption Condition="'%(Identity)' == 'kotlin'">package</NameOption>
+                <NameOption Condition="'%(Identity)' == 'vala'">namespace</NameOption>
             </_OahuNativeLanguage>
             <_OahuNativeArgument Include="@(OahuContractAssembly->'--assembly &quot;%(FullPath)&quot;')" />
             <_OahuNativeReference Include="@(ReferencePath)" Condition="'@(OahuContractAssembly)' == ''" />

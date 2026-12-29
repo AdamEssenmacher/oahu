@@ -1,11 +1,77 @@
 # GTK on Linux
 
-Milestone 48 on the `gnome` branch runs the [Oahu loop](../../docs/loop.md#for-hosts)
-on GLib's default main context. It needs no display server, GTK widgets or desktop
-session. The first window and Vala model are planned for
-[milestone 49](../../docs/roadmap.md#gnome-on-linux).
+On the `gnome` branch, the experimental GTK host displays the reference app's
+[C# counter](../../samples/ReferenceApp/Shared/Examples/Counter.cs) in a GTK 4
+window with libadwaita. A second executable uses the [same window](Counter/window.vala)
+and a [native Vala model](Counter/native.vala) without .NET.
 
-## Run the checks
+## Run the counter
+
+Use a Linux desktop, the SDK selected by [global.json](../../global.json), a C compiler,
+Vala, Meson, Ninja and the development files for GTK 4, libadwaita and JSON-GLib.
+The integer vector test reads the JSON with JSON-GLib. Native AOT also needs the
+zlib development files. On Fedora 45 with .NET installed, the tools can be installed with
+
+```sh
+sudo dnf install gcc vala meson ninja-build gtk4-devel libadwaita-devel json-glib-devel zlib-ng-compat-devel
+```
+
+From the repository root, try either version. **Increment** changes 41 to 42.
+**Reset** restores 41. Close the window to exit.
+
+```sh
+bash tests/gtk/counter.sh Debug --run
+bash tests/gtk/counter.sh Debug --native
+```
+
+Omit the last argument for the automated checks. Debug runs `OahuCheckNative` to
+verify the generated model. Release publishes the .NET counter with Native AOT.
+If the VM lacks graphics acceleration, set
+`GSK_RENDERER=cairo`. To save the initial and incremented windows as PNGs, set
+`OAHU_GTK_CAPTURE` to a directory. Each run creates `native` and `hosted` inside it.
+
+```sh
+bash tests/gtk/counter.sh Debug
+bash tests/gtk/counter.sh Release
+```
+
+The [UI checks](Counter/checks.vala) activate the actual buttons and read the labels.
+Two hosted windows share one C# counter. After increment and reset, the test closes
+one window, waits for its model to detach and increments again. The closed model
+stays at 41 and the survivor shows 42. The [host checks](Counter/Program.cs) also
+verify the screen lifetimes, a stale contract hash, retry after a failed open,
+repeated disposal and shutdown with a window still open.
+
+Debug and Native AOT passed in the Fedora 45 Arm64 VM on GNOME 51 Wayland with
+GTK 4.24.2, libadwaita 1.10.0, GLib 2.90.1, Vala 0.56.19, Meson 1.12.1 and
+.NET SDK 11.0.101. Both configurations passed the [integer vectors](Counter/integers.vala).
+
+## Model generation
+
+The [counter project](Counter/Counter.csproj) asks the generator for
+`--vala-out` and `--vala-namespace OahuCounter`. Meson builds the window with
+the generated `CounterViewModel.vala` and [GLib runtime](../../src/gtk/OahuGtk).
+The sample places `liboahu-gtk.so` beside the .NET executable. Its Meson targets
+are local to this project until [milestone 51](../../docs/roadmap.md#gnome-on-linux).
+
+The [Vala emitter](../../src/build/AdamE.Oahu.Build/Emitters/Vala/ValaEmitter.cs)
+currently accepts non-null integer state and parameterless synchronous void methods.
+It maps `Count` to a GObject property named `count`, and `Increment()` to
+`increment ()`. Generated names use snake case. A namespace has dot-separated
+parts starting with an uppercase ASCII letter, followed by ASCII letters, digits
+or underscores. The names `GLib`, `Gtk`, `Adw` and `OahuGtk` are reserved.
+
+The [screen provider](Counter/screens.vala) supplies the generated contract hash.
+The core checks it before creating the native model. Each
+`OahuScreens.Open<ICounterViewModel>(model)` creates one exporter and native
+model. Subscription replays the count before the window binds its label.
+Closing the last GTK window requests exit. A caller disposing the owner directly
+can open another window or call `OahuScreens.Exit()` on the UI thread.
+
+## Run the headless loop checks
+
+The [Oahu loop](../../docs/loop.md#for-hosts) runs on GLib's default main context.
+These checks need no display server, GTK widgets or desktop session.
 
 Use Linux, the .NET 11 SDK selected by [global.json](../../global.json), the GLib
 runtime (`libglib-2.0.so.0`), Bash and GNU `timeout`. Native AOT also needs Clang and

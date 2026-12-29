@@ -37,4 +37,23 @@ public static class OahuScreens
 
     /// <summary>Requests exit on a later GLib pass. Call on the UI thread. The first exit code wins.</summary>
     public static void Exit(int code = 0) => GlibDispatcher.Exit(code);
+
+    /// <summary>Windows whose cleanup has not finished. Read on the GTK thread.</summary>
+    public static IReadOnlyList<OahuOpenScreen> OpenScreens => GlibDispatcher.Active.OpenScreens;
+
+    /// <summary>Opens a GTK window for the contract. Close the window or dispose its owner on the GTK thread.</summary>
+    public static IDisposable Open<[OahuContractLookup] TContract>(TContract viewModel) where TContract : class
+    {
+        var dispatcher = GlibDispatcher.Active;
+        var exporter = OahuExporter.Create(viewModel);
+        try
+        {
+            return new GtkScreen(dispatcher, exporter).Open();
+        }
+        catch
+        {
+            exporter.Dispose();
+            throw;
+        }
+    }
 }

@@ -4,6 +4,10 @@
 
 > **Status** Oahu is in preview, and its APIs can still change. The current targets are .NET 11, iOS 17+, and Android 9+ (API 28). [Follow the roadmap](https://github.com/AdamEssenmacher/oahu/blob/main/docs/roadmap.md).
 
+On the `gnome` branch, [try the experimental GTK 4 counter](tests/gtk/README.md).
+The same Vala window runs with either a native GObject model or a generated model
+backed by the reference app's C# counter.
+
 ## At a glance
 
 Keep your business rules, persistence, and view models in a shared .NET library. A view model implements a **contract**, a C# interface that says what a screen can observe, what it can edit, and which methods it can call.
@@ -249,7 +253,7 @@ These are early measurements from three runs of default Release builds on a Pixe
 
 Oahu’s fixed interface is independent of any one UI toolkit’s APIs. That gives me a starting point for new hosts and tools. Here are a few ideas I’d like to explore.
 
-- **GTK and KDE on Linux.** Write GTK or Qt Quick and Kirigami interfaces using their native languages and tools. Each platform would need a host, a model generator, and a wire codec, without requiring C# bindings for the entire UI toolkit.
+- **Linux desktops.** The `gnome` and `kde` branches explore GTK with libadwaita and Qt Quick with Kirigami respectively.
 - **AppKit on macOS.** Build Mac apps with native windows, menus, and controls alongside shared C# application logic, independent of Mac Catalyst.
 - **Views hosted in .NET MAUI.** Add SwiftUI and Compose screens to an existing MAUI app while keeping the rest of its UI in MAUI.
 - **Project templates and a CLI.** Create a project with contracts, native screens, and previews, and diagnose toolchain setup from the command line.

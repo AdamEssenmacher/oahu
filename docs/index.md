@@ -12,6 +12,9 @@ In the [reference app](../samples/ReferenceApp/README.md), complete a task in **
 
 The counter isolates the connection between a native control and C# state. Build it on [iOS](getting-started-ios.md) or [Android](getting-started-android.md), then [test it without a device](getting-started-testing.md). For editing, validation and cancellation, [pick an example in Explore](../samples/ReferenceApp/README.md#explore-one-technique).
 
+On GNOME, [run the experimental GTK counter](../tests/gtk/README.md) with the same
+Vala window backed by a native model and by the shared C# counter.
+
 ## Understand how it fits together
 
 [How Oahu fits together](concepts.md) explains the six pieces of a screen, how a change travels between them and the words the reference pages use. Read it before the reference.

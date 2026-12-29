@@ -12,10 +12,11 @@ Each one is an error, except the four whose rows say **Warning**.
 | [`OAHU054`, `OAHU055`, `OAHU100`, `OAHU900`](#other-diagnostics-of-the-c-build) | The analyzer and the C# generator | A view model's method, a contract in the wrong project, exporter lookup, and a contract with no exporter |
 | [`OAHU200` to `OAHU214`](#the-native-code-generator-oahu200-to-oahu214) | The native code generator | The assemblies it reads and the folders it writes |
 | [`OAHU215` to `OAHU229`](#the-apps-build-oahu215-to-oahu229) | The build targets, and for `OAHU229` the native code generator | The app's project, the Swift package's build, the Gradle module's build, and preview captures |
-| [`OAHU230` to `OAHU234`](#generated-names-and-paths-oahu230-to-oahu234) | The emitter of either language | The names and the file paths of generated code |
+| [`OAHU230` to `OAHU234`](#generated-names-and-paths-oahu230-to-oahu234) | The native emitters | The names and the file paths of generated code |
 | [`OAHU260` to `OAHU266`](#previews-the-gradle-modules-src-and-app-extensions-oahu260-to-oahu266) | The build targets, `AdamE.Oahu.iOS`'s among them, and the preview runner | Preview fixtures and preview projects, the Gradle module's `src` folder, the Swift frameworks of an app and its app extensions, and an app's reference to an extension |
 | [`OAHU300` to `OAHU304`](#swift-names-oahu300-to-oahu304) | The Swift emitter | Names that Swift cannot take |
 | [`OAHU400` to `OAHU404`](#kotlin-names-and-limits-oahu400-to-oahu404) | The Kotlin emitter | Names and sizes that Kotlin or the JVM cannot take |
+| [`OAHU550` and `OAHU551`](#vala-models) | The experimental Vala emitter | Namespace names and supported contract shapes |
 
 A contract rule keeps its ID wherever it is found, so the native code generator can report an `OAHU0nn` too.
 
@@ -134,7 +135,7 @@ The build targets of `AdamE.Oahu.Build` report these, as [In an app's build](arc
 
 ## Generated names and paths: `OAHU230` to `OAHU234`
 
-Either language's emitter can report these as it plans its output. Each message starts with the language, as in `[swift]`.
+Each native emitter can report these as it plans its output. Each message starts with the language, as in `[swift]`.
 
 | ID | What it reports | Explained in |
 | --- | --- | --- |
@@ -177,3 +178,10 @@ Either language's emitter can report these as it plans its output. Each message 
 | `OAHU402` | A file the Kotlin emitter would write for a type or a model has, before its first dot, a name Windows reserves for a device, such as `AUX`. It is refused on every system. | [Names](contracts.md#names) |
 | `OAHU403` | A record's or a union case's data class would have a method of more than the 255 JVM parameter slots a method may have. | [Names](contracts.md#names) |
 | `OAHU404` | More of something than the Kotlin emitter generates, because its class would pass a JVM limit or come near it: a model of more than 500 streams and members, an enum of more than 2,800 entries, a union of more than 1,900 cases or of more than 500 fields in its cases, a record or a case whose data class has a method descriptor or signature of more than 65,535 bytes, or a preview catalog that is too large. | [Names](contracts.md#names), [Preview catalogs](architecture.md#preview-catalogs) |
+
+## Vala models
+
+| ID | Problem | See |
+| --- | --- | --- |
+| `OAHU550` | The Vala namespace has a reserved or invalid part. Use a name such as `App.Screens`. | [GTK model generation](../tests/gtk/README.md#model-generation) |
+| `OAHU551` | A contract uses a value or member the Vala emitter does not yet support, or generation requested previews. | [GTK model generation](../tests/gtk/README.md#model-generation) |

@@ -12,6 +12,12 @@ internal sealed unsafe class GlibDispatcher(OahuHostOptions? options)
     private uint _source;
     private bool _stopped;
     private int? _exitCode;
+    private OahuLoop? _loop;
+
+    internal static GlibDispatcher Active => t_active is { _stopped: false } self
+        ? self : throw new InvalidOperationException("Use the GTK thread inside OahuScreens.Run.");
+    internal HashSet<GtkScreen> Screens { get; } = [];
+    internal IReadOnlyList<OahuOpenScreen> OpenScreens => _loop!.OpenScreens;
 
     public bool IsOnThread => Environment.CurrentManagedThreadId == _thread;
 
@@ -93,6 +99,7 @@ internal sealed unsafe class GlibDispatcher(OahuHostOptions? options)
             t_active = this;
             SetSynchronizationContext(this);
             using var loop = new OahuLoop(this, this, this) { OnTrace = options?.OnTrace };
+            _loop = loop;
             start();
             while (_exitCode is null)
                 GLib.Iterate(context, mayBlock: 1);
@@ -121,6 +128,11 @@ internal sealed unsafe class GlibDispatcher(OahuHostOptions? options)
                 _source = 0;
             }
         }
+
+        // The loop has ended. Complete any deferred screen closes before draining posts.
+        foreach (var screen in Screens.ToArray())
+            screen.Dispose();
+        _loop = null;
 
         // Once closed to producers, keep the promise to run every accepted callback
         // exactly once, including work racing the exit request or a startup exception.

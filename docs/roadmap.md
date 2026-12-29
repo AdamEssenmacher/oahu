@@ -99,8 +99,8 @@ the work has landed on `gnome`. Milestones 19–47 cover macOS, Blazor, Windows 
 on their own branches.
 
 The experimental `AdamE.Oahu.Gtk` host runs the [Oahu loop](loop.md#for-hosts) on GLib.
-The plan is to generate typed GObject models in Vala and write the screens in GTK 4.
-The GNOME apps will use libadwaita. Plain GTK apps should be able to use the same host.
+Oahu generates typed GObject models in Vala. The counter uses GTK 4 and libadwaita.
+The native runtime uses GLib and GObject so the screen can choose its own widgets.
 
 - [x] **48. GLib event loop.** Run on the Linux main thread. Queue posts from the UI
   thread and workers in order, resume C# on the UI thread after `await` and finish
@@ -108,10 +108,17 @@ The GNOME apps will use libadwaita. Plain GTK apps should be able to use the sam
   startup failure and an exception inside a GLib callback. The
   [headless tests](../tests/gtk/README.md) passed in Debug and Native AOT on Ubuntu
   26.04 Arm64 and emulated x64 with GLib 2.88.0.
-- [ ] **49. GTK counter.** Compare a native Vala counter with a generated GObject model
+- [x] **49. GTK counter.** Compare a native Vala counter with a generated GObject model
   over the [shared C# counter](../samples/ReferenceApp/Shared/Examples/Counter.cs).
   On Fedora GNOME, check 41 → 42 → 41, reject a stale provider and verify that closing
   one window leaves the second connected. Check Debug and Native AOT.
+
+  The [counter tests](../tests/gtk/README.md#run-the-counter) passed in both builds
+  on Fedora 45 Arm64 under GNOME 51 on Wayland with GTK 4.24.2 and libadwaita 1.10.
+  The native and hosted windows used the same Vala controls and produced identical
+  captures at 41 and 42. The tests also covered all 27 integer wire vectors, a
+  failed open and retry, repeated disposal and exit with a window still open.
+
 - [ ] **50. Contracts and conformance.** Pass the shared [wire vectors](../tests/conformance/wire-format)
   and [sessions](../tests/conformance/sessions). Cover edits, events, awaited calls,
   cancellation and nested values. Publish a valid keyed batch in one update and reject
