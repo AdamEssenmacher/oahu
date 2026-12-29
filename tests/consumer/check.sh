@@ -38,6 +38,12 @@ consumer() {
 case "$rid" in
     linux-*)
         consumer build
+        # Exporter registration can succeed even if the packed props never enabled contract discovery.
+        if ! find "$vectors/obj" -name '*.editorconfig' -exec cat {} + |
+            grep -E '^build_property\.OahuCheckContractDiscovery[[:space:]]*=[[:space:]]*true[[:space:]]*$'; then
+            echo "The packed buildTransitive/AdamE.Oahu.props did not enable OahuCheckContractDiscovery in $vectors." >&2
+            exit 1
+        fi
         consumer publish -r "$rid" --self-contained -o trimmed
         ./trimmed/RegistrationProbe | grep -Fx 'PASS registered ItemViewModel'
         consumer publish -r "$rid" -p:ProbeAot=true -o aot

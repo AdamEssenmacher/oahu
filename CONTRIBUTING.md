@@ -36,11 +36,13 @@ On Linux with the .NET 11 SDK, Clang and the zlib development headers, run the c
 bash tests/consumer/check.sh linux-x64 "$(mktemp -d)/consumer"
 ```
 
-The job builds Release, then publishes and runs the app twice, once with full trimming and once with NativeAOT. Each run checks the generated exporter's name, hash and signature across assemblies. The Linux solution job also runs both publishes with project references.
+The job builds Release and checks the contract library's generated analyzer configuration for `OahuCheckContractDiscovery = true`. This catches a missing or empty props file even when the exporter still works. It then publishes and runs the app twice, once with full trimming and once with NativeAOT. Each run checks the generated exporter's name, hash and signature across assemblies. The Linux solution job also runs both publishes with project references.
 
 The Android and iOS jobs run the same consumer on an API 28 emulator and an iOS simulator. The iOS job also publishes an unsigned NativeAOT device build. The `Run the iOS host smoke and the registration probe on a simulator` job runs when its inputs change on `main` and when the workflow is started by hand. It skips pull requests. So a change that breaks it is seen on `main` after it merges. If only the reference app's UI tests fail, the failure stays visible on the original run. Retry it manually or change a watched input. Other failures and cancellations still trigger a retry on the next push. For each simulator job and matrix leg, CI keeps a running push and at most one pending replacement. Run it locally before you open a pull request that changes the iOS host; [tests/ios/README.md](tests/ios/README.md) lists its inputs and gives the commands to run it locally.
 
 The [same warning policy](tests/consumer/strict-dotnet.sh) applies to Release builds of the host smoke apps and to the separate apps that use the packed platform hosts and `AdamE.Oahu.Build`. It covers MSBuild, the compiler, analyzers, linker, NativeAOT and native tool output. The reference apps also compare the restored packages with the ones CI packed.
+
+Run `bash tests/consumer/test-strict-dotnet.sh` to check that the wrapper accepts a clean publish and rejects both an MSBuild warning and a native warning hidden by the default console verbosity. The packaged Swift app and iOS reference app enable warnings as errors inside Xcode because their Swift archives write diagnostics to separate logs.
 
 The native consumer checks also treat warnings as errors when Swift links both libraries into `OneRuntime`, Kotlin compiles the sample model against the runtime JAR, Java compiles the stand-in screen provider and R8 shrinks the runtime and Compose fixtures.
 

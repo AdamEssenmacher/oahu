@@ -43,6 +43,9 @@ jobs:
         with:
           global-json-file: global.json
 
+      - name: Check that native and MSBuild warnings fail a publish
+        run: bash tests/consumer/test-strict-dotnet.sh
+
       - name: Install the NativeAOT prerequisites
         run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
 
