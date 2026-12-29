@@ -458,6 +458,9 @@
                 for MSBuild, whose list of variables a ; would otherwise split.
             -->
             <_OahuNativeEnvironment>OAHU_DOTNET=$([MSBuild]::Escape('$(_OahuDotnetHost)'));OAHU_GENERATOR=$([MSBuild]::Escape('$(OahuNativeToolPath)'));OAHU_RESPONSE_FILE=$([MSBuild]::Escape('$(_OahuNativeResponseFile)'))</_OahuNativeEnvironment>
+            <_OahuWriteImportance>normal</_OahuWriteImportance>
+            <_OahuWriteImportance Condition="'$(OahuReportNativeChanges)' == 'true'">high</_OahuWriteImportance>
+            <_OahuNativeEnvironment Condition="'$(OahuReportNativeChanges)' == 'true'">$(_OahuNativeEnvironment);OAHU_NATIVE_CHANGES=1</_OahuNativeEnvironment>
             <_OahuNativeExec>"$OAHU_DOTNET" exec "$OAHU_GENERATOR" "@$OAHU_RESPONSE_FILE"</_OahuNativeExec>
             <_OahuNativeExec Condition="$([MSBuild]::IsOSPlatform('Windows'))">"%OAHU_DOTNET%" exec "%OAHU_GENERATOR%" "@%OAHU_RESPONSE_FILE%"</_OahuNativeExec>
             <_OahuIntermediateFolder>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)').ToLowerInvariant())</_OahuIntermediateFolder>
@@ -521,7 +524,7 @@
               Command="$(_OahuNativeExec)"
               EnvironmentVariables="$(_OahuNativeEnvironment)"
               WorkingDirectory="$(MSBuildProjectDirectory)"
-              StandardOutputImportance="normal"
+              StandardOutputImportance="$(_OahuWriteImportance)"
               IgnoreExitCode="true"
               StdOutEncoding="utf-8"
               StdErrEncoding="utf-8"

@@ -63,7 +63,24 @@ internal sealed record PipelineRequest(
 /// When it wrote, one summary line for each language; when it checked, one line for each difference, or one summary
 /// line for a language whose folder is current; none when there is an error.
 /// </param>
-internal sealed record PipelineResult(int ExitCode, EquatableArray<NativeDiagnostic> Diagnostics, EquatableArray<string> Lines);
+internal sealed record PipelineResult(int ExitCode, EquatableArray<NativeDiagnostic> Diagnostics, EquatableArray<string> Lines)
+{
+    internal ImmutableArray<NativeChange> Changes { get; init; } = [];
+}
+
+internal sealed record NativeChange(string Path, string Change)
+{
+    internal static IEnumerable<NativeChange> From(string folder, FolderResult result) =>
+        result.Changes.Select(change => new NativeChange(
+            System.IO.Path.Join(folder, change.Path.Replace('/', System.IO.Path.DirectorySeparatorChar)),
+            change.Kind switch
+            {
+                FolderChangeKind.Missing => "create",
+                FolderChangeKind.Changed => "update",
+                FolderChangeKind.Stale => "remove",
+                _ => throw new ArgumentOutOfRangeException(nameof(result))
+            }));
+}
 
 /// <summary>
 /// The native code generator's pipeline: the input assemblies are read into one checked set of contracts, each language's
@@ -207,9 +224,13 @@ internal static class NativePipeline
 
             var folders = runs.SelectMany(run => run.Folders).ToList();
             var differences = folders.SelectMany(folder => CheckLines(folder.Name, folder.Folder, folder.Files, folder.Result!)).ToImmutableArray();
-            return new PipelineResult(folders.Any(folder => !folder.Result!.IsCurrent) ? 1 : 0, diagnostics.ToImmutable(), differences);
+            return new PipelineResult(folders.Any(folder => !folder.Result!.IsCurrent) ? 1 : 0, diagnostics.ToImmutable(), differences)
+            {
+                Changes = folders.SelectMany(folder => NativeChange.From(folder.Folder, folder.Result!)).ToImmutableArray()
+            };
         }
 
+        var changes = ImmutableArray.CreateBuilder<NativeChange>();
         var lines = ImmutableArray.CreateBuilder<string>();
         foreach (var (_, emitted, folders) in runs)
         {
@@ -219,11 +240,15 @@ internal static class NativePipeline
                 cancellationToken.ThrowIfCancellationRequested();
                 var written = OwnedFolder.Write(folder, name, files, request.Inputs, cancellationToken);
                 diagnostics.AddRange(written.Diagnostics);
+                changes.AddRange(NativeChange.From(folder, written));
                 lines.Add(WriteLine(name, folder, files, written));
             }
         }
 
-        return new PipelineResult(diagnostics.Any(IsError) ? 2 : 0, diagnostics.ToImmutable(), diagnostics.Any(IsError) ? [] : lines.ToImmutable());
+        return new PipelineResult(diagnostics.Any(IsError) ? 2 : 0, diagnostics.ToImmutable(), diagnostics.Any(IsError) ? [] : lines.ToImmutable())
+        {
+            Changes = diagnostics.Any(IsError) ? [] : changes.ToImmutable()
+        };
     }
 
     private static void Validate(PipelineRequest request)
