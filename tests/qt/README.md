@@ -49,6 +49,13 @@ offscreen software rendering. Set `QT_QPA_PLATFORM=wayland` in a Plasma session 
 the windows. Set `OAHU_QT_CAPTURE` to an existing directory to save the initial Agenda,
 the completed task and its editor as PNGs.
 
+For a full X11 session, install the Debian 13 packages listed in the
+[Plasma job](../../.github/workflows/qt.yml) and run `bash tests/qt/plasma.sh`.
+It starts Plasma Shell and KWin on a private Xvfb display with a temporary home
+and session bus. It runs both configurations, then opens the published app,
+activates its window and closes it through KWin. Screenshots go to
+`artifacts/qt/Plasma`. This check uses software rendering.
+
 The [board](../../samples/ReferenceApp/KDE/Board.qml) binds directly to the C# agenda.
 The agenda has its own sort order. To open a task, the
 [list model](../../samples/ReferenceApp/KDE/tasks.h) resolves its key in the full workspace
@@ -361,4 +368,6 @@ live screen, mounted editor, counter and planner passed under Wayland with Qt 6.
 The offscreen conformance suite and planner checks ran in clean Fedora 45 Arm64
 containers with Qt 6.12.1. The [packaged counter and planner](../../docs/getting-started-qt.md#tested-configurations)
 also ran offscreen on Ubuntu 26.04 x64 under emulation with Qt 6.10.2.
-Qt 6.8, the minimum version declared by CMake, remains unverified.
+The [native CI matrix](https://github.com/AdamEssenmacher/oahu/actions/runs/52591175610)
+passed on x64 and Arm64 with Fedora 45. Debian 13 supplies Qt 6.8.2 for coverage
+of the minimum series, including the packaged counter and the Plasma X11 planner.

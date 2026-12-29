@@ -265,26 +265,27 @@ ApplicationWindow {
 
     Dialog {
         id: confirmRecovery
+        implicitWidth: Kirigami.Units.gridUnit * 20
         title: qsTr("Recover planner?")
         modal: true
         anchors.centerIn: parent
         standardButtons: Dialog.Ok | Dialog.Cancel
         onOpened: standardButton(Dialog.Ok).objectName = "confirmRecovery"
-        Label {
+        contentItem: Label {
             text: qsTr("Back up the unreadable file and start again with the example tasks?")
             wrapMode: Text.Wrap
-            width: 320
         }
         onAccepted: window.gallery.recoverPlanner()
     }
 
     Dialog {
         id: confirmExit
+        implicitWidth: Kirigami.Units.gridUnit * 20
         title: qsTr("Quit without saving?")
         anchors.centerIn: parent
         modal: true
         standardButtons: Dialog.Discard | Dialog.Cancel
-        Label { text: qsTr("Your unsaved changes will be lost.") }
+        contentItem: Label { text: qsTr("Your unsaved changes will be lost."); wrapMode: Text.Wrap }
         onDiscarded: {
             window.forceClose = true
             window.close()

@@ -136,10 +136,13 @@ Build against compatible system libraries for the distribution you deploy to. Ch
 | --- | --- | --- |
 | Fedora 45 Arm64 in UTM | Qt 6.12.1 | Qt Quick counter in a clean container without Kirigami, Debug and Native AOT |
 | Fedora KDE 45 Arm64 in UTM | Qt 6.12.1, Kirigami 6.33 | KDE planner on Plasma Wayland, Debug and Native AOT |
+| Fedora 45 on native x64 and Arm64 GitHub runners | Qt 6.12.1, Kirigami 6.33 | Qt Quick counter and KDE planner offscreen, Debug and Native AOT |
+| Debian 13 Arm64 | Qt 6.8.2, Kirigami 6.13 | Qt Quick counter offscreen and KDE planner on Plasma 6.3.6 with virtual X11, Debug and Native AOT |
 | Ubuntu 26.04 x64 under Docker emulation on Arm64 | Qt 6.10.2, Kirigami 6.24 | Qt Quick counter and KDE planner offscreen, Debug and Native AOT |
 
-The CMake minimum is Qt 6.8. The table records the versions tested with packages.
-A native x64 Plasma desktop and Qt 6.8 remain unverified.
+The CMake minimum is Qt 6.8. The oldest patch tested is 6.8.2.
+The [Linux workflow](../.github/workflows/qt.yml) also runs the Debian 13 checks
+on a native x64 runner with Plasma Shell, KWin and software rendering on Xvfb.
 
 From the checkout, `bash tests/qt/package.sh` builds the starter in a temporary
 directory and checks the restored package bytes, generated header, runtime path,

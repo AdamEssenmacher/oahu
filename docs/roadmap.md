@@ -172,14 +172,15 @@ landed on `kde`. Milestones 19–40 cover macOS, Blazor and Windows on their own
   packages. The [isolated counter check](../tests/qt/package.sh) and the
   [Kirigami planner](../samples/ReferenceApp/README.md#run-on-kde) passed in Debug
   and Native AOT on Fedora 45 Arm64 with Qt 6.12.1 and Ubuntu 26.04 x64 with Qt 6.10.2.
-  The Arm64 planner ran on Plasma Wayland. The x64 tests ran offscreen under Docker
-  emulation. The [Qt workflow](../.github/workflows/qt.yml) requests runners for
-  both architectures.
+  The Arm64 planner ran on Plasma Wayland. The Ubuntu tests ran under Docker
+  emulation. Both [native GitHub runners](https://github.com/AdamEssenmacher/oahu/actions/runs/52591175610)
+  passed the Fedora 45 checks offscreen. The [Qt workflow](../.github/workflows/qt.yml)
+  also tests Debian 13 on x64 with Qt 6.8 and a virtual Plasma X11 desktop.
 
   **Preview proposal.** Keep the first Qt preview opt-in for Linux Arm64 and x64.
   Ship the C++ runtime sources with the host so apps build against their system Qt.
-  Confirm the native CI results and choose the minimum supported Qt version before including
-  the host in a public release. The existing mobile release feed is unchanged.
+  Keep Qt 6.8 as the minimum series. The oldest [tested version](getting-started-qt.md#tested-configurations)
+  is 6.8.2. The existing mobile release feed is unchanged.
 
 ## Building and diagnosing an app's screens
 
