@@ -89,4 +89,18 @@ with tempfile.TemporaryDirectory(prefix="oahu cli ") as tmp:
             os.environ["ANDROID_HOME"] = previous
 
     assert any("platforms;android-37.0" in (d["fix"] or "") for d in env["diagnostics"])
+
+    apple = root / "Apple"
+    apple.mkdir()
+    (apple / "Host.csproj").write_text("""<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <TargetPlatformIdentifier>iOS</TargetPlatformIdentifier>
+    <SupportedOSPlatformVersion>16.0</SupportedOSPlatformVersion>
+  </PropertyGroup>
+  <ItemGroup><OahuSwiftPackage Include="Views" /></ItemGroup>
+</Project>""")
+    apple_checks = cli(apple, "doctor", exit_code=1)["diagnostics"]
+    assert any("Package.swift" in d["message"] for d in apple_checks)
+    assert any("17.0" in d["message"] for d in apple_checks)
     print("PASS installed CLI")
