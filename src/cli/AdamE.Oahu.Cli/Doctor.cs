@@ -129,10 +129,7 @@ internal static class Doctor
                 health.Verify("build", "native runtime", present,
                     present ? folder! : $"Check the native runtime package and path {folder ?? "(unset)"}.", "OAHUCLI006", restore);
             }
-            var versions = evidence.Packages.Select(p => p.Split('/')[1]).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-            bool consistent = versions.Length == 1 &&
-                (host.OahuVersion is null || versions[0].Equals(host.OahuVersion, StringComparison.OrdinalIgnoreCase)) &&
-                (host.RuntimeVersion is null || versions[0].Equals(host.RuntimeVersion, StringComparison.OrdinalIgnoreCase));
+            bool consistent = VersionChecks.Consistent(host, evidence);
             health.Verify("build", "package versions", consistent,
                 $"Expected {host.OahuVersion ?? "consistent versions"}, resolved {string.Join(", ", evidence.Packages)}",
                 "OAHUCLI007", optional: true);
