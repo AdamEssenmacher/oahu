@@ -60,6 +60,12 @@ dotnet tool run oahu generate --project MyApp.Android --check --no-restore --jso
 
 `--no-restore` requires prepared assets for the host and its references. `--check` invokes `OahuCheckNative`. It leaves the generated source directories untouched. It can still restore dependencies, compile inputs and refresh intermediate preview captures. A missing, changed or obsolete file produces `OAHU217` and exit code 1. Generate first if your checkout ignores the generated folders.
 
+## Discover previews
+
+Run `dotnet tool run oahu preview list --json` in the solution directory, or select a host with `--project` or `--platform`. The command reads the existing [preview captures](previews.md) and generated Swift or Kotlin catalogs without building or starting devices. Each entry in `data.previews` includes its ID, title, C# source and contract, platform, host project, native model and catalog location. The same ID can appear on both platforms.
+
+If a capture or catalog is missing, run `dotnet tool run oahu generate --platform ios` or the corresponding Android command. Run generation again after editing fixtures. Disabled previews and hosts without a preview reference have no entries. OAHUCLI023 identifies missing or malformed preview data.
+
 ## Use in automation
 
 With `--json`, stdout contains a single JSON document even for a failed command. Schema version 1 includes `command`, `project`, `outcome`, `data` and `diagnostics`. Diagnostics have a code, severity, message and, where available, path, framework, suggested fix and documentation link. Review suggested commands before running them.

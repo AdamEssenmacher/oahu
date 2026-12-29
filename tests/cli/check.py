@@ -43,6 +43,8 @@ def native(root, args):
     targets = cli(app, "inspect")["data"]["targets"]
     assert {t["host"]["platform"] for t in targets} == set(args.native)
     assert all(t["evidence"]["restore"] == "missing" for t in targets)
+    empty = cli(app, "preview", "list")
+    assert empty["data"]["previews"] == [] and empty["outcome"] == "warning"
     if len(targets) > 1:
         cli(app, "generate", exit_code=2)
     for target in targets:
@@ -57,6 +59,12 @@ def native(root, args):
         assert any(d["code"] == "OAHU217" and d["fix"] for d in missing["diagnostics"])
         cli(app, *cmd, "--no-restore")
         assert cli(app, *cmd, "--check", "--no-restore")["data"]["generation"]["current"]
+        previews = cli(app, "preview", "list", "--project", host["project"])["data"]["previews"]
+        assert len(previews) == 1
+        fixture = previews[0]
+        assert fixture["id"] == "CounterViewModel.Incremented" and fixture["platform"] == platform
+        assert fixture["source"] == "MyApp.CounterPreviews.Incremented"
+        assert fixture["id"] in Path(fixture["catalog"]).read_text().splitlines()[fixture["line"] - 1]
         status = cli(app, "doctor", "--project", host["project"])
         assert status["data"]["targets"][0]["build"] == "ok", status
         file = next(folder.rglob("CounterViewModel." + ("swift" if platform == "ios" else "kt")))
@@ -69,6 +77,8 @@ def native(root, args):
         cli(app, *cmd)
         assert file.read_bytes() == saved
 
+    entries = cli(app, "preview", "list")["data"]["previews"]
+    assert len(entries) == len(targets)
     props = app / "Directory.Build.props"
     saved_props = props.stat()
     os.utime(props, (saved_props.st_atime, saved_props.st_mtime + 3600))
@@ -177,6 +187,8 @@ with tempfile.TemporaryDirectory(prefix="oahu cli ") as tmp:
     assert any("Package.swift" in d["message"] for d in apple_checks)
     assert any("17.0" in d["message"] for d in apple_checks)
 
+    assert "preview list" in run(root, TOOL, "preview", "--help")
+    cli(app, "preview", "list", "--check", exit_code=2)
     assert "--check" in run(root, TOOL, "generate", "--help")
     cli(app, "inspect", "--check", exit_code=2)
     cli(app, "doctor", "--no-restore", exit_code=2)
