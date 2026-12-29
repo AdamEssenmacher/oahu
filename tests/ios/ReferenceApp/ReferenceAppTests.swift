@@ -866,21 +866,20 @@ final class ReferenceAppTests: XCTestCase {
         add(attachment)
     }
 
-    /// One first drag per launch after the same 14 predecessors. Plain SwiftUI always goes first.
-    /// Swap the order of the two binding settings on paired runners.
+    /// One first drag per launch after the same 14 predecessors. Alternate the first list across runners.
     @MainActor
     func testMoveLoop() throws {
-        let first = try XCTUnwrap(ProcessInfo.processInfo.environment["FIRST_BINDING"])
-        guard first == "selected" || first == "unbound" else { return XCTFail("Missing binding condition") }
-        let second = first == "selected" ? "unbound" : "selected"
-        let sequence = [("plain", first), ("oahu", first), ("plain", second), ("oahu", second)]
+        let first = try XCTUnwrap(ProcessInfo.processInfo.environment["FIRST_LIST"])
+        guard first == "oahu" || first == "plain" else { return XCTFail("Missing first list") }
+        let sequence = [first, first == "oahu" ? "plain" : "oahu"]
         var wrong = 0
-        for (offset, pair) in sequence.enumerated() {
-            let (arm, binding) = pair
+        for (offset, arm) in sequence.enumerated() {
+            let binding = "selected"
             let trial = "\(arm) \(offset + 1).1"
             let app = sampleApp()
             app.launchEnvironment["OAHU_PLAIN_LIST"] = arm == "plain" ? "1" : "0"
-            app.launchEnvironment["OAHU_NO_SELECTION"] = binding == "unbound" ? "1" : "0"
+            app.launchEnvironment["OAHU_NO_SELECTION"] = "0"
+            app.launchEnvironment["OAHU_MOVE_TRIAL"] = trial
             app.launch()
             app.tabBars.buttons["Projects"].tap()
             app.buttons["Field guide"].tap()
@@ -912,13 +911,14 @@ final class ReferenceAppTests: XCTestCase {
                 // A row still lifted is further from its neighbour than the others are.
                 return seen.map(\.0) == expected && abs((seen[2].1 - seen[1].1) - (seen[1].1 - seen[0].1)) < 2
             }
-            var good = right()
-            for _ in 0..<5 where !good {
-                Thread.sleep(forTimeInterval: 1)
-                good = right()
-            }
             func positions() -> String {
                 seen.map { "\($0.0)=\(Int($0.1))" }.joined(separator: ", ")
+            }
+            var good = right()
+            for _ in 0..<5 where !good {
+                say("OBSERVED \(trial) \(positions())")
+                Thread.sleep(forTimeInterval: 1)
+                good = right()
             }
             say("RESULT \(trial) \(good ? "ok" : "WRONG") \(positions()) \(binding)")
             if !good {
@@ -931,6 +931,9 @@ final class ReferenceAppTests: XCTestCase {
                     say("AFTER DONE \(trial) \(binding) settled \(settled) \(positions())")
                     shot("done-\(arm)-\(binding)")
                 }
+            } else {
+                // After the verdict only, allow the app to write its post-release sample before termination.
+                Thread.sleep(forTimeInterval: 0.8)
             }
             app.terminate()
         }

@@ -32,7 +32,10 @@ public sealed class SceneDelegate : UIResponder, IUIWindowSceneDelegate
         _container = OahuScreens.CreateContainer<IGalleryViewModel>(scope => _gallery = new Gallery(new Children(scope), plannerPath));
         if (connectionOptions.UrlContexts is { Count: > 0 } contexts)
             OpenUrls(scene, contexts);
-        Window = new UIWindow((UIWindowScene)scene) { RootViewController = _container.ViewController };
+        Window = Environment.GetEnvironmentVariable("OAHU_MOVE_TRIAL") is string trial
+            ? new MoveWindow((UIWindowScene)scene, trial)
+            : new UIWindow((UIWindowScene)scene);
+        Window.RootViewController = _container.ViewController;
         Window.MakeKeyAndVisible();
     }
 

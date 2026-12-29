@@ -1,8 +1,8 @@
-# Diagnostic branch only. Alternate the selection binding on the first plain SwiftUI drag.
-name: Experiment, first drag with and without selection
+# Diagnostic branch only. Observe the first drag on six independent simulators.
+name: Experiment, first drag touch delivery
 on:
   push:
-    branches: [codex/experiment-move-selection]
+    branches: [codex/experiment-move-touch]
 permissions:
   contents: read
   actions: read
@@ -42,8 +42,8 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        copy: [1, 2, 3, 4, 5, 6]
-        first: [selected, unbound]
+        copy: [1, 2, 3]
+        first: [oahu, plain]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -58,6 +58,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: selection-${{ matrix.copy }}-${{ matrix.first }}
+          name: touch-${{ matrix.copy }}-${{ matrix.first }}
           path: evidence
           retention-days: 7
