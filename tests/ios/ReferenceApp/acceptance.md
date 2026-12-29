@@ -39,7 +39,7 @@ Record the package hashes, OS, device, expected outcome and observation for each
 | Marked text | Compose a title with a Japanese keyboard. Verify the composition survives until commit and the managed value agrees afterward. |
 | AutoFill | Fill the password form using disposable test credentials. Verify the eligibility indicator and that leaving clears both fields. |
 | Drawer gestures | Drag the workspace drawer partway closed and release before a third of its width. Check it stays open and the selected workspace is unchanged. |
-| Task order | Leave a favorite open in Favorites. In Projects, tap Edit on an unfiltered list of three tasks (A, B, C). Drag A to the end and check that the rows settle in B, C, A order. Drag C, now second, to the top and check for C, B, A. Tap Done, verify the open favorite and check the order again after relaunch. |
+| Task order | Use a persistent planner. Leave a favorite open in Favorites. In Projects, tap Edit on an unfiltered list of three tasks (A, B, C). Drag A to the end and check that the rows settle in B, C, A order. Drag C, now second, to the top and check for C, B, A. Tap Done and verify the open favorite. Wait for **Changes saved** in **Projects → Agenda** before quitting. Relaunch and verify C, B, A. |
 | Share extension | On the first share after launch, tap **ReferenceApp** once. Check that **Oahu note** appears and shows the selected task’s link. |
 | Interactive dismissal | Drag the sheet to another detent, then down with a dirty draft. Keep editing should preserve the title and duration. |
 | VoiceOver | Navigate the sheet, fail a save, then retry. Verify the error, draft and retry control are discoverable in order. |

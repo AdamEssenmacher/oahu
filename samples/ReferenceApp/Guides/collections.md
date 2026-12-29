@@ -2,7 +2,7 @@
 
 [Run on Android](../README.md#run-on-android) or [run on iOS](../README.md#run-the-example) and open **Projects → Field guide**.
 
-> **iOS preview limitation.** Native drag reordering is experimental in `0.1.0-preview.1`. Use disposable tasks for this example. On hosted iOS 27.2 simulators, a row has [snapped back](https://github.com/AdamEssenmacher/oahu/issues/1158) or [stayed lifted while a different task moved in the model](https://github.com/AdamEssenmacher/oahu/issues/1157). Check the order again after reopening the project.
+> **iOS preview limitation.** Native drag reordering is experimental in `0.1.0-preview.1`. Use disposable tasks for this example. On hosted iOS 27.2 simulators, a dragged row sometimes [snapped back](https://github.com/AdamEssenmacher/oahu/issues/1158). In another case, [the model moved a different task from the one dragged](https://github.com/AdamEssenmacher/oahu/issues/1157) and a row stayed lifted on screen. Check the order again after reopening the project.
 
 1. Add a task with **New task** or the plus button. Search for part of its title and swipe left to delete it. Clear the search. Check that the other tasks survived.
 2. Long-press **Check the proof** and choose **Add to Favorites**. Open it from the Favorites grid. Leave that detail open while switching to Projects.
