@@ -65,6 +65,14 @@ dotnet tool run oahu versions --check --json
 
 Run after building the selected configuration. This read-only check exits 1 for unusable restore evidence, missing or inconsistent OAHU packages across hosts or runtime identifiers, unverifiable native runtimes and unsupported deployment targets. It also requires current Gradle evidence for enabled Android screen modules. It compares direct Maven versions in the POM with the runtime and exact `artifact_versioned` tags on restored Xamarin binding packages. Unmapped third-party artifacts are outside the comparison. Use `data.consistent` and diagnostics for automation. OAHUCLI030 covers Gradle evidence, OAHUCLI031 deployment targets and OAHUCLI032 Android binding metadata or version conflicts.
 
+### Trace a NuGet dependency
+
+```sh
+dotnet tool run oahu versions --why AdamE.Oahu --json
+```
+
+A package ID matches case-insensitively. For each matching restore target, `data.paths` contains one shortest path from the host's direct packages or project references. Each step includes the requested range, resolved version and library type. Missing paths and stale assets produce warnings. The trace never restores packages.
+
 ## Generate native code
 
 Choose one host. Generation restores by default, builds the contract and preview inputs, then calls the project's own `OahuGenerateNative` target. This works before you implement the new host's screens.
