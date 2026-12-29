@@ -1,0 +1,11 @@
+<Project>
+    <PropertyGroup>
+        <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+        <OahuVersion Condition="'$(OahuVersion)' == ''">0.0.0-local</OahuVersion>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageVersion Include="AdamE.Oahu" Version="$(OahuVersion)" />
+        <PackageVersion Include="AdamE.Oahu.Gtk" Version="$(OahuVersion)" />
+        <PackageVersion Include="AdamE.Oahu.Build" Version="$(OahuVersion)" />
+    </ItemGroup>
+</Project>

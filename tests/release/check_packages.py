@@ -5,7 +5,10 @@ from pathlib import Path
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
-missing_ids = {"AdamE.Oahu", "AdamE.Oahu.Build", "AdamE.Oahu.Testing"}
+if len(sys.argv) not in (2, 3) or (len(sys.argv) == 3 and sys.argv[2] != "--gtk"):
+    raise SystemExit("Usage: check_packages.py FEED [--gtk]")
+
+missing_ids = {"AdamE.Oahu", "AdamE.Oahu.Build", "AdamE.Oahu.Gtk" if "--gtk" in sys.argv else "AdamE.Oahu.Testing"}
 errors = []
 for package in sorted(Path(sys.argv[1]).glob("*.nupkg")):
     with ZipFile(package) as archive:
@@ -14,7 +17,7 @@ for package in sorted(Path(sys.argv[1]).glob("*.nupkg")):
         package_id = nuspec.findtext("{*}metadata/{*}id")
         missing_ids.discard(package_id)
         # Restore ignores a dependency's exclude today, so only the manifest shows the core's assets held back.
-        if package_id == "AdamE.Oahu.Testing":
+        if package_id in ("AdamE.Oahu.Testing", "AdamE.Oahu.Gtk"):
             core = nuspec.findall(".//{*}dependencies//{*}dependency[@id='AdamE.Oahu']")
             if not core:
                 errors.append(f"No AdamE.Oahu dependency in {package.name}")
@@ -23,7 +26,16 @@ for package in sorted(Path(sys.argv[1]).glob("*.nupkg")):
                     errors.append(
                         f"The AdamE.Oahu dependency in {package.name} restricts its assets "
                         f"(include={dependency.get('include')!r}, exclude={dependency.get('exclude')!r}), "
-                        "so a test project may lose the core's analyzer, generator and build props")
+                        "so a consumer may lose the core's analyzer, generator and build props")
+        if package_id == "AdamE.Oahu.Gtk":
+            names = archive.namelist()
+            required = {"lib/net11.0/AdamE.Oahu.Gtk.dll", "lib/net11.0/AdamE.Oahu.Gtk.xml",
+                        "buildTransitive/AdamE.Oahu.Gtk.targets", "README.md", "icon.png"}
+            required.update(f"OahuGtk/{source}.vala" for source in ("model", "mount", "preview", "rows", "text", "wire"))
+            for name in sorted(required.difference(names)):
+                errors.append(f"Missing {name} in {package.name}")
+            if any(name.startswith("runtimes/") or name.endswith((".so", ".a", ".o")) for name in names):
+                errors.append(f"Found a platform binary in {package.name}, which should ship Vala source")
         if package_id == "AdamE.Oahu" and "analyzers/dotnet/cs/AdamE.Oahu.Analyzers.dll" not in archive.namelist():
             errors.append(f"No contract analyzer in {package.name}")
         if package_id == "AdamE.Oahu" and "buildTransitive/AdamE.Oahu.props" not in archive.namelist():
