@@ -31,9 +31,14 @@ cmake --build "$work/build" --target native-counter wire-vectors all_qmllint
 "$work/build/wire-vectors" tests/conformance/wire-format/vectors.json
 ulimit -c 0
 timeout 45 "$work/build/native-counter" --check
-for mode in loop mismatch failed-open check; do
+for mode in loop mismatch failed-open; do
     timeout 45 "$executable" "--$mode"
 done
+# A Kirigami page can still accept clicks after its toolbar bindings fail.
+QT_FORCE_STDERR_LOGGING=1 timeout 45 "$executable" --check 2>&1 | tee "$work/windows.log"
+if grep -E 'Cannot assign|Unable to assign|Binding loop detected' "$work/windows.log"; then
+    exit 1
+fi
 
 for mode in fault late-fault; do
     status=0

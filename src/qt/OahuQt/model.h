@@ -4,6 +4,7 @@
 #include "keyedlist.h"
 #include <QColor>
 #include <QObject>
+#include <QPointer>
 #include <QtQml/qqmlregistration.h>
 #include <QQmlApplicationEngine>
 #include <QWindow>
@@ -56,7 +57,8 @@ private:
     QHash<int64_t, bool> pending_; // True once cancellation was requested.
     bool failed_ = false;
     OahuPort port_{};
-    std::unique_ptr<QQmlApplicationEngine> engine_;
+    std::shared_ptr<QQmlApplicationEngine> engine_;
+    QPointer<QObject> root_;
     void fault(const char *message);
 };
 

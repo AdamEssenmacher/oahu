@@ -1,6 +1,5 @@
 #include "model.h"
 #include <QScopedValueRollback>
-#include <QPointer>
 #include <QCoreApplication>
 #include <QTimer>
 
@@ -9,10 +8,21 @@ namespace Oahu {
 bool Model::openWindow(const QString &uri, const QString &component, const QVariantMap &properties)
 {
     QQmlEngine::setObjectOwnership(this, QQmlEngine::CppOwnership);
-    engine_ = std::make_unique<QQmlApplicationEngine>();
+    // Kirigami pages in simultaneous windows need the same QML type registry.
+    // Share the engine on the GUI thread until the last window closes.
+    static std::weak_ptr<QQmlApplicationEngine> shared;
+    engine_ = shared.lock();
+    if (!engine_) {
+        engine_ = std::make_shared<QQmlApplicationEngine>();
+        shared = engine_;
+    }
+    // A failed load must never claim an earlier screen's window.
+    const auto index = engine_->rootObjects().size();
     engine_->setInitialProperties(properties);
     engine_->loadFromModule(uri, component);
-    auto *window = qobject_cast<QWindow *>(engine_->rootObjects().value(0));
+    engine_->setInitialProperties({});
+    root_ = engine_->rootObjects().value(index);
+    auto *window = qobject_cast<QWindow *>(root_.data());
     if (!window)
         return false;
     window->installEventFilter(this);
@@ -74,6 +84,7 @@ void Model::closeWindow()
     subscriptions_.clear();
     if (port.context)
         Q_EMIT detaching();
+    delete root_.data();
     engine_.reset();
 }
 

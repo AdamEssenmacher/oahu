@@ -15,7 +15,6 @@ esac
 export CMAKE_BUILD_PARALLEL_LEVEL=${CMAKE_BUILD_PARALLEL_LEVEL:-3}
 app=samples/ReferenceApp/KDE
 work="$PWD/artifacts/qt/Planner"
-build="$work/$configuration"
 
 # Keep the cached host, generator and core in sync after source edits.
 fingerprint=$(
@@ -25,6 +24,8 @@ fingerprint=$(
         sort -z | xargs -0 sha256sum | sha256sum
 )
 version="0.0.0-kde-g${fingerprint:0:16}"
+# moc embeds the absolute paths of headers in the restored Qt package.
+build="$work/$version/$configuration"
 bash tests/qt/pack.sh "$work/feed" "$version"
 options=(-c "$configuration" -p:OahuVersion="$version"
     -p:RestoreConfigFile="$PWD/$app/NuGet.config" -p:OahuQtBuildDirectory="$build")

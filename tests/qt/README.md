@@ -255,7 +255,8 @@ Set `OAHU_QT_CAPTURE` to an absolute PNG filename to save the surviving window a
   repeated disposal.
 - Two windows share one C# model. Changes reach both, including after hiding and showing a
   window. Closing one destroys its bindings. The surviving window takes another click. The
-  host checks one complete series of lifetime events for each window.
+  host checks one complete series of lifetime events for each window. QML assignment
+  errors and binding loops fail the two-window check even if the clicks succeed.
 - Two child processes deliberately report a fault on a worker, once while Qt is running and
   once after shutdown. The runner checks the handler, the fail-fast diagnostic and exit status
   134. The resulting aborts are expected. Logs are in `artifacts/qt/<configuration>`.
@@ -309,6 +310,8 @@ that calls the same C# exporter used by the other native hosts.
 Call `OahuScreens.Run` once on the process main thread. Inside it, call
 `OahuScreens.Open<ICounterViewModel>(model)` once per window. The host keeps the screen alive
 until the window closes, its owner is disposed on the Qt thread, or the event loop ends.
+Simultaneous windows share a QML engine so Kirigami sees the same page types in both.
+Each screen owns its own root window. The last screen to close releases the engine.
 
 ## Generated model API
 

@@ -91,6 +91,8 @@ jobs:
             kwin-x11 plasma-workspace plasma-desktop qml6-module-org-kde-kirigami \
             qml6-module-org-kde-desktop breeze-icon-theme
           dpkg-query -W plasma-workspace kwin-x11 qml6-module-org-kde-kirigami
+      - name: Check simultaneous Kirigami windows on Qt 6.8
+        run: QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software bash tests/qt/run.sh Debug
       - name: Check the Debug and Native AOT planner on a Plasma desktop
         run: bash tests/qt/plasma.sh
       - name: Save the desktop and planner screenshots
