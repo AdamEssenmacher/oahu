@@ -360,7 +360,12 @@ jobs:
       - name: Publish the x86-64 smoke APK with NativeAOT
         id: smoke-aot-apk
         if: ${{ !cancelled() && !inputs.skip-android-native-aot && steps.workload.outcome == 'success' }}
-        run: JAVA_HOME="$JAVA_HOME_21_X64" bash tests/consumer/strict-dotnet.sh publish "$SMOKE_PROJECT" -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Release -r android-x64 -p:AndroidPackageFormats=apk -p:SmokeAot=true
+        run: |
+          # The SDK generates an SSLSession wrapper for the NativeAOT type map. Compile it against
+          # Android's API. The host JDK marks getPeerCertificateChain and its return type for removal.
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export JDK_JAVAC_OPTIONS="-bootclasspath \"$ANDROID_HOME/platforms/android-37.0/android.jar\" -Werror"
+          bash tests/consumer/strict-dotnet.sh publish "$SMOKE_PROJECT" -p:JavaSdkDirectory="$JAVA_HOME" -c Release -r android-x64 -p:AndroidPackageFormats=apk -p:SmokeAot=true
 
       # The Android package, packed from the Release build above, holds the Kotlin modules as a Maven repository whose
       # runtime jar is the one the app gets; a throwaway Gradle build resolves the Compose library from it.

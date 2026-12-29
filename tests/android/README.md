@@ -53,10 +53,13 @@ An app that sets `PublishAot` is compiled whole with NativeAOT and carries no Co
 
 A callback under another name still builds. The publish's output then says of each wrapper that it `will always throw because: Missing method`, with the name and the signature the type map calls, and the app ends at Kotlin's first `run` with a `MissingMethodException` that names the same method.
 
-`SmokeAot` publishes the smoke app with NativeAOT, into `bin/aot` and `obj/aot`, folders of its own, so that the Release build's APK stays beside it. The APK has the same package name and replaces the other on the emulator. Run both checks with the same runner:
+`SmokeAot` publishes the smoke app with NativeAOT, into `bin/aot` and `obj/aot`, folders of its own, so that the Release build's APK stays beside it. The APK has the same package name and replaces the other on the emulator.
+
+Set `ANDROID_HOME` to the SDK with platform `android-37.0` installed. The SDK generates a Java wrapper that implements Android's `SSLSession.getPeerCertificateChain`. The host JDK marks that method and its return type for removal. For this publish, compile the wrappers against Android's API with Java warnings treated as errors, then run both checks with the same runner.
 
 ```sh
-bash tests/consumer/strict-dotnet.sh publish tests/android/AdamE.Oahu.Android.Smoke/AdamE.Oahu.Android.Smoke.csproj -c Release -r android-arm64 -p:AndroidPackageFormats=apk -p:SmokeAot=true
+JDK_JAVAC_OPTIONS="-bootclasspath \"$ANDROID_HOME/platforms/android-37.0/android.jar\" -Werror" \
+    bash tests/consumer/strict-dotnet.sh publish tests/android/AdamE.Oahu.Android.Smoke/AdamE.Oahu.Android.Smoke.csproj -c Release -r android-arm64 -p:AndroidPackageFormats=apk -p:SmokeAot=true
 apk=tests/android/AdamE.Oahu.Android.Smoke/bin/aot/Release/net11.0-android/android-arm64/publish/com.adamessenmacher.oahu.jnismoke-Signed.apk
 ANDROID_SERIAL=emulator-5554 bash tests/android/run-smoke.sh "$apk"
 ANDROID_SERIAL=emulator-5554 bash tests/android/run-smoke.sh --ends-the-process "$apk" com.adamessenmacher.oahu.jnismoke .ProbeActivity OahuJniSmoke "OahuPort.run reached AdamE.Oahu.Android.Smoke.ProbeActivity+OtherPort. Only the exporter's port may receive run." --es oahu_mode foreign-run
