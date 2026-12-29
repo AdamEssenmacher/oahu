@@ -116,6 +116,18 @@ def check(root, cli):
     cli(app, "versions", "--why", "Xamarin.Foo", "--check", exit_code=2)
     cli(app, "versions", "--why", exit_code=2)
     print("PASS managed dependency paths", flush=True)
+    match = cli(app, "versions", "--why", "a:b")
+    assert match["outcome"] == "warning"  # No wrapper in this fixture
+    assert match["data"]["android"][0]["bindings"][0]["package"] == "Xamarin.Foo"
+    assert match["data"]["android"][0]["lastBuild"] == "1.2.3"
+    assert len(match["data"]["paths"]) == 2
+    graph["libraries"] = {"Xamarin.Foo/1.2.3.4": {"files": ["aar/another.artifact.aar"]}}
+    inspect()
+    inferred = cli(app, "versions", "--why", "another:artifact")["data"]["android"][0]
+    assert inferred["inferredPackages"] == ["Xamarin.Foo"] and not inferred["bindings"]
+    for invalid in ("a:b:c", ":b", "a:", "a:b --scan"):
+        cli(app, "versions", "--why", invalid, exit_code=2)
+    print("PASS Android dependency mapping", flush=True)
 
 if __name__ == "__main__":
     def invoke(cwd, *args, exit_code=0):

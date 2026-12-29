@@ -38,7 +38,7 @@ internal sealed record Options(string Command, string? Project, string[] Platfor
             "[--framework <tfm>] [--configuration <name>] [--json]" +
             (command == "preview run" || gallery ? $" [--out <{output}>] [--appearance light|dark|both] [--device <name or UDID>] [--shutdown] [--no-restore]" : "") +
             (gallery ? "\n       oahu preview gallery --from <directory|previews.json> [--out <directory|file.html>] [--json]" : "") +
-            (command == "versions" ? " [--check | --why <package>]" : "") +
+            (command == "versions" ? " [--check | --why <package|group:artifact>]" : "") +
             (command == "generate" ? " [--check] [--no-restore]" : "");
     }
 
@@ -74,7 +74,9 @@ internal sealed record Options(string Command, string? Project, string[] Platfor
             {
                 if (++i == args.Length || args[i].StartsWith('-') || string.IsNullOrWhiteSpace(args[i]))
                     throw new Usage($"{key} requires a value.");
-                if (key is not ("--project" or "--out" or "--device" or "--from") && !Regex.IsMatch(args[i], @"\A[a-zA-Z0-9_][a-zA-Z0-9_.-]*\z"))
+                if (key == "--why" && !Regex.IsMatch(args[i], @"\A[A-Za-z0-9_][A-Za-z0-9_.-]*(?::[A-Za-z0-9_][A-Za-z0-9_.-]*)?\z"))
+                    throw new Usage("Expected a NuGet package ID or Maven group:artifact.");
+                if (key is not ("--project" or "--out" or "--device" or "--from" or "--why") && !Regex.IsMatch(args[i], @"\A[a-zA-Z0-9_][a-zA-Z0-9_.-]*\z"))
                     throw new Usage($"Invalid value for {key}: {args[i]}.");
                 values.Add(key, args[i]);
                 if (key == "--platform")
