@@ -73,6 +73,17 @@ dotnet tool run oahu versions --why AdamE.Oahu --json
 
 A package ID matches case-insensitively. For each matching restore target, `data.paths` contains one shortest path from the host's direct packages or project references. Each step includes the requested range, resolved version and library type. Missing paths and stale assets produce warnings. The trace never restores packages.
 
+### Trace Android dependencies
+
+```sh
+dotnet tool run oahu versions --why androidx.compose.ui:ui --platform android
+dotnet tool run oahu versions --why Xamarin.AndroidX.Compose.UI --json
+```
+
+For a Maven coordinate or a mapped Android binding, the CLI runs the project's Gradle wrapper with `dependencyInsight --offline` against the debug or release runtime classpath. Use trusted projects only. This executes Gradle build scripts and may update caches. The wrapper itself may download a missing Gradle distribution. Build first to prepare local dependencies.
+
+`data.android` includes exact binding metadata, possible matches inferred from packaged AAR names, the direct version in the last POM and each module's live Gradle report. Selection reasons and constraints appear in Gradle's own output. Missing paths (OAHUCLI033) or unavailable Gradle insight (OAHUCLI034) leave partial results with warnings.
+
 ## Generate native code
 
 Choose one host. Generation restores by default, builds the contract and preview inputs, then calls the project's own `OahuGenerateNative` target. This works before you implement the new host's screens.

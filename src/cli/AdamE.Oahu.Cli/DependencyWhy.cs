@@ -11,15 +11,24 @@ internal static class DependencyWhy
         report.Data["query"] = query;
         var traces = new List<DependencyTrace>();
         report.Data["paths"] = traces;
-        foreach (var host in Inspection.Select(options, report))
+        var hosts = Inspection.Select(options, report);
+        bool maven = query.Contains(':');
+        if (maven && !report.Failed && hosts.All(h => h.Platform != "android"))
+            throw new Usage("Select an Android host to trace a Maven dependency.");
+        var android = new List<AndroidTrace>();
+        report.Data["android"] = android;
+        foreach (var host in hosts.Where(h => !maven || h.Platform == "android"))
         {
             var evidence = Evidence.Read(host);
             if (evidence.Restore != "present")
                 report.Warn("OAHUCLI005", $"Restore evidence is {evidence.Restore}. {evidence.Reason}", host.Project,
                     host.Framework, $"dotnet restore {Inspection.Quote(host.Project)}");
-            Trace(host, evidence, query, traces, report);
+            if (!maven)
+                Trace(host, evidence, query, traces, report);
+            if (host.Platform == "android")
+                AndroidWhy.Trace(host, evidence, query, maven, traces, android, report);
         }
-        if (traces.Count == 0 && !report.Failed)
+        if (traces.Count == 0 && android.Count == 0 && !report.Failed)
             report.Warn("OAHUCLI033", $"No managed dependency path to '{query}' in the selected assets.");
     }
 

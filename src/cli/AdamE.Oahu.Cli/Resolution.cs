@@ -6,7 +6,7 @@ using NuGet.Versioning;
 
 namespace AdamE.Oahu.Cli;
 
-internal sealed record Library(string Id, string Version, string Type, Dictionary<string, string> Dependencies);
+internal sealed record Library(string Id, string Version, string Type, Dictionary<string, string> Dependencies, string[] Archives);
 internal sealed record RestoreTarget(string Name, Dictionary<string, Library> Libraries, Dictionary<string, string> Roots);
 
 internal sealed record Evidence(string Restore, string? Reason, string[] Packages, string[] Captures,
@@ -80,7 +80,12 @@ internal sealed record Evidence(string Restore, string? Reason, string[] Package
                     if (item.Value.TryGetProperty("dependencies", out var dependencies))
                         foreach (var edge in dependencies.EnumerateObject())
                             edges.Add(edge.Name, edge.Value.GetString()!);
-                    if (!libraries.TryAdd(parts[0], new(parts[0], parts[1], type, edges)))
+                    string[] archives = [];
+                    if (host.Platform == "android" && root.TryGetProperty("libraries", out var files) &&
+                        files.TryGetProperty(item.Name, out var info) && info.TryGetProperty("files", out var entries))
+                        archives = entries.EnumerateArray().Select(f => f.GetString()!)
+                            .Where(f => f.EndsWith(".aar", StringComparison.OrdinalIgnoreCase)).ToArray();
+                    if (!libraries.TryAdd(parts[0], new(parts[0], parts[1], type, edges, archives)))
                         return Result("ambiguous", $"Multiple versions of {parts[0]} in {target.Name}.");
                     if (type == "project" && root.GetProperty("libraries").GetProperty(item.Name)
                         .TryGetProperty("path", out var location) &&
