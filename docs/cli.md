@@ -7,14 +7,14 @@ The optional `AdamE.Oahu.Cli` tool helps you prepare a machine, see how a host i
 Use .NET SDK 11.0.101 or later in the 11.0 series. The tool is packaged independently of the runtime. To build it, run the following from the CLI worktree.
 
 ```sh
-dotnet pack src/cli/AdamE.Oahu.Cli -c Release -o artifacts/cli -p:Version=0.1.0-cli.4
+dotnet pack src/cli/AdamE.Oahu.Cli -c Release -o artifacts/cli -p:Version=0.1.0-cli.5
 CLI_FEED="$PWD/artifacts/cli"
 ```
 
 In the consuming solution, use your existing local tool manifest or create one with `dotnet new tool-manifest`. Set `CLI_FEED` to the absolute path of the directory containing the tool package. If NuGet source mapping restricts `AdamE.Oahu*` to a local feed, put the tool in that feed and use it as `CLI_FEED`.
 
 ```sh
-dotnet tool install AdamE.Oahu.Cli --version 0.1.0-cli.4 --source "$CLI_FEED"
+dotnet tool install AdamE.Oahu.Cli --version 0.1.0-cli.5 --source "$CLI_FEED"
 dotnet tool run oahu -- --help
 ```
 
@@ -83,6 +83,24 @@ dotnet tool run oahu versions --why Xamarin.AndroidX.Compose.UI --json
 For a Maven coordinate or a mapped Android binding, the CLI runs the project's Gradle wrapper with `dependencyInsight --offline` against the debug or release runtime classpath. Use trusted projects only. This executes Gradle build scripts and may update caches. The wrapper itself may download a missing Gradle distribution. Build first to prepare local dependencies.
 
 `data.android` includes exact binding metadata, possible matches inferred from packaged AAR names, the direct version in the last POM and each module's live Gradle report. Selection reasons and constraints appear in Gradle's own output. Missing paths (OAHUCLI033) or unavailable Gradle insight (OAHUCLI034) leave partial results with warnings.
+
+### Align Android screen modules
+
+Restore after changing project dependencies. Preview the plan before writing files.
+
+```sh
+dotnet restore MyApp.Android
+dotnet tool run oahu versions --project MyApp.Android --align-android --dry-run --json
+dotnet tool run oahu versions --project MyApp.Android --align-android
+dotnet build MyApp.Android
+dotnet tool run oahu versions --project MyApp.Android --check
+```
+
+The command reads restored Xamarin package metadata for all selected Android targets. It never runs Gradle or restore. `data.alignment.modules` lists the Maven constraints and their source packages. `data.alignment.changes` lists the planned file changes. A dry run leaves the files untouched.
+
+Alignment writes `oahu-host-versions.gradle` next to each module's Kotlin or Groovy build script. It appends one apply statement to the build script when needed. Commit both files. The constraints set minimum versions for dependencies already present. Gradle can still select a higher version. Run `versions --why group:artifact` to investigate a difference. For an intentionally managed binding, use `<OahuIgnoreAndroidDependencyVersion Include="Xamarin.Example" />` in a project item group. This excludes the package from alignment and Maven comparison.
+
+Resolve stale assets, conflicting versions and local edits to generated scripts before rerunning. The CLI checks all selected modules before writing and replaces files individually. Review the diff if an I/O failure interrupts a write. Dependency lock files are left untouched. After a lock warning, review the affected version and refresh the appropriate Gradle locks. A successful build can leave an unchanged POM's timestamp intact, so the CLI also checks the corresponding Gradle log for a successful handback.
 
 ## Generate native code
 
@@ -175,5 +193,8 @@ Inspection and doctor return `data.targets`. Generation returns `data.generation
 | OAHUCLI023–024 | Preview capture, catalog or fixture selection |
 | OAHUCLI025–027 | Native render, missing screen or blank image |
 | OAHUCLI028 | Gallery manifest, screenshots or output |
+| OAHUCLI030–032 | Gradle evidence, deployment targets and binding versions |
+| OAHUCLI033–034 | Missing dependency path or unavailable Gradle insight |
+| OAHUCLI035–037 | Conflicting constraints, file ownership or dependency locks |
 
 The tool forwards coded build diagnostics. See the [OAHU diagnostic reference](diagnostics.md) for generator errors.

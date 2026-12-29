@@ -173,8 +173,26 @@ internal sealed record NativeEvidence(string State, string Path, Dictionary<stri
             var root = GradleRoot(module) ?? host.DirectoryName;
             string[] inputs = ["settings.gradle", "settings.gradle.kts", "gradle/libs.versions.toml", "gradle.properties",
                 "build.gradle", "build.gradle.kts", "oahu-host-versions.gradle", "gradle.lockfile"];
+            // MSBuild preserves module.pom's timestamp when Gradle returns unchanged bytes.
+            // Only a successful hand-back in this exact build folder can refresh that evidence.
+            var stamp = File.GetLastWriteTimeUtc(path);
+            var log = System.IO.Path.Combine(host.Work, "gradle", "gradle.log");
+            if (File.Exists(log) && File.GetLastWriteTimeUtc(log) > stamp)
+            {
+                bool returned = false;
+                bool succeeded = false;
+                foreach (string line in File.ReadLines(log))
+                {
+                    returned |= line.StartsWith("> Task ", StringComparison.Ordinal) &&
+                        line.EndsWith(":oahuHandBack", StringComparison.Ordinal);
+                    succeeded |= line.StartsWith("BUILD SUCCESSFUL", StringComparison.Ordinal);
+                }
+                if (!returned || !succeeded)
+                    return new("stale", path, versions);
+                stamp = File.GetLastWriteTimeUtc(log);
+            }
             var stale = new[] { module, root }.SelectMany(folder => inputs.Select(i => System.IO.Path.Combine(folder, i)))
-                .Concat(host.RestoreInputs).Any(i => File.GetLastWriteTimeUtc(i) > File.GetLastWriteTimeUtc(path));
+                .Concat(host.RestoreInputs).Any(i => File.GetLastWriteTimeUtc(i) > stamp);
             return new(stale ? "stale" : "present", path, versions);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or XmlException)
