@@ -26,7 +26,7 @@ internal sealed class ValaEmitter : INativeEmitter
         "signal sizeof static string struct switch this throw throws true try typeof unowned var virtual void weak " +
         "while yield attach detach detached deliver observe receive send subscribe request_close contract_name " +
         "contract_hash get_type class_init init finalize dispose notify ref_sink unref bind_property get_property " +
-        "set_property freeze_notify thaw_notify get_data set_data cancel_call complete completed fault send_awaited disconnect_events").Split(' ');
+        "set_property freeze_notify thaw_notify get_data set_data cancel_call complete call_completed fault send_awaited disconnect_events").Split(' ');
 
     public void Emit(EmitContext context)
     {
@@ -88,7 +88,7 @@ internal sealed class ValaEmitter : INativeEmitter
             foreach (var method in model.Members)
             {
                 var member = new ModelRef(contract, Members: ImmutableArray.Create(method.Name));
-                var name = MethodName(method);
+                var name = MethodName(model, method);
                 valid &= context.Names.Declare(scope, name, member);
                 if (method.Value is not null || method.EditedStream is not null)
                     valid &= context.Names.Declare(scope, "encode_" + name, member);
@@ -117,9 +117,19 @@ internal sealed class ValaEmitter : INativeEmitter
         }
     }
 
-    internal static string MethodName(MemberModel method) => method.Kind == MemberKind.Edit
-        ? "edit_" + Snake(method.Name)
-        : Snake(method.Name) switch { "set" => "call_set", "get" => "call_get", var name => name };
+    internal static string MethodName(ContractModel model, MemberModel method)
+    {
+        var name = Snake(method.Name);
+        if (method.Kind == MemberKind.Edit)
+            return "edit_" + name;
+
+        // A command such as SetEnd must not shadow the private setter Vala
+        // generates for End. Keep the same escape as for the set keyword.
+        if (name is "set" or "get" ||
+            name.StartsWith("set_", StringComparison.Ordinal) && model.Streams.Any(s => Snake(s.Name) == name[4..]))
+            return "call_" + name;
+        return name;
+    }
 
     internal static string Snake(string name)
     {

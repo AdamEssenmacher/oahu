@@ -57,6 +57,16 @@ public sealed class NativeToolValaTests : IDisposable
     }
 
     [Fact]
+    public void Keeps_completion_state_and_a_command_named_like_a_private_setter()
+    {
+        var assembly = Contract("IOahuState<bool> Completed { get; } IOahuState<int> End { get; } void SetEnd(int value);");
+        Assert.Equal((0, ""), Generate(assembly, "App"));
+        var source = File.ReadAllText(Path.Combine(Output, "TallyViewModel.vala"));
+        Assert.Contains("public bool completed { get; private set; }", source, StringComparison.Ordinal);
+        Assert.Contains("public void call_set_end (int arg)", source, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Generates_streams_and_members_in_declaration_order()
     {
         var assembly = Contract("""
@@ -140,6 +150,8 @@ public sealed class NativeToolValaTests : IDisposable
     [InlineData("void Notify();", "App", "OAHU230")]
     [InlineData("void RequestClose();", "App", "OAHU230")]
     [InlineData("IOahuState<int> Count { get; } void GetCount();", "App", "OAHU231")]
+    [InlineData("void CallCompleted();", "App", "OAHU230")]
+    [InlineData("IOahuState<int> End { get; } void SetEnd(int value); void CallSetEnd();", "App", "OAHU231")]
     [InlineData("void CancelCall();", "App", "OAHU230")]
     [InlineData("void Save(int value); void EncodeSave();", "App", "OAHU231")]
     [InlineData("IOahuEditable<int> Count { get; } void EditCount();", "App", "OAHU231")]

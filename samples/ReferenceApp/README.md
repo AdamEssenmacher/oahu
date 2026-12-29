@@ -1,8 +1,10 @@
 # Oahu reference app
 
-This task management app has native iOS and Android UIs backed by one [shared C# application](Shared/Shared.csproj). In **Projects**, create and schedule tasks and track what remains. In **Favorites**, open the same tasks with a separate navigation history. **Explore** has smaller examples you can try individually.
+The native iOS, Android and experimental GNOME planners use one [shared C# application](Shared/Shared.csproj).
 
-[Try the native previews](#try-the-native-previews) · [Run on iOS](#run-the-example) · [Run on Android](#run-on-android) · [Test the planner without a mobile SDK](Guides/architecture.md#test-without-a-mobile-sdk)
+On iOS and Android, open **Projects** to create and schedule tasks and track the remaining work. In **Favorites**, open the same tasks with a separate navigation history. **Explore** has smaller examples you can try individually.
+
+[Try the native previews](#try-the-native-previews) · [Run on iOS](#run-the-example) · [Run on Android](#run-on-android) · [Run on GNOME](#run-on-gnome) · [Test the planner without a mobile SDK](Guides/architecture.md#test-without-a-mobile-sdk)
 
 ## Start with the planner
 
@@ -11,6 +13,36 @@ This task management app has native iOS and Android UIs backed by one [shared C#
 3. Wait for **Changes saved**, then quit and relaunch the app. Return to Agenda. The total is still 120 minutes. Tap the task title, choose **Reopen task** and go back. The total returns to 180 minutes.
 
 Each installation saves its own planner locally. Changes stay on that device.
+
+## Run on GNOME
+
+On the experimental `gnome` branch, the [GTK 4 and libadwaita planner](GNOME)
+uses the same [contracts](Contracts/Gallery.cs), [view models](Shared/Gallery.cs)
+and [local store](Shared/Planner/PlannerStore.cs) as the mobile apps.
+Install the [Linux build prerequisites](../../tests/gtk/README.md#run-the-counter)
+and run this command from the repository root on a GNOME desktop.
+
+```sh
+bash tests/gtk/planner.sh Debug --run
+```
+
+The window opens on **Studio → Agenda**. Mark **Check the proof** complete and
+wait for **Changes saved** in the sidebar. Close the window and run the command
+again. Select the task title, choose **Reopen Task** and close the dialog. The
+total returns to 180 minutes. On a narrow window, use the sidebar button to
+switch workspaces or sections.
+
+**All Tasks** lets you search by title, change the order and star tasks.
+**Favorites** opens the same task editor. Save a draft to commit its title
+and duration. Start time, completion and favorites save immediately. After
+deleting a task, choose **Undo Deletion** in the sidebar to restore it.
+**Inbox** offers a simulated suggestion for the current workspace.
+
+The app keeps `oahu/planner/planner.json` under the local application data
+directory, usually `~/.local/share`. If the file is unreadable, **Restore Example
+Tasks** asks for confirmation and saves the original beside it as a `.bak` file.
+The [automated journey](../../tests/gtk/README.md#verify-the-gnome-planner)
+runs in an isolated data directory.
 
 ## One action in two native screens
 

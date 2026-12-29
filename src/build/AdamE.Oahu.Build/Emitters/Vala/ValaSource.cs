@@ -254,7 +254,7 @@ internal sealed class ValaSource(string ns, ContractModel model)
     private void Method(MemberModel method)
     {
         var type = method.EditedStream is { } index ? model.Streams[index].Type : method.Value?.Type;
-        var name = MethodName(method);
+        var name = MethodName(model, method);
         var signature = type is null ? "" : Name(type) + " arg";
         if (type is not null)
         {

@@ -149,10 +149,18 @@ The model runtime uses GLib, GObject and GIO. GTK text bindings are optional.
   across a Unicode change and the focused editor across a move. The input method
   committed on the moved row and a recycled entry edited only its new key.
 
-- [ ] **53. GNOME reference app.** Run the [planner](../samples/ReferenceApp/README.md)
+- [x] **53. GNOME reference app.** Run the [planner](../samples/ReferenceApp/README.md)
   with the shared contracts and view models unchanged. Complete **Check the proof**,
   verify 180 → 120 minutes across a restart, reopen it and verify 180 after another
   restart. Cover editing, undo and recovery with a backup.
+
+  The [GTK planner](../tests/gtk/README.md#verify-the-gnome-planner) passed seven
+  launches each in Debug and Native AOT on Fedora 45 Arm64 under GNOME 51 on
+  Wayland. Agenda kept the 180 → 120 → 180 minute totals across restarts. The
+  checks also exercised search, reordering, favorites, draft discard and save,
+  delete and undo with a fresh mount, Inbox, task creation and switching workspaces.
+  Recovery preserved the original bytes in one backup and reopened the saved examples.
+
 - [ ] **54. Package and guide.** Build a plain GTK starter from local packages outside
   the checkout. Verify the libadwaita planner on GNOME, exercise native Arm64 and x64
   runners and record the tested minimum versions before proposing a preview.

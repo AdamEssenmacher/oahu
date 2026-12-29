@@ -34,7 +34,7 @@ namespace OahuTest {
             assert (active > 0);
             int64 cancelled = 0;
             ulong handler = 0;
-            handler = screen.completed.connect (call => {
+            handler = screen.call_completed.connect (call => {
                 if (call == active) {
                     cancelled = screen.load_awaited (new Query (text, 3));
                     assert (cancelled > active);

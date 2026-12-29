@@ -1,6 +1,7 @@
 # GTK on Linux
 
-On the `gnome` branch, the experimental GTK host displays the reference app's
+On the `gnome` branch, the experimental GTK host runs the [reference planner](#verify-the-gnome-planner)
+and displays the reference app's
 [C# counter](../../samples/ReferenceApp/Shared/Examples/Counter.cs) in a GTK 4
 window with libadwaita. A second executable uses the [same window](Counter/window.vala)
 and a [native Vala model](Counter/native.vala) without .NET.
@@ -48,6 +49,41 @@ repeated disposal and shutdown with a window still open.
 Debug and Native AOT passed in the Fedora 45 Arm64 VM on GNOME 51 Wayland with
 GTK 4.24.2, libadwaita 1.10.0, GLib 2.90.1, Vala 0.56.19, Meson 1.12.1 and
 .NET SDK 11.0.101. Both configurations passed the [integer vectors](Counter/integers.vala).
+
+## Verify the GNOME planner
+
+Use the [counter prerequisites](#run-the-counter) with GTK 4.12 or later and
+libadwaita 1.5 or later. See [Run on GNOME](../../samples/ReferenceApp/README.md#run-on-gnome)
+for the interactive app. Run the following checks on a Linux desktop.
+
+```sh
+bash tests/gtk/planner.sh Debug
+bash tests/gtk/planner.sh Release
+```
+
+The [script](planner.sh) builds a local core package for the unchanged reference
+projects and builds the GTK host and generator from this checkout. Release uses
+Native AOT. Set `GSK_RENDERER=cairo` for a VM without graphics acceleration and
+`OAHU_GTK_CAPTURE` to a directory for PNGs of the live window.
+
+Each run uses a temporary `XDG_DATA_HOME` and seven separate launches of
+`OahuPlanner`. The [GTK checks](../../samples/ReferenceApp/GNOME/checks.vala)
+exercise the widgets and compare their state with the generated models.
+
+- Complete **Check the proof**, verify it moves below the two conflicting
+  appointments and wait for **Changes saved**. Restart at 120 minutes,
+  reopen the task through its mounted editor and restart at 180 minutes.
+- Reorder and search tasks, star a task, discard a draft, rename it, delete
+  it and undo. Check that the restored task has a fresh mount. Accept an
+  Inbox suggestion, add a task and switch workspaces. Restart to verify the
+  saved title and the Studio total of 300 minutes.
+- Open a separate truncated document, cancel recovery and then confirm.
+  Compare the single backup with the original bytes and reopen the recovered
+  document in another process.
+
+Both configurations passed on Fedora 45 Arm64 under GNOME 51 on Wayland
+with GTK 4.24.2 and libadwaita 1.10. The six window captures matched across
+builds with the Cairo renderer.
 
 ## Open a child editor
 
@@ -204,7 +240,11 @@ The [Vala emitter](../../src/build/AdamE.Oahu.Build/Emitters/Vala/ValaEmitter.cs
 generates one file per screen model and named value type. It maps `Count` to a
 GObject property named `count` and `Increment()` to `increment ()`. Methods named
 `Get` or `Set` become `call_get` or `call_set` to avoid GObject's accessors.
-Generated members use snake case. A namespace has dot-separated
+A command that would collide with a private property setter also gets the
+`call_` prefix. For example, the planner's `End` and `SetEnd` become `end` and
+`call_set_end`. For pending calls use `call_completed`, the new name for the
+runtime signal previously called `completed`. This leaves `completed` available
+for task state. Generated members use snake case. A namespace has dot-separated
 parts starting with an uppercase ASCII letter, followed by ASCII letters, digits
 or underscores. The names `GLib`, `Gtk`, `Adw` and `OahuGtk` are reserved.
 
@@ -213,7 +253,7 @@ or underscores. The names `GLib`, `Gtk`, `Adw` and `OahuGtk` are reserved.
 | State or editable | A readable GObject property. For an editable, call `edit_title (text)` and read the value the exporter settles. |
 | Events | Call `notices.collect (handler)`. The first collector receives the last 64 queued events in order. Unit events pass `true`. |
 | Keyed list | A stable `GLib.ListModel`. The [batch reader](../../src/gtk/OahuGtk/rows.vala) stages changes and checks keys, indexes and the end of the message before one splice. |
-| Method returning `Task` | Call `load (query)` or `load_awaited (query)`. The latter returns zero on synchronous completion. For a pending call, listen for `completed (id)` and use `cancel_call (id)` to request cancellation. |
+| Method returning `Task` | Call `load (query)` or `load_awaited (query)`. The latter returns zero on synchronous completion. For a pending call, listen for `call_completed (id)` and use `cancel_call (id)` to request cancellation. |
 | Records, unions and enums | Typed classes, subclasses such as `NoticeSaved`, and Vala enums. Each named type has a reader and writer. |
 | Lists and nullable values | `GLib.GenericArray<T>` with boxed scalars. A nullable scalar state uses `OahuGtk.Box<T>?` because a GObject property needs a registered type. |
 

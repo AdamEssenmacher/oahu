@@ -85,7 +85,7 @@ namespace OahuGtk {
         private HashTable<int64?, bool> pending = new HashTable<int64?, bool> (int64_hash, int64_equal);
 
         public signal void detached ();
-        public signal void completed (int64 call);
+        public signal void call_completed (int64 call);
 
         public bool attach (Port callbacks) {
             port = callbacks;
@@ -155,7 +155,7 @@ namespace OahuGtk {
 
         public void complete (int64 call) {
             if (!failed && pending.remove (call))
-                completed (call);
+                call_completed (call);
         }
 
         public void request_close () {
