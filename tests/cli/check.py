@@ -8,6 +8,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+import versions
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -206,6 +208,7 @@ with tempfile.TemporaryDirectory(prefix="oahu cli ") as tmp:
     assert cli(root, "unknown", exit_code=2)["diagnostics"][0]["code"] == "OAHUCLI022"
 
     gallery(root)
+    versions.check(root, cli)
     app = root / "Hand Written"
     app.mkdir()
     project = app / "App.csproj"
