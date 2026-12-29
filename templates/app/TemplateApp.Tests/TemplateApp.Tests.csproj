@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <OutputType>Exe</OutputType>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageReference Include="xunit.v3" Version="4.0.4" />
+        <PackageReference Include="AdamE.Oahu.Testing" Version="$(OahuVersion)" />
+        <ProjectReference Include="../TemplateApp.Contracts/TemplateApp.Contracts.csproj" />
+        <ProjectReference Include="../TemplateApp.Shared/TemplateApp.Shared.csproj" />
+        <ProjectReference Include="../TemplateApp.Previews/TemplateApp.Previews.csproj" />
+    </ItemGroup>
+</Project>

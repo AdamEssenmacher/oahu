@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net11.0-android</TargetFramework>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <OutputType>Exe</OutputType>
+        <SupportedOSPlatformVersion>28</SupportedOSPlatformVersion>
+        <ApplicationId>com.example.app__APPID__</ApplicationId>
+        <ApplicationTitle>TemplateApp</ApplicationTitle>
+        <ApplicationVersion>1</ApplicationVersion>
+        <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
+    </PropertyGroup>
+    <ItemGroup>
+__REFERENCES__
+        <PackageReference Include="AdamE.Oahu.Android" Version="$(OahuVersion)" />
+        <PackageReference Include="AdamE.Oahu.Build" Version="$(OahuVersion)" PrivateAssets="all" />
+        <PackageReference Include="Xamarin.AndroidX.Activity.Compose" Version="1.13.0.1" />
+        <PackageReference Include="Xamarin.AndroidX.Compose.Material3" Version="1.4.0.3" />
+        <OahuGradleModule Include="Screens" Package="com.example.app__APPID__" />
+    </ItemGroup>
+    <Target Name="CheckOahuSetup" BeforeTargets="CollectPackageReferences;PrepareForBuild">
+        <Error Condition="'$(OahuVersion)' == ''"
+               Text="Set OahuVersion in Directory.Build.props to the OAHU version your shared projects use." />
+        <Error Condition="!Exists('%(ProjectReference.FullPath)')"
+               Text="Missing project '%(ProjectReference.Identity)'. Check the path from $(MSBuildProjectDirectory)." />
+    </Target>
+</Project>

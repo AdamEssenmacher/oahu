@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <IsPackable>true</IsPackable>
+        <PackageType>Template</PackageType>
+        <Description>Start a native OAHU app or add an iOS or Android host to an existing app.</Description>
+        <IncludeBuildOutput>false</IncludeBuildOutput>
+        <IncludeSymbols>false</IncludeSymbols>
+        <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+        <!-- Preserve .template.config and .gitignore. Only the staged files are packed. -->
+        <NoDefaultExcludes>true</NoDefaultExcludes>
+        <EnableDefaultNoneItems>false</EnableDefaultNoneItems>
+        <NoWarn>$(NoWarn);NU5128</NoWarn>
+        <OahuVersion Condition="'$(OahuVersion)' == ''">$(Version)</OahuVersion>
+        <Python Condition="'$(Python)' == ''">python3</Python>
+    </PropertyGroup>
+    <ItemGroup>
+        <None Remove="$(MSBuildThisFileDirectory)../../../README.md" />
+        <None Include="README.md" Pack="true" PackagePath="/" />
+    </ItemGroup>
+    <Target Name="StageTemplates" BeforeTargets="_GetPackageFiles">
+        <PropertyGroup>
+            <_Stage>$(IntermediateOutputPath)templates/</_Stage>
+        </PropertyGroup>
+        <RemoveDir Directories="$(_Stage)" />
+        <Exec Command="&quot;$(Python)&quot; stage.py &quot;$(_Stage).&quot; &quot;$(OahuVersion)&quot;" />
+        <ItemGroup>
+            <None Include="$(_Stage)**/*" Pack="true" PackagePath="content/" />
+        </ItemGroup>
+    </Target>
+</Project>

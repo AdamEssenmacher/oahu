@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net11.0-ios</TargetFramework>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <OutputType>Exe</OutputType>
+        <SupportedOSPlatformVersion>17.0</SupportedOSPlatformVersion>
+        <ApplicationId>com.example.app__APPID__</ApplicationId>
+        <ApplicationTitle>TemplateApp</ApplicationTitle>
+        <ApplicationVersion>1</ApplicationVersion>
+        <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
+    </PropertyGroup>
+    <ItemGroup>
+__REFERENCES__
+        <PackageReference Include="AdamE.Oahu.iOS" Version="$(OahuVersion)" />
+        <PackageReference Include="AdamE.Oahu.Build" Version="$(OahuVersion)" PrivateAssets="all" />
+        <OahuSwiftPackage Include="Screens" />
+    </ItemGroup>
+    <Target Name="CheckOahuSetup" BeforeTargets="CollectPackageReferences;PrepareForBuild">
+        <Error Condition="'$(OahuVersion)' == ''"
+               Text="Set OahuVersion in Directory.Build.props to the OAHU version your shared projects use." />
+        <Error Condition="!Exists('%(ProjectReference.FullPath)')"
+               Text="Missing project '%(ProjectReference.Identity)'. Check the path from $(MSBuildProjectDirectory)." />
+    </Target>
+</Project>

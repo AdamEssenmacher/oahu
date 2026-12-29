@@ -1,0 +1,10 @@
+bin/
+obj/
+TestResults/
+.idea/
+.vs/
+.DS_Store
+*.user
+.build/
+.swiftpm/
+*.binlog
