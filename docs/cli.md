@@ -30,6 +30,12 @@ Select one existing application and an explicit platform. Provide the exact OAHU
 
 For Shop.iOS and Shop.Android the conventions are sibling Shop.Contracts, Shop.Shared and Shop.Previews projects. Override them with `--contracts`, `--shared` and `--previews` using project files or directories relative to the current directory. Missing optional siblings are skipped. Review `data.init.state`, `changes` and `nextSteps`. A dry run writes no files.
 
+### Apply the plan
+
+Remove `--dry-run` to apply. If the deployment floor is below iOS 17 or Android API 28, review the warning and add `--raise-minimum` to accept that change. The tool preserves the original project contents and appends a framework-specific import. The imported file references the platform and build packages, ordinary project dependencies and Debug-only preview inputs. With central package management, missing pins go into the existing Directory.Packages.props. Resolve conflicting application-owned pins before proceeding.
+
+Commit the project, any central package changes and `.oahu/<project>/<platform>/` beside the project. The folder contains setup.json and generated Oahu.props. Rerun the same command after changing inputs. The CLI checks for local edits to its generated settings before writing. OAHUCLI038 identifies conflicting or unreadable setup files. Restore and build separately after review.
+
 ## Check the machine or host
 
 In a directory without a project or solution, use `doctor --platform ios` or `doctor --platform android` to check prerequisites before creating an app. In a solution, use these commands to include project checks.

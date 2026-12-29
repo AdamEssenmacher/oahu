@@ -70,18 +70,18 @@ internal static class Inspection
         {
             try
             {
-                var outer = Evaluate(file, options.Configuration, null);
+                var outer = Evaluate(file, options.Configuration, null, options.Command == "init");
                 var tfms = outer.GetProperty("Properties").GetProperty("TargetFrameworks").GetString()!;
                 if (tfms.Length == 0)
                     Add(file, outer);
                 else
                     foreach (var tfm in tfms.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                         if (options.Framework is null || tfm.Equals(options.Framework, StringComparison.OrdinalIgnoreCase))
-                            Add(file, Evaluate(file, options.Configuration, tfm));
+                            Add(file, Evaluate(file, options.Configuration, tfm, options.Command == "init"));
             }
             catch (Exception e) when (e is InvalidDataException or JsonException or IOException)
             {
-                if (projects.FromSolution && options.Platforms.Length > 0)
+                if (projects.FromSolution && options.Platforms.Length > 0 && options.Command != "init")
                     report.Warn("OAHUCLI002", e.Message, file);
                 else
                     report.Error("OAHUCLI002", e.Message, file);
@@ -106,7 +106,7 @@ internal static class Inspection
         }
     }
 
-    internal static JsonElement Evaluate(string project, string configuration, string? framework)
+    internal static JsonElement Evaluate(string project, string configuration, string? framework, bool planning = false)
     {
         const string properties = "TargetFramework,TargetFrameworks,TargetPlatformIdentifier,NETCoreSdkVersion," +
             "OutputType,ManagePackageVersionsCentrally,RuntimeIdentifier,IntermediateOutputPath,ProjectAssetsFile,OahuVersion,OahuNativeToolPath,OahuSwift," +
@@ -115,6 +115,8 @@ internal static class Inspection
             "OahuPreviews,SupportedOSPlatformVersion,TargetPlatformVersion,AndroidSdkDirectory,JavaSdkDirectory,RecommendedXcodeVersion";
         List<string> args = ["msbuild", project, "-nologo", "-tl:off", "-p:Configuration=" + configuration,
             "-getProperty:" + properties, "-getItem:ProjectReference,PackageReference,PackageVersion,OahuSwiftPackage,OahuGradleModule,OahuIgnoreAndroidDependencyVersion"];
+        if (planning)
+            args.Add("-p:OahuInitPlanning=true");
         if (framework is not null)
             args.Add("-p:TargetFramework=" + framework);
         var result = Tools.Run(Path.GetDirectoryName(project)!, 120, "dotnet", args.ToArray());

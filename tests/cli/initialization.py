@@ -40,6 +40,39 @@ def check(root, cli):
     assert snapshot(repo) == before
     print("PASS init discovery and dry run", flush=True)
 
+    cli(app, *cmd, exit_code=2)
+    assert snapshot(repo) == before
+    applied = cli(app, *cmd, "--raise-minimum")["data"]["init"]
+    assert applied["changes"] == plan["changes"]
+    assert project.read_bytes().startswith(before["Shop.iOS/Shop.iOS.csproj"].split(b"</Project>")[0])
+    assert (app / "Program.cs").read_text() == "// original app\n"
+    current = snapshot(repo)
+    assert not cli(app, "init", "--platform", "ios")["data"]["init"]["changes"]
+    assert current == snapshot(repo)
+    host = cli(app, "inspect")["data"]["targets"][0]["host"]
+    assert len(host["references"]) == 3 and host["minimumOS"] == "17.0"
+    release = cli(app, "inspect", "--configuration", "Release")["data"]["targets"][0]["host"]
+    assert len(release["references"]) == 2
+    props = app / ".oahu/Shop.iOS/ios/Oahu.props"
+    props.write_text(props.read_text() + "<!-- local -->")
+    changed = snapshot(repo)
+    assert cli(app, *cmd, exit_code=1)["diagnostics"][0]["code"] == "OAHUCLI038"
+    assert changed == snapshot(repo)
+    central = repo / "Directory.Packages.props"
+    central.write_text("""<Project>
+    <PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>
+    <ItemGroup><PackageVersion Include="AdamE.Oahu.Build" Version="1.2.3" /></ItemGroup>
+</Project>""")
+    second = repo / "Other.iOS"
+    second.mkdir()
+    (second / "Other.iOS.csproj").write_bytes(before["Shop.iOS/Shop.iOS.csproj"])
+    cli(second, "init", "--platform", "ios", "--raise-minimum")
+    assert central.read_text().count("AdamE.Oahu.iOS") == 1
+    assert central.read_text().count("AdamE.Oahu.Build") == 1
+    assert 'Version="' not in (second / ".oahu/Other.iOS/ios/Oahu.props").read_text()
+    assert not cli(second, *cmd)["data"]["init"]["changes"]
+    cli(second, "init", "--platform", "ios", "--version", "2.0.0", exit_code=1)
+    print("PASS managed integration, central versions and file ownership", flush=True)
 
 if __name__ == "__main__":
     def invoke(cwd, *args, exit_code=0):
