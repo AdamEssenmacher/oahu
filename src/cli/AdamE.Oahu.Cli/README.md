@@ -4,6 +4,7 @@ Install this optional .NET 11 tool using a local tool manifest. Use it only with
 
 ```sh
 dotnet tool run oahu -- --help
+dotnet tool run oahu init --platform ios --project MyApp.iOS --version "$OAHU_VERSION" --dry-run
 dotnet tool run oahu doctor --platform android
 dotnet tool run oahu versions
 dotnet tool run oahu versions --check --json
@@ -17,6 +18,8 @@ dotnet tool run oahu preview run CounterViewModel.Incremented --platform ios --o
 dotnet tool run oahu preview run --all --appearance both --out artifacts/previews
 dotnet tool run oahu preview gallery --from artifacts/previews
 ```
+
+For an existing app, review the `init` plan before omitting `--dry-run`. Select an explicit platform, use the app's runtime package version and add `--agent-instructions` only to opt into a managed guide. Your application entry points and screens remain yours.
 
 Build first to check versions. Android dependency traces run the project's Gradle wrapper offline. Review the dry run before using `versions --align-android` to write Gradle constraints. Rebuild after applying changes.
 

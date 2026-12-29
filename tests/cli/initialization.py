@@ -95,6 +95,33 @@ def check(root, cli):
     assert len(host["references"]) == 3 and host["minimumOS"] == "17.0"
     release = cli(app, "inspect", "--configuration", "Release")["data"]["targets"][0]["host"]
     assert len(release["references"]) == 2
+    (repo / ".git").mkdir()
+    guide = app / ".oahu/Shop.iOS/ios/AGENTS.md"
+    root_file = repo / "AGENTS.md"
+    claude = repo / "CLAUDE.md"
+    root_file.write_bytes(b"# Team rules\r\n\r\nKeep this line.")
+    claude.write_text("@AGENTS.md\n")
+    original = snapshot(repo)
+    assert not guide.exists()
+    cli(app, *cmd, "--agent-instructions", "--no-agent-instructions", exit_code=2)
+    proposed = cli(app, *cmd, "--agent-instructions", "--dry-run")["data"]["init"]
+    assert snapshot(repo) == original
+    enabled = cli(app, *cmd, "--agent-instructions")["data"]["init"]
+    assert proposed["changes"] == enabled["changes"]
+    assert "Shop.Contracts" in guide.read_text() and "preview gallery" in guide.read_text()
+    assert "SwiftUI" in guide.read_text() and "dotnet test" not in guide.read_text()
+    assert root_file.read_text().count("<!-- oahu-init:") == 1
+    assert claude.read_text() == "@AGENTS.md\n"
+    assert not cli(app, *cmd)["data"]["init"]["changes"]
+    clean = guide.read_bytes()
+    guide.write_bytes(clean + b"local edits")
+    modified = snapshot(repo)
+    cli(app, *cmd, "--no-agent-instructions", exit_code=1)
+    assert snapshot(repo) == modified
+    guide.write_bytes(clean)
+    cli(app, *cmd, "--no-agent-instructions")
+    assert snapshot(repo) == original
+    print("PASS agent opt-in, reruns, collision protection and removal", flush=True)
     props = app / ".oahu/Shop.iOS/ios/Oahu.props"
     props.write_text(props.read_text() + "<!-- local -->")
     changed = snapshot(repo)
