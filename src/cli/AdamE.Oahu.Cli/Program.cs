@@ -11,6 +11,7 @@ internal sealed record Options(string Command, string? Project, string? Platform
 {
     private static readonly Dictionary<string, string> Commands = new()
     {
+        ["inspect"] = "Read evaluated host settings and existing build outputs.",
     };
 
     public static string Help(string? command = null)
@@ -85,6 +86,7 @@ internal static class Program
                 report.Project = Path.GetFullPath(options.Project ?? ".");
                 switch (options.Command)
                 {
+                    case "inspect": Inspection.Run(options, report); break;
                     default: throw new Usage("Run oahu --help.");
                 }
             }
