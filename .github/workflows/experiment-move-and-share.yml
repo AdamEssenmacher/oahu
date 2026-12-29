@@ -1,46 +1,18 @@
-# Diagnostic branch only. Observe the first drag on six independent simulators.
-name: Experiment, first drag touch delivery
+# Diagnostic branch only. Correlate the original app's touch and move logs with the system drag service.
+name: Experiment, iOS drag service timing
 on:
   push:
-    branches: [codex/experiment-move-touch]
+    branches: [codex/experiment-ios-drag-service]
 permissions:
   contents: read
   actions: read
 jobs:
-  build:
-    runs-on: xcode-27
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
-        with:
-          global-json-file: global.json
-      - run: |
-          dotnet workload install ios
-          bash tests/ios/select-xcode.sh tests/analyzers/RegistrationProbe
-      # The packages of candidate run 52425773079, which the move test failed on.
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: candidate
-          path: feed
-          run-id: 52425773079
-          github-token: ${{ github.token }}
-      - run: bash tests/experiment/build.sh feed 0.1.0-preview.1 "$RUNNER_TEMP/build"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: logging-app
-          path: ${{ runner.temp }}/build/ReferenceApp.zip
-          if-no-files-found: error
-          retention-days: 7
   moves:
-    needs: build
     runs-on: xcode-27
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 2
       matrix:
         copy: [1, 2, 3]
         first: [oahu, plain]
@@ -48,16 +20,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - run: python3 -B -m unittest discover -s tests/experiment -p test_drag_service.py
+      # Use the identical simulator bundle from the previous touch experiment.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: logging-app
           path: artifacts
+          run-id: 52624224320
+          github-token: ${{ github.token }}
       - run: |
           ditto -x -k artifacts/ReferenceApp.zip artifacts
           bash tests/experiment/moves.sh artifacts/ReferenceApp.app evidence "${{ matrix.first }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: touch-${{ matrix.copy }}-${{ matrix.first }}
+          name: drag-service-${{ matrix.copy }}-${{ matrix.first }}
           path: evidence
           retention-days: 7

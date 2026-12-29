@@ -35,17 +35,26 @@ TEST_RUNNER_FIRST_LIST=$first xcodebuild test-without-building -xctestrun "${run
     -parallel-testing-enabled NO -resultBundlePath "$work/run.xcresult" "${only[@]}" > "$out/test.log" 2>&1 || status=$?
 documents="$(xcrun simctl get_app_container "$id" com.adamessenmacher.oahu.referenceapp data)/Documents"
 cp "$documents"/{move,touch}.log "$out/" || status=1
+# Query after both trials so that logging cannot change the timing of a first drag.
+# Keep only named events on this disposable simulator. Device logs and recordings stay on the runner.
+filter='(process == "launchd_sim")
+    OR (process == "druid" AND subsystem == "com.apple.DragUI" AND category == "Dragging")
+    OR (process == "ReferenceApp" AND subsystem == "com.apple.UIKit" AND category == "Dragging")
+    OR (process == "backboardd" AND subsystem == "com.apple.BackBoard" AND category == "TouchEvents")'
+if ! xcrun simctl spawn "$id" log show --style compact --info --timezone UTC --last 60m --predicate "$filter" \
+        | python3 -B tests/experiment/drag_service.py > "$out/drag-service.log"; then
+    echo "::error::Failed to extract simulator drag events"
+    status=1
+fi
 {
     echo "status $status load $(sysctl -n vm.loadavg)"
     grep -E 'PROBE .* (RESULT|AFTER DONE)|^Test Case .* failed \(|error:' "$out/test.log" || true
     grep -E ' swift (plain|drop|call|model)| csharp move' "$out/move.log" || true
     grep -E 'Z (begin|touch (Began|Ended|Cancelled)|start|hold|before-terminal|after-terminal|post-release|late|no-terminal)' "$out/touch.log" || true
 } | cut -c1-260 | tee -a "$out/summary.txt"
-if grep -qE 'RESULT .*(WRONG|NO HANDLES)' "$out/test.log"; then
-    xcrun xcresulttool export attachments --path "$work/run.xcresult" --output-path "$work/shots" \
-        --test-id 'ReferenceAppTests/testMoveLoop()' > /dev/null
-    mkdir "$out/shots"
-    find "$work/shots" \( -name 'manifest.json' -o -name '*.png' -o -name '*.mp4' \) -exec cp {} "$out/shots/" \;
+if ! grep -qE ' (begin-request|service-listening|session-added|detach-failed)([[:space:]]|$)' "$out/drag-service.log"; then
+    echo "::error::No system drag service events collected"
+    status=1
 fi
 [[ $(grep -c 'PROBE .* RESULT .* ok ' "$out/test.log") == 2 ]] || status=1
 [[ $(grep -c 'Z post-release ' "$out/touch.log") == 2 ]] || status=1
