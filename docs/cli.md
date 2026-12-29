@@ -2,6 +2,10 @@
 
 The optional `AdamE.Oahu.Cli` tool helps you prepare a machine, see how a host is configured and refresh its native models. The application still builds with the .NET SDK on its own. Use the tool only in trusted projects. MSBuild evaluation loads the project's SDK and imports. Generation builds project references and can execute preview fixtures.
 
+## Evaluate the full distribution
+
+Extract `OAHU-0.1.0-cli.8.zip` in a fresh folder. Start with the included README for installation, a new dual-platform or single-platform app, and adoption of existing iOS and Android projects. Use the included local feed for matching packages. A tool-only install is sufficient for existing solutions with their own package sources.
+
 ## Install a local build
 
 Use .NET SDK 11.0.101 or later in the 11.0 series. The tool is packaged independently of the runtime. To build it, run the following from the CLI worktree.
