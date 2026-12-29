@@ -10,7 +10,46 @@ def snapshot(root):
     return {str(f.relative_to(root)): f.read_bytes() for f in root.rglob("*") if f.is_file()}
 
 
+def android(root, cli):
+    app = root.resolve() / "Existing.Android"
+    app.mkdir()
+    project = app / "Existing.Android.csproj"
+    project.write_text("""<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <TargetPlatformIdentifier>Android</TargetPlatformIdentifier>
+        <AndroidApplication>true</AndroidApplication>
+        <OutputType>Library</OutputType>
+        <SupportedOSPlatformVersion>30.0</SupportedOSPlatformVersion>
+        <OahuVersion>1.2.3</OahuVersion>
+    </PropertyGroup>
+</Project>""")
+    (app / "settings.gradle").write_text("// existing build")
+    cmd = ("init", "--platform", "android")
+    for invalid in ("no_dot", "demo.class", "a.3x", "a..b"):
+        cli(app, *cmd, "--kotlin-package", invalid, exit_code=2)
+    original = snapshot(app)
+    package = ("--kotlin-package", "org.example.screens")
+    preview = cli(app, *cmd, *package, "--dry-run")["data"]["init"]
+    assert snapshot(app) == original
+    applied = cli(app, *cmd, *package)["data"]["init"]
+    assert preview["changes"] == applied["changes"] and not applied["state"]["raiseMinimum"]
+    folder = app / "OahuAndroid"
+    assert (folder / "gradle/wrapper/gradle-wrapper.jar").read_bytes().startswith(b"PK")
+    assert "org.example.screens" in (folder / "Screens/build.gradle.kts").read_text()
+    assert (app / "settings.gradle").read_text() == "// existing build"
+    assert (folder / "gradlew").is_file()
+    with (folder / "Screens/build.gradle.kts").open("a") as f:
+        f.write("// user dependencies\n")
+    saved = snapshot(app)
+    assert not cli(app, *cmd)["data"]["init"]["changes"]
+    cli(app, *cmd, "--kotlin-package", "org.changed", exit_code=1)
+    assert snapshot(app) == saved
+    print("PASS Android module, wrapper, Kotlin package and reruns", flush=True)
+
+
 def check(root, cli):
+    android(root, cli)
     repo = root.resolve() / "Existing app"
     app = repo / "Shop.iOS"
     app.mkdir(parents=True)

@@ -13,6 +13,15 @@
         <EmbeddedResource Include="PreviewGallery.html" />
         <PackageVersion Include="NuGet.Versioning" Version="6.12.1" />
         <PackageReference Include="NuGet.Versioning" />
+        <!-- Share the tested Gradle wrapper and dependency catalog with the reference app. -->
+        <EmbeddedResource Include="../../../samples/ReferenceApp/Android/build.gradle.kts" LogicalName="InitAndroid/build.gradle.kts" />
+        <EmbeddedResource Include="../../../samples/ReferenceApp/Android/gradle.properties" LogicalName="InitAndroid/gradle.properties" />
+        <EmbeddedResource Include="../../../samples/ReferenceApp/Android/settings.gradle.kts" LogicalName="InitAndroid/settings.gradle.kts" />
+        <EmbeddedResource Include="../../../samples/ReferenceApp/Android/gradlew" LogicalName="InitAndroid/gradlew" />
+        <EmbeddedResource Include="../../../samples/ReferenceApp/Android/gradlew.bat" LogicalName="InitAndroid/gradlew.bat" />
+        <EmbeddedResource Include="../../../samples/ReferenceApp/Android/gradle/libs.versions.toml" LogicalName="InitAndroid/gradle/libs.versions.toml" />
+        <EmbeddedResource Include="../../../samples/ReferenceApp/Android/gradle/wrapper/gradle-wrapper.jar" LogicalName="InitAndroid/gradle/wrapper/gradle-wrapper.jar" />
+        <EmbeddedResource Include="../../../samples/ReferenceApp/Android/gradle/wrapper/gradle-wrapper.properties" LogicalName="InitAndroid/gradle/wrapper/gradle-wrapper.properties" />
         <None Remove="$(MSBuildThisFileDirectory)../../../README.md" />
         <None Update="README.md" Pack="true" PackagePath="/" />
     </ItemGroup>
