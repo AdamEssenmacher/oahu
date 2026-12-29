@@ -13,6 +13,7 @@ dotnet tool run oahu versions --align-android --dry-run
 dotnet tool run oahu inspect --project MyApp.iOS --json
 dotnet tool run oahu generate --project MyApp.iOS
 dotnet tool run oahu generate --project MyApp.iOS --check --no-restore
+dotnet tool run oahu generate native --assembly MyApp.Contracts.dll --swift-out Generated/Swift
 dotnet tool run oahu preview list --json
 dotnet tool run oahu preview run CounterViewModel.Incremented --platform ios --out counter.png
 dotnet tool run oahu preview run --all --appearance both --out artifacts/previews
@@ -23,4 +24,4 @@ For an existing app, review the `init` plan before omitting `--dry-run`. Select 
 
 Build first to check versions. Android dependency traces run the project's Gradle wrapper offline. Review the dry run before using `versions --align-android` to write Gradle constraints. Rebuild after applying changes.
 
-Select a project, solution or directory with `--project`. Use `--platform`, `--framework` and `--configuration` to narrow the selection. Generation requires one host. The check compares generated sources without rewriting them. All commands accept `--json`. Exit codes are 0 for success including warnings, 1 for failure and 2 for usage errors.
+Select a project, solution or directory with `--project`. Use `--platform`, `--framework` and `--configuration` to narrow the selection. Project generation requires one host. Use `generate native` with dedicated output folders for compiled contracts without a host. The check compares generated sources without rewriting them. All commands accept `--json`. Exit codes are 0 for success including warnings, 1 for failure and 2 for usage errors.

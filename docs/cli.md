@@ -7,14 +7,14 @@ The optional `AdamE.Oahu.Cli` tool helps you prepare a machine, see how a host i
 Use .NET SDK 11.0.101 or later in the 11.0 series. The tool is packaged independently of the runtime. To build it, run the following from the CLI worktree.
 
 ```sh
-dotnet pack src/cli/AdamE.Oahu.Cli -c Release -o artifacts/cli -p:Version=0.1.0-cli.6
+dotnet pack src/cli/AdamE.Oahu.Cli -c Release -o artifacts/cli -p:Version=0.1.0-cli.8
 CLI_FEED="$PWD/artifacts/cli"
 ```
 
 In the consuming solution, use your existing local tool manifest or create one with `dotnet new tool-manifest`. Set `CLI_FEED` to the absolute path of the directory containing the tool package. If NuGet source mapping restricts `AdamE.Oahu*` to a local feed, put the tool in that feed and use it as `CLI_FEED`.
 
 ```sh
-dotnet tool install AdamE.Oahu.Cli --version 0.1.0-cli.6 --source "$CLI_FEED"
+dotnet tool install AdamE.Oahu.Cli --version 0.1.0-cli.8 --source "$CLI_FEED"
 dotnet tool run oahu -- --help
 ```
 
@@ -144,6 +144,19 @@ dotnet tool run oahu generate --project MyApp.Android --check --no-restore --jso
 
 `--no-restore` requires prepared assets for the host and its references. `--check` invokes `OahuCheckNative`. It leaves the generated source directories untouched. It can still restore dependencies, compile inputs and refresh intermediate preview captures. A missing, changed or obsolete file produces `OAHU217` and exit code 1. Generate first if your checkout ignores the generated folders.
 
+### Generate directly from assemblies
+
+Use the generator bundled in the tool when you already have compiled contracts. This skips project discovery, restore, compilation and fixture execution. Choose a CLI built from the same OAHU revision as your packages. Project-based generation continues to run the project's own build package.
+
+```sh
+dotnet tool run oahu generate native --assembly MyApp.Contracts.dll --swift-out Generated/Swift
+dotnet tool run oahu generate native --assembly MyApp.Contracts.dll --kotlin-out Generated/Kotlin --kotlin-package com.example.screens
+```
+
+You can request both outputs in one run. Give each a dedicated folder owned by the generator. Swift defaults to module `Screens`. Pass `--swift-module` to match your target. Repeat `--assembly`, `--reference` and `--previews` for additional assemblies, references and existing capture files. Kotlin captures need a separate `--kotlin-previews-out` folder.
+
+Use `@args.rsp` for generator arguments, with paths relative to the working directory. Supply `--json` on the command line. The result includes absolute input and output paths under `data.generation`. Use `--check` to compare without writing. Drift returns exit 1 and OAHU217.
+
 ## Discover previews
 
 Run `dotnet tool run oahu preview list --json` in the solution directory, or select a host with `--project` or `--platform`. The command reads the existing [preview captures](previews.md) and generated Swift or Kotlin catalogs without building or starting devices. Each entry in `data.previews` includes its ID, title, C# source and contract, platform, host project, native model and catalog location. The same ID can appear on both platforms.
@@ -180,7 +193,9 @@ The tool continues after individual failures and returns 1 for errors or an empt
 
 On macOS, the tool runs a generated SwiftPM test on a simulator. The screen is a SwiftUI view named after the generated model with a `Screen` suffix and a `model:` initializer. It can be internal. The harness imports the module with `@testable`, places the screen in a NavigationStack and renders the simulator window at its native scale.
 
-By default it reuses or creates a simulator named **OAHU Preview**. Use `--device` with an available simulator UDID or unique name. Run `xcrun simctl list devices available` to find one. `--shutdown` shuts down a simulator booted for this run, including on a render failure. Previously booted devices stay running.
+By default the CLI creates or reuses an **OAHU Preview** simulator. It records the UDID and runtime under `~/Library/Application Support/AdamE.Oahu/PreviewSimulators`. Only matching, available devices with the expected name are eligible for automatic reuse. Unavailable and untracked devices are left intact. To reuse a simulator from an older CLI, select it explicitly with `--device` and an available UDID or unique name from `xcrun simctl list devices available`. Explicit selection never creates or claims a device.
+
+An iOS preview session holds a per-user lock from selection through batch cleanup. Another session waits up to four minutes. `--shutdown` only shuts down devices successfully booted by this run, including on a render failure. Previously booted and booting devices stay running. Each iOS render reports `device.owned`, `device.created` and whether the device was already `booted`.
 
 ## Review a preview gallery
 
@@ -210,7 +225,7 @@ With `--json`, stdout contains a single JSON document even for a failed command.
 - Exit 1 indicates a failed check, evaluation or build.
 - Exit 2 indicates invalid arguments or an ambiguous or missing selection.
 
-Inspection and doctor return `data.targets`. Generation returns `data.generation`. Its `current` value is null if the build could not establish freshness. A completed check lists proposed `create`, `update` and `remove` operations in `files`. A write has no per-file report and returns null for `files`.
+Inspection and doctor return `data.targets`. Generation returns `data.generation`. Its `current` value is null if the build could not establish freshness. Both `generate` and `generate native` list operations in `files`. Each entry contains an absolute `path` and a `change` of `create`, `update` or `remove`. A check describes proposed changes. A successful write reports actual changes, including owned markers and preview catalogs. An empty array means no changes. A null value means no reliable report, including writes with older build packages. Project generation uses the installed AdamE.Oahu.Build package and never substitutes the CLI generator.
 
 | Diagnostic | What to check |
 | --- | --- |
@@ -226,5 +241,7 @@ Inspection and doctor return `data.targets`. Generation returns `data.generation
 | OAHUCLI030–032 | Gradle evidence, deployment targets and binding versions |
 | OAHUCLI033–034 | Missing dependency path or unavailable Gradle insight |
 | OAHUCLI035–037 | Conflicting constraints, file ownership or dependency locks |
+
+For a misspelled preview ID the CLI suggests a unique nearby fixture and a command scoped to the selected project. An ambiguous or distant match suggests listing previews. Neither case renders a substitute. Restore errors preserve the NuGet code and include guidance for missing sources, downgrades and conflicts. Review the dependency paths and source mapping before retrying. Suggested commands use shell quoting on Unix and PowerShell quoting on Windows.
 
 The tool forwards coded build diagnostics. See the [OAHU diagnostic reference](diagnostics.md) for generator errors.

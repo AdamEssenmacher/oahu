@@ -15,6 +15,7 @@ internal sealed record Options(string Command, string? Project, string[] Platfor
         ["preview gallery"] = "Build a standalone HTML gallery from fresh renders or a saved batch.",
         ["preview run"] = "Render one Debug fixture to a PNG or all fixtures to a directory.",
         ["preview list"] = "List captured preview fixtures and their generated catalogs.",
+        ["generate native"] = "Generate Swift or Kotlin directly from compiled contract assemblies.",
         ["generate"] = "Generate native models for one host. --check checks sources without rewriting them. --no-restore uses existing assets.",
         ["doctor"] = "Check host configuration and prerequisites. Use --platform ios or android before creating an app.",
         ["versions"] = "Show declared and restored OAHU packages, runtimes and native dependencies.",
@@ -36,6 +37,10 @@ internal sealed record Options(string Command, string? Project, string[] Platfor
             return $"{description}\nUsage: oahu init --platform ios|android [--project <project, solution or folder>] " +
                 "[--framework <tfm>] [--version <OAHU version>] [--contracts <project>] [--shared <project>] " +
                 "[--previews <project>] [--kotlin-package <name>] [--raise-minimum] [--agent-instructions | --no-agent-instructions] [--dry-run] [--json]";
+        if (command == "generate native")
+            return description + "\nUsage: oahu generate native --assembly <dll>... [--reference <dll>...] [--previews <capture.json>...]" +
+                "\n       [--swift-out <directory> [--swift-module <name>]] [--kotlin-out <directory> --kotlin-package <name> [--kotlin-previews-out <directory>]]" +
+                "\n       [--check] [@file.rsp] [--json]\nChoose one or both languages. The Swift module defaults to Screens. Use dedicated output directories.";
         string usage = command == "preview run" ? "preview run (<id> | --all)" : command;
         bool gallery = command == "preview gallery";
         string output = gallery ? "directory|file.html" : "file.png|directory";
@@ -45,7 +50,7 @@ internal sealed record Options(string Command, string? Project, string[] Platfor
             (command == "preview run" || gallery ? $" [--out <{output}>] [--appearance light|dark|both] [--device <name or UDID>] [--shutdown] [--no-restore]" : "") +
             (gallery ? "\n       oahu preview gallery --from <directory|previews.json> [--out <directory|file.html>] [--json]" : "") +
             (command == "versions" ? " [--check | --why <package|group:artifact> | --align-android [--dry-run]]" : "") +
-            (command == "generate" ? " [--check] [--no-restore]" : "");
+            (command == "generate" ? " [--check] [--no-restore]\nSee also oahu generate native --help." : "");
     }
 
     public static Options Parse(string[] args)
@@ -156,6 +161,10 @@ internal static class Program
             args = ["preview " + action, .. args[2..]];
         if (args is ["help", "preview", var sub, ..] && !sub.StartsWith('-'))
             args = ["help", "preview " + sub, .. args[3..]];
+        if (args is ["generate", "native", ..])
+            args = ["generate native", .. args[2..]];
+        if (args is ["help", "generate", "native", ..])
+            args = ["help", "generate native", .. args[3..]];
         bool json = args.Contains("--json");
         var report = new Report();
         var command = args.FirstOrDefault() ?? "help";
@@ -171,6 +180,8 @@ internal static class Program
                     command.StartsWith('-') ? null : command;
                 report.Show("help", Options.Help(topic));
             }
+            else if (command == "generate native")
+                NativeGeneration.Run(args[1..], report);
             else
             {
                 var options = Options.Parse(args);
@@ -194,7 +205,7 @@ internal static class Program
         }
         catch (Usage error)
         {
-            report.Error("OAHUCLI022", error.Message);
+            report.Error("OAHUCLI022", error.Message, fix: "dotnet tool run oahu -- --help");
             exit = 2;
         }
         catch (Exception error)
@@ -226,11 +237,11 @@ internal sealed class Report
 
     public void Error(string code, string message, string? path = null, string? framework = null,
         string? fix = null, string? docs = null) =>
-        diagnostics.Add(new(code, "error", message, path, framework, fix, docs));
+        diagnostics.Add(new(code, "error", message, path, framework, fix, docs ?? Guidance.Documentation(code)));
 
     public void Warn(string code, string message, string? path = null, string? framework = null,
         string? fix = null, string? docs = null) =>
-        diagnostics.Add(new(code, "warning", message, path, framework, fix, docs));
+        diagnostics.Add(new(code, "warning", message, path, framework, fix, docs ?? Guidance.Documentation(code)));
 
     public void Print(string command, bool json)
     {

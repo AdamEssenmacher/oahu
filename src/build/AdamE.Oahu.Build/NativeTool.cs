@@ -80,6 +80,13 @@ internal static class NativeTool
                 Print(error, diagnostic.ToString());
             foreach (var line in result.Lines)
                 Print(output, line);
+            // Opt-in records for the CLI. Keep paths out of MSBuild's diagnostic and escaping syntax.
+            if (result.ExitCode != 2 && Environment.GetEnvironmentVariable("OAHU_NATIVE_CHANGES") == "1")
+            {
+                foreach (var file in result.Changes)
+                    Print(output, $"oahu-change-v1 {file.Change} {Convert.ToBase64String(Utf8.GetBytes(file.Path))}");
+                Print(output, $"oahu-change-v1 end {result.Changes.Length}");
+            }
             return result.ExitCode;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

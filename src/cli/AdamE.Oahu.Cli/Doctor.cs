@@ -94,7 +94,7 @@ internal static class Doctor
 
     private static void ProjectChecks(Health health, Host host)
     {
-        var restore = $"dotnet restore {Inspection.Quote(host.Project)}";
+        var restore = Guidance.Restore(host);
         var evidence = Evidence.Read(host);
         health.Verify("build", "restore", evidence.Restore == "present", evidence.Restore, "OAHUCLI005", restore, optional: true);
         foreach (var reference in host.References)
@@ -144,7 +144,7 @@ internal static class Doctor
         if (fixtures)
             health.Verify("preview", "captures", evidence.Captures.Length > 0, evidence.Captures.Length > 0
                 ? host.CaptureFolder : "No capture found for this configuration. Generate native sources first.",
-                "OAHUCLI008", $"dotnet build {Inspection.Quote(host.Project)} -f {host.Framework} -c {host.Configuration} -t:OahuGenerateNative",
+                "OAHUCLI008", Guidance.ForHost("generate", host),
                 optional: true);
     }
 }

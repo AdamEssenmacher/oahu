@@ -75,12 +75,16 @@ def render(app, host, fixture):
     cmd = ("preview", "run", "--project", host["project"], "--no-restore")
     output = app / "test output" / "preview.png"
     device = ("--shutdown",) if host["platform"] == "ios" else ()
+    if device and args.device:
+        device += ("--device", args.device)
     result = cli(app, *cmd, fixture["id"], *device, "--out", output, "--appearance", "dark")
     shot = result["data"]["renders"][0]
     assert output == Path(shot["screenshot"]) and output.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
     assert shot["width"] > 0 and shot["height"] > 0 and shot["scale"] > 0
     assert Path(shot["log"]).is_file() and shot["appearance"] == "dark"
     assert not any(d["code"] == "OAHUCLI027" for d in result["diagnostics"])
+    if device:
+        assert isinstance(shot["device"]["owned"], bool)
     saved = output.read_bytes()
     folder = output.parent / host["platform"]
     result = cli(app, *cmd, "--all", *device, "--out", folder)["data"]
@@ -99,7 +103,36 @@ def render(app, host, fixture):
     assert Path(gallery_path).read_text().count("data:image/png;base64,") == 2
     bad = cli(app, *cmd, "Missing.ID", "--out", output, exit_code=1)
     assert bad["diagnostics"][-1]["code"] == "OAHUCLI024" and saved == output.read_bytes()
+    typo = cli(app, *cmd, "CounterViewModel.Incremnted", "--out", output, exit_code=1)["diagnostics"][-1]
+    assert "Did you mean" in typo["message"] and "CounterViewModel.Incremented" in typo["fix"]
+    assert host["project"] in typo["fix"] and "--no-restore" in typo["fix"] and typo["docs"].endswith("previews.md")
+    assert "Did you mean" not in bad["diagnostics"][-1]["message"] and output.read_bytes() == saved
     print("PASS render", host["platform"], flush=True)
+
+
+def direct(app):
+    assembly = next((app / "MyApp.Contracts/bin/Debug").rglob("MyApp.Contracts.dll"))
+    folder = app / "direct output"
+    swift, kotlin = folder / "Swift", folder / "Kotlin"
+    response = app / "native.rsp"
+    response.write_text(f'--assembly "{assembly}" --swift-out "{swift}"')
+    cmd = ("generate", "native", "@native.rsp", "--kotlin-out", kotlin, "--kotlin-package", "org.example.screens")
+    missing = cli(app, *cmd, "--check", exit_code=1)
+    assert missing["project"] is None and not folder.exists()
+    assert missing["diagnostics"][-1]["code"] == "OAHU217"
+    issue = missing["diagnostics"][-1]
+    assert issue["docs"].endswith("diagnostics.md") and "--check" not in issue["fix"]
+    assert str(assembly) in issue["fix"] and str(swift) in issue["fix"]
+    result = cli(app, *cmd)["data"]["generation"]
+    assert result["files"] == missing["data"]["generation"]["files"]
+    assert {f["change"] for f in result["files"]} == {"create"}
+    assert cli(app, *cmd)["data"]["generation"]["files"] == []
+    assert result["current"] and {o["language"] for o in result["outputs"]} == {"swift", "kotlin"}
+    assert (swift / "CounterViewModel.swift").exists() and list(kotlin.rglob("CounterViewModel.kt"))
+    assert cli(app, *cmd, "--check")["data"]["generation"]["current"]
+    cli(app, *cmd, "--swift-module", "CustomScreens", "--check")
+    cli(app, *cmd, "--assembly", "absent.dll", exit_code=1)
+    print("PASS direct Swift and Kotlin generation", flush=True)
 
 
 def native(root, args):
@@ -140,7 +173,12 @@ def native(root, args):
         assert not folder.exists(), folder
         assert {f["change"] for f in missing["data"]["generation"]["files"]} == {"create"}
         assert any(d["code"] == "OAHU217" and d["fix"] for d in missing["diagnostics"])
-        cli(app, *cmd, "--no-restore")
+        created = cli(app, *cmd, "--no-restore")["data"]["generation"]["files"]
+        if args.legacy_build:
+            assert created is None
+        else:
+            assert created == missing["data"]["generation"]["files"], created
+            assert cli(app, *cmd, "--no-restore")["data"]["generation"]["files"] == []
         assert cli(app, *cmd, "--check", "--no-restore")["data"]["generation"]["current"]
         previews = cli(app, "preview", "list", "--project", host["project"])["data"]["previews"]
         assert len(previews) == 2
@@ -167,9 +205,12 @@ def native(root, args):
         changed = cli(app, *cmd, "--check", exit_code=1)
         assert file.read_bytes() == before
         assert {"path": str(file), "change": "update"} in changed["data"]["generation"]["files"]
-        cli(app, *cmd)
+        updated = cli(app, *cmd)["data"]["generation"]["files"]
+        if not args.legacy_build:
+            assert updated == changed["data"]["generation"]["files"], updated
         assert file.read_bytes() == saved
 
+    direct(app)
     entries = cli(app, "preview", "list")["data"]["previews"]
     assert len(entries) == 2 * len(targets)
     if args.render and len(targets) > 1:
@@ -206,13 +247,17 @@ def native(root, args):
         cmd = ("generate", "--project", host["project"], "--no-restore")
         stale = cli(app, *cmd, "--check", exit_code=1)
         assert {"create", "remove"} <= {f["change"] for f in stale["data"]["generation"]["files"]}
-        cli(app, *cmd)
+        written = cli(app, *cmd)["data"]["generation"]["files"]
+        if not args.legacy_build:
+            assert written == stale["data"]["generation"]["files"], written
         assert cli(app, *cmd, "--check")["data"]["generation"]["files"] == []
         print("PASS generation", host["platform"], flush=True)
 
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--native", nargs="+", choices=("ios", "android"))
+parser.add_argument("--legacy-build", action="store_true", help="Expect a build package without write reporting")
+parser.add_argument("--device", help="Select an existing iOS simulator by UDID or unique name")
 parser.add_argument("--render", action="store_true", help="Exercise each selected native renderer")
 parser.add_argument("--template", type=Path)
 parser.add_argument("--feed", type=Path)
@@ -234,6 +279,13 @@ with tempfile.TemporaryDirectory(prefix="oahu cli ") as tmp:
     assert cli(root, "--version")["data"]["version"] == "0.1.0-cli.1"
     assert cli(root, "unknown", exit_code=2)["diagnostics"][0]["code"] == "OAHUCLI022"
 
+    assert "--assembly" in run(root, TOOL, "help", "generate", "native")
+    for invalid in ((), ("--assembly", "x"), ("--assembly", "x", "--kotlin-out", "out"),
+                    ("--project", "App"), ("--swift-out", "out"), ("--check", "--check")):
+        cli(root, "generate", "native", *invalid, exit_code=2)
+    cli(root, "generate", "native", "--assembly", "absent.dll", "--swift-out", "out", exit_code=1)
+    assert not (root / "out").exists()
+    print(run(ROOT, "dotnet", "run", "--project", "tests/cli/Simulator", "-c", "Release").strip(), flush=True)
     gallery(root)
     versions.check(root, cli)
     initialization.check(root, cli)
@@ -322,7 +374,21 @@ with tempfile.TemporaryDirectory(prefix="oahu cli ") as tmp:
     cli(app, "doctor", "--no-restore", exit_code=2)
     broken = cli(app, "generate", "--no-restore", "--check", exit_code=1)
     assert broken["data"]["generation"]["current"] is None
-    assert broken["diagnostics"]
+    assert any(d["fix"] for d in broken["diagnostics"]), broken
+    # Exercise actual MSBuild log formatting and duplicate summary lines without network restore.
+    saved = project.read_text()
+    project.write_text(saved.replace("</Project>", """  <Target Name="OahuGenerateNative">
+    <Warning Code="NU1605" Text="Detected package downgrade." />
+    <Warning Code="NU1301" Text="Unable to load service index." />
+    <Error Code="NU1107" Text="Version conflict detected." />
+  </Target>
+</Project>"""))
+    issues = cli(app, "generate", "--configuration", "Release", "--no-restore", exit_code=1)["diagnostics"]
+    for code, hint in (("NU1605", "higher version"), ("NU1301", "access"), ("NU1107", "central package")):
+        issue, = [d for d in issues if d["code"] == code]
+        assert hint in issue["message"] and issue["docs"].endswith(code.lower())
+        assert str(project) in issue["fix"] and "Configuration=Release" in issue["fix"]
+    project.write_text(saved)
     (root / "Combined.slnx").write_text(
         '<Solution><Project Path="Hand Written/App.csproj" /><Project Path="Apple/Host.csproj" /></Solution>')
     cli(root, "generate", "--project", "Combined.slnx", exit_code=2)

@@ -55,7 +55,7 @@ internal static class Inspection
             }
             if (evidence.Restore != "present")
                 report.Warn("OAHUCLI005", $"Restore evidence is {evidence.Restore}. {evidence.Reason}", host.Project, host.Framework,
-                    $"dotnet restore {Quote(host.Project)}");
+                    Guidance.Restore(host));
         }
     }
 

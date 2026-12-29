@@ -10,6 +10,7 @@
         <Description>Inspect OAHU projects, generate native code and render native previews.</Description>
     </PropertyGroup>
     <ItemGroup>
+        <ProjectReference Include="../../build/AdamE.Oahu.Build/AdamE.Oahu.Build.csproj" PrivateAssets="all" />
         <EmbeddedResource Include="PreviewGallery.html" />
         <PackageVersion Include="NuGet.Versioning" Version="6.12.1" />
         <PackageReference Include="NuGet.Versioning" />
@@ -25,4 +26,11 @@
         <None Remove="$(MSBuildThisFileDirectory)../../../README.md" />
         <None Update="README.md" Pack="true" PackagePath="/" />
     </ItemGroup>
+    <!-- Only the managed generator is used in-process. Keep platform apphosts and runner files out of the tool. -->
+    <Target Name="OahuFilterGeneratorFiles" AfterTargets="ComputeFilesToPublish">
+        <ItemGroup>
+            <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+                Condition="$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').StartsWith('AdamE.Oahu.Build')) and '%(ResolvedFileToPublish.Extension)' != '.dll'" />
+        </ItemGroup>
+    </Target>
 </Project>
