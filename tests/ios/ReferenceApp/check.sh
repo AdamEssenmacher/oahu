@@ -58,8 +58,12 @@ bash "$repo/tests/ReferenceApp/check-previews.sh" ios "$work/app" "$version"
 
 cp "$repo/tests/ReferenceApp/ContractChecks.cs" .
 dotnet run --file ContractChecks.cs -c Debug "-p:OahuVersion=$version"
-dotnet build iOS -c Release -r iossimulator-arm64 "-p:OahuVersion=$version"
-dotnet publish iOS -c Release -r ios-arm64 "-p:OahuVersion=$version" -p:EnableCodeSigning=false -p:BuildIpa=false
+# Oahu's nested Xcode archives write Swift diagnostics to their own logs. Enforce the
+# policy in the compiler for both the app and the share extension.
+export XCODE_XCCONFIG_FILE="$work/consumer.xcconfig"
+echo 'SWIFT_TREAT_WARNINGS_AS_ERRORS = YES' > "$XCODE_XCCONFIG_FILE"
+bash "$repo/tests/consumer/strict-dotnet.sh" build iOS -c Release -r iossimulator-arm64 "-p:OahuVersion=$version"
+bash "$repo/tests/consumer/strict-dotnet.sh" publish iOS -c Release -r ios-arm64 "-p:OahuVersion=$version" -p:EnableCodeSigning=false -p:BuildIpa=false
 [[ -s iOS/obj/Release/net11.0-ios/ios-arm64/native/ReferenceApp.o ]] || {
     echo "Missing Native AOT output for ReferenceApp" >&2
     exit 1

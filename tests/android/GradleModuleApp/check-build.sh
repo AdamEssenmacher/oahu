@@ -168,7 +168,12 @@ java=()
 build() {
     local configuration=$1
     shift
-    (cd "$copy" && dotnet build "$app" -c "$configuration" -r android-x64 "-p:OahuPackageVersion=$version" \
+    # The Release APK runs on the emulator. Leave the diagnostic and incremental Debug cases unchanged.
+    local command=(dotnet)
+    if [[ $configuration == Release ]]; then
+        command=(bash "$repository/tests/consumer/strict-dotnet.sh")
+    fi
+    (cd "$copy" && "${command[@]}" build "$app" -c "$configuration" -r android-x64 "-p:OahuPackageVersion=$version" \
         "-p:RestorePackagesPath=$copy/packages" ${java[@]+"${java[@]}"} -v:n "$@") > "$log" 2>&1
 }
 ran_gradle() { LC_ALL=C grep -qF 'GradleModuleApp: Gradle builds :Screens' "$log"; }
