@@ -155,9 +155,7 @@ namespace OahuPlanner {
             workspace.sensitive = navigation.sensitive = ready;
             add_task.visible = ready && (section == Section.AGENDA || section == Section.TASKS);
             retry.visible = state == StoragePhase.WRITE_FAILED;
-            if (ready) {
-                main_view.content = section == Section.INBOX ? (Gtk.Widget) inbox : board;
-            } else {
+            if (!ready) {
                 problem.icon_name = loading ? "document-open-symbolic" : "dialog-warning-symbolic";
                 problem.title = loading ? "Opening Planner" : "Couldn’t Open Planner";
                 problem.description = loading ? "" : invalid
@@ -165,8 +163,11 @@ namespace OahuPlanner {
                     : "Check access to the planner file and try again.";
                 recover.visible = !loading;
                 recover.label = invalid ? "Restore Example Tasks…" : "Try Again";
-                main_view.content = problem;
             }
+            // libadwaita 1.5 checks for an unparented widget even on a no-op assignment.
+            Gtk.Widget page = !ready ? (Gtk.Widget) problem : section == Section.INBOX ? (Gtk.Widget) inbox : board;
+            if (main_view.content != page) main_view.content = page;
+
             switch (state) {
             case StoragePhase.LOADING: storage.label = "Opening planner…"; break;
             case StoragePhase.READY: storage.label = "Saved on this device"; break;
