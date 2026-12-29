@@ -99,6 +99,25 @@ def render(app, host, fixture):
     print("PASS render", host["platform"], flush=True)
 
 
+def direct(app):
+    assembly = next((app / "MyApp.Contracts/bin/Debug").rglob("MyApp.Contracts.dll"))
+    folder = app / "direct output"
+    swift, kotlin = folder / "Swift", folder / "Kotlin"
+    response = app / "native.rsp"
+    response.write_text(f'--assembly "{assembly}" --swift-out "{swift}"')
+    cmd = ("generate", "native", "@native.rsp", "--kotlin-out", kotlin, "--kotlin-package", "org.example.screens")
+    missing = cli(app, *cmd, "--check", exit_code=1)
+    assert missing["project"] is None and not folder.exists()
+    assert missing["diagnostics"][-1]["code"] == "OAHU217"
+    result = cli(app, *cmd)["data"]["generation"]
+    assert result["current"] and {o["language"] for o in result["outputs"]} == {"swift", "kotlin"}
+    assert (swift / "CounterViewModel.swift").exists() and list(kotlin.rglob("CounterViewModel.kt"))
+    assert cli(app, *cmd, "--check")["data"]["generation"]["current"]
+    cli(app, *cmd, "--swift-module", "CustomScreens", "--check")
+    cli(app, *cmd, "--assembly", "absent.dll", exit_code=1)
+    print("PASS direct Swift and Kotlin generation", flush=True)
+
+
 def native(root, args):
     # Install the independent template nupkg in an isolated hive. No checkout or tool manifest is required.
     run(root, "dotnet", "new", "install", args.template.resolve(), "--debug:custom-hive", root / "hive")
@@ -159,6 +178,7 @@ def native(root, args):
         cli(app, *cmd)
         assert file.read_bytes() == saved
 
+    direct(app)
     entries = cli(app, "preview", "list")["data"]["previews"]
     assert len(entries) == 2 * len(targets)
     if args.render and len(targets) > 1:
@@ -205,6 +225,12 @@ with tempfile.TemporaryDirectory(prefix="oahu cli ") as tmp:
     assert cli(root, "--version")["data"]["version"] == "0.1.0-cli.1"
     assert cli(root, "unknown", exit_code=2)["diagnostics"][0]["code"] == "OAHUCLI022"
 
+    assert "--assembly" in run(root, TOOL, "help", "generate", "native")
+    for invalid in ((), ("--assembly", "x"), ("--assembly", "x", "--kotlin-out", "out"),
+                    ("--project", "App"), ("--swift-out", "out"), ("--check", "--check")):
+        cli(root, "generate", "native", *invalid, exit_code=2)
+    cli(root, "generate", "native", "--assembly", "absent.dll", "--swift-out", "out", exit_code=1)
+    assert not (root / "out").exists()
     gallery(root)
     app = root / "Hand Written"
     app.mkdir()

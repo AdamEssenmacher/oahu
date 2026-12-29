@@ -7,14 +7,14 @@ The optional `AdamE.Oahu.Cli` tool helps you prepare a machine, see how a host i
 Use .NET SDK 11.0.101 or later in the 11.0 series. The tool is packaged independently of the runtime. To build it, run the following from the CLI worktree.
 
 ```sh
-dotnet pack src/cli/AdamE.Oahu.Cli -c Release -o artifacts/cli -p:Version=0.1.0-cli.4
+dotnet pack src/cli/AdamE.Oahu.Cli -c Release -o artifacts/cli -p:Version=0.1.0-cli.7
 CLI_FEED="$PWD/artifacts/cli"
 ```
 
 In the consuming solution, use your existing local tool manifest or create one with `dotnet new tool-manifest`. Set `CLI_FEED` to the absolute path of the directory containing the tool package. If NuGet source mapping restricts `AdamE.Oahu*` to a local feed, put the tool in that feed and use it as `CLI_FEED`.
 
 ```sh
-dotnet tool install AdamE.Oahu.Cli --version 0.1.0-cli.4 --source "$CLI_FEED"
+dotnet tool install AdamE.Oahu.Cli --version 0.1.0-cli.7 --source "$CLI_FEED"
 dotnet tool run oahu -- --help
 ```
 
@@ -59,6 +59,19 @@ dotnet tool run oahu generate --project MyApp.Android --check --no-restore --jso
 ```
 
 `--no-restore` requires prepared assets for the host and its references. `--check` invokes `OahuCheckNative`. It leaves the generated source directories untouched. It can still restore dependencies, compile inputs and refresh intermediate preview captures. A missing, changed or obsolete file produces `OAHU217` and exit code 1. Generate first if your checkout ignores the generated folders.
+
+### Generate directly from assemblies
+
+Use the generator bundled in the tool when you already have compiled contracts. This skips project discovery, restore, compilation and fixture execution. Choose a CLI built from the same OAHU revision as your packages. Project-based generation continues to run the project's own build package.
+
+```sh
+dotnet tool run oahu generate native --assembly MyApp.Contracts.dll --swift-out Generated/Swift
+dotnet tool run oahu generate native --assembly MyApp.Contracts.dll --kotlin-out Generated/Kotlin --kotlin-package com.example.screens
+```
+
+You can request both outputs in one run. Give each a dedicated folder owned by the generator. Swift defaults to module `Screens`. Pass `--swift-module` to match your target. Repeat `--assembly`, `--reference` and `--previews` for additional assemblies, references and existing capture files. Kotlin captures need a separate `--kotlin-previews-out` folder.
+
+Use `@args.rsp` for generator arguments, with paths relative to the working directory. Supply `--json` on the command line. The result includes absolute input and output paths under `data.generation`. Use `--check` to compare without writing. Drift returns exit 1 and OAHU217.
 
 ## Discover previews
 
