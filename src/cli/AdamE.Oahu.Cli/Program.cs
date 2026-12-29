@@ -16,6 +16,7 @@ internal sealed record Options(string Command, string? Project, string[] Platfor
         ["preview list"] = "List captured preview fixtures and their generated catalogs.",
         ["generate"] = "Generate native models for one host. --check checks sources without rewriting them. --no-restore uses existing assets.",
         ["doctor"] = "Check host configuration and prerequisites. Use --platform ios or android before creating an app.",
+        ["versions"] = "Show declared and restored OAHU packages, runtimes and native dependencies.",
         ["inspect"] = "Read evaluated host settings and existing build outputs.",
     };
 
@@ -153,6 +154,7 @@ internal static class Program
                     case "preview gallery": PreviewGallery.Run(options, report); break;
                     case "preview run": PreviewRun.Run(options, report); break;
                     case "preview list": PreviewList.Run(options, report); break;
+                    case "versions": Versions.Run(options, report); break;
                     case "inspect": Inspection.Run(options, report); break;
                     case "doctor": Doctor.Run(options, report); break;
                     case "generate": Generation.Run(options, report); break;

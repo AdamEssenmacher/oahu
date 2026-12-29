@@ -5,6 +5,7 @@ Install this optional .NET 11 tool using a local tool manifest. Use it only with
 ```sh
 dotnet tool run oahu -- --help
 dotnet tool run oahu doctor --platform android
+dotnet tool run oahu versions
 dotnet tool run oahu inspect --project MyApp.iOS --json
 dotnet tool run oahu generate --project MyApp.iOS
 dotnet tool run oahu generate --project MyApp.iOS --check --no-restore

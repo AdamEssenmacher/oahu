@@ -48,6 +48,15 @@ Inspection uses MSBuild evaluation and reads existing files. It never runs resto
 
 Restore evidence can be missing, unreadable, ambiguous, stale or present. The CLI checks the project path, framework, selected runtime identifier, direct package requests, restore errors and timestamps of the project and version settings. It includes each matching restore target. Android inspection also reads the screen module's direct dependencies from the selected build's `module.pom`, when available. Changes to common Gradle inputs can mark this evidence stale. Presence alone cannot establish freshness. A native log or AAR only shows that the file exists. Run the generation check to compare generated sources.
 
+## Report versions
+
+```sh
+dotnet tool run oahu versions
+dotnet tool run oahu versions --platform android --configuration Release --json
+```
+
+The command reads the selected hosts without restoring, building or running Gradle. Each entry in `data.targets` includes the evaluated host and its requested packages, restore evidence, resolved OAHU packages with their target names and native runtime provenance. The Swift version comes from the restored iOS package only when the configured XCFramework folder matches it. A custom folder can have an unknown version. Android lists direct Maven dependencies from the last matching build. A warning flags incomplete evidence.
+
 ## Generate native code
 
 Choose one host. Generation restores by default, builds the contract and preview inputs, then calls the project's own `OahuGenerateNative` target. This works before you implement the new host's screens.
