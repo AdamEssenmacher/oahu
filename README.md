@@ -4,10 +4,11 @@
 
 > **Status** Oahu is in preview, and its APIs can still change. The current targets are .NET 11, iOS 17+, and Android 9+ (API 28). [Follow the roadmap](https://github.com/AdamEssenmacher/oahu/blob/main/docs/roadmap.md).
 
-On the `gnome` branch, [try the experimental GTK 4 counter](tests/gtk/README.md).
-The same Vala window runs with either a native GObject model or a generated model
-backed by the reference app's C# counter. You can also [preview the Alerts
-screen on GNOME](tests/gtk/README.md#preview-alerts-on-gnome) from a C# fixture.
+On the `gnome` branch, [build a plain GTK 4 counter from local NuGet packages](https://github.com/AdamEssenmacher/oahu/blob/gnome/docs/getting-started-gtk.md)
+or [run the libadwaita planner](https://github.com/AdamEssenmacher/oahu/blob/gnome/samples/ReferenceApp/README.md#run-on-gnome)
+on Linux x64 or Arm64. The experimental GTK host generates Vala models from
+the same C# contracts. You can also [preview the Alerts screen](https://github.com/AdamEssenmacher/oahu/blob/gnome/tests/gtk/README.md#preview-alerts-on-gnome)
+from a C# fixture.
 
 ## At a glance
 

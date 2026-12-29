@@ -12,8 +12,9 @@ In the [reference app](../samples/ReferenceApp/README.md), complete a task in **
 
 The counter isolates the connection between a native control and C# state. Build it on [iOS](getting-started-ios.md) or [Android](getting-started-android.md), then [test it without a device](getting-started-testing.md). For editing, validation and cancellation, [pick an example in Explore](../samples/ReferenceApp/README.md#explore-one-technique).
 
-On GNOME, [run the experimental GTK counter](../tests/gtk/README.md) with the same
-Vala window backed by a native model and by the shared C# counter.
+On Linux, [build the standalone GTK 4 counter](getting-started-gtk.md) from local
+NuGet packages. The [GNOME planner](../samples/ReferenceApp/README.md#run-on-gnome)
+uses libadwaita and the same C# task models as the mobile apps.
 
 ## Understand how it fits together
 

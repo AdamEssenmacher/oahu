@@ -99,7 +99,8 @@ the work has landed on `gnome`. Milestones 19–47 cover macOS, Blazor, Windows 
 on their own branches.
 
 The experimental `AdamE.Oahu.Gtk` host runs the [Oahu loop](loop.md#for-hosts) on GLib.
-Oahu generates typed GObject models in Vala. The counter uses GTK 4 and libadwaita.
+Oahu generates typed GObject models in Vala. The [starter](getting-started-gtk.md)
+uses plain GTK 4. The GNOME planner adds libadwaita.
 The model runtime uses GLib, GObject and GIO. GTK text bindings are optional.
 
 - [x] **48. GLib event loop.** Run on the Linux main thread. Queue posts from the UI
@@ -161,9 +162,16 @@ The model runtime uses GLib, GObject and GIO. GTK text bindings are optional.
   delete and undo with a fresh mount, Inbox, task creation and switching workspaces.
   Recovery preserved the original bytes in one backup and reopened the saved examples.
 
-- [ ] **54. Package and guide.** Build a plain GTK starter from local packages outside
+- [x] **54. Package and guide.** Build a plain GTK starter from local packages outside
   the checkout. Verify the libadwaita planner on GNOME, exercise native Arm64 and x64
   runners and record the tested minimum versions before proposing a preview.
+
+  The [GTK starter](getting-started-gtk.md) restored the core, generator and host
+  from a local feed and ran 41 → 42 → 41 without libadwaita. The [native Ubuntu
+  jobs](https://github.com/AdamEssenmacher/oahu/actions/runs/52628016457) ran the starter and the packaged planner in
+  Debug and Native AOT on both architectures. The same checks passed on Fedora 45
+  Arm64 under GNOME 51 on Wayland. The [tested versions](getting-started-gtk.md#tested-versions)
+  start at GTK 4.14.5 and, for the planner, libadwaita 1.5.0.
 
 ## Building and diagnosing an app's screens
 

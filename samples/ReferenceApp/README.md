@@ -19,8 +19,10 @@ Each installation saves its own planner locally. Changes stay on that device.
 On the experimental `gnome` branch, the [GTK 4 and libadwaita planner](GNOME)
 uses the same [contracts](Contracts/Gallery.cs), [view models](Shared/Gallery.cs)
 and [local store](Shared/Planner/PlannerStore.cs) as the mobile apps.
-Install the [Linux build prerequisites](../../tests/gtk/README.md#run-the-counter)
-and run this command from the repository root on a GNOME desktop.
+Install the [GTK build tools](../../docs/getting-started-gtk.md#install-the-tools)
+and [libadwaita](../../docs/getting-started-gtk.md#run-the-gnome-planner).
+Run this command from the repository root on a GNOME desktop. The script
+builds and restores matching local packages for the core, GTK host and generator.
 
 ```sh
 bash tests/gtk/planner.sh Debug --run

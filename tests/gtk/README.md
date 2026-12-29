@@ -9,6 +9,36 @@ The [Alerts preview](#preview-alerts-on-gnome) displays the reference app's C#
 fixture in the same GTK window as the live app. The [editor](#open-a-child-editor)
 mounts a child in the workspace window and edits a title and keyed rows.
 
+## Verify the GTK packages
+
+See the [first-screen guide](../../docs/getting-started-gtk.md) for the plain
+[GTK counter](../../samples/GtkCounter) and its build requirements. With a Linux
+display, Python 3 and the .NET SDK from `global.json`, run the following commands
+from the repository root.
+
+```sh
+bash tests/gtk/pack.sh
+python3 tests/release/check_packages.py artifacts/gtk/feed --gtk
+bash tests/gtk/package.sh artifacts/gtk/feed 0.0.0-local
+```
+
+[pack.sh](pack.sh) accepts a feed directory and a version. The package check
+requires the GTK assembly and XML docs, the transitive targets and all six
+Vala sources. It checks that the core dependency lets the analyzer and build
+props flow to the consumer and that the host ships no platform binaries.
+
+With no arguments, [package.sh](package.sh) builds a fresh feed. In either
+mode it copies only the starter inputs into a temporary directory containing
+a space, uses an empty NuGet cache, compares the restored packages with the
+feed and verifies that Meson uses the packaged runtime. It checks for GTK and
+unresolved dependencies with `ldd`, rejects a libadwaita dependency, exercises
+41 → 42 → 41 in Debug and Native AOT, then removes the generator reference
+and checks the resulting diagnostic.
+
+The [Linux workflow](../../.github/workflows/gtk.yml) runs on native x64 and
+Arm64 GitHub runners. Each starts in Ubuntu 24.04 with a virtual X11 display
+and installs the libadwaita development files only after the plain GTK check.
+
 ## Run the counter
 
 Use a Linux desktop, the SDK selected by [global.json](../../global.json), a C compiler,
@@ -17,7 +47,7 @@ The integer vector test reads the JSON with JSON-GLib. Native AOT also needs the
 zlib development files. On Fedora 45 with .NET installed, the tools can be installed with
 
 ```sh
-sudo dnf install gcc vala meson ninja-build gtk4-devel libadwaita-devel json-glib-devel zlib-ng-compat-devel
+sudo dnf install gcc clang vala meson ninja-build gtk4-devel libadwaita-devel json-glib-devel zlib-ng-compat-devel
 ```
 
 From the repository root, try either version. **Increment** changes 41 to 42.
@@ -61,9 +91,10 @@ bash tests/gtk/planner.sh Debug
 bash tests/gtk/planner.sh Release
 ```
 
-The [script](planner.sh) builds a local core package for the unchanged reference
-projects and builds the GTK host and generator from this checkout. Release uses
-Native AOT. Set `GSK_RENDERER=cairo` for a VM without graphics acceleration and
+The [script](planner.sh) packs the core, generator and GTK host with a common
+version derived from their sources. The planner restores the packages through
+[its own NuGet configuration](../../samples/ReferenceApp/GNOME/NuGet.config).
+Release uses Native AOT. Set `GSK_RENDERER=cairo` for a VM without graphics acceleration and
 `OAHU_GTK_CAPTURE` to a directory for PNGs of the live window.
 
 Each run uses a temporary `XDG_DATA_HOME` and seven separate launches of
