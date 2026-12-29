@@ -20,6 +20,8 @@ Try it with the app closed, then again from Explore. You should land on **Projec
 
 On iOS, choose **Share task link** and pick **ReferenceApp** in the row of apps. The sheet names an extension after its app. A sheet titled **Oahu note** opens over the task, in a process of its own. It shows the task’s link.
 
+> **Hosted simulator limitation.** On iOS 27.2, a [test could not find the note form’s link label](https://github.com/AdamEssenmacher/oahu/issues/1159) within 90 seconds of tapping **ReferenceApp** once. The label normally shows **Reading the link** while the URL loads.
+
 1. Enter `ab1c` in **Label**. The field and **Managed** should both read `ABC`. C# makes letters capitals and refuses the digit.
 2. Move the caret to the start and enter `xy`. The field should read `XYABC`, with the caret still after the Y.
 3. Tap **Done**. The task is still open. Nothing was saved, and the next note starts empty.

@@ -2,6 +2,8 @@
 
 [Run on Android](../README.md#run-on-android) or [run on iOS](../README.md#run-the-example) and open **Projects → Field guide**.
 
+> **iOS preview limitation.** Native drag reordering is experimental in `0.1.0-preview.1`. Use disposable tasks for this example. On hosted iOS 27.2 simulators, a dragged row sometimes [snapped back](https://github.com/AdamEssenmacher/oahu/issues/1158). In another case, [the model moved a different task from the one dragged](https://github.com/AdamEssenmacher/oahu/issues/1157) and a row stayed lifted on screen. Check the order again after reopening the project.
+
 1. Add a task with **New task** or the plus button. Search for part of its title and swipe left to delete it. Clear the search. Check that the other tasks survived.
 2. Long-press **Check the proof** and choose **Add to Favorites**. Open it from the Favorites grid. Leave that detail open while switching to Projects.
 3. Tap **Edit** and drag the proof below the other tasks. Tap Done. Star another task. Return to Favorites and verify that the open task is still the proof.
@@ -52,7 +54,7 @@ Long-press a row or use its overflow menu for favorite, share and delete actions
 
 The native UI owns search text, filter visibility and edit mode. Only the unfiltered list offers reorder handles. A filtered offset can identify a completely different task in the underlying board.
 
-`onMoveRow` translates the drop into a final index. Its closure reads the latest list for each move. Apply the move synchronously in C# so a multi-row drag sees the result of each step. Swipe actions already have the row key and work in either list.
+`onMoveRow` translates the offsets SwiftUI reports into the model’s move indexes. Its closure reads the latest list for each move. Apply the move synchronously in C# so a multi-row drag sees the result of each step. Swipe actions already have the row key and work in either list.
 
 On Android the handle in Edit mode moves one task to the nearest visible row on drop. Tap the same handle for **Move up** or **Move down**. Both send `TaskMove(task.key, targetIndex)`. The handles disappear while a search or the **Favorites only** filter is active. Changing the search clears selection. Swiping a filtered row sends its key to `deleteTasks`.
 
