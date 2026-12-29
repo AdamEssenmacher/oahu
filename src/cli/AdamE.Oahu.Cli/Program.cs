@@ -1,0 +1,157 @@
+using System.Reflection;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace AdamE.Oahu.Cli;
+
+internal sealed class Usage(string message) : Exception(message);
+
+internal sealed record Options(string Command, string? Project, string? Platform, string? Framework,
+    string Configuration, bool Check, bool NoRestore)
+{
+    private static readonly Dictionary<string, string> Commands = new()
+    {
+    };
+
+    public static string Help(string? command = null)
+    {
+        if (command is null)
+            return "Usage: oahu <command> [options]\n" +
+                string.Join("\n", Commands.Select(pair => $"  {pair.Key,-12} {pair.Value}")) +
+                "\n  --version    Print tool version\n  --help       Show help";
+        if (!Commands.TryGetValue(command, out var description))
+            throw new Usage($"Unknown command '{command}'. Run oahu --help.");
+        return $"{description}\nUsage: oahu {command} [--project <project, solution or folder>] " +
+            "[--platform <platform>] [--framework <tfm>] [--configuration <name>] [--json]";
+    }
+
+    public static Options Parse(string[] args)
+    {
+        var command = args[0];
+        if (!Commands.ContainsKey(command))
+            throw new Usage($"Unknown command '{command}'. Run oahu --help.");
+        var values = new Dictionary<string, string>();
+        for (int i = 1; i < args.Length; i++)
+        {
+            var key = args[i];
+            if (values.ContainsKey(key))
+                throw new Usage($"Repeated option {key}.");
+            if (key == "--json")
+                values.Add(key, "");
+            else if (key is "--project" or "--platform" or "--framework" or "--configuration")
+            {
+                if (++i == args.Length || args[i].StartsWith('-') || string.IsNullOrWhiteSpace(args[i]))
+                    throw new Usage($"{key} requires a value.");
+                if (key != "--project" && !Regex.IsMatch(args[i], @"\A[a-zA-Z0-9_][a-zA-Z0-9_.-]*\z"))
+                    throw new Usage($"Invalid value for {key}: {args[i]}.");
+                values.Add(key, args[i]);
+            }
+            else
+                throw new Usage($"Unexpected argument '{key}'. Run oahu {command} --help.");
+        }
+        return new(command, values.GetValueOrDefault("--project"), values.GetValueOrDefault("--platform")?.ToLowerInvariant(),
+            values.GetValueOrDefault("--framework"), values.GetValueOrDefault("--configuration", "Debug"),
+            values.ContainsKey("--check"), values.ContainsKey("--no-restore"));
+    }
+}
+
+internal static class Program
+{
+    private static string Version => typeof(Program).Assembly
+        .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
+
+    public static int Main(string[] args)
+    {
+        if (args is ["--", ..])
+            args = args[1..];
+        bool json = args.Contains("--json");
+        var report = new Report();
+        var command = args.FirstOrDefault() ?? "help";
+        int exit;
+        try
+        {
+            if (args is ["--version"] or ["--version", "--json"])
+                report.Show("version", Version);
+            else if (args.Length == 0 || args is ["help", ..] or ["--help", ..] or ["-h", ..] ||
+                     args.Skip(1).Any(a => a is "-h" or "--help"))
+            {
+                var topic = command == "help" ? args.Skip(1).FirstOrDefault(a => !a.StartsWith('-')) :
+                    command.StartsWith('-') ? null : command;
+                report.Show("help", Options.Help(topic));
+            }
+            else
+            {
+                var options = Options.Parse(args);
+                report.Project = Path.GetFullPath(options.Project ?? ".");
+                switch (options.Command)
+                {
+                    default: throw new Usage("Run oahu --help.");
+                }
+            }
+            exit = report.Failed ? 1 : 0;
+        }
+        catch (Usage error)
+        {
+            report.Error("OAHUCLI022", error.Message);
+            exit = 2;
+        }
+        catch (Exception error)
+        {
+            report.Error("OAHUCLI001", error.Message);
+            exit = 1;
+        }
+        report.Print(command, json);
+        return exit;
+    }
+}
+
+internal sealed record Diagnostic(string Code, string Severity, string Message, string? Path,
+    string? TargetFramework, string? Fix, string? Docs);
+
+internal sealed class Report
+{
+    public string? Project { get; set; }
+    public Dictionary<string, object> Data { get; } = new();
+    public List<string> Lines { get; } = [];
+    private readonly List<Diagnostic> diagnostics = [];
+    public bool Failed => diagnostics.Any(d => d.Severity == "error");
+
+    public void Show(string key, string value)
+    {
+        Data[key] = value;
+        Lines.Add(value);
+    }
+
+    public void Error(string code, string message, string? path = null, string? framework = null,
+        string? fix = null, string? docs = null) =>
+        diagnostics.Add(new(code, "error", message, path, framework, fix, docs));
+
+    public void Warn(string code, string message, string? path = null, string? framework = null,
+        string? fix = null, string? docs = null) =>
+        diagnostics.Add(new(code, "warning", message, path, framework, fix, docs));
+
+    public void Print(string command, bool json)
+    {
+        if (json)
+        {
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                schemaVersion = 1, command, Project,
+                outcome = Failed ? "failed" : diagnostics.Count > 0 ? "warning" : "ok",
+                Data, diagnostics
+            }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true }));
+            return;
+        }
+        foreach (var line in Lines)
+            Console.WriteLine(line);
+        foreach (var d in diagnostics)
+        {
+            var where = d.Path is null ? "" : $"{d.Path} ";
+            Console.Error.WriteLine($"{where}{d.Severity} {d.Code}: {d.Message}");
+            if (d.Fix is not null)
+                Console.Error.WriteLine($"  Try: {d.Fix}");
+            if (d.Docs is not null)
+                Console.Error.WriteLine($"  See: {d.Docs}");
+        }
+    }
+}
