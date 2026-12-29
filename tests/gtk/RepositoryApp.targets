@@ -1,0 +1,26 @@
+<Project>
+    <PropertyGroup>
+        <OahuGtkRuntimeDirectory>$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '../../src/gtk/OahuGtk'))</OahuGtkRuntimeDirectory>
+    </PropertyGroup>
+    <Import Project="$(MSBuildThisFileDirectory)../../src/build/AdamE.Oahu.Build/buildTransitive/AdamE.Oahu.Build.props" />
+    <!-- Use the same tool and runner as a packaged build, from project outputs in this checkout. -->
+    <ItemGroup>
+        <ProjectReference Include="$(MSBuildThisFileDirectory)../../src/gtk/AdamE.Oahu.Gtk/AdamE.Oahu.Gtk.csproj" />
+        <ProjectReference Include="$(MSBuildThisFileDirectory)../../src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj"
+                          OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+        <ProjectReference Include="$(MSBuildThisFileDirectory)../../src/build/AdamE.Oahu.Build/AdamE.Oahu.Build.csproj"
+                          OutputItemType="_GtkGenerator" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true"
+                          GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishAot;PublishDir" />
+        <ProjectReference Include="$(MSBuildThisFileDirectory)../../src/build/AdamE.Oahu.Build.PreviewRunner/AdamE.Oahu.Build.PreviewRunner.csproj"
+                          OutputItemType="_GtkRunner" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true"
+                          GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishAot;PublishDir" />
+    </ItemGroup>
+    <Target Name="UseRepositoryGenerator" BeforeTargets="_OahuPreviewInputs;_OahuNativeArguments">
+        <PropertyGroup>
+            <OahuNativeToolPath>@(_GtkGenerator)</OahuNativeToolPath>
+            <OahuPreviewRunnerPath>@(_GtkRunner)</OahuPreviewRunnerPath>
+        </PropertyGroup>
+    </Target>
+    <Import Project="$(MSBuildThisFileDirectory)../../src/build/AdamE.Oahu.Build/buildTransitive/AdamE.Oahu.Build.targets" />
+    <Import Project="$(MSBuildThisFileDirectory)../../src/gtk/AdamE.Oahu.Gtk/buildTransitive/AdamE.Oahu.Gtk.targets" />
+</Project>

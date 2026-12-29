@@ -5,14 +5,17 @@ add_project_arguments(meson.get_compiler('c').get_supported_arguments(
     '-Wno-unused-variable', '-Wno-unused-but-set-variable', '-Wno-discarded-qualifiers'), language: 'c')
 add_project_arguments('--fatal-warnings', language: 'vala')
 
+fs = import('fs')
+models = fs.read(get_option('oahu') / 'models.txt').strip().split('\n')
+# The wire tests exercise the codec independently of the generated screen types.
+foreach source : models
+    if fs.name(source) == 'wire.vala'
+        wire = source
+    endif
+endforeach
+
 gtk = [dependency('gtk4'), dependency('libadwaita-1', version: '>=1.4')]
 screen = files('window.vala', 'checks.vala')
-runtime = meson.current_source_dir() / '../../../src/gtk/OahuGtk'
-generated = configure_file(input: get_option('models') / 'CounterViewModel.vala',
-    output: 'CounterViewModel.vala', copy: true)
-
 executable('native-counter', screen, 'native.vala', dependencies: gtk)
-shared_library('oahu-gtk', screen, 'screens.vala', generated, runtime / 'model.vala',
-    runtime / 'wire.vala', dependencies: gtk)
-executable('wire-integers', 'integers.vala', runtime / 'wire.vala',
-    dependencies: dependency('json-glib-1.0'))
+shared_library('oahu-gtk', screen, 'screens.vala', models, dependencies: gtk)
+executable('wire-integers', 'integers.vala', wire, dependencies: dependency('json-glib-1.0'))

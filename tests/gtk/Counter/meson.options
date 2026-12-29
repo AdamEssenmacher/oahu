@@ -1,1 +1,1 @@
-option('models', type: 'string', description: 'Generated Vala model directory')
+option('oahu', type: 'string', description: 'Oahu source lists supplied by MSBuild')

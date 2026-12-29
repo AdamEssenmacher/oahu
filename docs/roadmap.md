@@ -130,9 +130,15 @@ The native runtime uses GLib, GObject and GIO so the screen can choose its own w
   and cancellation on close. The model exposes keyed rows as a `GListModel` and
   commits each validated batch with one `GListStore.splice`.
 
-- [ ] **51. Build and preview.** Run Vala generation, Meson and Ninja from `dotnet build`
+- [x] **51. Build and preview.** Run Vala generation, Meson and Ninja from `dotnet build`
   and `dotnet publish`. Check incremental builds and open a native preview from a
   [C# fixture](previews.md) without starting .NET.
+
+  On Fedora 45 Arm64, the [standalone GTK viewer](../tests/gtk/README.md#preview-alerts-on-gnome)
+  displayed the reference app's WeeklyAlerts fixture. The [build checks](../tests/gtk/build-preview.sh)
+  verified unchanged outputs on repeat builds and publishes, isolated edits,
+  regeneration after fixture, Vala and contract changes, and preview cleanup.
+
 - [ ] **52. Child screens and editing.** Exercise mount lifetimes, navigation during a
   callback, transformed and refused edits, selection, input method composition and
   moving and recycling a row during editing.

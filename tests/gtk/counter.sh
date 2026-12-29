@@ -29,7 +29,7 @@ case "$configuration" in
     *) echo 'Expected Debug or Release' >&2; exit 2 ;;
 esac
 
-native="$intermediate/gtk"
+native="$intermediate/gtk/build"
 case "${2:-}" in
     --run) exec "$output/Counter" ;;
     --native) exec "$native/native-counter" ;;

@@ -32,8 +32,6 @@ internal sealed class ValaEmitter : INativeEmitter
     {
         var ns = context.Option("namespace")!;
         context.Names.Open(ns, [], ignoreCase: true);
-        if (!context.Previews.IsEmpty)
-            context.Report("OAHU551", ModelRef.Run, "Vala previews are not supported yet");
         var types = new Dictionary<string, NamedTypeModel>(StringComparer.Ordinal);
         // A value type can appear in more than one contract. Emit its codec only once.
         foreach (var contract in context.Contracts.Contracts)
@@ -97,9 +95,25 @@ internal sealed class ValaEmitter : INativeEmitter
                 if (method.ReturnsTask)
                     valid &= context.Names.Declare(scope, name + "_awaited", member);
             }
-            if (valid)
-                context.AddFile(new OutputPath([], model.NativeName, NativeLanguage.Vala.Extension), origin,
-                    new ValaSource(ns, model).Screen());
+            if (!valid)
+                continue;
+            context.AddFile(new OutputPath([], model.NativeName, NativeLanguage.Vala.Extension), origin,
+                new ValaSource(ns, model).Screen());
+
+            var previews = context.Previews.Where(p => ReferenceEquals(p.Contract, contract)).ToList();
+            var catalog = model.NativeName + "Previews";
+            if (previews.Count == 0 || !context.Names.Declare(ns, catalog, origin, $"the preview catalog of {model.NativeName}"))
+                continue;
+            if (previews.Any(p => p.Id.Contains('\0', StringComparison.Ordinal) || p.Title.Contains('\0', StringComparison.Ordinal)))
+            {
+                context.Report("OAHU551", origin, "Vala preview IDs and titles cannot contain U+0000");
+                continue;
+            }
+            var cases = context.CatalogCases(origin, ns + "." + catalog, previews, Snake,
+                [.. Reserved, "entries", "id", "title", "model", "replay", "edit", "connect_model"]);
+            if (cases is not null)
+                context.AddFile(new OutputPath(ImmutableArray.Create("previews"), catalog, NativeLanguage.Vala.Extension),
+                    origin, new ValaSource(ns, model).Catalog(cases));
         }
     }
 

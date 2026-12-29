@@ -6,7 +6,8 @@
 
 On the `gnome` branch, [try the experimental GTK 4 counter](tests/gtk/README.md).
 The same Vala window runs with either a native GObject model or a generated model
-backed by the reference app's C# counter.
+backed by the reference app's C# counter. You can also [preview the Alerts
+screen on GNOME](tests/gtk/README.md#preview-alerts-on-gnome) from a C# fixture.
 
 ## At a glance
 

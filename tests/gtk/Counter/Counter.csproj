@@ -6,41 +6,11 @@
         <ImplicitUsings>enable</ImplicitUsings>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <PublishAot Condition="'$(Configuration)' == 'Release'">true</PublishAot>
+        <OahuGtkProject>.</OahuGtkProject>
+        <OahuGtkNamespace>OahuCounter</OahuGtkNamespace>
     </PropertyGroup>
     <ItemGroup>
         <ProjectReference Include="../Counter.Shared/Counter.Shared.csproj" />
-        <ProjectReference Include="../../../src/gtk/AdamE.Oahu.Gtk/AdamE.Oahu.Gtk.csproj" />
-        <ProjectReference Include="../../../src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj"
-                          OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
-        <ProjectReference Include="../../../src/build/AdamE.Oahu.Build/AdamE.Oahu.Build.csproj"
-                          OutputItemType="_CounterGenerator" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true"
-                          GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishAot;PublishDir" />
     </ItemGroup>
-    <Target Name="UseRepositoryGenerator" BeforeTargets="_OahuNativeArguments">
-        <PropertyGroup>
-            <OahuNativeToolPath>@(_CounterGenerator)</OahuNativeToolPath>
-        </PropertyGroup>
-    </Target>
-    <Import Project="../../../src/build/AdamE.Oahu.Build/buildTransitive/AdamE.Oahu.Build.targets" />
-    <Target Name="CounterLanguage" BeforeTargets="_OahuNativeFolders;_OahuNativeArguments">
-        <PropertyGroup>
-            <_Models>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'vala'))</_Models>
-            <_Build>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'gtk'))</_Build>
-            <_MesonType>debug</_MesonType>
-            <_MesonType Condition="'$(Configuration)' == 'Release'">release</_MesonType>
-        </PropertyGroup>
-        <ItemGroup>
-            <OahuNativeLanguage Include="vala" Name="OahuCounter" Folder="$(_Models)" />
-        </ItemGroup>
-    </Target>
-    <!-- Keep the Meson build local to the sample until the reusable GTK targets land. -->
-    <Target Name="BuildCounter" AfterTargets="OahuGenerateNative" Condition="'$(DesignTimeBuild)' != 'true'">
-        <Exec Command="meson setup &quot;$BUILD&quot; . --buildtype=$(_MesonType) -Dmodels=&quot;$MODELS&quot;"
-              EnvironmentVariables="BUILD=$(_Build);MODELS=$(_Models)" Condition="!Exists('$(_Build)/build.ninja')" />
-        <Exec Command="meson compile -C &quot;$BUILD&quot; -j 3" EnvironmentVariables="BUILD=$(_Build)" />
-        <ItemGroup>
-            <ContentWithTargetPath Include="$(_Build)/liboahu-gtk.so" TargetPath="liboahu-gtk.so"
-                                   CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-        </ItemGroup>
-    </Target>
+    <Import Project="../RepositoryApp.targets" />
 </Project>

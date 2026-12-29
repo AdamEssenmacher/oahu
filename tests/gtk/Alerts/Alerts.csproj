@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <Import Project="../../../src/core/AdamE.Oahu/buildTransitive/AdamE.Oahu.props" />
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <OutputType>Exe</OutputType>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <PublishAot Condition="'$(Configuration)' == 'Release'">true</PublishAot>
+        <OahuGtkProject>.</OahuGtkProject>
+        <OahuGtkNamespace>OahuAlerts</OahuGtkNamespace>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="../Alerts.Shared/Alerts.Shared.csproj" />
+        <ProjectReference Include="../Alerts.Previews/Alerts.Previews.csproj" OahuPreview="true" ReferenceOutputAssembly="false" />
+    </ItemGroup>
+    <Import Project="../RepositoryApp.targets" />
+</Project>

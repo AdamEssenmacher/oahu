@@ -16,7 +16,7 @@ Each one is an error, except the four whose rows say **Warning**.
 | [`OAHU260` to `OAHU266`](#previews-the-gradle-modules-src-and-app-extensions-oahu260-to-oahu266) | The build targets, `AdamE.Oahu.iOS`'s among them, and the preview runner | Preview fixtures and preview projects, the Gradle module's `src` folder, the Swift frameworks of an app and its app extensions, and an app's reference to an extension |
 | [`OAHU300` to `OAHU304`](#swift-names-oahu300-to-oahu304) | The Swift emitter | Names that Swift cannot take |
 | [`OAHU400` to `OAHU404`](#kotlin-names-and-limits-oahu400-to-oahu404) | The Kotlin emitter | Names and sizes that Kotlin or the JVM cannot take |
-| [`OAHU550` and `OAHU551`](#vala-models) | The experimental Vala emitter | Namespace names and preview requests |
+| [`OAHU550` and `OAHU551`](#vala-models) | The experimental Vala emitter | Namespace names and preview metadata |
 
 A contract rule keeps its ID wherever it is found, so the native code generator can report an `OAHU0nn` too.
 
@@ -184,4 +184,4 @@ Each native emitter can report these as it plans its output. Each message starts
 | ID | Problem | See |
 | --- | --- | --- |
 | `OAHU550` | The Vala namespace has a reserved or invalid part. Use a name such as `App.Screens`. | [GTK model generation](../tests/gtk/README.md#model-generation) |
-| `OAHU551` | Generation requested preview fixtures. The Vala emitter does not yet support previews. | [GTK model generation](../tests/gtk/README.md#model-generation) |
+| `OAHU551` | A preview ID or title contains U+0000. Remove the embedded NUL so the label fits in a Vala string. | [GTK previews](../tests/gtk/README.md#preview-alerts-on-gnome) |

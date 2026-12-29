@@ -1,0 +1,96 @@
+<Project>
+    <PropertyGroup>
+        <OahuGtkRuntimeDirectory Condition="'$(OahuGtkRuntimeDirectory)' == ''">$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', 'OahuGtk'))</OahuGtkRuntimeDirectory>
+    </PropertyGroup>
+
+    <!-- Both a build and a standalone OahuCheckNative need the language before preview capture. -->
+    <Target Name="_OahuGtkLanguage" BeforeTargets="_OahuNativeFolders;_OahuResolveReferences"
+            Condition="'$(OahuGtkProject)' != ''">
+        <PropertyGroup>
+            <_OahuGtkRoot>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'gtk'))</_OahuGtkRoot>
+            <_OahuGtkGenerated>$(_OahuGtkRoot)/generated</_OahuGtkGenerated>
+            <OahuGtkBuildDirectory Condition="'$(OahuGtkBuildDirectory)' == ''">$(_OahuGtkRoot)/build</OahuGtkBuildDirectory>
+            <_OahuGtkBuild>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(OahuGtkBuildDirectory)'))</_OahuGtkBuild>
+        </PropertyGroup>
+        <ItemGroup>
+            <OahuNativeLanguage Include="vala" Name="$(OahuGtkNamespace)" Folder="$(_OahuGtkGenerated)" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="_OahuCheckGtk" BeforeTargets="PrepareForBuild"
+            Condition="'$(OahuGtkProject)' != '' and '$(DesignTimeBuild)' != 'true'">
+        <Error Condition="'$(OahuNativeToolPath)' == ''"
+               Text="Reference AdamE.Oahu.Build directly to generate the GTK models." />
+        <Error Condition="'$(OahuGtkNamespace)' == ''" Text="Set OahuGtkNamespace to the Vala namespace of the generated models." />
+        <Error Condition="!Exists('$(OahuGtkProject)/meson.build')" Text="OahuGtkProject must name a directory containing meson.build." />
+        <Error Condition="!Exists('$(OahuGtkRuntimeDirectory)/model.vala')" Text="Cannot find the GTK runtime in $(OahuGtkRuntimeDirectory)." />
+        <Error Condition="!$([MSBuild]::IsOSPlatform('Linux')) or ('$(NETCoreSdkRuntimeIdentifier)' != 'linux-arm64' and '$(NETCoreSdkRuntimeIdentifier)' != 'linux-x64') or ('$(RuntimeIdentifier)' != '' and '$(RuntimeIdentifier)' != '$(NETCoreSdkRuntimeIdentifier)')"
+               Text="Build GTK on Linux with a native linux-arm64 or linux-x64 SDK and a matching runtime identifier." />
+    </Target>
+
+    <!-- Meson watches these lists for additions and removals. Ninja watches each source.
+         The live library never receives the catalog sources or the preview port. -->
+    <Target Name="_OahuPrepareGtk" DependsOnTargets="_OahuGtkLanguage;_OahuCheckGtk">
+        <PropertyGroup>
+            <_OahuGtkProjectDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OahuGtkProject)'))</_OahuGtkProjectDir>
+            <_OahuGtkType>debug</_OahuGtkType>
+            <_OahuGtkType Condition="'$(Configuration)' == 'Release'">release</_OahuGtkType>
+            <_OahuGtkEnvironment>OAHU_PROJECT=$([MSBuild]::Escape('$(OahuGtkProject)'));OAHU_BUILD=$([MSBuild]::Escape('$(_OahuGtkBuild)'));OAHU_INPUT=$([MSBuild]::Escape('$(_OahuGtkRoot)'));OAHU_TYPE=$(_OahuGtkType)</_OahuGtkEnvironment>
+        </PropertyGroup>
+        <ItemGroup>
+            <_OahuGtkModel Include="$(_OahuGtkGenerated)/*.vala" />
+            <_OahuGtkCatalog Include="$(_OahuGtkGenerated)/previews/*.vala" />
+            <_OahuGtkSource Include="$(OahuGtkRuntimeDirectory)/wire.vala;$(OahuGtkRuntimeDirectory)/model.vala;$(OahuGtkRuntimeDirectory)/rows.vala;@(_OahuGtkModel)" />
+            <_OahuGtkPreviewSource Include="$(OahuGtkRuntimeDirectory)/preview.vala;@(_OahuGtkCatalog)"
+                                   Condition="'$(Configuration)' == 'Debug' and '@(_OahuGtkCatalog)' != '' and '@(_OahuPreviewCapture)' != ''" />
+            <!-- Valac preserves subdirectories under its base directory. Meson predicts those C paths
+                 for relative sources, and predicts flat names for external absolute paths. -->
+            <_OahuGtkSource>
+                <Source>%(FullPath)</Source>
+                <Source Condition="$([System.String]::Copy('%(FullPath)').StartsWith('$(_OahuGtkProjectDir)'))">$([MSBuild]::MakeRelative('$(_OahuGtkProjectDir)', '%(FullPath)'))</Source>
+            </_OahuGtkSource>
+            <_OahuGtkPreviewSource>
+                <Source>%(FullPath)</Source>
+                <Source Condition="$([System.String]::Copy('%(FullPath)').StartsWith('$(_OahuGtkProjectDir)'))">$([MSBuild]::MakeRelative('$(_OahuGtkProjectDir)', '%(FullPath)'))</Source>
+            </_OahuGtkPreviewSource>
+        </ItemGroup>
+        <WriteLinesToFile File="$(_OahuGtkRoot)/models.txt" Lines="@(_OahuGtkSource->'%(Source)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <WriteLinesToFile File="$(_OahuGtkRoot)/previews.txt" Lines="@(_OahuGtkPreviewSource->'%(Source)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <WriteLinesToFile File="$(_OahuGtkRoot)/config.txt" Lines="$(_OahuGtkEnvironment)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <Error Condition="Exists('$(_OahuGtkBuild)/meson-private/coredata.dat') and !Exists('$(_OahuGtkBuild)/oahu-configured')"
+               Text="OahuGtkBuildDirectory contains another Meson build. Choose a separate directory for GTK." />
+        <Delete Files="$(_OahuGtkBuild)/oahu-gtk-preview" Condition="'@(_OahuGtkPreviewSource)' == '' and Exists('$(_OahuGtkBuild)/oahu-configured')" />
+    </Target>
+
+    <Target Name="_OahuConfigureGtk" DependsOnTargets="_OahuPrepareGtk"
+            Inputs="$(_OahuGtkRoot)/config.txt;$(MSBuildThisFileFullPath)"
+            Outputs="$(_OahuGtkBuild)/oahu-configured;$(_OahuGtkBuild)/build.ninja;$(_OahuGtkBuild)/meson-private/coredata.dat">
+        <PropertyGroup>
+            <_OahuGtkReconfigure Condition="Exists('$(_OahuGtkBuild)/meson-private/coredata.dat')">--reconfigure</_OahuGtkReconfigure>
+        </PropertyGroup>
+        <Exec Command="meson setup $(_OahuGtkReconfigure) &quot;$OAHU_BUILD&quot; &quot;$OAHU_PROJECT&quot; --backend=ninja --buildtype=&quot;$OAHU_TYPE&quot; -Doahu=&quot;$OAHU_INPUT&quot;"
+              EnvironmentVariables="$(_OahuGtkEnvironment)" />
+        <Touch Files="$(_OahuGtkBuild)/oahu-configured" AlwaysCreate="true" />
+    </Target>
+
+    <Target Name="OahuBuildGtk" AfterTargets="OahuGenerateNative" DependsOnTargets="_OahuConfigureGtk"
+            Condition="'$(OahuGtkProject)' != '' and '$(DesignTimeBuild)' != 'true'">
+        <Exec Command="meson compile -C &quot;$OAHU_BUILD&quot; -j 3" EnvironmentVariables="$(_OahuGtkEnvironment)" />
+        <Error Condition="!Exists('$(_OahuGtkBuild)/liboahu-gtk.so')" Text="The Meson project must build liboahu-gtk.so." />
+        <Error Condition="'@(_OahuGtkPreviewSource)' != '' and !Exists('$(_OahuGtkBuild)/oahu-gtk-preview')"
+               Text="The Meson project must build oahu-gtk-preview when previews.txt lists sources." />
+        <ItemGroup>
+            <FileWrites Include="@(_OahuGtkModel);@(_OahuGtkCatalog);$(_OahuGtkRoot)/models.txt;$(_OahuGtkRoot)/previews.txt;$(_OahuGtkRoot)/config.txt" />
+            <ContentWithTargetPath Include="$(_OahuGtkBuild)/liboahu-gtk.so" TargetPath="liboahu-gtk.so"
+                                   CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+        </ItemGroup>
+    </Target>
+
+    <!-- Clean only outputs known to Ninja in a tree configured by these targets. -->
+    <Target Name="_OahuCleanGtk" BeforeTargets="CoreClean" DependsOnTargets="_OahuGtkLanguage"
+            Condition="'$(OahuGtkProject)' != '' and '$(DesignTimeBuild)' != 'true'">
+        <Exec Command="ninja -C &quot;$OAHU_BUILD&quot; -t clean"
+              EnvironmentVariables="OAHU_BUILD=$([MSBuild]::Escape('$(_OahuGtkBuild)'))"
+              Condition="Exists('$(_OahuGtkBuild)/oahu-configured') and Exists('$(_OahuGtkBuild)/build.ninja')" />
+    </Target>
+</Project>

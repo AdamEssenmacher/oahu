@@ -287,6 +287,51 @@ internal sealed class ValaSource(string ns, ContractModel model)
         if (method.ReturnsTask) Send(true);
     }
 
+    // Keep user-supplied text out of Vala syntax, including embedded quotes and newlines.
+    private static string Literal(string text) => "\"" + text.Replace("\\", "\\\\", StringComparison.Ordinal)
+        .Replace("\"", "\\\"", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal)
+        .Replace("\r", "\\r", StringComparison.Ordinal).Replace("\t", "\\t", StringComparison.Ordinal) + "\"";
+
+    public string Catalog(IReadOnlyList<(CapturedPreview Preview, string Case)> cases)
+    {
+        Start();
+        var name = model.NativeName;
+        var catalog = name + "Previews";
+        Open($"public class {catalog} : OahuGtk.Preview");
+        Open($"private {catalog} (string id, string title)");
+        Line("base (id, title);");
+        foreach (var member in model.Members)
+            if (member.EditedStream is { } stream)
+                Line($"edit ({Number(member.Number)}, {Number(stream)});");
+        End();
+        Open($"public {name} model () throws OahuGtk.WireError");
+        Line($"var instance = new {name} ();");
+        Line("connect_model (instance);");
+        Line("return instance;");
+        End();
+        foreach (var (preview, entry) in cases)
+        {
+            Open($"public static {catalog} {entry} ()");
+            Line($"var fixture = new {catalog} ({Literal(preview.Id)}, {Literal(preview.Title)});");
+            foreach (var stream in preview.Streams)
+            {
+                var data = Convert.ToBase64String([.. stream.Bytes]);
+                Line($"fixture.replay ({Number(stream.Number)}, {{");
+                for (int i = 0; i < data.Length; i += 1024)
+                    Line($"    \"{data.Substring(i, Math.Min(1024, data.Length - i))}\",");
+                Line("});");
+            }
+            Line("return fixture;");
+            End();
+        }
+        Open($"public static {catalog}[] entries ()");
+        Line("return { " + string.Join(", ", cases.Select(c => c.Case + " ()")) + " };");
+        End();
+        End();
+        End();
+        return _text.ToString();
+    }
+
     public string Screen()
     {
         Start();

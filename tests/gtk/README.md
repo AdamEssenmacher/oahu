@@ -4,6 +4,8 @@ On the `gnome` branch, the experimental GTK host displays the reference app's
 [C# counter](../../samples/ReferenceApp/Shared/Examples/Counter.cs) in a GTK 4
 window with libadwaita. A second executable uses the [same window](Counter/window.vala)
 and a [native Vala model](Counter/native.vala) without .NET.
+The [Alerts preview](#preview-alerts-on-gnome) displays the reference app's C#
+fixture in the same GTK window as the live app.
 
 ## Run the counter
 
@@ -46,9 +48,78 @@ Debug and Native AOT passed in the Fedora 45 Arm64 VM on GNOME 51 Wayland with
 GTK 4.24.2, libadwaita 1.10.0, GLib 2.90.1, Vala 0.56.19, Meson 1.12.1 and
 .NET SDK 11.0.101. Both configurations passed the [integer vectors](Counter/integers.vala).
 
+## Preview Alerts on GNOME
+
+Use the Linux desktop and tools described above. From the repository root, build
+the app and open the native viewer.
+
+```sh
+dotnet build tests/gtk/Alerts -c Debug
+preview=tests/gtk/Alerts/obj/Debug/net11.0/gtk/build/oahu-gtk-preview
+"$preview" --list
+"$preview"
+```
+
+The [C# fixture](../../samples/ReferenceApp/Previews/AlertPreviews.cs) turns
+alerts on, selects Weekly, sets volume to 75% and chooses three repeats. The
+build runs .NET to capture the initial state. The viewer needs only the native
+executable and its system libraries. It uses the [same Vala window](Alerts/window.vala)
+as the live app.
+
+The [preview entry point](Alerts/preview-main.vala) gets a fresh model from
+`ControlsViewModelPreviews.weekly_alerts ().model ()`. Its edits stay local
+to that instance. For example, changing the slider moves the volume readout
+while the summary keeps its captured value. Methods such as Reset do nothing,
+awaited calls complete immediately and events stay silent. To run the real C#
+logic instead, start `tests/gtk/Alerts/bin/Debug/net11.0/Alerts`.
+
+Check the controls and save a PNG, or run the full build checks in a disposable
+copy of the source tree.
+
+```sh
+mkdir -p artifacts
+OAHU_GTK_CAPTURE="$PWD/artifacts/alerts.png" "$preview" --check
+bash tests/gtk/build-preview.sh
+```
+
+The [build checks](build-preview.sh) cover clean and unchanged builds, a fixture
+edit, a Vala window edit, contract changes, added and removed sources, disabling
+and restoring previews, a custom build directory, clean and rebuild, and two
+Native AOT publishes. They also run the viewer alone with no .NET executable
+on the path and check the app output for fixture files and captured data.
+
+## Build a GTK project
+
+The [Alerts project](Alerts/Alerts.csproj), [counter](Counter/Counter.csproj)
+and [conformance checks](Conformance/Conformance.csproj) all use the same
+[MSBuild targets](../../src/gtk/AdamE.Oahu.Gtk/buildTransitive/AdamE.Oahu.Gtk.targets).
+[RepositoryApp.targets](RepositoryApp.targets) points to the generator, fixture
+runner and runtime in this checkout. Build on Linux with a matching Arm64 or x64 SDK.
+
+1. Set `OahuGtkProject` to the folder containing `meson.build` and
+   `OahuGtkNamespace` to the generated models' Vala namespace.
+2. Declare the `oahu` string option in [meson.options](Alerts/meson.options).
+   MSBuild passes the directory of two text files. Read them with Meson's
+   `fs.read` as in [meson.build](Alerts/meson.build). Meson tracks changes to
+   the lists and Ninja tracks the individual Vala files.
+3. Compile `models.txt`'s sources, the screen and the live provider into
+   `liboahu-gtk.so`. Build and publish copy this library beside the app.
+4. For previews, reference a [fixture project](Alerts.Previews/Alerts.Previews.csproj)
+   with `OahuPreview="true"` and `ReferenceOutputAssembly="false"`. When
+   `previews.txt` is nonempty, compile those sources with the models, the screen
+   and a native entry point into `oahu-gtk-preview`. Only Debug supplies this
+   list. Neither build nor publish copies the viewer into the app.
+
+The SDK intermediate folder contains `gtk/generated` for Vala and
+`gtk/build` for Meson and Ninja. Set `OahuGtkBuildDirectory` to use a separate
+build directory for a given app and configuration. `dotnet clean` asks Ninja to
+clean its outputs. Use `-p:OahuPreviews=false` to skip capture and remove the
+generated catalogs and viewer from that build. Release still checks the fixtures
+by default and omits preview code from the compiled app.
+
 ## Run the conformance checks
 
-Run these on Linux with the .NET SDK, Vala, a C compiler, the GLib, GIO and
+Run these on Linux with the .NET SDK, Vala, Meson, Ninja, a C compiler, the GLib, GIO and
 JSON-GLib development files, Bash and GNU `timeout`. Native AOT also needs the
 zlib development files. No display server is required.
 
@@ -83,8 +154,7 @@ The refused batch produced the expected fault and left every row unchanged.
 The [counter project](Counter/Counter.csproj) asks the generator for
 `--vala-out` and `--vala-namespace OahuCounter`. Meson builds the window with
 the generated `CounterViewModel.vala` and [GLib runtime](../../src/gtk/OahuGtk).
-The sample places `liboahu-gtk.so` beside the .NET executable. Its Meson targets
-are local to this project until [milestone 51](../../docs/roadmap.md#gnome-on-linux).
+The shared targets place `liboahu-gtk.so` beside the .NET executable.
 
 The [Vala emitter](../../src/build/AdamE.Oahu.Build/Emitters/Vala/ValaEmitter.cs)
 generates one file per screen model and named value type. It maps `Count` to a
