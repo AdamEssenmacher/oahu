@@ -8,7 +8,7 @@ internal sealed class Usage(string message) : Exception(message);
 
 internal sealed record Options(string Command, string? Project, string[] Platforms, string? Framework,
     string Configuration, bool Check, bool NoRestore, string? Id, string Appearance, string? Output, string? Device, bool Shutdown, string? From,
-    string? Why, bool AlignAndroid, bool DryRun)
+    string? Why, bool AlignAndroid, bool DryRun, Dictionary<string, string>? Setup = null)
 {
     private static readonly Dictionary<string, string> Commands = new()
     {
@@ -18,6 +18,7 @@ internal sealed record Options(string Command, string? Project, string[] Platfor
         ["generate"] = "Generate native models for one host. --check checks sources without rewriting them. --no-restore uses existing assets.",
         ["doctor"] = "Check host configuration and prerequisites. Use --platform ios or android before creating an app.",
         ["versions"] = "Show declared and restored OAHU packages, runtimes and native dependencies.",
+        ["init"] = "Plan OAHU integration for one existing host.",
         ["inspect"] = "Read evaluated host settings and existing build outputs.",
     };
 
@@ -31,6 +32,10 @@ internal sealed record Options(string Command, string? Project, string[] Platfor
             return string.Join("\n", Commands.Keys.Where(k => k.StartsWith("preview ", StringComparison.Ordinal)).Select(Help));
         if (!Commands.TryGetValue(command, out var description))
             throw new Usage($"Unknown command '{command}'. Run oahu --help.");
+        if (command == "init")
+            return $"{description}\nUsage: oahu init --platform ios|android [--project <project, solution or folder>] " +
+                "[--framework <tfm>] [--version <OAHU version>] [--contracts <project>] [--shared <project>] " +
+                "[--previews <project>] [--kotlin-package <name>] [--raise-minimum] --dry-run [--json]";
         string usage = command == "preview run" ? "preview run (<id> | --all)" : command;
         bool gallery = command == "preview gallery";
         string output = gallery ? "directory|file.html" : "file.png|directory";
@@ -49,6 +54,7 @@ internal sealed record Options(string Command, string? Project, string[] Platfor
         if (!Commands.ContainsKey(command))
             throw new Usage($"Unknown command '{command}'. Run oahu --help.");
         bool gallery = command == "preview gallery";
+        bool init = command == "init";
         bool run = command == "preview run";
         bool render = gallery || run;
         bool batch = gallery || run && args.TakeWhile(a => a != "--").Contains("--all");
@@ -67,17 +73,18 @@ internal sealed record Options(string Command, string? Project, string[] Platfor
             }
             if (values.ContainsKey(key))
                 throw new Usage($"Repeated option {key}.");
-            if (key == "--json" || (command == "versions" && key is "--check" or "--align-android" or "--dry-run") || (run && key == "--all") ||
+            if (key == "--json" || (init && key is "--raise-minimum" or "--dry-run") || (command == "versions" && key is "--check" or "--align-android" or "--dry-run") || (run && key == "--all") ||
                 (render && key is "--shutdown" or "--no-restore") || (command == "generate" && key is "--check" or "--no-restore"))
                 values.Add(key, "");
-            else if ((command == "versions" && key == "--why") || (gallery && key == "--from") || (render && key is "--appearance" or "--out" or "--device") ||
+            else if ((init && key is "--version" or "--contracts" or "--shared" or "--previews" or "--kotlin-package") ||
+                     (command == "versions" && key == "--why") || (gallery && key == "--from") || (render && key is "--appearance" or "--out" or "--device") ||
                      key is "--project" or "--platform" or "--framework" or "--configuration")
             {
                 if (++i == args.Length || args[i].StartsWith('-') || string.IsNullOrWhiteSpace(args[i]))
                     throw new Usage($"{key} requires a value.");
                 if (key == "--why" && !Regex.IsMatch(args[i], @"\A[A-Za-z0-9_][A-Za-z0-9_.-]*(?::[A-Za-z0-9_][A-Za-z0-9_.-]*)?\z"))
                     throw new Usage("Expected a NuGet package ID or Maven group:artifact.");
-                if (key is not ("--project" or "--out" or "--device" or "--from" or "--why") && !Regex.IsMatch(args[i], @"\A[a-zA-Z0-9_][a-zA-Z0-9_.-]*\z"))
+                if (key is not ("--contracts" or "--shared" or "--previews" or "--version" or "--project" or "--out" or "--device" or "--from" or "--why") && !Regex.IsMatch(args[i], @"\A[a-zA-Z0-9_][a-zA-Z0-9_.-]*\z"))
                     throw new Usage($"Invalid value for {key}: {args[i]}.");
                 values.Add(key, args[i]);
                 if (key == "--platform")
@@ -100,7 +107,11 @@ internal sealed record Options(string Command, string? Project, string[] Platfor
         bool dryRun = values.ContainsKey("--dry-run");
         if (values.Keys.Count(k => k is "--check" or "--why" or "--align-android") > 1)
             throw new Usage("Choose one of --check, --why or --align-android.");
-        if (dryRun && !align)
+        if (init && (platforms.Count != 1 || platforms[0] is not ("ios" or "android")))
+            throw new Usage("Choose one explicit --platform ios or android for init.");
+        if (init && values.ContainsKey("--configuration"))
+            throw new Usage("init configures the selected target for every build configuration.");
+        if (dryRun && !align && !init)
             throw new Usage("--dry-run requires --align-android.");
         if (align && platforms.Any(p => p != "android"))
             throw new Usage("--align-android requires an Android host.");
@@ -126,7 +137,7 @@ internal sealed record Options(string Command, string? Project, string[] Platfor
             values.GetValueOrDefault("--framework"), render ? "Debug" : values.GetValueOrDefault("--configuration", "Debug"),
             values.ContainsKey("--check"), values.ContainsKey("--no-restore"), id, appearance, output,
             values.GetValueOrDefault("--device"), values.ContainsKey("--shutdown"), values.GetValueOrDefault("--from"),
-            values.GetValueOrDefault("--why"), align, dryRun);
+            values.GetValueOrDefault("--why"), align, dryRun, init ? values : null);
     }
 }
 
@@ -170,6 +181,7 @@ internal static class Program
                     case "versions" when options.AlignAndroid: AndroidAlignment.Run(options, report); break;
                     case "versions" when options.Why is not null: DependencyWhy.Run(options, report); break;
                     case "versions": Versions.Run(options, report); break;
+                    case "init": Initialization.Run(options, report); break;
                     case "inspect": Inspection.Run(options, report); break;
                     case "doctor": Doctor.Run(options, report); break;
                     case "generate": Generation.Run(options, report); break;
