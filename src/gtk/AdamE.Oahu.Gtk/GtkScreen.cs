@@ -21,7 +21,11 @@ internal sealed unsafe partial class GtkScreen : IOahuScreenProvider<GtkScreen>,
     {
         internal nint Context;
         internal delegate* unmanaged<nint, int, void> Subscribe;
-        internal delegate* unmanaged<nint, int, void> Run;
+        internal delegate* unmanaged<nint, int, void> Unsubscribe;
+        internal delegate* unmanaged<nint, int, byte*, int, void> Run;
+        internal delegate* unmanaged<nint, int, long, byte*, int, int> RunAwaited;
+        internal delegate* unmanaged<nint, long, void> Cancel;
+        internal delegate* unmanaged<nint, byte*, void> Fault;
         internal delegate* unmanaged<nint, void> Close;
     }
 
@@ -31,10 +35,13 @@ internal sealed unsafe partial class GtkScreen : IOahuScreenProvider<GtkScreen>,
     private static partial int Lookup(string contract, out Provider provider);
 
     [LibraryImport(Library, EntryPoint = "oahu_gtk_model_attach")]
-    private static partial void Attach(nint model, in Port port);
+    private static partial int Attach(nint model, in Port port);
 
     [LibraryImport(Library, EntryPoint = "oahu_gtk_model_deliver")]
-    private static partial int Deliver(nint model, int stream, byte* message, int length);
+    private static partial void Deliver(nint model, int stream, byte* message, int length);
+
+    [LibraryImport(Library, EntryPoint = "oahu_gtk_model_complete")]
+    private static partial void CompleteCall(nint model, long call);
 
     [LibraryImport(Library, EntryPoint = "oahu_gtk_release")]
     private static partial void Release(nint model);
@@ -52,7 +59,7 @@ internal sealed unsafe partial class GtkScreen : IOahuScreenProvider<GtkScreen>,
         _exporter = exporter;
         if (Lookup(exporter.ContractName, out _provider) == 0)
             throw new InvalidOperationException($"No GTK screen provider for {exporter.ContractName}.");
-        if (_provider.Version != 1 || _provider.Create == null || _provider.Show == null)
+        if (_provider.Version != 2 || _provider.Create == null || _provider.Show == null)
             throw new InvalidOperationException($"Incompatible GTK screen provider for {exporter.ContractName}.");
     }
 
@@ -79,11 +86,14 @@ internal sealed unsafe partial class GtkScreen : IOahuScreenProvider<GtkScreen>,
             {
                 Context = GCHandle.ToIntPtr(_handle),
                 Subscribe = &Subscribe,
+                Unsubscribe = &Unsubscribe,
                 Run = &Run,
+                RunAwaited = &RunAwaited,
+                Cancel = &Cancel,
+                Fault = &Fault,
                 Close = &Close
             };
-            Attach(_model, in port);
-            if (_provider.Show(_model) == 0)
+            if (Attach(_model, in port) == 0 || _provider.Show(_model) == 0)
                 throw new InvalidOperationException($"Could not open the GTK window for {exporter.ContractName}.");
             return this;
         }
@@ -112,11 +122,10 @@ internal sealed unsafe partial class GtkScreen : IOahuScreenProvider<GtkScreen>,
     public void Receive(int stream, ReadOnlySpan<byte> message)
     {
         fixed (byte* data = message)
-            if (Deliver(_model, stream, data, message.Length) == 0)
-                _exporter.ReportFault("Invalid GTK state message.");
+            Deliver(_model, stream, data, message.Length);
     }
 
-    public void Complete(long call) => _exporter.ReportFault("Unexpected GTK call completion.");
+    public void Complete(long call) => CompleteCall(_model, call);
 
     private static GtkScreen Screen(nint context) => (GtkScreen)GCHandle.FromIntPtr(context).Target!;
 
@@ -124,7 +133,22 @@ internal sealed unsafe partial class GtkScreen : IOahuScreenProvider<GtkScreen>,
     private static void Subscribe(nint context, int stream) => Screen(context)._exporter.Subscribe(stream);
 
     [UnmanagedCallersOnly]
-    private static void Run(nint context, int member) => Screen(context)._exporter.Run(member, []);
+    private static void Unsubscribe(nint context, int stream) => Screen(context)._exporter.Unsubscribe(stream);
+
+    [UnmanagedCallersOnly]
+    private static void Run(nint context, int member, byte* data, int size) =>
+        Screen(context)._exporter.Run(member, new ReadOnlySpan<byte>(data, size));
+
+    [UnmanagedCallersOnly]
+    private static int RunAwaited(nint context, int member, long call, byte* data, int size) =>
+        Screen(context)._exporter.RunAwaited(member, call, new ReadOnlySpan<byte>(data, size)) ? 1 : 0;
+
+    [UnmanagedCallersOnly]
+    private static void Cancel(nint context, long call) => Screen(context)._exporter.Cancel(call);
+
+    [UnmanagedCallersOnly]
+    private static void Fault(nint context, byte* reason) =>
+        Screen(context)._exporter.ReportFault(Marshal.PtrToStringUTF8((nint)reason) ?? "Invalid GTK message.");
 
     [UnmanagedCallersOnly]
     private static void Close(nint context)

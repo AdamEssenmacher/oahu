@@ -100,7 +100,7 @@ on their own branches.
 
 The experimental `AdamE.Oahu.Gtk` host runs the [Oahu loop](loop.md#for-hosts) on GLib.
 Oahu generates typed GObject models in Vala. The counter uses GTK 4 and libadwaita.
-The native runtime uses GLib and GObject so the screen can choose its own widgets.
+The native runtime uses GLib, GObject and GIO so the screen can choose its own widgets.
 
 - [x] **48. GLib event loop.** Run on the Linux main thread. Queue posts from the UI
   thread and workers in order, resume C# on the UI thread after `await` and finish
@@ -119,10 +119,17 @@ The native runtime uses GLib and GObject so the screen can choose its own widget
   captures at 41 and 42. The tests also covered all 27 integer wire vectors, a
   failed open and retry, repeated disposal and exit with a window still open.
 
-- [ ] **50. Contracts and conformance.** Pass the shared [wire vectors](../tests/conformance/wire-format)
+- [x] **50. Contracts and conformance.** Pass the shared [wire vectors](../tests/conformance/wire-format)
   and [sessions](../tests/conformance/sessions). Cover edits, events, awaited calls,
   cancellation and nested values. Publish a valid keyed batch in one update and reject
   invalid batches without changing rows or notifying observers.
+
+  The [GTK conformance checks](../tests/gtk/README.md#run-the-conformance-checks)
+  passed all 562 vectors and both recorded sessions on Fedora 45 Arm64. The live
+  exporter passed in Debug and Native AOT, including cancellation by the screen
+  and cancellation on close. The model exposes keyed rows as a `GListModel` and
+  commits each validated batch with one `GListStore.splice`.
+
 - [ ] **51. Build and preview.** Run Vala generation, Meson and Ninja from `dotnet build`
   and `dotnet publish`. Check incremental builds and open a native preview from a
   [C# fixture](previews.md) without starting .NET.

@@ -46,6 +46,38 @@ Debug and Native AOT passed in the Fedora 45 Arm64 VM on GNOME 51 Wayland with
 GTK 4.24.2, libadwaita 1.10.0, GLib 2.90.1, Vala 0.56.19, Meson 1.12.1 and
 .NET SDK 11.0.101. Both configurations passed the [integer vectors](Counter/integers.vala).
 
+## Run the conformance checks
+
+Run these on Linux with the .NET SDK, Vala, a C compiler, the GLib, GIO and
+JSON-GLib development files, Bash and GNU `timeout`. Native AOT also needs the
+zlib development files. No display server is required.
+
+```sh
+bash tests/gtk/conformance.sh Debug
+bash tests/gtk/conformance.sh Release
+```
+
+The [script](conformance.sh) builds the [shared contract examples](../conformance/contract-model)
+and the [session contract](../conformance/sessions/Contract.cs) with the repository
+generator. It compiles the generated Vala with warnings treated as errors and
+runs three checks.
+
+1. The [wire tests](Conformance/vectors.vala) use JSON-GLib to interpret the
+   [shared vectors](../conformance/wire-format). They compare encoded bytes,
+   decoded values, floating-point bit patterns and exact error reasons.
+2. The [session player](Conformance/sessions.vala) attaches a recording port to
+   the generated model. It checks the contract hash, stream order, calls inside
+   deliveries, arguments, state, events, rows and unsubscribe order. It also
+   tests malformed batches, generated recursive codecs and bounded event delivery.
+3. A [native screen](Conformance/screens.vala) runs against a [live C# exporter](Conformance/Program.cs)
+   on the GLib loop. It checks edit settlement, events, a reported failure,
+   synchronous and deferred completion, explicit cancellation and close during
+   a pending call.
+
+Both configurations passed on Fedora 45 Arm64 with the toolchain above. The
+wire checks covered all 562 vectors. The two recordings ran 48 and 10 steps.
+The refused batch produced the expected fault and left every row unchanged.
+
 ## Model generation
 
 The [counter project](Counter/Counter.csproj) asks the generator for
@@ -55,11 +87,32 @@ The sample places `liboahu-gtk.so` beside the .NET executable. Its Meson targets
 are local to this project until [milestone 51](../../docs/roadmap.md#gnome-on-linux).
 
 The [Vala emitter](../../src/build/AdamE.Oahu.Build/Emitters/Vala/ValaEmitter.cs)
-currently accepts non-null integer state and parameterless synchronous void methods.
-It maps `Count` to a GObject property named `count`, and `Increment()` to
-`increment ()`. Generated names use snake case. A namespace has dot-separated
+generates one file per screen model and named value type. It maps `Count` to a
+GObject property named `count` and `Increment()` to `increment ()`. Methods named
+`Get` or `Set` become `call_get` or `call_set` to avoid GObject's accessors.
+Generated members use snake case. A namespace has dot-separated
 parts starting with an uppercase ASCII letter, followed by ASCII letters, digits
 or underscores. The names `GLib`, `Gtk`, `Adw` and `OahuGtk` are reserved.
+
+| C# contract | Generated Vala API |
+| --- | --- |
+| State or editable | A readable GObject property. For an editable, call `edit_title (text)` and read the value the exporter settles. |
+| Events | Call `notices.collect (handler)`. The first collector receives the last 64 queued events in order. Unit events pass `true`. |
+| Keyed list | A stable `GLib.ListModel`. The [batch reader](../../src/gtk/OahuGtk/rows.vala) stages changes and checks keys, indexes and the end of the message before one splice. |
+| Method returning `Task` | Call `load (query)` or `load_awaited (query)`. The latter returns zero on synchronous completion. For a pending call, listen for `completed (id)` and use `cancel_call (id)` to request cancellation. |
+| Records, unions and enums | Typed classes, subclasses such as `NoticeSaved`, and Vala enums. Each named type has a reader and writer. |
+| Lists and nullable values | `GLib.GenericArray<T>` with boxed scalars. A nullable scalar state uses `OahuGtk.Box<T>?` because a GObject property needs a registered type. |
+
+The [codec](../../src/gtk/OahuGtk/wire.vala) keeps the wire units for time values.
+Instants are milliseconds since the Unix epoch, days count from that epoch,
+and durations and times of day use 100 ns ticks. Colors use `0xRRGGBBAA` with
+straight alpha. Binary values use `GLib.Bytes`. Vala strings end at NUL, so the
+reader replaces each embedded U+0000 with U+FFFD as the [wire format](../../docs/wire-format.md#strings)
+specifies for C strings.
+
+Rebuild the native library with the matching host. The expanded callback table
+requires version 2 of the GTK provider ABI. A version 1 provider fails before
+the host creates a model.
 
 The [screen provider](Counter/screens.vala) supplies the generated contract hash.
 The core checks it before creating the native model. Each

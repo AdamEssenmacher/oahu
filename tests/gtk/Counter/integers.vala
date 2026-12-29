@@ -16,8 +16,17 @@ int main (string[] args) {
         uint8[] bytes = new uint8[hex.length / 2];
         for (int j = 0; j < bytes.length; j++)
             bytes[j] = (uint8) (hex[2 * j].xdigit_value () * 16 + hex[2 * j + 1].xdigit_value ());
-        int result;
-        bool ok = OahuGtk.read_int (bytes, out result);
+        int result = 0;
+        bool ok = false;
+        try {
+            var reader = new OahuGtk.Reader (bytes);
+            result = reader.integer ();
+            reader.finish ();
+            ok = true;
+        } catch (OahuGtk.WireError e) {
+            if (e.message != test.get_string_member ("reason"))
+                error ("Unexpected integer rejection %s", e.message);
+        }
         if (ok != (test.get_string_member ("kind") != "reject") ||
             (ok && result != test.get_int_member ("value")))
             error ("Failed integer vector %s", test.get_string_member ("name"));

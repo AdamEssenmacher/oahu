@@ -1,11 +1,10 @@
 using System.Collections.Immutable;
-using System.Globalization;
 using System.Text;
 using AdamE.Oahu.Analyzers.Model;
 
 namespace AdamE.Oahu.Build.Emitters.Vala;
 
-/// <summary>GObject models for the first GTK screens. Reject unsupported contracts before writing files.</summary>
+/// <summary>GObject models for GTK screens. Reject unsupported contracts before writing files.</summary>
 internal sealed class ValaEmitter : INativeEmitter
 {
     public string Language => NativeLanguage.Vala.Name;
@@ -27,7 +26,7 @@ internal sealed class ValaEmitter : INativeEmitter
         "signal sizeof static string struct switch this throw throws true try typeof unowned var virtual void weak " +
         "while yield attach detach detached deliver observe receive send subscribe request_close contract_name " +
         "contract_hash get_type class_init init finalize dispose notify ref_sink unref bind_property get_property " +
-        "set_property freeze_notify thaw_notify get_data set_data").Split(' ');
+        "set_property freeze_notify thaw_notify get_data set_data cancel_call complete completed fault send_awaited disconnect_events").Split(' ');
 
     public void Emit(EmitContext context)
     {
@@ -35,6 +34,40 @@ internal sealed class ValaEmitter : INativeEmitter
         context.Names.Open(ns, [], ignoreCase: true);
         if (!context.Previews.IsEmpty)
             context.Report("OAHU551", ModelRef.Run, "Vala previews are not supported yet");
+        var types = new Dictionary<string, NamedTypeModel>(StringComparer.Ordinal);
+        // A value type can appear in more than one contract. Emit its codec only once.
+        foreach (var contract in context.Contracts.Contracts)
+        {
+            context.Cancellation.ThrowIfCancellationRequested();
+            foreach (var type in contract.Stamp.Model.Types)
+            {
+                if (types.TryGetValue(type.Name, out var previous) && previous == type)
+                    continue;
+                var origin = new ModelRef(contract, type.Name);
+                if (!context.Names.Declare(ns, type.Name, origin))
+                    continue;
+                types.Add(type.Name, type);
+                var scope = ns + "." + type.Name;
+                context.Names.Open(scope, [.. Reserved, "read_value", "write_value"], ignoreCase: false);
+                foreach (var field in type.Fields)
+                    context.Names.Declare(scope, Snake(field.Name), new ModelRef(contract, type.Name, ImmutableArray.Create(field.Name)));
+                foreach (var member in type.Members)
+                    context.Names.Declare(scope, Snake(member), new ModelRef(contract, type.Name, ImmutableArray.Create(member)));
+                foreach (var item in type.Cases)
+                {
+                    var caseName = type.Name + item.Name;
+                    var caseScope = ns + "." + caseName;
+                    if (!context.Names.Declare(ns, caseName, new ModelRef(contract, type.Name, ImmutableArray.Create(item.Name))))
+                        continue;
+                    context.Names.Open(caseScope, [.. Reserved, "read_value", "write_value"], ignoreCase: false);
+                    foreach (var field in item.Fields)
+                        context.Names.Declare(caseScope, Snake(field.Name), new ModelRef(contract, type.Name, ImmutableArray.Create(item.Name, field.Name)));
+                }
+                context.AddFile(new OutputPath([], type.Name, NativeLanguage.Vala.Extension), origin,
+                    new ValaSource(ns, contract.Stamp.Model).Value(type));
+            }
+        }
+
         foreach (var contract in context.Contracts.Contracts)
         {
             context.Cancellation.ThrowIfCancellationRequested();
@@ -42,13 +75,6 @@ internal sealed class ValaEmitter : INativeEmitter
             var origin = new ModelRef(contract);
             if (!context.Names.Declare(ns, model.NativeName, origin))
                 continue;
-            if (model.Streams.Any(s => s.Kind != StreamKind.State || s.Type is not { Kind: ValueKind.Int, IsNullable: false }) ||
-                model.Members.Any(m => m.Kind != MemberKind.Method || m.Value is not null || m.ReturnsTask))
-            {
-                context.Report("OAHU551", origin, "Vala currently supports only non-null int states and parameterless void methods");
-                continue;
-            }
-
             var scope = ns + "." + model.NativeName;
             context.Names.Open(scope, Reserved, ignoreCase: false);
             bool valid = true;
@@ -57,17 +83,31 @@ internal sealed class ValaEmitter : INativeEmitter
                 var member = new ModelRef(contract, Members: ImmutableArray.Create(stream.Name));
                 var property = Snake(stream.Name);
                 valid &= context.Names.Declare(scope, property, member);
+                // Vala generates accessors in the same C namespace as methods.
                 valid &= context.Names.Declare(scope, "get_" + property, member, $"the getter for {stream.Name}");
                 valid &= context.Names.Declare(scope, "set_" + property, member, $"the setter for {stream.Name}");
             }
             foreach (var method in model.Members)
-                valid &= context.Names.Declare(scope, Snake(method.Name), new ModelRef(contract, Members: ImmutableArray.Create(method.Name)));
+            {
+                var member = new ModelRef(contract, Members: ImmutableArray.Create(method.Name));
+                var name = MethodName(method);
+                valid &= context.Names.Declare(scope, name, member);
+                if (method.Value is not null || method.EditedStream is not null)
+                    valid &= context.Names.Declare(scope, "encode_" + name, member);
+                if (method.ReturnsTask)
+                    valid &= context.Names.Declare(scope, name + "_awaited", member);
+            }
             if (valid)
-                context.AddFile(new OutputPath([], model.NativeName, NativeLanguage.Vala.Extension), origin, Source(model, ns));
+                context.AddFile(new OutputPath([], model.NativeName, NativeLanguage.Vala.Extension), origin,
+                    new ValaSource(ns, model).Screen());
         }
     }
 
-    private static string Snake(string name)
+    internal static string MethodName(MemberModel method) => method.Kind == MemberKind.Edit
+        ? "edit_" + Snake(method.Name)
+        : Snake(method.Name) switch { "set" => "call_set", "get" => "call_get", var name => name };
+
+    internal static string Snake(string name)
     {
         var result = new StringBuilder();
         for (int i = 0; i < name.Length; i++)
@@ -78,41 +118,5 @@ internal sealed class ValaEmitter : INativeEmitter
             result.Append(char.ToLowerInvariant(name[i]));
         }
         return result.ToString();
-    }
-
-    private static string Source(ContractModel model, string ns)
-    {
-        var text = new StringBuilder();
-        void Line(string line) => text.Append(line).Append('\n');
-        static string Number(int number) => number.ToString(CultureInfo.InvariantCulture);
-
-        Line("// Generated by AdamE.Oahu.Build. Do not edit.");
-        Line($"namespace {ns} {{");
-        Line($"    public class {model.NativeName} : OahuGtk.Model {{");
-        Line($"        public const string CONTRACT_NAME = \"{model.NativeName}\";");
-        Line($"        public const uint64 CONTRACT_HASH = 0x{model.Hash.ToString("x16", CultureInfo.InvariantCulture)}ULL;");
-        foreach (var stream in model.Streams)
-            Line($"        public int {Snake(stream.Name)} {{ get; private set; }}");
-        foreach (var method in model.Members)
-            Line($"        public void {Snake(method.Name)} () {{ send ({Number(method.Number)}); }}");
-        Line("        protected override void subscribe () {");
-        foreach (var stream in model.Streams)
-            Line($"            observe ({Number(stream.Number)});");
-        Line("        }");
-        Line("        protected override bool receive (int stream, uint8[] message) {");
-        if (!model.Streams.IsEmpty)
-        {
-            Line("            int value;");
-            Line("            if (!OahuGtk.read_int (message, out value)) return false;");
-            Line("            switch (stream) {");
-            foreach (var stream in model.Streams)
-                Line($"            case {Number(stream.Number)}: this.{Snake(stream.Name)} = value; return true;");
-            Line("            }");
-        }
-        Line("            return false;");
-        Line("        }");
-        Line("    }");
-        Line("}");
-        return text.ToString();
     }
 }

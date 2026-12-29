@@ -47,22 +47,40 @@ public sealed class NativeToolValaTests : IDisposable
         Assert.Contains("public int count { get; private set; }", source, StringComparison.Ordinal);
         Assert.Contains("public int total_count { get; private set; }", source, StringComparison.Ordinal);
         Assert.Contains("observe (1);", source, StringComparison.Ordinal);
-        Assert.Contains("void add () { send (0); }", source, StringComparison.Ordinal);
-        Assert.Contains("void clear () { send (1); }", source, StringComparison.Ordinal);
+        Assert.Contains("send (0);", source, StringComparison.Ordinal);
+        Assert.Contains("send (1);", source, StringComparison.Ordinal);
         Assert.Equal((0, ""), Generate(assembly, "App.Tally", "--check"));
         Assert.Equal(1, Generate(assembly, "App.Other", "--check").Exit);
         Assert.Equal(source, File.ReadAllText(path));
     }
 
+    [Fact]
+    public void Generates_streams_and_members_in_declaration_order()
+    {
+        var assembly = Contract("""
+            IOahuState<int?> Limit { get; }
+            IOahuEditable<string> Title { get; }
+            IOahuEvents<OahuUnit> Pings { get; }
+            System.Threading.Tasks.Task Save(int value);
+            """);
+        Assert.Equal((0, ""), Generate(assembly, "App"));
+        var source = File.ReadAllText(Path.Combine(Output, "TallyViewModel.vala"));
+        Assert.Contains("OahuGtk.Box<int?>? limit", source, StringComparison.Ordinal);
+        Assert.Contains("void edit_title (string arg)", source, StringComparison.Ordinal);
+        Assert.Contains("send (0, w.data)", source, StringComparison.Ordinal);
+        Assert.Contains("observe (2, false)", source, StringComparison.Ordinal);
+        Assert.Contains("int64 save_awaited (int arg)", source, StringComparison.Ordinal);
+        Assert.Contains("send_awaited (1, w.data)", source, StringComparison.Ordinal);
+    }
+
     [Theory]
-    [InlineData("IOahuState<string> Count { get; }", "App", "OAHU551")]
-    [InlineData("IOahuState<int?> Count { get; }", "App", "OAHU551")]
-    [InlineData("IOahuEditable<int> Count { get; }", "App", "OAHU551")]
-    [InlineData("void Add(int amount);", "App", "OAHU551")]
-    [InlineData("System.Threading.Tasks.Task Save();", "App", "OAHU551")]
     [InlineData("void Notify();", "App", "OAHU230")]
     [InlineData("void RequestClose();", "App", "OAHU230")]
     [InlineData("IOahuState<int> Count { get; } void GetCount();", "App", "OAHU231")]
+    [InlineData("void CancelCall();", "App", "OAHU230")]
+    [InlineData("void Save(int value); void EncodeSave();", "App", "OAHU231")]
+    [InlineData("IOahuEditable<int> Count { get; } void EditCount();", "App", "OAHU231")]
+    [InlineData("System.Threading.Tasks.Task Load(); void LoadAwaited();", "App", "OAHU231")]
     [InlineData("void Add();", "App..Bad", "OAHU550")]
     [InlineData("void Add();", "App.Bad-Name", "OAHU550")]
     public void A_refused_run_names_the_problem_and_writes_nothing(string body, string ns, string diagnostic)

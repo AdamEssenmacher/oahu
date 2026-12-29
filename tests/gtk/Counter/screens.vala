@@ -43,7 +43,7 @@ namespace OahuCounter {
         provider = OahuGtk.Provider ();
         if (name != CounterViewModel.CONTRACT_NAME)
             return false;
-        provider.version = 1;
+        provider.version = 2;
         provider.hash = CounterViewModel.CONTRACT_HASH ^ (stale ? 1 : 0);
         provider.create = create;
         provider.show = show;
