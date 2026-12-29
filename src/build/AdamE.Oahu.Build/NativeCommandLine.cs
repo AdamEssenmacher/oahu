@@ -73,8 +73,9 @@ internal static class NativeCommandLine
     /// <summary>Reads the arguments, resolving relative paths against the folder given.</summary>
     /// <param name="arguments">The arguments, as <c>Main</c> takes them.</param>
     /// <param name="currentFolder">The absolute path of the current folder.</param>
+    /// <param name="defaultSwiftModule">The CLI convention when only a Swift folder is given. MSBuild requires an explicit name.</param>
     /// <returns>The request, or null and the diagnostics that say why there is none.</returns>
-    internal static (PipelineRequest? Request, ImmutableArray<NativeDiagnostic> Errors) Read(IReadOnlyList<string> arguments, string currentFolder)
+    internal static (PipelineRequest? Request, ImmutableArray<NativeDiagnostic> Errors) Read(IReadOnlyList<string> arguments, string currentFolder, string? defaultSwiftModule = null)
     {
         var errors = ImmutableArray.CreateBuilder<NativeDiagnostic>();
         var expanded = new List<string>();
@@ -154,6 +155,9 @@ internal static class NativeCommandLine
 
         if (assemblies.Count == 0 && references.Count == 0)
             errors.Add(Error($"no {Assembly} or {Reference} is given: a run reads at least one assembly. Usage: {Usage}"));
+
+        if (defaultSwiftModule is not null && seen.Contains("--swift-out") && seen.Add("--swift-module"))
+            single.Add("--swift-module", defaultSwiftModule);
 
         var languages = ImmutableArray.CreateBuilder<LanguageRequest>();
         foreach (var (language, outOption, nameOption, option) in Languages)

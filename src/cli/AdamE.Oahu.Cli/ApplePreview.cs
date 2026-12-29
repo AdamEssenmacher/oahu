@@ -5,10 +5,15 @@ namespace AdamE.Oahu.Cli;
 
 internal static partial class PreviewRun
 {
-    static partial void RegisterApple(Dictionary<string, Renderer> renderers, List<Action> cleanup) =>
-        renderers.Add("ios", new("_OahuSwiftSettings;_OahuSwiftRuntimeWrapper", request => RenderApple(request, cleanup)));
+    static partial void RegisterApple(Dictionary<string, Renderer> renderers, List<Action> cleanup)
+    {
+        var session = new PreviewSimulator(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            "Library", "Application Support", "AdamE.Oahu", "PreviewSimulators"));
+        cleanup.Add(session.Dispose);
+        renderers.Add("ios", new("_OahuSwiftSettings;_OahuSwiftRuntimeWrapper", request => RenderApple(request, session)));
+    }
 
-    private static object RenderApple(PreviewRequest request, List<Action> cleanup)
+    private static object RenderApple(PreviewRequest request, PreviewSimulator session)
     {
         if (!OperatingSystem.IsMacOS())
             throw new InvalidOperationException("SwiftUI rendering requires macOS with Xcode and an iOS simulator.");
@@ -38,58 +43,12 @@ internal static partial class PreviewRun
             dark = request.Options.Appearance == "dark"
         }));
         request.Write("Tests/OahuPreviewRun/Render.swift", SwiftTest(module, request.Fixture.Model, json));
-        var device = SelectSimulator(request, minimum);
-        if (request.Options.Shutdown && !device.Booted)
-            cleanup.Add(() => request.Execute(work, "xcrun", "simctl", "shutdown", device.Udid));
-        request.Execute(work, "xcrun", "simctl", "bootstatus", device.Udid, "-b");
+        var device = session.Prepare(request.Options.Device, minimum, request.Options.Shutdown,
+            args => request.Execute(work, "xcrun", ["simctl", .. args]));
         request.Execute(work, "xcrun", "xcodebuild", "test", "-scheme", "OahuPreviewRun-Package",
             "-destination", $"platform=iOS Simulator,id={device.Udid}", "-derivedDataPath",
             Path.Combine(work, "DerivedData"), "-parallel-testing-enabled", "NO", "-only-testing:OahuPreviewRun");
         return device;
-    }
-
-    private sealed record Simulator(string Name, string Udid, string Runtime, bool Created, bool Booted);
-
-    private static Simulator SelectSimulator(PreviewRequest request, Version minimum)
-    {
-        const string name = "OAHU Preview";
-        string? requested = request.Options.Device;
-        using var doc = JsonDocument.Parse(request.Execute(request.Work, "xcrun", "simctl", "list", "-j", "devices", "runtimes"));
-        var runtimes = doc.RootElement.GetProperty("runtimes").EnumerateArray()
-            .Where(r => r.GetProperty("platform").GetString() == "iOS" && r.GetProperty("isAvailable").GetBoolean())
-            .Select(r => (Id: r.GetProperty("identifier").GetString()!, Version: Version.Parse(r.GetProperty("version").GetString()!), Runtime: r))
-            .Where(r => r.Version >= minimum).OrderByDescending(r => r.Version).ToArray();
-        var devices = doc.RootElement.GetProperty("devices");
-        var matches = new List<Simulator>();
-        foreach (var runtime in runtimes)
-        {
-            if (!devices.TryGetProperty(runtime.Id, out var group))
-                continue;
-            foreach (var device in group.EnumerateArray())
-            {
-                var udid = device.GetProperty("udid").GetString()!;
-                var title = device.GetProperty("name").GetString()!;
-                if (device.GetProperty("isAvailable").GetBoolean() &&
-                    (title == (requested ?? name) || udid.Equals(requested, StringComparison.OrdinalIgnoreCase)))
-                    matches.Add(new(title, udid, runtime.Id, false, device.GetProperty("state").GetString() == "Booted"));
-            }
-        }
-        if (requested is not null && matches.Count != 1)
-            throw new InvalidOperationException($"Expected one available iOS {minimum}+ simulator matching '{requested}'. Choose a UDID from xcrun simctl list devices available.");
-        if (matches.Count > 0)
-            return matches[0];
-
-        foreach (var runtime in runtimes)
-        {
-            var types = runtime.Runtime.GetProperty("supportedDeviceTypes").EnumerateArray();
-            foreach (var type in types.Where(t => t.GetProperty("productFamily").GetString() == "iPhone"))
-            {
-                var id = request.Execute(request.Work, "xcrun", "simctl", "create", name,
-                    type.GetProperty("identifier").GetString()!, runtime.Id).Trim();
-                return new(name, id, runtime.Id, true, false);
-            }
-        }
-        throw new InvalidOperationException($"Install an iOS {minimum}+ simulator runtime in Xcode.");
     }
 
     // @testable is required for the app's internal SwiftUI screen and generated catalog.
