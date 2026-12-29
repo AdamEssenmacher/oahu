@@ -175,6 +175,24 @@ def native(root, args):
     if args.render and len(targets) > 1:
         cli(app, "preview", "run", "CounterViewModel.Incremented", "--out", "both.png", exit_code=2)
         assert not (app / "both.png").exists()
+    # Adopt a stock application without touching its entry point or existing resources.
+    for platform in args.native:
+        name = "Existing." + ("iOS" if platform == "ios" else "Android")
+        run(app, "dotnet", "new", platform, "-n", name, "--no-update-check")
+        folder = app / name
+        sources = {f: f.read_bytes() for f in folder.glob("*.cs")}
+        init = ("init", "--platform", platform, "--project", name, "--contracts", "MyApp.Contracts",
+                "--shared", "MyApp.Shared", "--previews", "MyApp.Previews", "--raise-minimum",
+                "--agent-instructions")
+        plan = cli(app, *init, "--dry-run")["data"]["init"]
+        assert not (folder / ".oahu").exists()
+        assert cli(app, *init)["data"]["init"]["changes"] == plan["changes"]
+        assert all(f.read_bytes() == content for f, content in sources.items())
+        assert not cli(folder, "init", "--platform", platform)["data"]["init"]["changes"]
+        cli(folder, "generate")
+        assert cli(folder, "generate", "--check", "--no-restore")["data"]["generation"]["current"]
+        assert len(cli(folder, "preview", "list")["data"]["previews"]) == 2
+        print("PASS existing app", platform, flush=True)
     props = app / "Directory.Build.props"
     saved_props = props.stat()
     os.utime(props, (saved_props.st_atime, saved_props.st_mtime + 3600))

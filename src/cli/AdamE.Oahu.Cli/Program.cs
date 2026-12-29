@@ -35,7 +35,7 @@ internal sealed record Options(string Command, string? Project, string[] Platfor
         if (command == "init")
             return $"{description}\nUsage: oahu init --platform ios|android [--project <project, solution or folder>] " +
                 "[--framework <tfm>] [--version <OAHU version>] [--contracts <project>] [--shared <project>] " +
-                "[--previews <project>] [--kotlin-package <name>] [--raise-minimum] [--dry-run] [--json]";
+                "[--previews <project>] [--kotlin-package <name>] [--raise-minimum] [--agent-instructions | --no-agent-instructions] [--dry-run] [--json]";
         string usage = command == "preview run" ? "preview run (<id> | --all)" : command;
         bool gallery = command == "preview gallery";
         string output = gallery ? "directory|file.html" : "file.png|directory";
@@ -73,7 +73,7 @@ internal sealed record Options(string Command, string? Project, string[] Platfor
             }
             if (values.ContainsKey(key))
                 throw new Usage($"Repeated option {key}.");
-            if (key == "--json" || (init && key is "--raise-minimum" or "--dry-run") || (command == "versions" && key is "--check" or "--align-android" or "--dry-run") || (run && key == "--all") ||
+            if (key == "--json" || (init && key is "--raise-minimum" or "--dry-run" or "--agent-instructions" or "--no-agent-instructions") || (command == "versions" && key is "--check" or "--align-android" or "--dry-run") || (run && key == "--all") ||
                 (render && key is "--shutdown" or "--no-restore") || (command == "generate" && key is "--check" or "--no-restore"))
                 values.Add(key, "");
             else if ((init && key is "--version" or "--contracts" or "--shared" or "--previews" or "--kotlin-package") ||
@@ -109,6 +109,8 @@ internal sealed record Options(string Command, string? Project, string[] Platfor
             throw new Usage("Choose one of --check, --why or --align-android.");
         if (init && (platforms.Count != 1 || platforms[0] is not ("ios" or "android")))
             throw new Usage("Choose one explicit --platform ios or android for init.");
+        if (values.ContainsKey("--agent-instructions") && values.ContainsKey("--no-agent-instructions"))
+            throw new Usage("Choose either --agent-instructions or --no-agent-instructions.");
         if (init && values.ContainsKey("--configuration"))
             throw new Usage("init configures the selected target for every build configuration.");
         if (dryRun && !align && !init)

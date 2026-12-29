@@ -2,6 +2,8 @@
 
 From the CLI worktree, run `python3 tests/cli/check.py` with Python 3.9 or later and the .NET 11 SDK. It packs and installs the tool to a temporary path with spaces, uses hand-written projects, checks machine-readable output and exit codes, and exercises missing prerequisites. It also builds a gallery from a saved batch and checks escaping, missing images, malformed manifests and preservation of existing pages. It leaves your local manifest and global tool collection alone.
 
+The suite also runs `initialization.py`. It checks project discovery, dry runs, package pins, native file collisions, safe reruns and opt-in guidance. The native tests adopt stock .NET applications and check generation using the selected workloads.
+
 The suite includes `versions.py` for restore evidence, version checks, dependency paths, Android mappings, Kotlin and Groovy script edits, conflicts and lock warnings. To run just these tests against a built CLI, pass the absolute executable path to `python3 -B tests/cli/versions.py`.
 
 To test real native generation, use the separately packed template nupkg and matching local runtime feed. Set `TEMPLATE` and `FEED` to their absolute paths. Use one or both platform names depending on the installed workloads. Set JAVA_HOME and ANDROID_HOME for Android. Use a Mac with Xcode for iOS.

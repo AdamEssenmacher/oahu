@@ -7,14 +7,14 @@ The optional `AdamE.Oahu.Cli` tool helps you prepare a machine, see how a host i
 Use .NET SDK 11.0.101 or later in the 11.0 series. The tool is packaged independently of the runtime. To build it, run the following from the CLI worktree.
 
 ```sh
-dotnet pack src/cli/AdamE.Oahu.Cli -c Release -o artifacts/cli -p:Version=0.1.0-cli.5
+dotnet pack src/cli/AdamE.Oahu.Cli -c Release -o artifacts/cli -p:Version=0.1.0-cli.6
 CLI_FEED="$PWD/artifacts/cli"
 ```
 
 In the consuming solution, use your existing local tool manifest or create one with `dotnet new tool-manifest`. Set `CLI_FEED` to the absolute path of the directory containing the tool package. If NuGet source mapping restricts `AdamE.Oahu*` to a local feed, put the tool in that feed and use it as `CLI_FEED`.
 
 ```sh
-dotnet tool install AdamE.Oahu.Cli --version 0.1.0-cli.5 --source "$CLI_FEED"
+dotnet tool install AdamE.Oahu.Cli --version 0.1.0-cli.6 --source "$CLI_FEED"
 dotnet tool run oahu -- --help
 ```
 
@@ -35,6 +35,20 @@ For Shop.iOS and Shop.Android the conventions are sibling Shop.Contracts, Shop.S
 Remove `--dry-run` to apply. If the deployment floor is below iOS 17 or Android API 28, review the warning and add `--raise-minimum` to accept that change. The tool preserves the original project contents and appends a framework-specific import. The imported file references the platform and build packages, ordinary project dependencies and Debug-only preview inputs. With central package management, missing pins go into the existing Directory.Packages.props. Resolve conflicting application-owned pins before proceeding.
 
 Commit the project, any central package changes and `.oahu/<project>/<platform>/` beside the project. The folder contains setup.json and generated Oahu.props. Rerun the same command after changing inputs. The CLI checks for local edits to its generated settings before writing. OAHUCLI038 identifies conflicting or unreadable setup files. Restore and build separately after review.
+
+See [SwiftUI integration](cli-init-ios.md) and [Compose integration](cli-init-android.md) for platform setup and first-screen instructions. The CLI leaves entry points and screen implementations in your hands. Android alignment is a separate explicit operation after restore.
+
+### Optional coding agent guidance
+
+```sh
+dotnet tool run oahu init --project Shop.iOS --platform ios --agent-instructions --dry-run
+dotnet tool run oahu init --project Shop.iOS --platform ios --agent-instructions
+dotnet tool run oahu init --project Shop.iOS --platform ios --no-agent-instructions
+```
+
+Opt in to generate a project-specific AGENTS.md beside setup.json. The guide covers the selected framework, native module, references, screen conventions, generation and verification commands. The CLI adds a marked link to the existing root AGENTS.md and CLAUDE.md files. A CLAUDE.md importing @AGENTS.md already receives the link through that import. If neither exists, the tool creates AGENTS.md. The root is the nearest ancestor containing .git, falling back to the project directory.
+
+Setup remembers the choice. Use `--no-agent-instructions` to remove managed guidance and its links. Keep your own guidance outside the generated file. The tool refuses unrecognized files at the guide path and changes to managed guide content. Review the dry run before applying changes to a shared repository.
 
 ## Check the machine or host
 

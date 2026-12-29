@@ -10,12 +10,13 @@ namespace AdamE.Oahu.Cli;
 
 internal sealed record SetupState(int SchemaVersion, string Platform, string Framework, string Version,
     string? Contracts, string? Shared, string? Previews, string? KotlinPackage, bool RaiseMinimum,
-    string? PropsHash = null, string? Scaffold = null);
+    string? PropsHash = null, string? Scaffold = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GuideSettings? Guide = null);
 
 internal sealed record SetupChange(string Path, [property: JsonIgnore] byte[]? Original,
-    [property: JsonIgnore] byte[] Content, bool Executable)
+    [property: JsonIgnore] byte[]? Content, bool Executable)
 {
-    public string Change => Original is null ? "create" : "update";
+    public string Change => Content is null ? "remove" : Original is null ? "create" : "update";
 }
 
 internal sealed partial class Initialization(Host host, Options options)
@@ -100,7 +101,7 @@ internal sealed partial class Initialization(Host host, Options options)
         if (host.Platform != "android" && package is not null)
             throw new Usage("--kotlin-package applies only to Android.");
         var state = new SetupState(1, host.Platform, host.Framework, version.ToNormalizedString(),
-            contracts, shared, previews, package, below, Scaffold: previous?.Scaffold);
+            contracts, shared, previews, package, below, Scaffold: previous?.Scaffold, Guide: previous?.Guide);
 
         var packages = new Dictionary<string, string>
         {
