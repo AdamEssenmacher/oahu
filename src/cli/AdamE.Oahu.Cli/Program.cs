@@ -7,10 +7,11 @@ namespace AdamE.Oahu.Cli;
 internal sealed class Usage(string message) : Exception(message);
 
 internal sealed record Options(string Command, string? Project, string? Platform, string? Framework,
-    string Configuration, bool Check, bool NoRestore)
+    string Configuration, bool Check, bool NoRestore, string? Id, string Appearance, string? Output, string? Device, bool Shutdown)
 {
     private static readonly Dictionary<string, string> Commands = new()
     {
+        ["preview run"] = "Render a Debug fixture to PNG. Select one host for --out.",
         ["preview list"] = "List captured preview fixtures and their generated catalogs.",
         ["generate"] = "Generate native models for one host. --check checks sources without rewriting them. --no-restore uses existing assets.",
         ["doctor"] = "Check host configuration and prerequisites. Use --platform ios or android before creating an app.",
@@ -27,8 +28,10 @@ internal sealed record Options(string Command, string? Project, string? Platform
             return string.Join("\n", Commands.Keys.Where(k => k.StartsWith("preview ", StringComparison.Ordinal)).Select(Help));
         if (!Commands.TryGetValue(command, out var description))
             throw new Usage($"Unknown command '{command}'. Run oahu --help.");
-        return $"{description}\nUsage: oahu {command} [--project <project, solution or folder>] " +
+        string usage = command == "preview run" ? "preview run <id>" : command;
+        return $"{description}\nUsage: oahu {usage} [--project <project, solution or folder>] " +
             "[--platform <platform>] [--framework <tfm>] [--configuration <name>] [--json]" +
+            (command == "preview run" ? " [--out <file.png>] [--appearance light|dark] [--device <name or UDID>] [--shutdown] [--no-restore]" : "") +
             (command == "generate" ? " [--check] [--no-restore]" : "");
     }
 
@@ -37,28 +40,47 @@ internal sealed record Options(string Command, string? Project, string? Platform
         var command = args[0];
         if (!Commands.ContainsKey(command))
             throw new Usage($"Unknown command '{command}'. Run oahu --help.");
+        bool render = command == "preview run";
+        string? id = null;
         var values = new Dictionary<string, string>();
         for (int i = 1; i < args.Length; i++)
         {
             var key = args[i];
+            if (render && id is null && (!key.StartsWith('-') || key == "--"))
+            {
+                if (key == "--" && ++i == args.Length)
+                    throw new Usage("Expected a preview ID after --.");
+                id = args[i];
+                continue;
+            }
             if (values.ContainsKey(key))
                 throw new Usage($"Repeated option {key}.");
-            if (key == "--json" || (command == "generate" && key is "--check" or "--no-restore"))
+            if (key == "--json" || (render && key is "--shutdown" or "--no-restore") || (command == "generate" && key is "--check" or "--no-restore"))
                 values.Add(key, "");
-            else if (key is "--project" or "--platform" or "--framework" or "--configuration")
+            else if ((render && key is "--appearance" or "--out" or "--device") || key is "--project" or "--platform" or "--framework" or "--configuration")
             {
                 if (++i == args.Length || args[i].StartsWith('-') || string.IsNullOrWhiteSpace(args[i]))
                     throw new Usage($"{key} requires a value.");
-                if (key != "--project" && !Regex.IsMatch(args[i], @"\A[a-zA-Z0-9_][a-zA-Z0-9_.-]*\z"))
+                if (key is not ("--project" or "--out" or "--device") && !Regex.IsMatch(args[i], @"\A[a-zA-Z0-9_][a-zA-Z0-9_.-]*\z"))
                     throw new Usage($"Invalid value for {key}: {args[i]}.");
                 values.Add(key, args[i]);
             }
             else
                 throw new Usage($"Unexpected argument '{key}'. Run oahu {command} --help.");
         }
+        if (render && string.IsNullOrWhiteSpace(id))
+            throw new Usage("Supply a fixture ID from oahu preview list.");
+        var appearance = values.GetValueOrDefault("--appearance", "light");
+        if (appearance is not ("dark" or "light"))
+            throw new Usage("Choose --appearance light or dark.");
+        if (render && !values.GetValueOrDefault("--configuration", "Debug").Equals("Debug", StringComparison.OrdinalIgnoreCase))
+            throw new Usage("Native preview catalogs require Debug.");
+        if (values.TryGetValue("--out", out var output) && !output.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+            throw new Usage("--out requires a PNG path.");
         return new(command, values.GetValueOrDefault("--project"), values.GetValueOrDefault("--platform")?.ToLowerInvariant(),
-            values.GetValueOrDefault("--framework"), values.GetValueOrDefault("--configuration", "Debug"),
-            values.ContainsKey("--check"), values.ContainsKey("--no-restore"));
+            values.GetValueOrDefault("--framework"), render ? "Debug" : values.GetValueOrDefault("--configuration", "Debug"),
+            values.ContainsKey("--check"), values.ContainsKey("--no-restore"), id, appearance, output,
+            values.GetValueOrDefault("--device"), values.ContainsKey("--shutdown"));
     }
 }
 
@@ -84,7 +106,7 @@ internal static class Program
             if (args is ["--version"] or ["--version", "--json"])
                 report.Show("version", Version);
             else if (args.Length == 0 || args is ["help", ..] or ["--help", ..] or ["-h", ..] ||
-                     args.Skip(1).Any(a => a is "-h" or "--help"))
+                     args.Skip(1).TakeWhile(a => a != "--").Any(a => a is "-h" or "--help"))
             {
                 var topic = command == "help" ? args.Skip(1).FirstOrDefault(a => !a.StartsWith('-')) :
                     command.StartsWith('-') ? null : command;
@@ -96,6 +118,7 @@ internal static class Program
                 report.Project = Path.GetFullPath(options.Project ?? ".");
                 switch (options.Command)
                 {
+                    case "preview run": PreviewRun.Run(options, report); break;
                     case "preview list": PreviewList.Run(options, report); break;
                     case "inspect": Inspection.Run(options, report); break;
                     case "doctor": Doctor.Run(options, report); break;
