@@ -18,7 +18,7 @@ internal sealed record Options(string Command, string? Project, string[] Platfor
         ["generate"] = "Generate native models for one host. --check checks sources without rewriting them. --no-restore uses existing assets.",
         ["doctor"] = "Check host configuration and prerequisites. Use --platform ios or android before creating an app.",
         ["versions"] = "Show declared and restored OAHU packages, runtimes and native dependencies.",
-        ["init"] = "Plan OAHU integration for one existing host.",
+        ["init"] = "Configure OAHU integration for one existing host.",
         ["inspect"] = "Read evaluated host settings and existing build outputs.",
     };
 
@@ -35,7 +35,7 @@ internal sealed record Options(string Command, string? Project, string[] Platfor
         if (command == "init")
             return $"{description}\nUsage: oahu init --platform ios|android [--project <project, solution or folder>] " +
                 "[--framework <tfm>] [--version <OAHU version>] [--contracts <project>] [--shared <project>] " +
-                "[--previews <project>] [--kotlin-package <name>] [--raise-minimum] --dry-run [--json]";
+                "[--previews <project>] [--kotlin-package <name>] [--raise-minimum] [--dry-run] [--json]";
         string usage = command == "preview run" ? "preview run (<id> | --all)" : command;
         bool gallery = command == "preview gallery";
         string output = gallery ? "directory|file.html" : "file.png|directory";
