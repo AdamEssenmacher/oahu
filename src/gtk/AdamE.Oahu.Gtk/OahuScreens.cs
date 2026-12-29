@@ -38,22 +38,81 @@ public static class OahuScreens
     /// <summary>Requests exit on a later GLib pass. Call on the UI thread. The first exit code wins.</summary>
     public static void Exit(int code = 0) => GlibDispatcher.Exit(code);
 
-    /// <summary>Windows whose cleanup has not finished. Read on the GTK thread.</summary>
+    /// <summary>Windows and mounts whose cleanup has not finished. Read on the GTK thread.</summary>
     public static IReadOnlyList<OahuOpenScreen> OpenScreens => GlibDispatcher.Active.OpenScreens;
 
-    /// <summary>Opens a GTK window for the contract. Close the window or dispose its owner on the GTK thread.</summary>
-    public static IDisposable Open<[OahuContractLookup] TContract>(TContract viewModel) where TContract : class
+    /// <summary>Shows a window for the contract. Close it from GTK or dispose the returned owner on the GTK thread.</summary>
+    public static IDisposable Open<[OahuContractLookup] TContract>(TContract viewModel) where TContract : class =>
+        Create(viewModel, null, mounted: false);
+
+    /// <summary>Shows a window and disposes the supplied resource after its exporter, or on creation failure.</summary>
+    public static IDisposable Open<[OahuContractLookup] TContract>(TContract viewModel, IDisposable owned) where TContract : class =>
+        Create(viewModel, owned ?? throw new ArgumentNullException(nameof(owned)), mounted: false);
+
+    /// <summary>Builds the window's view model in a scope that closes after the window and its exporter.</summary>
+    public static IDisposable Open<[OahuContractLookup] TContract>(Func<OahuScope, TContract> factory) where TContract : class =>
+        Build(factory, mounted: false);
+
+    /// <summary>Connects a child model without a window. Give its ID to OahuGtk.Mount in Vala. Dispose on the GTK thread.</summary>
+    public static OahuMount Mount<[OahuContractLookup] TContract>(TContract viewModel) where TContract : class =>
+        Create(viewModel, null, mounted: true).Register();
+
+    /// <summary>Mounts a child and disposes the supplied resource after its exporter, or on creation failure.</summary>
+    public static OahuMount Mount<[OahuContractLookup] TContract>(TContract viewModel, IDisposable owned) where TContract : class =>
+        Create(viewModel, owned ?? throw new ArgumentNullException(nameof(owned)), mounted: true).Register();
+
+    /// <summary>Builds a mounted child in a scope. A pop during a callback unregisters its ID immediately.
+    /// The model, exporter and scope close in order on a later GTK pass.</summary>
+    public static OahuMount Mount<[OahuContractLookup] TContract>(Func<OahuScope, TContract> factory) where TContract : class =>
+        Build(factory, mounted: true).Register();
+
+    private static GtkScreen Build<[OahuContractLookup] TContract>(Func<OahuScope, TContract> factory, bool mounted)
+        where TContract : class
     {
-        var dispatcher = GlibDispatcher.Active;
-        var exporter = OahuExporter.Create(viewModel);
+        ArgumentNullException.ThrowIfNull(factory);
+        _ = GlibDispatcher.Active;
+        var owner = new OahuScopeOwner();
+        TContract viewModel;
         try
         {
-            return new GtkScreen(dispatcher, exporter).Open();
+            viewModel = owner.Build(factory);
         }
         catch
         {
-            exporter.Dispose();
+            ReleaseAfterFailure(owner, typeof(TContract).Name);
             throw;
+        }
+        return Create(viewModel, owner, mounted);
+    }
+
+    private static GtkScreen Create<[OahuContractLookup] TContract>(TContract viewModel, IDisposable? owned, bool mounted)
+        where TContract : class
+    {
+        ArgumentNullException.ThrowIfNull(viewModel);
+        var dispatcher = GlibDispatcher.Active;
+        OahuExporter? exporter = null;
+        try
+        {
+            exporter = OahuExporter.Create(viewModel);
+            var screen = new GtkScreen(dispatcher, exporter, mounted);
+            screen.Open(owned);
+            // From here the core owns cleanup, including registration failures.
+            return screen;
+        }
+        catch
+        {
+            try { exporter?.Dispose(); }
+            finally { ReleaseAfterFailure(owned, exporter?.ContractName ?? typeof(TContract).Name); }
+            throw;
+        }
+    }
+
+    private static void ReleaseAfterFailure(IDisposable? resource, string contract)
+    {
+        try { resource?.Dispose(); }
+        catch (Exception error)
+        {
+            GlibDispatcher.Active.ReportFailure(new OahuFailure(error, contract, null));
         }
     }
 }

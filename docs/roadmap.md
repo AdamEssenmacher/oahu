@@ -100,7 +100,7 @@ on their own branches.
 
 The experimental `AdamE.Oahu.Gtk` host runs the [Oahu loop](loop.md#for-hosts) on GLib.
 Oahu generates typed GObject models in Vala. The counter uses GTK 4 and libadwaita.
-The native runtime uses GLib, GObject and GIO so the screen can choose its own widgets.
+The model runtime uses GLib, GObject and GIO. GTK text bindings are optional.
 
 - [x] **48. GLib event loop.** Run on the Linux main thread. Queue posts from the UI
   thread and workers in order, resume C# on the UI thread after `await` and finish
@@ -139,9 +139,16 @@ The native runtime uses GLib, GObject and GIO so the screen can choose its own w
   verified unchanged outputs on repeat builds and publishes, isolated edits,
   regeneration after fixture, Vala and contract changes, and preview cleanup.
 
-- [ ] **52. Child screens and editing.** Exercise mount lifetimes, navigation during a
+- [x] **52. Child screens and editing.** Exercise mount lifetimes, navigation during a
   callback, transformed and refused edits, selection, input method composition and
   moving and recycling a row during editing.
+
+  The [editor checks](../tests/gtk/README.md#open-a-child-editor) passed in Debug and
+  Native AOT on Fedora 45 Arm64 under GNOME 51 on Wayland. A pop retired the mount
+  ID inside the callback and deferred teardown. GTK kept the selection direction
+  across a Unicode change and the focused editor across a move. The input method
+  committed on the moved row and a recycled entry edited only its new key.
+
 - [ ] **53. GNOME reference app.** Run the [planner](../samples/ReferenceApp/README.md)
   with the shared contracts and view models unchanged. Complete **Check the proof**,
   verify 180 → 120 minutes across a restart, reopen it and verify 180 after another

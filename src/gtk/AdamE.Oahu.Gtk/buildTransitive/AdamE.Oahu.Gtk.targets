@@ -40,7 +40,8 @@
         <ItemGroup>
             <_OahuGtkModel Include="$(_OahuGtkGenerated)/*.vala" />
             <_OahuGtkCatalog Include="$(_OahuGtkGenerated)/previews/*.vala" />
-            <_OahuGtkSource Include="$(OahuGtkRuntimeDirectory)/wire.vala;$(OahuGtkRuntimeDirectory)/model.vala;$(OahuGtkRuntimeDirectory)/rows.vala;@(_OahuGtkModel)" />
+            <_OahuGtkSource Include="$(OahuGtkRuntimeDirectory)/wire.vala;$(OahuGtkRuntimeDirectory)/model.vala;$(OahuGtkRuntimeDirectory)/rows.vala;$(OahuGtkRuntimeDirectory)/mount.vala;@(_OahuGtkModel)" />
+            <_OahuGtkSource Include="$(OahuGtkRuntimeDirectory)/text.vala" Condition="'$(OahuGtkEditing)' == 'true'" />
             <_OahuGtkPreviewSource Include="$(OahuGtkRuntimeDirectory)/preview.vala;@(_OahuGtkCatalog)"
                                    Condition="'$(Configuration)' == 'Debug' and '@(_OahuGtkCatalog)' != '' and '@(_OahuPreviewCapture)' != ''" />
             <!-- Valac preserves subdirectories under its base directory. Meson predicts those C paths

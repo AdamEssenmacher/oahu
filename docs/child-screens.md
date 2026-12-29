@@ -69,6 +69,26 @@ OahuContainer container = OahuScreens.CreateContainer<ILibraryViewModel>(scope =
 
 On Android, `CreateContainer` takes a `Context` before the factory. The book's contract has a native screen of its own, as any contract has.
 
+## The GTK host
+
+On the experimental `gnome` branch, open the parent window from `OahuScreens.Run`.
+The parent can give its scope each mount as it pushes a book.
+
+```csharp
+OahuScreens.Open<ILibraryViewModel>(scope =>
+    new Library(scope, title => OahuScreens.Mount<IBookViewModel>(new Book(title))));
+```
+
+In Vala, resolve the last ID in the path with `OahuGtk.Mount.resolve (id) as BookViewModel`
+and display the result in the app's own widget. A child provider needs a model factory
+and contract hash. Only a window needs the provider's `show` function.
+
+Disposing the mount retires its ID immediately. A widget that needs to follow the
+child's lifetime can keep `new OahuGtk.Mount (id)` and observe `notify["model"]`.
+When a child asks to go back during its own callback, the placement still has its
+model until it detaches on a later GLib pass. The [GTK editor](../tests/gtk/README.md#open-a-child-editor)
+exercises this with a single child and also closes the parent with the editor open.
+
 ## The screen in SwiftUI
 
 The path drives a `NavigationStack`. The library's own view is the stack's root, outside the path, so the path can be empty:

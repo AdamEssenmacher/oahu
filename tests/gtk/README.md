@@ -5,7 +5,8 @@ On the `gnome` branch, the experimental GTK host displays the reference app's
 window with libadwaita. A second executable uses the [same window](Counter/window.vala)
 and a [native Vala model](Counter/native.vala) without .NET.
 The [Alerts preview](#preview-alerts-on-gnome) displays the reference app's C#
-fixture in the same GTK window as the live app.
+fixture in the same GTK window as the live app. The [editor](#open-a-child-editor)
+mounts a child in the workspace window and edits a title and keyed rows.
 
 ## Run the counter
 
@@ -47,6 +48,49 @@ repeated disposal and shutdown with a window still open.
 Debug and Native AOT passed in the Fedora 45 Arm64 VM on GNOME 51 Wayland with
 GTK 4.24.2, libadwaita 1.10.0, GLib 2.90.1, Vala 0.56.19, Meson 1.12.1 and
 .NET SDK 11.0.101. Both configurations passed the [integer vectors](Counter/integers.vala).
+
+## Open a child editor
+
+Use the counter's prerequisites with GTK 4.12 or later and libadwaita 1.4 or later
+for this project. In the interactive run, choose **Open Editor**, type in the
+title or a row, then swap the first two lines. C# uppercases the input and
+refuses edits containing `!`. Back closes the child. Opening another starts
+with a fresh plan.
+
+```sh
+bash tests/gtk/editing.sh Debug --run
+bash tests/gtk/editing.sh Debug
+bash tests/gtk/editing.sh Release
+```
+
+The last two commands run the checks on a Linux desktop. Set `OAHU_GTK_CAPTURE`
+to a PNG file path to capture the editor. The checks passed in Debug and Native
+AOT on Fedora 45 Arm64 under GNOME 51 on Wayland with GTK 4.24.2, libadwaita 1.10
+and `GSK_RENDERER=cairo`.
+
+- The [C# workspace](Editing/Program.cs) adds an `OahuScreens.Mount` to the
+  parent scope before publishing the child's 64-bit ID. The [window](Editing/window.vala)
+  resolves that ID on the GTK thread. The checks cover opening a child-only
+  provider as a window, two mounts of one view model, a pop from the child
+  callback, repeated disposal and closing the parent with a child still open.
+  A pop retires the ID immediately. The exporter releases both subscriptions
+  before the child view model and its scope close.
+- Set `OahuGtkEditing` to `true` in the [project](Editing/Editing.csproj) to
+  include [TextBinding](../../src/gtk/OahuGtk/text.vala) in `models.txt`.
+  Keep one binding per `Gtk.Entry`. Call `update` initially and on model
+  notifications, and send the edit from `proposed`. The binding reads committed
+  input after GTK finishes the event and restores the last value if the edit
+  produces no change. It maps the selection using Pango cursor boundaries.
+- For a `Gtk.ListView`, keep an [EditableRows](../../src/gtk/OahuGtk/rows.vala)
+  adapter for the life of the view and use its `model` as the list. Observe the
+  item's `row` property while bound. Pass the row key as the second argument to
+  `update` and send proposals by key. Replacing the row keeps its editor. A
+  new key clears the entry's selection, undo history and pending composition.
+- The [GTK checks](Editing/checks.vala) drive the entry's simple input method
+  with Ctrl+Shift+U and hex digits. They cover commit, cancellation, newer
+  model values during composition and a key immediately after cancellation.
+  They move a focused row mid-composition, then scroll a 600-row list and
+  check that edits to a recycled entry reach its new key alone.
 
 ## Preview Alerts on GNOME
 
@@ -90,8 +134,8 @@ on the path and check the app output for fixture files and captured data.
 
 ## Build a GTK project
 
-The [Alerts project](Alerts/Alerts.csproj), [counter](Counter/Counter.csproj)
-and [conformance checks](Conformance/Conformance.csproj) all use the same
+The [Alerts project](Alerts/Alerts.csproj), [counter](Counter/Counter.csproj),
+[editor](Editing/Editing.csproj) and [conformance checks](Conformance/Conformance.csproj) all use the same
 [MSBuild targets](../../src/gtk/AdamE.Oahu.Gtk/buildTransitive/AdamE.Oahu.Gtk.targets).
 [RepositoryApp.targets](RepositoryApp.targets) points to the generator, fixture
 runner and runtime in this checkout. Build on Linux with a matching Arm64 or x64 SDK.

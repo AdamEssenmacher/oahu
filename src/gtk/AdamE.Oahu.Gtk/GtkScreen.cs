@@ -3,7 +3,7 @@ using AdamE.Oahu.Hosting;
 
 namespace AdamE.Oahu;
 
-// The two tables match OahuGtk/model.vala. Each window owns its model and exporter,
+// The two tables match OahuGtk/model.vala. Each screen owns its model and exporter,
 // even when two windows display the same C# object.
 internal sealed unsafe partial class GtkScreen : IOahuScreenProvider<GtkScreen>, IOahuSink, IDisposable
 {
@@ -46,6 +46,13 @@ internal sealed unsafe partial class GtkScreen : IOahuScreenProvider<GtkScreen>,
     [LibraryImport(Library, EntryPoint = "oahu_gtk_release")]
     private static partial void Release(nint model);
 
+    [LibraryImport(Library, EntryPoint = "oahu_gtk_register_mount")]
+    private static partial long RegisterModel(nint model);
+
+    [LibraryImport(Library, EntryPoint = "oahu_gtk_unregister_mount")]
+    private static partial void UnregisterModel(long id);
+
+    private readonly bool _mounted;
     private readonly GlibDispatcher _dispatcher;
     private readonly OahuExporter _exporter;
     private readonly Provider _provider;
@@ -53,25 +60,28 @@ internal sealed unsafe partial class GtkScreen : IOahuScreenProvider<GtkScreen>,
     private GCHandle _handle;
     private nint _model;
 
-    internal GtkScreen(GlibDispatcher dispatcher, OahuExporter exporter)
+    internal GtkScreen(GlibDispatcher dispatcher, OahuExporter exporter, bool mounted)
     {
         _dispatcher = dispatcher;
+        _mounted = mounted;
         _exporter = exporter;
         if (Lookup(exporter.ContractName, out _provider) == 0)
             throw new InvalidOperationException($"No GTK screen provider for {exporter.ContractName}.");
-        if (_provider.Version != 2 || _provider.Create == null || _provider.Show == null)
+        if (_provider.Version != 2 || _provider.Create == null)
             throw new InvalidOperationException($"Incompatible GTK screen provider for {exporter.ContractName}.");
     }
 
     public ulong ContractHash => _provider.Hash;
 
-    internal IDisposable Open()
+    internal void Open(IDisposable? owned)
     {
         // The core compares ContractHash before calling CreateScreen.
-        _owner = _exporter.CreateOwnedScreen(this, static screen => screen.Destroy());
+        _owner = _exporter.CreateOwnedScreen(this, static screen => screen.Destroy(), owned);
         _dispatcher.Screens.Add(this);
-        return this;
     }
+
+    internal OahuMount Register() =>
+        _owner!.RegisterMount(static screen => RegisterModel(screen._model), UnregisterModel);
 
     GtkScreen IOahuScreenProvider<GtkScreen>.CreateScreen(OahuExporter exporter)
     {
@@ -93,7 +103,9 @@ internal sealed unsafe partial class GtkScreen : IOahuScreenProvider<GtkScreen>,
                 Fault = &Fault,
                 Close = &Close
             };
-            if (Attach(_model, in port) == 0 || _provider.Show(_model) == 0)
+            if (Attach(_model, in port) == 0)
+                throw new InvalidOperationException($"Could not attach the GTK model for {exporter.ContractName}.");
+            if (!_mounted && (_provider.Show == null || _provider.Show(_model) == 0))
                 throw new InvalidOperationException($"Could not open the GTK window for {exporter.ContractName}.");
             return this;
         }
@@ -158,7 +170,7 @@ internal sealed unsafe partial class GtkScreen : IOahuScreenProvider<GtkScreen>,
         screen._dispatcher.TryPost(() =>
         {
             screen.Dispose();
-            if (screen._dispatcher.Screens.Count == 0)
+            if (!screen._mounted && !screen._dispatcher.Screens.Any(other => !other._mounted))
                 OahuScreens.Exit();
         });
     }

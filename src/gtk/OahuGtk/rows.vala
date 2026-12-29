@@ -3,6 +3,51 @@ namespace OahuGtk {
         public string key { get; protected set; }
     }
 
+    // GtkListView associates focus and input methods with item identity.
+    // Keep an editor's item alive across replacements of its immutable row.
+    public class EditableRow : Object {
+        public Row row { get; internal set; }
+
+        internal EditableRow (Row row) {
+            this.row = row;
+        }
+    }
+
+    public class EditableRows : Object {
+        private ListModel source;
+        private ListStore items = new ListStore (typeof (EditableRow));
+        public ListModel model { get { return items; } }
+
+        public EditableRows (ListModel rows) {
+            source = rows;
+            changed (0, 0, source.get_n_items ());
+            source.items_changed.connect (changed);
+        }
+
+        private void changed (uint start, uint removed, uint added) {
+            var previous = new HashTable<string, EditableRow> (str_hash, str_equal);
+            for (uint i = 0; i < removed; ++i) {
+                var item = (EditableRow) items.get_item (start + i);
+                previous[item.row.key] = item;
+            }
+            bool reordered = removed != added;
+            var next = new GenericArray<EditableRow> ();
+            for (uint i = 0; i < added; ++i) {
+                var row = (Row) source.get_item (start + i);
+                var item = previous[row.key] ?? new EditableRow (row);
+                item.freeze_notify ();
+                if (item.row != row) item.row = row;
+                if (!reordered && item != items.get_item (start + i)) reordered = true;
+                next.add (item);
+            }
+            // A row notification can consult its new position in the list.
+            if (reordered)
+                splice (items, start, removed, added > 0 ? (void**) &next.data[0] : null, added);
+            for (uint i = 0; i < added; ++i)
+                next[i].thaw_notify ();
+        }
+    }
+
     public delegate Row ReadRow (Reader reader) throws WireError;
 
     // gio-2.0.vapi declares Object[] for a gpointer* argument. Match the C
