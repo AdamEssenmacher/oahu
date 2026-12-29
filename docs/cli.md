@@ -7,14 +7,14 @@ The optional `AdamE.Oahu.Cli` tool helps you prepare a machine, see how a host i
 Use .NET SDK 11.0.101 or later in the 11.0 series. The tool is packaged independently of the runtime. To build it, run the following from the CLI worktree.
 
 ```sh
-dotnet pack src/cli/AdamE.Oahu.Cli -c Release -o artifacts/cli -p:Version=0.1.0-cli.2
+dotnet pack src/cli/AdamE.Oahu.Cli -c Release -o artifacts/cli -p:Version=0.1.0-cli.4
 CLI_FEED="$PWD/artifacts/cli"
 ```
 
 In the consuming solution, use your existing local tool manifest or create one with `dotnet new tool-manifest`. Set `CLI_FEED` to the absolute path of the directory containing the tool package. If NuGet source mapping restricts `AdamE.Oahu*` to a local feed, put the tool in that feed and use it as `CLI_FEED`.
 
 ```sh
-dotnet tool install AdamE.Oahu.Cli --version 0.1.0-cli.2 --source "$CLI_FEED"
+dotnet tool install AdamE.Oahu.Cli --version 0.1.0-cli.4 --source "$CLI_FEED"
 dotnet tool run oahu -- --help
 ```
 
@@ -79,6 +79,19 @@ Use an ID from `preview list`. The command refreshes Debug captures and native s
 
 Select a single matching host for `--out`. The command replaces the requested PNG after a successful render. Otherwise every matching host writes to its intermediate `oahu/preview-run/<platform>/renders/<appearance>` directory. Each entry of `data.renders` includes the fixture, device, light or dark appearance, pixel dimensions, scale, logical size, screenshot path and log. A failed render reports a diagnostic and returns 1. Missing IDs use OAHUCLI024, native failures OAHUCLI025, missing screens OAHUCLI026 and apparently blank images OAHUCLI027 (warning).
 
+### Render all fixtures
+
+```sh
+dotnet tool run oahu preview run --all --platform android
+dotnet tool run oahu preview run --all --platform ios android --appearance both --out artifacts/previews --shutdown --json
+```
+
+Use `--all` in place of an ID. Omit `--platform` for all selected hosts. If you list multiple platforms, each must match a host. The default appearance is light. Use `--appearance dark` for dark only or `--appearance both` to compare them. The command prepares each host once and runs native tests sequentially. On iOS, `--shutdown` waits until the batch finishes.
+
+With `--all`, `--out` names a directory. The tool writes distinct PNGs for each host, framework, fixture and appearance, plus `previews.json` with relative image filenames. Without `--out`, images stay under each host's intermediate directory. Move or share the directory using the manifest to identify the current batch. Older images and unrelated files are left in place.
+
+The tool continues after individual failures and returns 1 for errors or an empty selection. Check `complete` in the manifest before using results. The CLI's `--json` report includes a separate log path for each successful render, diagnostics for failures and `data.summary` counts for the renders planned after host preparation. Preparation errors appear in diagnostics even when no renders could be planned for that host.
+
 ### SwiftUI on iOS
 
 On macOS, the tool runs a generated SwiftPM test on a simulator. The screen is a SwiftUI view named after the generated model with a `Screen` suffix and a `model:` initializer. It can be internal. The harness imports the module with `@testable`, places the screen in a NavigationStack and renders the simulator window at its native scale.
@@ -103,5 +116,7 @@ Inspection and doctor return `data.targets`. Generation returns `data.generation
 | OAHUCLI014–016 | Swift project, Xcode and simulator |
 | OAHUCLI017 | Generation failed without a coded build error |
 | OAHUCLI022 | Arguments, project or target selection |
+| OAHUCLI023–024 | Preview capture, catalog or fixture selection |
+| OAHUCLI025–027 | Native render, missing screen or blank image |
 
 The tool forwards coded build diagnostics. See the [OAHU diagnostic reference](diagnostics.md) for generator errors.

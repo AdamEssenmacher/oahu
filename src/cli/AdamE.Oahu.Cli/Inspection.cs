@@ -112,12 +112,16 @@ internal static class Inspection
             }
             catch (Exception e) when (e is InvalidDataException or JsonException or IOException)
             {
-                if (projects.FromSolution && options.Platform is not null)
+                if (projects.FromSolution && options.Platforms.Length > 0)
                     report.Warn("OAHUCLI002", e.Message, file);
                 else
                     report.Error("OAHUCLI002", e.Message, file);
             }
         }
+        if (options.Platforms.Length > 1 && !report.Failed)
+            foreach (var platform in options.Platforms)
+                if (!hosts.Any(h => h.Platform == platform))
+                    throw new Usage($"No matching OAHU host for '{platform}'.");
         if (hosts.Count == 0 && !report.Failed)
             throw new Usage("No matching OAHU host. Select its .csproj with --project and check --platform and --framework.");
         return hosts;
@@ -125,7 +129,7 @@ internal static class Inspection
         void Add(string file, JsonElement evaluation)
         {
             var host = ReadHost(file, options.Configuration, evaluation, projects.FromSolution);
-            if (host is not null && (options.Platform is null || host.Platform == options.Platform) &&
+            if (host is not null && (options.Platforms.Length == 0 || options.Platforms.Contains(host.Platform)) &&
                 (options.Framework is null || host.Framework.Equals(options.Framework, StringComparison.OrdinalIgnoreCase)))
                 hosts.Add(host);
         }

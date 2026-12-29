@@ -10,6 +10,7 @@ dotnet tool run oahu generate --project MyApp.iOS
 dotnet tool run oahu generate --project MyApp.iOS --check --no-restore
 dotnet tool run oahu preview list --json
 dotnet tool run oahu preview run CounterViewModel.Incremented --platform ios --out counter.png
+dotnet tool run oahu preview run --all --appearance both --out artifacts/previews
 ```
 
 Select a project, solution or directory with `--project`. Use `--platform`, `--framework` and `--configuration` to narrow the selection. Generation requires one host. The check compares generated sources without rewriting them. All commands accept `--json`. Exit codes are 0 for success including warnings, 1 for failure and 2 for usage errors.

@@ -6,12 +6,12 @@ namespace AdamE.Oahu.Cli;
 
 internal sealed class Usage(string message) : Exception(message);
 
-internal sealed record Options(string Command, string? Project, string? Platform, string? Framework,
+internal sealed record Options(string Command, string? Project, string[] Platforms, string? Framework,
     string Configuration, bool Check, bool NoRestore, string? Id, string Appearance, string? Output, string? Device, bool Shutdown)
 {
     private static readonly Dictionary<string, string> Commands = new()
     {
-        ["preview run"] = "Render a Debug fixture to PNG. Select one host for --out.",
+        ["preview run"] = "Render one Debug fixture to a PNG or all fixtures to a directory.",
         ["preview list"] = "List captured preview fixtures and their generated catalogs.",
         ["generate"] = "Generate native models for one host. --check checks sources without rewriting them. --no-restore uses existing assets.",
         ["doctor"] = "Check host configuration and prerequisites. Use --platform ios or android before creating an app.",
@@ -28,10 +28,11 @@ internal sealed record Options(string Command, string? Project, string? Platform
             return string.Join("\n", Commands.Keys.Where(k => k.StartsWith("preview ", StringComparison.Ordinal)).Select(Help));
         if (!Commands.TryGetValue(command, out var description))
             throw new Usage($"Unknown command '{command}'. Run oahu --help.");
-        string usage = command == "preview run" ? "preview run <id>" : command;
+        string usage = command == "preview run" ? "preview run (<id> | --all)" : command;
         return $"{description}\nUsage: oahu {usage} [--project <project, solution or folder>] " +
-            "[--platform <platform>] [--framework <tfm>] [--configuration <name>] [--json]" +
-            (command == "preview run" ? " [--out <file.png>] [--appearance light|dark] [--device <name or UDID>] [--shutdown] [--no-restore]" : "") +
+            (command == "preview run" ? "[--platform <platform> ...] " : "[--platform <platform>] ") +
+            "[--framework <tfm>] [--configuration <name>] [--json]" +
+            (command == "preview run" ? " [--out <file.png|directory>] [--appearance light|dark|both] [--device <name or UDID>] [--shutdown] [--no-restore]" : "") +
             (command == "generate" ? " [--check] [--no-restore]" : "");
     }
 
@@ -41,7 +42,9 @@ internal sealed record Options(string Command, string? Project, string? Platform
         if (!Commands.ContainsKey(command))
             throw new Usage($"Unknown command '{command}'. Run oahu --help.");
         bool render = command == "preview run";
+        bool batch = render && args.TakeWhile(a => a != "--").Contains("--all");
         string? id = null;
+        var platforms = new List<string>();
         var values = new Dictionary<string, string>();
         for (int i = 1; i < args.Length; i++)
         {
@@ -55,7 +58,7 @@ internal sealed record Options(string Command, string? Project, string? Platform
             }
             if (values.ContainsKey(key))
                 throw new Usage($"Repeated option {key}.");
-            if (key == "--json" || (render && key is "--shutdown" or "--no-restore") || (command == "generate" && key is "--check" or "--no-restore"))
+            if (key == "--json" || (render && key == "--all") || (render && key is "--shutdown" or "--no-restore") || (command == "generate" && key is "--check" or "--no-restore"))
                 values.Add(key, "");
             else if ((render && key is "--appearance" or "--out" or "--device") || key is "--project" or "--platform" or "--framework" or "--configuration")
             {
@@ -64,20 +67,38 @@ internal sealed record Options(string Command, string? Project, string? Platform
                 if (key is not ("--project" or "--out" or "--device") && !Regex.IsMatch(args[i], @"\A[a-zA-Z0-9_][a-zA-Z0-9_.-]*\z"))
                     throw new Usage($"Invalid value for {key}: {args[i]}.");
                 values.Add(key, args[i]);
+                if (key == "--platform")
+                {
+                    platforms.Add(args[i].ToLowerInvariant());
+                    // Keep a positional ID after --platform unambiguous for single renders.
+                    if (batch)
+                    {
+                        while (i + 1 < args.Length && !args[i + 1].StartsWith('-'))
+                            platforms.Add(args[++i].ToLowerInvariant());
+                        if (platforms.Distinct().Count() != platforms.Count)
+                            throw new Usage("Choose each platform once.");
+                    }
+                }
             }
             else
                 throw new Usage($"Unexpected argument '{key}'. Run oahu {command} --help.");
         }
-        if (render && string.IsNullOrWhiteSpace(id))
-            throw new Usage("Supply a fixture ID from oahu preview list.");
+        if (render && (batch ? id is not null : string.IsNullOrWhiteSpace(id)))
+            throw new Usage("Supply either one fixture ID from oahu preview list or --all.");
         var appearance = values.GetValueOrDefault("--appearance", "light");
-        if (appearance is not ("dark" or "light"))
-            throw new Usage("Choose --appearance light or dark.");
+        if (appearance is not ("dark" or "light") && !(batch && appearance == "both"))
+            throw new Usage("Choose --appearance light or dark. Batch renders also accept both.");
         if (render && !values.GetValueOrDefault("--configuration", "Debug").Equals("Debug", StringComparison.OrdinalIgnoreCase))
             throw new Usage("Native preview catalogs require Debug.");
-        if (values.TryGetValue("--out", out var output) && !output.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
-            throw new Usage("--out requires a PNG path.");
-        return new(command, values.GetValueOrDefault("--project"), values.GetValueOrDefault("--platform")?.ToLowerInvariant(),
+        if (values.TryGetValue("--out", out var output))
+        {
+            bool png = output.EndsWith(".png", StringComparison.OrdinalIgnoreCase);
+            if (batch && (png || File.Exists(output)))
+                throw new Usage("--all requires an output directory.");
+            if (!batch && !png)
+                throw new Usage("--out requires a PNG path.");
+        }
+        return new(command, values.GetValueOrDefault("--project"), platforms.ToArray(),
             values.GetValueOrDefault("--framework"), render ? "Debug" : values.GetValueOrDefault("--configuration", "Debug"),
             values.ContainsKey("--check"), values.ContainsKey("--no-restore"), id, appearance, output,
             values.GetValueOrDefault("--device"), values.ContainsKey("--shutdown"));
