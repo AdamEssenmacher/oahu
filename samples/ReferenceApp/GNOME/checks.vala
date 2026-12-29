@@ -46,12 +46,14 @@ namespace OahuPlanner {
     }
 
     private async void respond (PlannerWindow window, string label) {
-        yield wait_for ("confirmation", () => window.visible_dialog is Adw.AlertDialog);
+        yield wait_for (label + " confirmation", () => window.visible_dialog is Adw.AlertDialog);
         var alert = (Adw.AlertDialog) window.visible_dialog;
         var button = find_button (alert, label);
-        if (button == null || !button.is_sensitive ()) error ("Missing action %s", label);
+        if (button == null) error ("Missing action %s", label);
+        // libadwaita 1.5 maps the dialog before it opens the sheet containing the buttons.
+        yield wait_for (label + " button", () => button.get_mapped () && button.is_sensitive ());
         button.clicked ();
-        yield wait_for ("closing confirmation", () => window.visible_dialog != alert);
+        yield wait_for ("closing " + label, () => window.visible_dialog != alert);
     }
 
     private bool saved (PlannerWindow window) {
@@ -75,7 +77,7 @@ namespace OahuPlanner {
         var row = item (window, "studio-proof");
         assert (row != null && row.get_mapped ());
         assert (((Gtk.Widget) row).activate ());
-        yield wait_for ("task details", () => window.detail != null && window.detail.get_mapped ());
+        yield wait_for ("task details", () => window.detail != null && window.detail.draft.get_mapped ());
         assert (window.detail.model == OahuGtk.Mount.resolve (row.task.mount_id));
         assert (window.detail.draft.text == row.title);
         return window.detail;
