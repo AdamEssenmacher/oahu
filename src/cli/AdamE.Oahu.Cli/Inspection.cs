@@ -9,51 +9,11 @@ internal sealed record Host(string Project, string Framework, string Platform, s
     string? RuntimeIdentifier, string Sdk, string? MinimumOS, string? TargetVersion, string? OahuVersion,
     string? Generator, string? RuntimeFolder, string? RuntimeVersion, string[] RestoreInputs,
     bool Enabled, bool PreviewsEnabled, Reference[] References, Module[] Modules,
-    string[] PackageReferences, string? AndroidSdk, string? JavaSdk, string? RecommendedXcode, string Assets, string Work)
+    string[] PackageReferences, string? AndroidSdk, string? JavaSdk, string? RecommendedXcode, string Assets, string Work, Dictionary<string, string> RequestedPackages)
 {
     public string DirectoryName => Path.GetDirectoryName(Project)!;
     public string CaptureFolder => Path.Combine(Work, "previews");
     public string NativeOutput => Path.Combine(Work, Platform == "ios" ? "swift/xcodebuild.log" : "gradle/module.aar");
-}
-
-internal sealed record Evidence(string Restore, string[] Packages, string[] Captures, bool NativeOutputExists)
-{
-    public static Evidence Read(Host host)
-    {
-        var packages = new List<string>();
-        var state = "missing";
-        if (File.Exists(host.Assets))
-        {
-            try
-            {
-                using var document = JsonDocument.Parse(File.ReadAllBytes(host.Assets));
-                var root = document.RootElement;
-                var targets = root.GetProperty("targets").EnumerateObject()
-                    .Where(t => t.Name.Split('/')[0].Equals(host.Framework, StringComparison.OrdinalIgnoreCase));
-                var target = targets.FirstOrDefault(t => !t.Name.Contains('/'));
-                if (target.Value.ValueKind == JsonValueKind.Undefined)
-                    target = targets.FirstOrDefault();
-                if (target.Value.ValueKind == JsonValueKind.Object)
-                {
-                    foreach (var item in target.Value.EnumerateObject())
-                        if (item.Name.StartsWith("AdamE.Oahu", StringComparison.OrdinalIgnoreCase) &&
-                            item.Value.GetProperty("type").GetString() == "package")
-                            packages.Add(item.Name);
-                }
-                state = target.Value.ValueKind != JsonValueKind.Object ||
-                    host.RestoreInputs.Any(path => File.GetLastWriteTimeUtc(path) > File.GetLastWriteTimeUtc(host.Assets))
-                    ? "stale" : "present";
-            }
-            catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException or
-                                              KeyNotFoundException or InvalidOperationException)
-            {
-                state = "unreadable";
-            }
-        }
-        var captures = Directory.Exists(host.CaptureFolder)
-            ? Directory.GetFiles(host.CaptureFolder, "*.json").Order(StringComparer.Ordinal).ToArray() : [];
-        return new(state, packages.ToArray(), captures, File.Exists(host.NativeOutput));
-    }
 }
 
 internal static class Inspection
@@ -84,8 +44,16 @@ internal static class Inspection
             }
             report.Lines.Add($"  Preview captures: {evidence.Captures.Length}  {host.CaptureFolder}");
             report.Lines.Add($"  Native build output: {(evidence.NativeOutputExists ? "present" : "missing")}  {host.NativeOutput}");
+            if (evidence.Native is { } native)
+            {
+                report.Lines.Add($"  Gradle dependencies: {native.State}  {native.Path}");
+                foreach (var item in native.Dependencies)
+                    report.Lines.Add($"    {item.Key} {item.Value}");
+                if (native.State is not ("present" or "missing"))
+                    report.Warn("OAHUCLI030", $"Gradle evidence is {native.State}.", native.Path, host.Framework);
+            }
             if (evidence.Restore != "present")
-                report.Warn("OAHUCLI005", $"Restore evidence is {evidence.Restore}.", host.Project, host.Framework,
+                report.Warn("OAHUCLI005", $"Restore evidence is {evidence.Restore}. {evidence.Reason}", host.Project, host.Framework,
                     $"dotnet restore {Quote(host.Project)}");
         }
     }
@@ -143,7 +111,7 @@ internal static class Inspection
             "OahuSwiftModule,OahuSwiftGeneratedFolder,OahuKotlin,OahuKotlinGeneratedFolder,OahuKotlinPreviewsFolder," +
             "OahuPreviews,SupportedOSPlatformVersion,TargetPlatformVersion,AndroidSdkDirectory,JavaSdkDirectory,RecommendedXcodeVersion";
         List<string> args = ["msbuild", project, "-nologo", "-tl:off", "-p:Configuration=" + configuration,
-            "-getProperty:" + properties, "-getItem:ProjectReference,PackageReference,OahuSwiftPackage,OahuGradleModule"];
+            "-getProperty:" + properties, "-getItem:ProjectReference,PackageReference,PackageVersion,OahuSwiftPackage,OahuGradleModule"];
         if (framework is not null)
             args.Add("-p:TargetFramework=" + framework);
         var result = Tools.Run(Path.GetDirectoryName(project)!, 120, "dotnet", args.ToArray());
@@ -172,6 +140,16 @@ internal static class Inspection
             return null;
         bool ios = platform == "ios";
         var packages = Items("PackageReference").Select(i => Value(i, "Identity")).ToArray();
+        var central = Items("PackageVersion").ToLookup(i => Value(i, "Identity"), i => Value(i, "Version"), StringComparer.OrdinalIgnoreCase);
+        var requested = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in Items("PackageReference"))
+        {
+            if (Value(item, "IsImplicitlyDefined").Equals("true", StringComparison.OrdinalIgnoreCase))
+                continue;
+            var id = Value(item, "Identity");
+            requested[id] = new[] { Value(item, "VersionOverride"), Value(item, "Version"), central[id].FirstOrDefault() }
+                .FirstOrDefault(s => !string.IsNullOrEmpty(s)) ?? "";
+        }
         var modules = Items(ios ? "OahuSwiftPackage" : "OahuGradleModule").Select(item =>
         {
             var path = Path.TrimEndingDirectorySeparator(Value(item, "FullPath"));
@@ -197,6 +175,6 @@ internal static class Inspection
             Prop("OahuVersion"), Prop("OahuNativeToolPath"), runtime is null ? null : Full(runtime),
             ios ? null : Prop("OahuAndroidVersion"), inputs, Enabled(ios ? "OahuSwift" : "OahuKotlin"),
             Enabled("OahuPreviews"), references, modules, packages, Prop("AndroidSdkDirectory"), Prop("JavaSdkDirectory"), Prop("RecommendedXcodeVersion"),
-            Full(Prop("ProjectAssetsFile") ?? "obj/project.assets.json"), Full(Path.Combine(Prop("IntermediateOutputPath") ?? "obj", "oahu")));
+            Full(Prop("ProjectAssetsFile") ?? "obj/project.assets.json"), Full(Path.Combine(Prop("IntermediateOutputPath") ?? "obj", "oahu")), requested);
     }
 }

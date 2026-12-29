@@ -11,6 +11,8 @@
     </PropertyGroup>
     <ItemGroup>
         <EmbeddedResource Include="PreviewGallery.html" />
+        <PackageVersion Include="NuGet.Versioning" Version="6.12.1" />
+        <PackageReference Include="NuGet.Versioning" />
         <None Remove="$(MSBuildThisFileDirectory)../../../README.md" />
         <None Update="README.md" Pack="true" PackagePath="/" />
     </ItemGroup>

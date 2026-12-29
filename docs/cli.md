@@ -46,7 +46,7 @@ By default, the tool selects the single solution in the current directory, or a 
 
 Inspection uses MSBuild evaluation and reads existing files. It never runs restore, compilation or generation. It reports evaluated references and module settings, expected output paths, resolved OAHU packages, preview captures and native build evidence for the selected configuration and runtime identifier.
 
-Restore evidence can be missing, unreadable, stale or present. A mismatched framework or project, Directory.Build.props or Directory.Packages.props file newer than the assets file suggests stale evidence. Presence alone cannot establish freshness. A native log or AAR only shows that the file exists. Run the generation check to compare generated sources.
+Restore evidence can be missing, unreadable, ambiguous, stale or present. The CLI checks the project path, framework, selected runtime identifier, direct package requests, restore errors and timestamps of the project and version settings. It includes each matching restore target. Android inspection also reads the screen module's direct dependencies from the selected build's `module.pom`, when available. Changes to common Gradle inputs can mark this evidence stale. Presence alone cannot establish freshness. A native log or AAR only shows that the file exists. Run the generation check to compare generated sources.
 
 ## Generate native code
 
