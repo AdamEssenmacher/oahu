@@ -35,8 +35,19 @@ def render(app, host, fixture):
     assert Path(shot["log"]).is_file() and shot["appearance"] == "dark"
     assert not any(d["code"] == "OAHUCLI027" for d in result["diagnostics"])
     saved = output.read_bytes()
-    light = cli(app, *cmd, fixture["id"], *device)["data"]["renders"][0]
+    folder = output.parent / host["platform"]
+    result = cli(app, *cmd, "--all", *device, "--out", folder)["data"]
+    assert result["summary"] == {"planned": 2, "succeeded": 2, "failed": 0}
+    light, initial = result["renders"]
     assert light["appearance"] == "light" and Path(light["screenshot"]).read_bytes() != saved
+    assert initial["fixture"]["id"] == "CounterViewModel.Initial"
+    assert light["log"] != initial["log"] and Path(light["log"]).is_file()
+    assert Path(initial["screenshot"]).read_bytes() != Path(light["screenshot"]).read_bytes()
+    manifest = json.loads(Path(result["manifest"]).read_text())
+    assert manifest["schemaVersion"] == 1 and manifest["complete"]
+    assert [folder / r["screenshot"] for r in manifest["renders"]] == [
+        Path(light["screenshot"]), Path(initial["screenshot"])]
+    assert str(app) not in json.dumps(manifest)
     bad = cli(app, *cmd, "Missing.ID", "--out", output, exit_code=1)
     assert bad["diagnostics"][-1]["code"] == "OAHUCLI024" and saved == output.read_bytes()
     print("PASS render", host["platform"], flush=True)
@@ -58,6 +69,11 @@ def native(root, args):
     run(work, "dotnet", "new", "oahu-app", "--debug:custom-hive", root / "hive", "--no-update-check",
         "-n", "MyApp", "--platform", *args.native)
     app = work / "MyApp"
+    source = app / "MyApp.Previews" / "CounterPreviews.cs"
+    source.write_text(source.read_text().replace("[OahuPreview]", """[OahuPreview]
+    public static ICounterViewModel Initial() => new CounterViewModel();
+
+    [OahuPreview]"""))
     targets = cli(app, "inspect")["data"]["targets"]
     assert {t["host"]["platform"] for t in targets} == set(args.native)
     assert all(t["evidence"]["restore"] == "missing" for t in targets)
@@ -78,7 +94,7 @@ def native(root, args):
         cli(app, *cmd, "--no-restore")
         assert cli(app, *cmd, "--check", "--no-restore")["data"]["generation"]["current"]
         previews = cli(app, "preview", "list", "--project", host["project"])["data"]["previews"]
-        assert len(previews) == 1
+        assert len(previews) == 2
         fixture = previews[0]
         assert fixture["id"] == "CounterViewModel.Incremented" and fixture["platform"] == platform
         assert fixture["source"] == "MyApp.CounterPreviews.Incremented"
@@ -98,7 +114,7 @@ def native(root, args):
         assert file.read_bytes() == saved
 
     entries = cli(app, "preview", "list")["data"]["previews"]
-    assert len(entries) == len(targets)
+    assert len(entries) == 2 * len(targets)
     if args.render and len(targets) > 1:
         cli(app, "preview", "run", "CounterViewModel.Incremented", "--out", "both.png", exit_code=2)
         assert not (app / "both.png").exists()
@@ -216,8 +232,13 @@ with tempfile.TemporaryDirectory(prefix="oahu cli ") as tmp:
     assert "preview list" in run(root, TOOL, "preview", "--help")
     cli(app, "preview", "list", "--check", exit_code=2)
     for invalid in ((), ("Some", "Other"), ("X", "--appearance", "bad"), ("X", "--out", "readme.md"),
-                    ("X", "--configuration", "Release")):
+                    ("X", "--configuration", "Release"), ("--all", "X"), ("X", "--all"), ("--all", "--all"),
+                    ("--all", "--out", "result.png"), ("X", "--appearance", "both"),
+                    ("--all", "--platform", "android", "android"), ("--all", "--platform", "android", "unknown")):
         cli(app, "preview", "run", *invalid, exit_code=2)
+    batch = cli(apple, "preview", "run", "--all", "--appearance", "both", "--out", "batch", exit_code=1)
+    assert batch["diagnostics"][-1]["code"] == "OAHUCLI024"
+    assert not json.loads(Path(batch["data"]["manifest"]).read_text())["complete"]
     assert "--check" in run(root, TOOL, "generate", "--help")
     cli(app, "inspect", "--check", exit_code=2)
     cli(app, "doctor", "--no-restore", exit_code=2)

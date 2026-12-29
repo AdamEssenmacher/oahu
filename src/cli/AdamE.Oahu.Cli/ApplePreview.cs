@@ -5,10 +5,10 @@ namespace AdamE.Oahu.Cli;
 
 internal static partial class PreviewRun
 {
-    static partial void RegisterApple(Dictionary<string, Renderer> renderers) =>
-        renderers.Add("ios", new("_OahuSwiftSettings;_OahuSwiftRuntimeWrapper", RenderApple));
+    static partial void RegisterApple(Dictionary<string, Renderer> renderers, List<Action> cleanup) =>
+        renderers.Add("ios", new("_OahuSwiftSettings;_OahuSwiftRuntimeWrapper", request => RenderApple(request, cleanup)));
 
-    private static object RenderApple(PreviewRequest request)
+    private static object RenderApple(PreviewRequest request, List<Action> cleanup)
     {
         if (!OperatingSystem.IsMacOS())
             throw new InvalidOperationException("SwiftUI rendering requires macOS with Xcode and an iOS simulator.");
@@ -39,18 +39,12 @@ internal static partial class PreviewRun
         }));
         request.Write("Tests/OahuPreviewRun/Render.swift", SwiftTest(module, request.Fixture.Model, json));
         var device = SelectSimulator(request, minimum);
-        try
-        {
-            request.Execute(work, "xcrun", "simctl", "bootstatus", device.Udid, "-b");
-            request.Execute(work, "xcrun", "xcodebuild", "test", "-scheme", "OahuPreviewRun-Package",
-                "-destination", $"platform=iOS Simulator,id={device.Udid}", "-derivedDataPath",
-                Path.Combine(work, "DerivedData"), "-parallel-testing-enabled", "NO", "-only-testing:OahuPreviewRun");
-        }
-        finally
-        {
-            if (request.Options.Shutdown && !device.Booted)
-                request.Execute(work, "xcrun", "simctl", "shutdown", device.Udid);
-        }
+        if (request.Options.Shutdown && !device.Booted)
+            cleanup.Add(() => request.Execute(work, "xcrun", "simctl", "shutdown", device.Udid));
+        request.Execute(work, "xcrun", "simctl", "bootstatus", device.Udid, "-b");
+        request.Execute(work, "xcrun", "xcodebuild", "test", "-scheme", "OahuPreviewRun-Package",
+            "-destination", $"platform=iOS Simulator,id={device.Udid}", "-derivedDataPath",
+            Path.Combine(work, "DerivedData"), "-parallel-testing-enabled", "NO", "-only-testing:OahuPreviewRun");
         return device;
     }
 
