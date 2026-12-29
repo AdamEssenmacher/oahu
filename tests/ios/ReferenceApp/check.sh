@@ -58,8 +58,8 @@ bash "$repo/tests/ReferenceApp/check-previews.sh" ios "$work/app" "$version"
 
 cp "$repo/tests/ReferenceApp/ContractChecks.cs" .
 dotnet run --file ContractChecks.cs -c Debug "-p:OahuVersion=$version"
-dotnet build iOS -c Release -r iossimulator-arm64 "-p:OahuVersion=$version"
-dotnet publish iOS -c Release -r ios-arm64 "-p:OahuVersion=$version" -p:EnableCodeSigning=false -p:BuildIpa=false
+bash "$repo/tests/consumer/strict-dotnet.sh" build iOS -c Release -r iossimulator-arm64 "-p:OahuVersion=$version"
+bash "$repo/tests/consumer/strict-dotnet.sh" publish iOS -c Release -r ios-arm64 "-p:OahuVersion=$version" -p:EnableCodeSigning=false -p:BuildIpa=false
 [[ -s iOS/obj/Release/net11.0-ios/ios-arm64/native/ReferenceApp.o ]] || {
     echo "Missing Native AOT output for ReferenceApp" >&2
     exit 1

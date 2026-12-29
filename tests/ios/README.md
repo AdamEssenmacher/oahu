@@ -62,7 +62,7 @@ The app adopts the scene life cycle, without which an app built with the iOS 27 
 ```sh
 smoke=tests/ios/AdamE.Oahu.iOS.Smoke
 app="$smoke/bin/Release/net11.0-ios/iossimulator-arm64/AdamE.Oahu.iOS.Smoke.app"
-dotnet build "$smoke" -c Release -r iossimulator-arm64
+bash tests/consumer/strict-dotnet.sh build "$smoke" -c Release -r iossimulator-arm64
 bash tests/ios/run-probe.sh "$app" com.adamessenmacher.oahu.iossmoke 'PASS iOS host smoke'
 bash tests/ios/run-probe.sh --ends-the-process "$app" com.adamessenmacher.oahu.iossmoke \
     'The iOS port was called after its host disposed it. The host owns the port until the native screen closes.' disposed-port
@@ -70,7 +70,7 @@ bash tests/ios/run-probe.sh --ends-the-process "$app" com.adamessenmacher.oahu.i
     'An Oahu fault ended the app: AdamE.Oahu.OahuFaultException: Stream 4 refused a message: Batch operation at position 1 failed with list size 2. Remove index 2 is out of range.' rejected-batch
 bash tests/ios/run-probe.sh --logs-its-stop "$app" com.adamessenmacher.oahu.iossmoke \
     'Fatal error: The screen handle is not an OahuScreen, so it has no SwiftUI content to mount.' swift-stop
-dotnet publish "$smoke" -c Release -r ios-arm64 -p:SmokeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
+bash tests/consumer/strict-dotnet.sh publish "$smoke" -c Release -r ios-arm64 -p:SmokeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
 ```
 
 ## Swift package app
@@ -114,13 +114,14 @@ bash tests/ios/package/test-pack-rules.sh
 
 ## Registration probe
 
-The [registration probe](../analyzers/RegistrationProbe) checks that exporter lookup survives the iOS linker. Its iOS variant is a fully trimmed Release app that runs the same check as the Linux and Android variants, prints `PASS registered ItemViewModel` or a line starting with `FAIL`, and exits without showing a window.
+The [registration probe](../analyzers/RegistrationProbe) checks that exporter lookup survives the iOS linker. CI builds it from the [local NuGet packages](../../CONTRIBUTING.md#packed-consumer-with-warnings-as-errors) with warnings as errors. Changes under `tests/consumer/` trigger this job on `main`. The fully trimmed simulator app prints `PASS registered ItemViewModel` or a line starting with `FAIL`, then exits without showing a window.
 
 To run the probe:
 
 ```sh
-probe=tests/analyzers/RegistrationProbe
-dotnet build "$probe" -c Release -p:ProbePlatform=-ios -r iossimulator-arm64
+work=$(mktemp -d)
+bash tests/consumer/check.sh iossimulator-arm64 "$work/sim"
+probe="$work/sim/tests/analyzers/RegistrationProbe"
 bash tests/ios/run-probe.sh "$probe/bin/Release/net11.0-ios/iossimulator-arm64/RegistrationProbe.app" \
     com.adamessenmacher.oahu.registrationprobe 'PASS registered ItemViewModel'
 ```
@@ -128,7 +129,7 @@ bash tests/ios/run-probe.sh "$probe/bin/Release/net11.0-ios/iossimulator-arm64/R
 To compile its NativeAOT device build as CI does:
 
 ```sh
-dotnet publish tests/analyzers/RegistrationProbe -c Release -p:ProbePlatform=-ios -r ios-arm64 -p:ProbeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
+bash tests/consumer/check.sh ios-arm64 "$(mktemp -d)/device"
 ```
 
 ## The runner

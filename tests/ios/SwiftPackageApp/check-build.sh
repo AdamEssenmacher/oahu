@@ -398,7 +398,7 @@ XML
     # resolves to nothing. A missing import fails the build; a missing project reference is only MSBuild's warning
     # MSB9008, and the build goes on, so any mention of the folder in the log fails the step.
     nowhere=$copy/no-checkout/
-    (cd "$copy" && dotnet build "$app" -c Release -r iossimulator-arm64 "-p:OahuPackageVersion=$version" \
+    (cd "$copy" && bash "$repository/tests/consumer/strict-dotnet.sh" build "$app" -c Release -r iossimulator-arm64 "-p:OahuPackageVersion=$version" \
         "-p:RestorePackagesPath=$copy/packages" "-p:OahuRepository=$nowhere" -v:n) > "$log" 2>&1 ||
         fail 'The last build, from the packages, failed.'
     if grep -qF "$nowhere" "$log"; then

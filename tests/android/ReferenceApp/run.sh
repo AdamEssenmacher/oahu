@@ -49,7 +49,7 @@ cat >NuGet.config <<'XML'
 </configuration>
 XML
 export NUGET_PACKAGES="$work/packages"
-dotnet build Android -c Release -r "$rid" "-p:OahuVersion=$version"
+bash "$repo/tests/consumer/strict-dotnet.sh" build Android -c Release -r "$rid" "-p:OahuVersion=$version"
 # Restore the fixture into this workspace’s cache for later Debug builds.
 dotnet restore Previews/Previews.csproj "-p:OahuVersion=$version"
 if [[ ${OAHU_CHECK_PREVIEWS:-} == 1 ]]; then

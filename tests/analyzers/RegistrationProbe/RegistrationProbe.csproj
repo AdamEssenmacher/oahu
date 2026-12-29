@@ -17,7 +17,8 @@
 
     <ItemGroup>
         <ProjectReference Include="../AdamE.Oahu.Generated.Vectors/AdamE.Oahu.Generated.Vectors.csproj" />
-        <ProjectReference Include="../../../src/testing/AdamE.Oahu.Testing/AdamE.Oahu.Testing.csproj" />
+        <PackageReference Include="AdamE.Oahu.Testing" Version="*-*" Condition="'$(OahuConsumer)' == 'true'" />
+        <ProjectReference Include="../../../src/testing/AdamE.Oahu.Testing/AdamE.Oahu.Testing.csproj" Condition="'$(OahuConsumer)' != 'true'" />
     </ItemGroup>
 
     <!-- The contract's hash and signature, as its conformance vector records them. -->
