@@ -92,6 +92,44 @@ The Kotlin runtime, the Kotlin emitter and the Android host build on the shared 
 - [x] **Awaiting a method in Kotlin.** A `suspend` form `awaitX` of each `Task` method beside the form that returns at once; cancelling its coroutine cancels the token of a method that takes one, and does not end the wait. [Awaiting a call](contracts.md#awaiting-a-call) describes it.
 - [ ] **18. Android release gate.** The consumer and release checks of milestones 12A and 13 for Android, and the first preview package of `AdamE.Oahu.Android`.
 
+## GNOME on Linux
+
+The `gnome` branch follows `main` independently of `kde`. A check in this section means
+the work has landed on `gnome`. Milestones 19–47 cover macOS, Blazor, Windows and KDE
+on their own branches.
+
+The experimental `AdamE.Oahu.Gtk` host runs the [Oahu loop](loop.md#for-hosts) on GLib.
+The plan is to generate typed GObject models in Vala and write the screens in GTK 4.
+The GNOME apps will use libadwaita. Plain GTK apps should be able to use the same host.
+
+- [x] **48. GLib event loop.** Run on the Linux main thread. Queue posts from the UI
+  thread and workers in order, resume C# on the UI thread after `await` and finish
+  accepted callbacks at shutdown. Exercise worker faults during and after the run,
+  startup failure and an exception inside a GLib callback. The
+  [headless tests](../tests/gtk/README.md) passed in Debug and Native AOT on Ubuntu
+  26.04 Arm64 and emulated x64 with GLib 2.88.0.
+- [ ] **49. GTK counter.** Compare a native Vala counter with a generated GObject model
+  over the [shared C# counter](../samples/ReferenceApp/Shared/Examples/Counter.cs).
+  On Fedora GNOME, check 41 → 42 → 41, reject a stale provider and verify that closing
+  one window leaves the second connected. Check Debug and Native AOT.
+- [ ] **50. Contracts and conformance.** Pass the shared [wire vectors](../tests/conformance/wire-format)
+  and [sessions](../tests/conformance/sessions). Cover edits, events, awaited calls,
+  cancellation and nested values. Publish a valid keyed batch in one update and reject
+  invalid batches without changing rows or notifying observers.
+- [ ] **51. Build and preview.** Run Vala generation, Meson and Ninja from `dotnet build`
+  and `dotnet publish`. Check incremental builds and open a native preview from a
+  [C# fixture](previews.md) without starting .NET.
+- [ ] **52. Child screens and editing.** Exercise mount lifetimes, navigation during a
+  callback, transformed and refused edits, selection, input method composition and
+  moving and recycling a row during editing.
+- [ ] **53. GNOME reference app.** Run the [planner](../samples/ReferenceApp/README.md)
+  with the shared contracts and view models unchanged. Complete **Check the proof**,
+  verify 180 → 120 minutes across a restart, reopen it and verify 180 after another
+  restart. Cover editing, undo and recovery with a backup.
+- [ ] **54. Package and guide.** Build a plain GTK starter from local packages outside
+  the checkout. Verify the libadwaita planner on GNOME, exercise native Arm64 and x64
+  runners and record the tested minimum versions before proposing a preview.
+
 ## Building and diagnosing an app's screens
 
 These need no new platform. Each starts in C# and covers iOS and Android together.

@@ -9,6 +9,9 @@
   <Folder Name="/src/core/">
     <Project Path="src/core/AdamE.Oahu/AdamE.Oahu.csproj" />
   </Folder>
+  <Folder Name="/src/gtk/">
+    <Project Path="src/gtk/AdamE.Oahu.Gtk/AdamE.Oahu.Gtk.csproj" />
+  </Folder>
   <Folder Name="/src/testing/">
     <Project Path="src/testing/AdamE.Oahu.Testing/AdamE.Oahu.Testing.csproj" />
   </Folder>
@@ -28,6 +31,9 @@
     <Project Path="tests/core/AdamE.Oahu.AdapterSeam.Tests/AdamE.Oahu.AdapterSeam.Tests.csproj" />
     <Project Path="tests/core/AdamE.Oahu.EndProcessProbe/AdamE.Oahu.EndProcessProbe.csproj" />
     <Project Path="tests/core/AdamE.Oahu.Tests/AdamE.Oahu.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tests/gtk/">
+    <Project Path="tests/gtk/Loop/Loop.csproj" />
   </Folder>
   <Folder Name="/tests/ios/">
     <Project Path="tests/ios/AdamE.Oahu.iOS.Tests/AdamE.Oahu.iOS.Tests.csproj" />
