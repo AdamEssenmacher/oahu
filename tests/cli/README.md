@@ -16,4 +16,10 @@ The test generates a solution outside the checkout, inspects it before restore, 
 
 Add `--render` to exercise the selected native renderers. Install their prerequisites first. The simulator lifecycle test uses a fake inventory and a temporary lock directory. The iOS render test uses the managed OAHU Preview simulator (or an explicit `--device <UDID>`) and requests shutdown after each command. The Android test runs under Robolectric. Each test checks a single dark render and a batch of two light fixtures, including metrics, separate logs, the portable manifest and the resulting gallery. It also verifies that an unknown ID leaves an existing PNG untouched and a close typo suggests a scoped command. The basic suite exercises restore diagnostics through an MSBuild fixture without contacting a failing feed. Use only the platforms implemented on the branch under test.
 
+## Verify a distribution
+
+Pass `--tool-package /absolute/path/AdamE.Oahu.Cli.VERSION.nupkg` to install the exact package under test from an isolated source. Run with the template and feed from the same distribution. Add `--native-only` to repeat just the mobile portion. For compatibility testing, use an older template and its matching feed with the new CLI and `--legacy-build`.
+
+With `--render` the test builds each template host and verifies its resolved dependencies. Selecting both platforms also renders the two fixtures on each platform into one gallery and checks the four entries and embedded images. For each adopted stock application the test copies a counter screen from the template, builds the host, checks versions, renders a fixture and removes the optional guidance. It verifies that the original C# startup files remain unchanged. The iOS workflow requires simulator builds and the Android workflow requires the local SDK, Gradle and Robolectric dependencies.
+
 The CLI project and package are separate from the runtime solution and preview release inventory. See the [command guide](../../docs/cli.md).
