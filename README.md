@@ -7,6 +7,8 @@
 **KDE on Linux** · On this branch, [run the experimental Kirigami counter](tests/qt/README.md)
 with `dotnet run --project tests/qt/Counter`. Its QML works with either a native C++ model
 or a generated Qt model backed by the same C# counter as the mobile apps.
+[Preview the Alerts screen](tests/qt/README.md#preview-the-alerts-screen) from the reference
+app's C# fixture in a native Qt process.
 [Check the runtime and generated QML bindings](tests/qt/README.md#headless-conformance)
 on Linux with `bash tests/qt/conformance.sh`.
 

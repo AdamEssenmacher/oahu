@@ -1,5 +1,6 @@
 #include "SessionViewModel.h"
 #include "fixtures.h"
+#include <preview.h>
 #include <QAbstractItemModelTester>
 #include <QCoreApplication>
 #include <QScopedValueRollback>
@@ -214,6 +215,24 @@ void checkPort(const QString &path)
         if (step["action"] == "message" && step["inside"].isDouble() && steps.at(step["inside"].toInt())["action"] == "subscribe")
             replay.insert(step["stream"].toInt(), hex(step["hex"]));
     }
+    // Replay the session's state, editable and list with the same native port
+    // used by generated catalogs. Member 0 edits stream 1.
+    Oahu::PreviewEntry<SessionViewModel> entry{"session", "Session", {}, {{0, 1}}};
+    for (auto it = replay.cbegin(); it != replay.cend(); ++it)
+        entry.captures.insert(it.key(), it.value().toBase64());
+    auto preview = entry.model();
+    CHECK(encode(preview->schema(), u"Reading", preview->level()) == replay.value(0));
+    CHECK(preview->entries()->rowCount() == 2);
+    CHECK(preview->entries()->index(0, 0).data(KeyedList::Key) == "a");
+    QSignalSpy pings(preview.get(), &SessionViewModel::pings);
+    preview->collectPings();
+    preview->reset();
+    CHECK(pings.empty());
+    preview->editTitle("  preview  ");
+    CHECK(preview->title() == "  preview  " && entry.model()->title() == "untitled");
+    CHECK(preview->awaitLoad({{"text", "test"}, {"limit", 2}}).isEmpty());
+    std::puts("PASS native Qt preview of session values, list replay, edits and calls");
+
     TestPort missing;
     CHECK(!missing.open() && missing.faults.size() == 1);
 

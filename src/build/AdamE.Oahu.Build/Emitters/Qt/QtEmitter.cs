@@ -35,8 +35,6 @@ internal sealed class QtEmitter : INativeEmitter
         var module = context.Option("module")!;
         context.Names.Open(module, ["QObject", "Oahu", "Qt", "Component", "Item", "State", "ListModel", "Window", "QString",
             "QByteArray", "QByteArrayView", "QColor", "QVariant", "QVariantMap", "QVariantList", "QAbstractItemModel"], ignoreCase: false);
-        if (!context.Previews.IsEmpty)
-            context.Report("OAHU501", ModelRef.Run, "Qt previews are not supported yet");
         foreach (var contract in context.Contracts.Contracts)
         {
             context.Cancellation.ThrowIfCancellationRequested();
@@ -70,8 +68,18 @@ internal sealed class QtEmitter : INativeEmitter
                 if (method.ReturnsTask)
                     valid &= context.Names.Declare(scope, "await" + method.Name, member, $"the awaited call to {method.Name}");
             }
-            if (valid)
-                context.AddFile(new OutputPath([], name, NativeLanguage.Qt.Extension), origin, Header(model, module));
+            if (!valid)
+                continue;
+            context.AddFile(new OutputPath([], name, NativeLanguage.Qt.Extension), origin, Header(model, module));
+
+            var previews = context.Previews.Where(preview => ReferenceEquals(preview.Contract, contract)).ToList();
+            var catalog = name + "Previews";
+            if (previews.Count == 0 || !context.Names.Declare(module, catalog, origin, $"the preview catalog of {name}"))
+                continue;
+            var cases = context.CatalogCases(origin, module + "." + catalog, previews, NameTable.LowerCamel,
+                [.. Reserved, "entries", "title", "model"]);
+            if (cases is not null)
+                context.AddFile(new OutputPath([], catalog, NativeLanguage.Qt.Extension), origin, QtCatalog.Source(model, cases));
         }
     }
 

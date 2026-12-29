@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Xunit;
 
 namespace AdamE.Oahu.Build.Tests;
@@ -77,6 +78,69 @@ public sealed class NativeToolQtTests : IDisposable
         Assert.Contains("QString awaitSave(QString value) { return runAwaited(2, u\"long\", value); }", header, StringComparison.Ordinal);
         Assert.Contains("void cancelCall(QString id)", header, StringComparison.Ordinal);
         Assert.Equal((0, ""), Generate(assembly, "App.Screens", "--check"));
+    }
+
+    private string Capture(string assembly, params (string Id, string Name)[] entries)
+    {
+        var set = ContractSet.Read([assembly], TestContext.Current.CancellationToken);
+        var contract = Assert.Single(set.Contracts).Stamp;
+        var path = Path.Combine(_directory.FullName, "previews.json");
+        File.WriteAllText(path, PreviewCapturesTests.Capture([.. entries.Select(entry => new JsonObject
+        {
+            ["id"] = entry.Id,
+            ["name"] = entry.Name,
+            ["title"] = "A\"\n\0B\\🎨",
+            ["source"] = "App.Fixtures." + entry.Name,
+            ["contract"] = new JsonObject
+            {
+                ["name"] = contract.FullName,
+                ["assembly"] = contract.Assembly,
+                ["hash"] = PreviewCapturesTests.Hash(set),
+            },
+            ["streams"] = new JsonArray(PreviewCapturesTests.Stream(1, "Bg==")),
+        })]));
+        return path;
+    }
+
+    [Fact]
+    public void Captured_catalogs_are_ordered_checked_and_removed_without_changing_the_live_header()
+    {
+        var assembly = Contract("void Add(); void Clear(); IOahuEvents<int> Hits { get; } IOahuEditable<int> Count { get; }");
+        var capture = Capture(assembly, ("z", "Last"), ("a", "First"));
+        var path = Path.Combine(Output, "TallyViewModelPreviews.h");
+        var live = Path.Combine(Output, "TallyViewModel.h");
+        Assert.Equal((0, ""), Generate(assembly, "App.Tally"));
+        var original = File.ReadAllText(live);
+        Assert.False(File.Exists(path));
+        Assert.Equal((0, ""), Generate(assembly, "App.Tally", "--previews", capture));
+        Assert.Equal(original, File.ReadAllText(live));
+        var catalog = File.ReadAllText(path);
+        Assert.Contains("#ifdef OAHU_QT_PREVIEWS", catalog, StringComparison.Ordinal);
+        Assert.Contains("QStringLiteral(\"a\")", catalog, StringComparison.Ordinal);
+        Assert.Contains("A\\x0022\\x000a\\x0000\"\"B\\x005c\\xd83c\\xdfa8", catalog, StringComparison.Ordinal);
+        Assert.Contains("\"Bg==\"", catalog, StringComparison.Ordinal);
+        Assert.Contains("{{2, 1}}", catalog, StringComparison.Ordinal);
+        Assert.Contains("&first,\n            &last,", catalog, StringComparison.Ordinal);
+        Assert.Equal((0, ""), Generate(assembly, "App.Tally", "--previews", capture, "--check"));
+        File.AppendAllText(path, "// stale\n");
+        Assert.Equal(1, Generate(assembly, "App.Tally", "--previews", capture, "--check").Exit);
+        Assert.Equal((0, ""), Generate(assembly, "App.Tally"));
+        Assert.False(File.Exists(path));
+        Assert.Equal(original, File.ReadAllText(live));
+    }
+
+    [Theory]
+    [InlineData("Entries", "Other", "OAHU230")]
+    [InlineData("Class", "Other", "OAHU230")]
+    [InlineData("HTTPServer", "HttpServer", "OAHU231")]
+    public void Catalog_case_errors_name_the_fixture_and_write_nothing(string name, string other, string id)
+    {
+        var assembly = Contract("IOahuEvents<int> Hits { get; } IOahuEditable<int> Count { get; }");
+        var (exit, error) = Generate(assembly, "App.Screens", "--previews", Capture(assembly, ("a", name), ("b", other)));
+        Assert.Equal(2, exit);
+        Assert.Contains(id, error, StringComparison.Ordinal);
+        Assert.Contains("App.Fixtures." + name, error, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Output));
     }
 
     [Theory]

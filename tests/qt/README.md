@@ -23,6 +23,88 @@ dotnet run --project tests/qt/Counter
 Click **Increment** to change 41 to 42. **Reset** restores 41. Close the window to exit.
 If the VM has no usable graphics acceleration, set `QT_QUICK_BACKEND=software` for that command.
 
+## Preview the Alerts screen
+
+The [Alerts app](Alerts/Alerts.csproj) uses Qt Quick Controls and the reference app's
+[contract](../../samples/ReferenceApp/Contracts/Controls.cs),
+[view model](../../samples/ReferenceApp/Shared/Examples/Controls.cs) and
+[WeeklyAlerts fixture](../../samples/ReferenceApp/Previews/AlertPreviews.cs).
+It needs the Qt tools listed above. Kirigami is optional.
+
+From the repository root on Linux, build once and open the native preview.
+
+```sh
+dotnet build tests/qt/Alerts -c Debug
+preview=tests/qt/Alerts/obj/Debug/net11.0/qt/build/oahu-qt-preview
+"$preview" --list
+"$preview"
+```
+
+The window starts at **Weekly · 75% · 3x**. Try the volume slider. The preview accepts
+the proposed volume locally. The summary stays at its captured value because there is no
+view model running to recompute it. Reset has no effect. Reopening the preview restores
+the captured values. Run `dotnet run --project tests/qt/Alerts` for the same
+[QML screen](Alerts/Alerts.qml) backed by the live C# model, which starts with alerts off.
+
+The build uses .NET to run the fixture. The preview itself needs only the native executable,
+the adjacent `liboahu-qt.so` and system Qt. To check it offscreen or save a screenshot, run
+
+```sh
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+    OAHU_QT_CAPTURE="$PWD/alerts.png" "$preview" --check
+```
+
+### Add a preview to a Qt app
+
+1. Reference a [fixture project](Alerts.Previews/Alerts.Previews.csproj) with
+   `OahuPreview="true" ReferenceOutputAssembly="false"` as in [Previews](../../docs/previews.md).
+2. After adding the Qt runtime and the `oahu-qt` library, call
+   `oahu_add_preview(preview.cpp)` in [CMake](Alerts/CMakeLists.txt).
+3. In the [native entry point](Alerts/preview.cpp), use the catalog header generated
+   beside the model header. Each entry exposes `id`, `title` and `model()`.
+   `ControlsViewModelPreviews::entries()` lists the entries in ordinal ID order.
+
+```cpp
+#include "ControlsViewModelPreviews.h"
+#include <QApplication>
+
+int main(int argc, char **argv)
+{
+    QApplication app(argc, argv);
+    auto model = OahuGenerated::ControlsViewModelPreviews::weeklyAlerts.model();
+    if (!model->openWindow(model->moduleUri, "Alerts", {{"alerts", QVariant::fromValue(model.get())}}))
+        return 1;
+    return app.exec();
+}
+```
+
+The app and preview share the registered Qt types and QML resources. Each preview model
+has its own [native port](../../src/qt/OahuQt/preview.h). It replays the captured state,
+editable values and keyed lists. Events stay silent and awaited calls finish immediately.
+
+### Build, publish and clean
+
+Set `OahuQtProject` to the directory containing the app's `CMakeLists.txt` and
+`OahuQtModule` to the QML module URI. The generator owns `qt/generated` under the
+SDK intermediate directory. The build passes its absolute path to CMake as `GENERATED`.
+The Ninja tree defaults to `qt/build` alongside it. If you set `OahuQtBuildDirectory`,
+use a separate directory for each project, configuration and runtime identifier.
+
+`dotnet build` and `dotnet publish` capture the fixtures, generate the headers, run
+CMake and copy the native library beside the app. The generator rewrites changed headers
+only. Ninja tracks changes to C++, QML and CMake inputs. `dotnet clean` cleans the
+configured Ninja tree and the SDK's recorded outputs. Use
+`dotnet msbuild tests/qt/Alerts/Alerts.csproj -t:OahuCheckNative` to check the headers.
+
+Only Debug with captures builds the separate preview target. Release generates the catalog
+but compiles no preview code. `-p:OahuPreviews=false` skips the fixture project, removes the
+generated catalog and retires the preview executable. The preview executable, fixtures
+and testing library stay out of the app's output and publish folders.
+
+Run `bash tests/qt/build-preview.sh` to check clean and unchanged builds and publishes,
+fixture, QML and contract changes, disabling and restoring previews, and `dotnet clean`.
+The script uses a temporary copy of the sources and needs the Native AOT prerequisites.
+
 ## Run the counter checks
 
 ```sh
@@ -146,11 +228,12 @@ so views see only the final rows. A reset invalidates persistent indexes.
 Records and union fields are checked by the codec at runtime. The QML tools check
 the generated properties, signals and method signatures up to the map boundary.
 A module name such as `App.Screens` has dot-separated parts, each beginning with an uppercase
-ASCII letter followed by ASCII letters, digits or underscores. Name collisions and captured
-preview fixtures fail generation. The host has no published package. See the
+ASCII letter followed by ASCII letters, digits or underscores. Name collisions fail generation.
+The host has no published package. See the
 [remaining KDE milestones](../../docs/roadmap.md#kde-on-linux).
 
 The desktop checks have run on Fedora KDE 45 Arm64 in UTM under Wayland with Qt 6.11.2,
-Kirigami 6.31, .NET SDK 11.0.101, CMake 4.3, Ninja 1.13 and Clang 23. The offscreen
-checks also ran in a clean Fedora 45 Arm64 container with Qt 6.12.1. Linux x64 and
-the minimum Qt version still need verification.
+Kirigami 6.31, .NET SDK 11.0.101, CMake 4.3, Ninja 1.13 and Clang 23. The Alerts preview
+and live screen also passed under Wayland with Qt 6.12.1. The offscreen conformance suite
+ran in a clean Fedora 45 Arm64 container with Qt 6.12.1. Linux x64 and the minimum Qt
+version still need verification.

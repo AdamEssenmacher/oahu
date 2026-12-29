@@ -11,10 +11,10 @@ permissions:
 
 jobs:
   conformance:
-    name: Qt wire, sessions and QML
+    name: Qt wire, sessions, builds and previews
     runs-on: ubuntu-latest
     container: fedora:45
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       DOTNET_NOLOGO: true
       DOTNET_CLI_TELEMETRY_OPTOUT: true
@@ -23,8 +23,8 @@ jobs:
     steps:
       - name: Install the build tools and distribution Qt
         run: |
-          dnf install -y git tar gzip findutils which libicu krb5-libs openssl-libs \
-            cmake ninja-build gcc-c++ qt6-qtbase-devel qt6-qtdeclarative-devel
+          dnf install -y git tar gzip findutils diffutils which libicu krb5-libs openssl-libs \
+            cmake ninja-build gcc-c++ clang zlib-ng-compat-devel qt6-qtbase-devel qt6-qtdeclarative-devel
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -33,3 +33,5 @@ jobs:
           global-json-file: global.json
       - name: Compile and test the generated Qt model without a desktop
         run: bash tests/qt/conformance.sh
+      - name: Check incremental builds, native fixture previews and Native AOT publish
+        run: bash tests/qt/build-preview.sh

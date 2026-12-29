@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="../Alerts.Shared/Alerts.Shared.csproj" />
+        <ProjectReference Include="../../../src/testing/AdamE.Oahu.Testing/AdamE.Oahu.Testing.csproj" />
+        <Compile Include="../../../samples/ReferenceApp/Previews/AlertPreviews.cs" Link="AlertPreviews.cs" />
+    </ItemGroup>
+</Project>

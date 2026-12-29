@@ -1,6 +1,6 @@
 # Previews
 
-A preview shows a native screen with a view model in a chosen state, without running the app. You write the state once in C#, as a **preview fixture**. The app's build runs each fixture, captures what its screen would first receive, and generates a [catalog](architecture.md#preview-catalogs) of the captures for SwiftUI and for Compose. A native preview builds its model from a catalog, so it shows the captured values without running .NET, and its actions do not run the view model.
+A preview shows a native screen with a view model in a chosen state, without running the app. You write the state once in C#, as a **preview fixture**. The app's build runs each fixture, captures what its screen would first receive, and generates a [catalog](architecture.md#preview-catalogs) of the captures for SwiftUI, Compose and Qt Quick. A native preview builds its model from a catalog, so it shows the captured values without running .NET, and its actions do not run the view model.
 
 The first part of this page says how to add and write previews. The [reference](#reference) at its end says how the capture and the build work. The reference app has previews to run first: [Try the native previews](../samples/ReferenceApp/README.md#try-the-native-previews).
 
@@ -28,7 +28,7 @@ The first part of this page says how to add and write previews. The [reference](
     }
     ```
 
-3. **Build the app.** Each build of the app that generates native code, as an iOS or Android build does, captures the fixtures and writes their catalogs.
+3. **Build the app.** Each build of the app that generates native code, as an iOS, Android or Qt build does, captures the fixtures and writes their catalogs.
 
 4. **Name the fixture in a native preview.** In SwiftUI, the fixture `Seeded` above is the case `seeded` of the catalog `TasksViewModelPreviews`:
 
@@ -51,13 +51,23 @@ The first part of this page says how to add and write previews. The [reference](
     }
     ```
 
-    Keep the `#if DEBUG` and the debug source folder. [Keep preview code out of Release builds](#keep-preview-code-out-of-release-builds) says why.
+    In Qt Quick, include the generated header in the native preview executable. The
+    [Alerts example](../tests/qt/README.md#preview-the-alerts-screen) opens the same
+    QML component as the app.
+
+    ```cpp
+    #include "TasksViewModelPreviews.h"
+
+    auto model = OahuGenerated::TasksViewModelPreviews::seeded.model();
+    ```
+
+    Keep the model alive for the window's lifetime. Keep the Swift `#if DEBUG` and the Kotlin debug source folder. [Keep preview code out of Release builds](#keep-preview-code-out-of-release-builds) says why.
 
 ## Write a fixture
 
 A fixture drives the real view model, so its preview shows a state the app can reach. It is a public static method marked `[OahuPreview]`, in a `net11.0` library that references `AdamE.Oahu.Testing`. Neither the method nor the type that declares it is generic. It returns a view model typed as its contract interface, or a [fixed model](#set-values-by-hand) of it.
 
-- **ID.** The attribute's argument is the preview's ID. Without one, the ID is the contract's [native name](contract-model.md#native-names), a dot and the method's name, such as `TasksViewModel.Seeded`. IDs are unique in an assembly, compared ordinally. The native code generator compares the IDs of an app's Swift preview catalogs as Swift compares strings, by canonical equivalence. It refuses two that are one Swift string, such as `"\u00E9"` and `"e\u0301"`. With invariant globalization that comparison is ordinal only. Kotlin's catalogs compare IDs ordinally.
+- **ID.** The attribute's argument is the preview's ID. Without one, the ID is the contract's [native name](contract-model.md#native-names), a dot and the method's name, such as `TasksViewModel.Seeded`. IDs are unique in an assembly, compared ordinally. The native code generator compares the IDs of an app's Swift preview catalogs as Swift compares strings, by canonical equivalence. It refuses two that are one Swift string, such as `"\u00E9"` and `"e\u0301"`. With invariant globalization that comparison is ordinal only. Kotlin and Qt compare IDs ordinally.
 - **Title.** `Title` is what a gallery shows. Without one, it is the method's name with each underscore as a space, so `Nothing_yet` is `Nothing yet`.
 - **Parameters.** A fixture takes no parameter, one `OahuTestLoop`, one `OahuScope`, or one of each in either order.
     - Without the loop, the fixture is called inside a run of a new [test loop](loop.md#testing-a-view-model). So code after an `await` in the view model, its constructor included, resumes on the loop.
@@ -104,14 +114,13 @@ public static IShelfViewModel A_book_open(OahuTestLoop loop, OahuScope scope)
 
 ## Keep preview code out of Release builds
 
-A build of the app in any configuration other than `Debug` builds the Swift package's Release configuration and the Gradle module's release variant, and with the default Kotlin previews folder it compiles no catalog. So code that names a catalog must sit behind the catalog's gate:
+Keep every reference to a catalog in code that only builds for previews. For configurations other than `Debug`, the build skips the Qt preview target and selects the Swift package's Release configuration and the Gradle module's release variant.
 
+- **In Qt,** in the standalone executable declared with `oahu_add_preview(preview.cpp)`. The Qt build enables this target for Debug with captures. It links the app's native library. Only the executable compiles the catalog.
 - **In Swift,** inside `#if DEBUG`.
 - **In Kotlin,** in the Gradle module's source folder that holds the Kotlin previews folder, `src/debug/kotlin` unless `OahuKotlinPreviewsFolder` names another.
 
-Outside the gate, the code compiles in a Debug build and fails a Release build.
-
-The gate follows the configuration, not captures. An app that also builds with captures turned off needs more than the gate, as [Builds without captures](#builds-without-captures) says.
+Only the Qt preview target defines `OAHU_QT_PREVIEWS`, so references to a catalog in the live library fail even in Debug. In Swift and Kotlin, references outside the gate compile in Debug and fail in Release. The Swift and Kotlin gates follow the configuration. See [Builds without captures](#builds-without-captures) if the app also builds with captures turned off.
 
 ## When a fixture fails
 
@@ -170,9 +179,10 @@ The preview project is restored and built with the app, and nothing of it is the
 
 `ReferenceOutputAssembly="false"` is written in the project file so that the app's restore brings none of the preview project's packages into the app. That holds even for the app's first restore, before the build package's targets are there.
 
-Each build of the app that generates native code, as an iOS or Android build does, captures the fixtures of each preview project before the generator runs, and the generator writes their catalogs:
+Each build of the app that generates native code, as an iOS, Android or Qt build does, captures the fixtures of each preview project before the generator runs, and the generator writes their catalogs:
 
 - **The Swift ones** go in the Swift folder, inside `#if DEBUG`.
+- **The Qt ones** are headers beside the generated model headers, inside `#ifdef OAHU_QT_PREVIEWS`.
 - **The Kotlin ones** go in the Gradle module's `src/debug/kotlin/generated`, which only its debug variant compiles, or in the folder `OahuKotlinPreviewsFolder` names.
 
 Debug and Release builds write the same files. The capture is `oahu/previews/<assembly>.json` in the app's intermediate folder.
@@ -192,8 +202,8 @@ A build captures again only in one of these cases:
 
 `OahuPreviews` set to `false` turns captures off, and the preview project is not built, though the app's restore still restores it. A design-time build captures nothing.
 
-A build without captures, so turned off or once the app has no preview reference, deletes the catalogs the generator wrote, in the Swift folder and in the Kotlin previews folder. An app that never had previews gets no Kotlin previews folder.
+A build without captures, so turned off or once the app has no preview reference, deletes the catalogs the generator wrote, in the Swift and Qt output folders and in the Kotlin previews folder. The Qt build also retires the preview executable. An app that never had previews gets no Kotlin previews folder.
 
 The catalogs stay deleted until a build of the app runs the generator with captures, whether it captured again or uses the captures an earlier build kept. Each configuration's captures are in a folder of its own. So after a Release build with `OahuPreviews` set to `false`, the next Debug build writes the catalogs again from Debug's captures, even when it captures nothing.
 
-Until then, every compile of the code behind the [gate](#keep-preview-code-out-of-release-builds) fails to build both previews of [Add a preview](#add-a-preview). That is a Debug build of the app without captures, and Xcode's and Android Studio's own builds of the Swift package and the Gradle module, which do not run the generator. The build gives the Swift package and the Gradle module no condition or source folder that follows captures. So an app that builds with captures off must leave the code that names a catalog out of every compile some other way, as long as the catalogs are gone.
+Until then, the Swift and Kotlin examples in [Add a preview](#add-a-preview) fail to compile whenever their [gate](#keep-preview-code-out-of-release-builds) is open. That is a Debug build of the app without captures, and Xcode's and Android Studio's own builds of the Swift package and the Gradle module, which do not run the generator. The build gives the Swift package and the Gradle module no condition or source folder that follows captures. So an app that builds with captures off must leave the code that names a catalog out of every compile some other way, as long as the catalogs are gone.

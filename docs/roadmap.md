@@ -133,9 +133,16 @@ landed on `kde`. Milestones 19–40 cover macOS, Blazor and Windows on their own
   screen backed by the session contract. The [Linux job](../.github/workflows/qt.yml) runs
   the Debug checks with the offscreen platform plugin.
 
-- [ ] **44. Building and previewing screens.** Run generation and the app's CMake build from
+- [x] **44. Building and previewing screens.** Run generation and the app's CMake build from
   `dotnet build` and `dotnet publish`. Check clean and incremental builds. Use the same
   [C# fixtures](previews.md) to preview a QML screen in a native process without .NET.
+
+  The [Alerts preview](../tests/qt/README.md#preview-the-alerts-screen) uses the reference app's
+  `WeeklyAlerts` fixture. Debug builds a separate native executable that opens the app's QML
+  with the captured values. [Build checks](../tests/qt/build-preview.sh) cover a clean build,
+  unchanged outputs, fixture, QML and contract changes, turning previews off and back on,
+  cleaning and rebuilding, and repeated Native AOT publishes.
+
 - [ ] **45. Child screens and editing.** Open a [mounted child](child-screens.md) from QML.
   Pop it during a callback and check that the ID stops resolving and subscriptions end before
   its scope closes. Type into a field and a recycled list row. Check transformed and refused

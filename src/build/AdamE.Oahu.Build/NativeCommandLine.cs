@@ -16,7 +16,7 @@ namespace AdamE.Oahu.Build;
 /// <c>--check</c> takes no value. A value may not be empty, nor start with <c>--</c>, which is taken as a value left
 /// out. A language is asked for by its folder and its name together: <c>--swift-out</c> with <c>--swift-module</c>,
 /// <c>--kotlin-out</c> with <c>--kotlin-package</c>, <c>--qt-out</c> with <c>--qt-module</c>. At least one assembly or reference, and one language, are required.
-/// <c>--previews</c> names a preview capture file, whose catalogs each language writes: Swift's in its folder, and
+/// <c>--previews</c> names a preview capture file, whose catalogs each language writes: Swift's and Qt's in their own output folders, and
 /// Kotlin's in the folder <c>--kotlin-previews-out</c> names, which is given only with <c>--kotlin-out</c>, and must be
 /// when <c>--previews</c> is. Each mistake
 /// is <see cref="NativeRules.OptionInvalid"/>, and every one is reported, in the order of the arguments and then of the

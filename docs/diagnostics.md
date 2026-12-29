@@ -16,7 +16,7 @@ Each one is an error, except the four whose rows say **Warning**.
 | [`OAHU260` to `OAHU266`](#previews-the-gradle-modules-src-and-app-extensions-oahu260-to-oahu266) | The build targets, `AdamE.Oahu.iOS`'s among them, and the preview runner | Preview fixtures and preview projects, the Gradle module's `src` folder, the Swift frameworks of an app and its app extensions, and an app's reference to an extension |
 | [`OAHU300` to `OAHU304`](#swift-names-oahu300-to-oahu304) | The Swift emitter | Names that Swift cannot take |
 | [`OAHU400` to `OAHU404`](#kotlin-names-and-limits-oahu400-to-oahu404) | The Kotlin emitter | Names and sizes that Kotlin or the JVM cannot take |
-| [`OAHU500` and `OAHU501`](#qt-models) | The experimental Qt emitter | QML module names and preview captures |
+| [`OAHU500`](#qt-models) | The experimental Qt emitter | QML module names |
 
 A contract rule keeps its ID wherever it is found, so the native code generator can report an `OAHU0nn` too.
 
@@ -184,4 +184,3 @@ Any native emitter can report these as it plans its output. Each message starts 
 | ID | What it reports | Explained in |
 | --- | --- | --- |
 | `OAHU500` | A QML module name is empty or has an invalid part. Use a name such as `App.Screens`. | [Current limits](../tests/qt/README.md#current-limits) |
-| `OAHU501` | The Qt run includes a captured preview. Qt preview generation is still planned. | [Current limits](../tests/qt/README.md#current-limits) |

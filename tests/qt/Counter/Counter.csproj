@@ -11,18 +11,6 @@
     </PropertyGroup>
     <ItemGroup>
         <ProjectReference Include="../Counter.Shared/Counter.Shared.csproj" />
-        <ProjectReference Include="../../../src/qt/AdamE.Oahu.Qt/AdamE.Oahu.Qt.csproj" />
-        <ProjectReference Include="../../../src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj"
-                          OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
-        <ProjectReference Include="../../../src/build/AdamE.Oahu.Build/AdamE.Oahu.Build.csproj"
-                          OutputItemType="_CounterGenerator" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true"
-                          GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishAot;PublishDir" />
     </ItemGroup>
-    <Target Name="UseRepositoryGenerator" BeforeTargets="_OahuNativeArguments">
-        <PropertyGroup>
-            <OahuNativeToolPath>@(_CounterGenerator)</OahuNativeToolPath>
-        </PropertyGroup>
-    </Target>
-    <Import Project="../../../src/build/AdamE.Oahu.Build/buildTransitive/AdamE.Oahu.Build.targets" />
-    <Import Project="../../../src/qt/AdamE.Oahu.Qt/buildTransitive/AdamE.Oahu.Qt.targets" />
+    <Import Project="../RepositoryApp.targets" />
 </Project>
