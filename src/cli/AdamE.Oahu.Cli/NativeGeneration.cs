@@ -23,7 +23,7 @@ internal static class NativeGeneration
                 report.Error(issue.Id, issue.Message, issue.Assembly);
         }
         if (result.ExitCode == 1)
-            report.Error("OAHU217", "Generated sources are out of date. Run the same command without --check.");
+            report.Error("OAHU217", "Generated sources are out of date.", fix: GenerateCommand(request));
         report.Lines.AddRange(result.Lines);
         if (!request.Check)
             foreach (var file in result.Changes)
@@ -37,5 +37,27 @@ internal static class NativeGeneration
             outputs = request.Languages.Select(l => new { l.Language, l.Folder, l.Options, l.PreviewsFolder }),
             lines = result.Lines.ToArray()
         };
+    }
+
+    // Expand response files so even a --check nested inside one is omitted from the repair.
+    private static string GenerateCommand(PipelineRequest request)
+    {
+        var parts = new List<string> { "dotnet tool run oahu generate native" };
+        void Add(string key, string value) => parts.Add($"{key} {Inspection.Quote(value)}");
+        foreach (var file in request.Assemblies)
+            Add("--assembly", file);
+        foreach (var file in request.References)
+            Add("--reference", file);
+        foreach (var file in request.Previews)
+            Add("--previews", file);
+        foreach (var language in request.Languages)
+        {
+            Add($"--{language.Language}-out", language.Folder);
+            foreach (var (key, value) in language.Options)
+                Add($"--{language.Language}-{key}", value);
+            if (language.PreviewsFolder is { } folder)
+                Add($"--{language.Language}-previews-out", folder);
+        }
+        return string.Join(" ", parts);
     }
 }

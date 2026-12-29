@@ -75,7 +75,12 @@ internal static partial class PreviewRun
             var build = Tools.Run(host.DirectoryName, 600, "dotnet", args.ToArray());
             if (build.ExitCode != 0)
             {
-                report.Error("OAHUCLI025", build.Text, host.Project, host.Framework);
+                bool found = false;
+                foreach (var line in build.Text.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                             .Distinct(StringComparer.Ordinal))
+                    found |= Guidance.BuildLine(report, host, line) is not null;
+                if (!found)
+                    report.Error("OAHUCLI025", build.Text, host.Project, host.Framework, Guidance.ForHost("doctor", host));
                 continue;
             }
             foreach (var fixture in PreviewList.Read(host, report))
@@ -88,10 +93,7 @@ internal static partial class PreviewRun
         if (report.Failed && !all)
             return;
         if (matches.Count == 0 && !report.Failed)
-        {
-            var hint = ids.Count == 0 ? "No previews configured." : $"Available IDs: {string.Join(", ", ids.Take(12))}.";
-            report.Error("OAHUCLI024", all ? hint : $"Unknown preview '{options.Id}'. {hint}", fix: "dotnet tool run oahu preview list");
-        }
+            Guidance.MissingPreview(report, options, ids);
         if (!all && matches.Count > 1 && options.Output is not null)
             throw new Usage("--out needs one matching host. Select --project, --platform or --framework.");
         var assets = new List<PreviewAsset>();
@@ -190,7 +192,10 @@ internal static partial class PreviewRun
             bool missing = e.Message.Contains(fixture.Model + "Screen", StringComparison.Ordinal) &&
                 (e.Message.Contains("cannot find", StringComparison.OrdinalIgnoreCase) ||
                  e.Message.Contains("unresolved reference", StringComparison.OrdinalIgnoreCase));
-            report.Error(missing ? "OAHUCLI026" : "OAHUCLI025", $"{fixture.Id} ({options.Appearance}): {e.Message}", log, host.Framework);
+            var fix = missing ? $"Implement {fixture.Model}Screen in {host.Modules.Single().Path}." :
+                host.Platform == "ios" && e.Message.Contains("simulator", StringComparison.OrdinalIgnoreCase)
+                    ? "xcrun simctl list devices available" : Guidance.ForHost("doctor", host);
+            report.Error(missing ? "OAHUCLI026" : "OAHUCLI025", $"{fixture.Id} ({options.Appearance}): {e.Message}", log, host.Framework, fix);
         }
     }
 }

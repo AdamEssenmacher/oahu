@@ -24,7 +24,7 @@ internal static class PreviewList
     public static List<Fixture> Read(Host host, Report report)
     {
         var fixtures = new List<Fixture>();
-        var fix = $"dotnet tool run oahu generate --project {Inspection.Quote(host.Project)} --framework {host.Framework} --configuration {host.Configuration}";
+        var fix = Guidance.ForHost("generate", host);
         if (!host.Enabled || !host.PreviewsEnabled || !host.References.Any(r => r.Preview))
             return fixtures;
         if (host.Modules.Length != 1 || !Directory.Exists(host.CaptureFolder))

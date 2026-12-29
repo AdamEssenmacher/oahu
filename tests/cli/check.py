@@ -100,6 +100,10 @@ def render(app, host, fixture):
     assert Path(gallery_path).read_text().count("data:image/png;base64,") == 2
     bad = cli(app, *cmd, "Missing.ID", "--out", output, exit_code=1)
     assert bad["diagnostics"][-1]["code"] == "OAHUCLI024" and saved == output.read_bytes()
+    typo = cli(app, *cmd, "CounterViewModel.Incremnted", "--out", output, exit_code=1)["diagnostics"][-1]
+    assert "Did you mean" in typo["message"] and "CounterViewModel.Incremented" in typo["fix"]
+    assert host["project"] in typo["fix"] and "--no-restore" in typo["fix"] and typo["docs"].endswith("previews.md")
+    assert "Did you mean" not in bad["diagnostics"][-1]["message"] and output.read_bytes() == saved
     print("PASS render", host["platform"], flush=True)
 
 
@@ -113,6 +117,9 @@ def direct(app):
     missing = cli(app, *cmd, "--check", exit_code=1)
     assert missing["project"] is None and not folder.exists()
     assert missing["diagnostics"][-1]["code"] == "OAHU217"
+    issue = missing["diagnostics"][-1]
+    assert issue["docs"].endswith("diagnostics.md") and "--check" not in issue["fix"]
+    assert str(assembly) in issue["fix"] and str(swift) in issue["fix"]
     result = cli(app, *cmd)["data"]["generation"]
     assert result["files"] == missing["data"]["generation"]["files"]
     assert {f["change"] for f in result["files"]} == {"create"}
@@ -336,7 +343,21 @@ with tempfile.TemporaryDirectory(prefix="oahu cli ") as tmp:
     cli(app, "doctor", "--no-restore", exit_code=2)
     broken = cli(app, "generate", "--no-restore", "--check", exit_code=1)
     assert broken["data"]["generation"]["current"] is None
-    assert broken["diagnostics"]
+    assert any(d["fix"] for d in broken["diagnostics"]), broken
+    # Exercise actual MSBuild log formatting and duplicate summary lines without network restore.
+    saved = project.read_text()
+    project.write_text(saved.replace("</Project>", """  <Target Name="OahuGenerateNative">
+    <Warning Code="NU1605" Text="Detected package downgrade." />
+    <Warning Code="NU1301" Text="Unable to load service index." />
+    <Error Code="NU1107" Text="Version conflict detected." />
+  </Target>
+</Project>"""))
+    issues = cli(app, "generate", "--configuration", "Release", "--no-restore", exit_code=1)["diagnostics"]
+    for code, hint in (("NU1605", "higher version"), ("NU1301", "access"), ("NU1107", "central package")):
+        issue, = [d for d in issues if d["code"] == code]
+        assert hint in issue["message"] and issue["docs"].endswith(code.lower())
+        assert str(project) in issue["fix"] and "Configuration=Release" in issue["fix"]
+    project.write_text(saved)
     (root / "Combined.slnx").write_text(
         '<Solution><Project Path="Hand Written/App.csproj" /><Project Path="Apple/Host.csproj" /></Solution>')
     cli(root, "generate", "--project", "Combined.slnx", exit_code=2)

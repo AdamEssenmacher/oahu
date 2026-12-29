@@ -8,7 +8,6 @@ internal static class Generation
 {
     // The build package owns the folders, file comparisons and the definition of "current".
     private static readonly Regex Difference = new(@"^\s*(?:swift|kotlin|kotlinpreviews): (missing|changed|stale) (.+)$");
-    private static readonly Regex Diagnostic = new(@"\b(error|warning) ([A-Z]+\d+)\s*:\s*(.+)$");
 
     public static void Run(Options options, Report report)
     {
@@ -23,7 +22,7 @@ internal static class Generation
         if (!host.Enabled || host.Modules.Length != 1)
         {
             report.Error("OAHUCLI004", "Enable native generation and configure one OahuGradleModule or OahuSwiftPackage.",
-                host.Project, host.Framework);
+                host.Project, host.Framework, Guidance.ForHost("doctor", host));
             return;
         }
 
@@ -39,7 +38,6 @@ internal static class Generation
         bool invalid = false;
         bool stale = false;
         bool foundError = false;
-        string generate = $"dotnet build {Inspection.Quote(host.Project)} -f {host.Framework} -c {host.Configuration} -t:OahuGenerateNative";
         foreach (var line in result.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                      .Distinct(StringComparer.Ordinal))
         {
@@ -67,26 +65,17 @@ internal static class Generation
                 files.Add(new NativeChange(diff.Groups[2].Value, change));
                 report.Lines.Add(line);
             }
-            else if (Diagnostic.Match(line) is { Success: true } diagnostic)
+            else if (Guidance.BuildLine(report, host, line) is { } code)
             {
-                string code = diagnostic.Groups[2].Value;
-                string? docs = code.StartsWith("OAHU", StringComparison.Ordinal)
-                    ? "https://github.com/AdamEssenmacher/oahu/blob/main/docs/diagnostics.md" : null;
-                if (diagnostic.Groups[1].Value == "error")
-                {
-                    foundError = true;
-                    stale |= code == "OAHU217";
-                    report.Error(code, line, host.Project, host.Framework, code == "OAHU217" ? generate : null, docs);
-                }
-                else
-                    report.Warn(code, line, host.Project, host.Framework, docs: docs);
+                foundError = true;
+                stale |= code == "OAHU217";
             }
         }
 
         bool success = result.ExitCode == 0 && !foundError;
         if (!success && !foundError)
             report.Error("OAHUCLI017", result.Text.Length > 0 ? result.Text : $"dotnet build exited {result.ExitCode}.",
-                host.Project, host.Framework);
+                host.Project, host.Framework, Guidance.ForHost("doctor", host));
         bool complete = !invalid && expected == reported.Count;
         if (success && !options.Check && complete)
             foreach (var file in reported)

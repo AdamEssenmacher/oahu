@@ -174,7 +174,7 @@ internal static class Program
         }
         catch (Usage error)
         {
-            report.Error("OAHUCLI022", error.Message);
+            report.Error("OAHUCLI022", error.Message, fix: "dotnet tool run oahu -- --help");
             exit = 2;
         }
         catch (Exception error)
@@ -206,11 +206,11 @@ internal sealed class Report
 
     public void Error(string code, string message, string? path = null, string? framework = null,
         string? fix = null, string? docs = null) =>
-        diagnostics.Add(new(code, "error", message, path, framework, fix, docs));
+        diagnostics.Add(new(code, "error", message, path, framework, fix, docs ?? Guidance.Documentation(code)));
 
     public void Warn(string code, string message, string? path = null, string? framework = null,
         string? fix = null, string? docs = null) =>
-        diagnostics.Add(new(code, "warning", message, path, framework, fix, docs));
+        diagnostics.Add(new(code, "warning", message, path, framework, fix, docs ?? Guidance.Documentation(code)));
 
     public void Print(string command, bool json)
     {
