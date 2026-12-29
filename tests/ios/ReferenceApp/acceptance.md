@@ -25,6 +25,10 @@ The guide filename identifies the example. Each guide links to compiled sources.
 | [links](../../../samples/ReferenceApp/Guides/links.md) | Open a task URL | `testLinksDismissListSheets`, `testTaskLinksAndBack`, `testTaskLinkDuringSheetAndAfterDeletion`, `testShareExtension` |
 | [journey](../../../samples/ReferenceApp/Guides/journey.md) | Projects → Field guide → New task | `testPlannerJourney` |
 
+## Scope of 0.1.0-preview.1
+
+Native iOS drag reordering is experimental and outside the supported scope of this preview. The [preview notes](../../../docs/releases/0.1.0-preview.1.md#known-ios-limitations) describe the two drag failures and the share extension test timeout. Keep running `testMoveOpenTaskAndDeleteSelection` and `testShareExtension` in the full suite. Both must pass for qualification.
+
 ## Check on a simulator or device
 
 Record the package hashes, OS, device, expected outcome and observation for each run. Use disposable example data. Keep only sanitized logs and results. Exclude secure entry values, screenshots and recordings.
@@ -35,6 +39,8 @@ Record the package hashes, OS, device, expected outcome and observation for each
 | Marked text | Compose a title with a Japanese keyboard. Verify the composition survives until commit and the managed value agrees afterward. |
 | AutoFill | Fill the password form using disposable test credentials. Verify the eligibility indicator and that leaving clears both fields. |
 | Drawer gestures | Drag the workspace drawer partway closed and release before a third of its width. Check it stays open and the selected workspace is unchanged. |
+| Task order | Leave a favorite open in Favorites. In Projects, tap Edit on an unfiltered list of three tasks (A, B, C). Drag A to the end and check that the rows settle in B, C, A order. Drag C, now second, to the top and check for C, B, A. Tap Done, verify the open favorite and check the order again after relaunch. |
+| Share extension | On the first share after launch, tap **ReferenceApp** once. Check that **Oahu note** appears and shows the selected task’s link. |
 | Interactive dismissal | Drag the sheet to another detent, then down with a dirty draft. Keep editing should preserve the title and duration. |
 | VoiceOver | Navigate the sheet, fail a save, then retry. Verify the error, draft and retry control are discoverable in order. |
 | Dynamic Type | At an accessibility size, change the Schedule stepper and check the end time and duration. Check scrolling and access to Save and Cancel. |
