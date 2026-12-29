@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def run(cwd, *args, exit_code=0):
-    result = subprocess.run(args, cwd=cwd, text=True, capture_output=True, timeout=240)
+    result = subprocess.run(args, cwd=cwd, text=True, capture_output=True, timeout=900)
     if result.returncode != exit_code:
         raise RuntimeError(f"{args} in {cwd} returned {result.returncode}\n{result.stdout}\n{result.stderr}")
     return result.stdout
@@ -22,6 +22,24 @@ def cli(cwd, *args, exit_code=0):
     assert data["schemaVersion"] == 1
     assert (data["outcome"] == "failed") == (exit_code != 0)
     return data
+
+
+def render(app, host, fixture):
+    cmd = ("preview", "run", "--project", host["project"], "--no-restore")
+    output = app / "test output" / "preview.png"
+    device = ("--shutdown",) if host["platform"] == "ios" else ()
+    result = cli(app, *cmd, fixture["id"], *device, "--out", output, "--appearance", "dark")
+    shot = result["data"]["renders"][0]
+    assert output == Path(shot["screenshot"]) and output.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+    assert shot["width"] > 0 and shot["height"] > 0 and shot["scale"] > 0
+    assert Path(shot["log"]).is_file() and shot["appearance"] == "dark"
+    assert not any(d["code"] == "OAHUCLI027" for d in result["diagnostics"])
+    saved = output.read_bytes()
+    light = cli(app, *cmd, fixture["id"], *device)["data"]["renders"][0]
+    assert light["appearance"] == "light" and Path(light["screenshot"]).read_bytes() != saved
+    bad = cli(app, *cmd, "Missing.ID", "--out", output, exit_code=1)
+    assert bad["diagnostics"][-1]["code"] == "OAHUCLI024" and saved == output.read_bytes()
+    print("PASS render", host["platform"], flush=True)
 
 
 def native(root, args):
@@ -67,6 +85,8 @@ def native(root, args):
         assert fixture["id"] in Path(fixture["catalog"]).read_text().splitlines()[fixture["line"] - 1]
         status = cli(app, "doctor", "--project", host["project"])
         assert status["data"]["targets"][0]["build"] == "ok", status
+        if args.render:
+            render(app, host, fixture)
         file = next(folder.rglob("CounterViewModel." + ("swift" if platform == "ios" else "kt")))
         saved = file.read_bytes()
         file.write_bytes(saved + b"// drift\n")
@@ -79,6 +99,9 @@ def native(root, args):
 
     entries = cli(app, "preview", "list")["data"]["previews"]
     assert len(entries) == len(targets)
+    if args.render and len(targets) > 1:
+        cli(app, "preview", "run", "CounterViewModel.Incremented", "--out", "both.png", exit_code=2)
+        assert not (app / "both.png").exists()
     props = app / "Directory.Build.props"
     saved_props = props.stat()
     os.utime(props, (saved_props.st_atime, saved_props.st_mtime + 3600))
@@ -99,9 +122,12 @@ def native(root, args):
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--native", nargs="+", choices=("ios", "android"))
+parser.add_argument("--render", action="store_true", help="Exercise each selected native renderer")
 parser.add_argument("--template", type=Path)
 parser.add_argument("--feed", type=Path)
 args = parser.parse_args()
+if args.render and not args.native:
+    parser.error("--render needs --native")
 if args.native and (not args.template or not args.feed):
     parser.error("--native needs --template and --feed")
 
@@ -189,6 +215,9 @@ with tempfile.TemporaryDirectory(prefix="oahu cli ") as tmp:
 
     assert "preview list" in run(root, TOOL, "preview", "--help")
     cli(app, "preview", "list", "--check", exit_code=2)
+    for invalid in ((), ("Some", "Other"), ("X", "--appearance", "bad"), ("X", "--out", "readme.md"),
+                    ("X", "--configuration", "Release")):
+        cli(app, "preview", "run", *invalid, exit_code=2)
     assert "--check" in run(root, TOOL, "generate", "--help")
     cli(app, "inspect", "--check", exit_code=2)
     cli(app, "doctor", "--no-restore", exit_code=2)

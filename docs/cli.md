@@ -66,6 +66,17 @@ Run `dotnet tool run oahu preview list --json` in the solution directory, or sel
 
 If a capture or catalog is missing, run `dotnet tool run oahu generate --platform ios` or the corresponding Android command. Run generation again after editing fixtures. Disabled previews and hosts without a preview reference have no entries. OAHUCLI023 identifies missing or malformed preview data.
 
+## Render a preview
+
+```sh
+dotnet tool run oahu preview run CounterViewModel.Incremented --platform ios --out counter.png
+dotnet tool run oahu preview run CounterViewModel.Incremented --appearance dark --json
+```
+
+Use an ID from `preview list`. The command refreshes Debug captures and native sources, prepares the native dependencies and renders the corresponding screen by convention. For example, the model CounterViewModel uses CounterViewModelScreen. A render executes your project, fixtures, native build tools and screen code. Run only in trusted workspaces. Use `--no-restore` when .NET dependencies are already restored. Native build tools may still download dependencies.
+
+Select a single matching host for `--out`. The command replaces the requested PNG after a successful render. Otherwise every matching host writes to its intermediate `oahu/preview-run/<platform>/renders/<appearance>` directory. Each entry of `data.renders` includes the fixture, device, light or dark appearance, pixel dimensions, scale, logical size, screenshot path and log. A failed render reports a diagnostic and returns 1. Missing IDs use OAHUCLI024, native failures OAHUCLI025, missing screens OAHUCLI026 and apparently blank images OAHUCLI027 (warning).
+
 ## Use in automation
 
 With `--json`, stdout contains a single JSON document even for a failed command. Schema version 1 includes `command`, `project`, `outcome`, `data` and `diagnostics`. Diagnostics have a code, severity, message and, where available, path, framework, suggested fix and documentation link. Review suggested commands before running them.
