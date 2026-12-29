@@ -1,0 +1,46 @@
+<Project>
+    <!-- Build one QML module for the current Linux host. Each SDK intermediate folder owns
+         its generated headers and CMake cache. CMake and Ninja decide which objects changed. -->
+    <Target Name="_OahuQtLanguage" BeforeTargets="_OahuNativeFolders"
+            Condition="'$(OahuQtProject)' != ''">
+        <PropertyGroup>
+            <_OahuQtGenerated>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'qt/generated'))</_OahuQtGenerated>
+            <OahuQtBuildDirectory Condition="'$(OahuQtBuildDirectory)' == ''">$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'qt/build'))</OahuQtBuildDirectory>
+        </PropertyGroup>
+        <ItemGroup>
+            <OahuNativeLanguage Include="qt" Name="$(OahuQtModule)" Folder="$(_OahuQtGenerated)" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="_OahuPrepareQt"
+            Condition="'$(OahuQtProject)' != '' and '$(DesignTimeBuild)' != 'true'">
+        <Error Condition="!$([MSBuild]::IsOSPlatform('Linux')) or ('$(NETCoreSdkRuntimeIdentifier)' != 'linux-arm64' and '$(NETCoreSdkRuntimeIdentifier)' != 'linux-x64') or ('$(RuntimeIdentifier)' != '' and '$(RuntimeIdentifier)' != '$(NETCoreSdkRuntimeIdentifier)')"
+               Text="Build Qt screens on Linux with the native linux-arm64 or linux-x64 SDK and matching runtime identifier." />
+        <Error Condition="!Exists('$(OahuQtProject)/CMakeLists.txt')" Text="OahuQtProject must name a directory containing CMakeLists.txt." />
+        <PropertyGroup>
+            <_OahuQtEnvironment>OAHU_PROJECT=$([MSBuild]::Escape('$(OahuQtProject)'));OAHU_BUILD=$([MSBuild]::Escape('$(OahuQtBuildDirectory)'));OAHU_GENERATED=$([MSBuild]::Escape('$(_OahuQtGenerated)'));OAHU_CONFIGURATION=$([MSBuild]::Escape('$(Configuration)'))</_OahuQtEnvironment>
+        </PropertyGroup>
+        <!-- Reconfiguring on every build rewrites the QML resources. Ninja already watches
+             CMakeLists.txt. Rerun configuration explicitly when its command inputs change. -->
+        <MakeDir Directories="$(OahuQtBuildDirectory)" />
+        <WriteLinesToFile File="$(OahuQtBuildDirectory)/oahu-config.txt" Lines="$(_OahuQtEnvironment)"
+                          WriteOnlyWhenDifferent="true" Overwrite="true" />
+    </Target>
+
+    <Target Name="_OahuConfigureQt" DependsOnTargets="_OahuPrepareQt"
+            Inputs="$(OahuQtBuildDirectory)/oahu-config.txt;$(MSBuildThisFileFullPath);$(OahuQtBuildDirectory)/build.ninja;$(OahuQtBuildDirectory)/CMakeCache.txt"
+            Outputs="$(OahuQtBuildDirectory)/oahu-configured">
+        <Exec Command="cmake -G Ninja -S &quot;$OAHU_PROJECT&quot; -B &quot;$OAHU_BUILD&quot; -DGENERATED=&quot;$OAHU_GENERATED&quot; -DCMAKE_BUILD_TYPE=&quot;$OAHU_CONFIGURATION&quot;"
+              EnvironmentVariables="$(_OahuQtEnvironment)" />
+        <Touch Files="$(OahuQtBuildDirectory)/oahu-configured" AlwaysCreate="true" />
+    </Target>
+
+    <Target Name="OahuBuildQt" AfterTargets="OahuGenerateNative" DependsOnTargets="_OahuConfigureQt"
+            Condition="'$(OahuQtProject)' != '' and '$(DesignTimeBuild)' != 'true'">
+        <Exec Command="cmake --build &quot;$OAHU_BUILD&quot; --target oahu-qt" EnvironmentVariables="$(_OahuQtEnvironment)" />
+        <ItemGroup>
+            <ContentWithTargetPath Include="$(OahuQtBuildDirectory)/liboahu-qt.so" TargetPath="liboahu-qt.so"
+                                   CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+        </ItemGroup>
+    </Target>
+</Project>

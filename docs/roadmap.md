@@ -94,19 +94,19 @@ The Kotlin runtime, the Kotlin emitter and the Android host build on the shared 
 
 ## KDE on Linux
 
-The proposed `AdamE.Oahu.Qt` host uses Qt 6 on Linux. The .NET app owns the C# view models.
+The experimental `AdamE.Oahu.Qt` host uses Qt 6 on Linux. The .NET app owns the C# view models.
 Oahu generates C++ models that expose properties, signals and methods to QML. You write the
-windows, screens and navigation in Qt Quick. The KDE reference app adds Kirigami and
+windows, screens and navigation in Qt Quick. The KDE counter adds Kirigami and
 KDE's desktop style. A plain Qt Quick app can use the same host without KDE libraries.
 
 The `kde` branch follows `main`. Until it merges, a check in this section means the work has
 landed on `kde`. Milestones 19–40 cover macOS, Blazor and Windows on their own branches.
 
-- [ ] **41. Qt event loop.** Run the [Oahu loop](loop.md#for-hosts) on the Qt application
+- [x] **41. Qt event loop.** Run the [Oahu loop](loop.md#for-hosts) on the Qt application
   thread. Check that posts from the UI thread and workers run in order, a post never runs
   inline, and C# resumes on the UI thread after `await`. Exercise shutdown with work pending
   and a fault in a separate process.
-- [ ] **42. Kirigami counter.** Start with a native `QObject` counter, then use the same
+- [x] **42. Kirigami counter.** Start with a native `QObject` counter, then use the same
   QML with the [shared C# counter](../samples/ReferenceApp/Shared/Examples/Counter.cs).
   Generate just enough of the model and screen provider to exercise the
   [fixed interface](architecture.md#the-wire-format-and-the-fixed-interface) through a small
@@ -114,6 +114,14 @@ landed on `kde`. Milestones 19–40 cover macOS, Blazor and Windows on their own
   Wayland, check that the initial value is 41, a click shows 42, and Reset restores 41.
   Open a second window on the same C# counter. Close the first and check that only the
   second receives the next change.
+
+  The [counter checks](../tests/qt/README.md) passed on Fedora KDE 45 Arm64 under Wayland
+  in Debug and from a clean Native AOT publish. They cover both forms of the same QML,
+  a failed open with a pending change, and faults on a worker before and after shutdown.
+  The Release checks also passed offscreen. The [emitter](../src/build/AdamE.Oahu.Build/Emitters/Qt)
+  currently generates non-null integer states and parameterless void methods. The build
+  runs CMake and copies the native library beside the app. An unchanged build reuses it.
+
 - [ ] **43. Qt runtime and generator.** Check the C++ codec against the shared
   [wire vectors](../tests/conformance/wire-format) and play the [recorded sessions](../tests/conformance/sessions)
   through generated models. Cover edits, events, awaited calls, cancellation and fault reporting.
