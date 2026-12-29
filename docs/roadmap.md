@@ -92,6 +92,50 @@ The Kotlin runtime, the Kotlin emitter and the Android host build on the shared 
 - [x] **Awaiting a method in Kotlin.** A `suspend` form `awaitX` of each `Task` method beside the form that returns at once; cancelling its coroutine cancels the token of a method that takes one, and does not end the wait. [Awaiting a call](contracts.md#awaiting-a-call) describes it.
 - [ ] **18. Android release gate.** The consumer and release checks of milestones 12A and 13 for Android, and the first preview package of `AdamE.Oahu.Android`.
 
+## KDE on Linux
+
+The proposed `AdamE.Oahu.Qt` host uses Qt 6 on Linux. The .NET app owns the C# view models.
+Oahu generates C++ models that expose properties, signals and methods to QML. You write the
+windows, screens and navigation in Qt Quick. The KDE reference app adds Kirigami and
+KDE's desktop style. A plain Qt Quick app can use the same host without KDE libraries.
+
+The `kde` branch follows `main`. Until it merges, a check in this section means the work has
+landed on `kde`. Milestones 19–40 cover macOS, Blazor and Windows on their own branches.
+
+- [ ] **41. Qt event loop.** Run the [Oahu loop](loop.md#for-hosts) on the Qt application
+  thread. Check that posts from the UI thread and workers run in order, a post never runs
+  inline, and C# resumes on the UI thread after `await`. Exercise shutdown with work pending
+  and a fault in a separate process.
+- [ ] **42. Kirigami counter.** Start with a native `QObject` counter, then use the same
+  QML with the [shared C# counter](../samples/ReferenceApp/Shared/Examples/Counter.cs).
+  Generate just enough of the model and screen provider to exercise the
+  [fixed interface](architecture.md#the-wire-format-and-the-fixed-interface) through a small
+  C ABI. Reject a stale provider before creating a screen. On a Fedora KDE desktop under
+  Wayland, check that the initial value is 41, a click shows 42, and Reset restores 41.
+  Open a second window on the same C# counter. Close the first and check that only the
+  second receives the next change.
+- [ ] **43. Qt runtime and generator.** Check the C++ codec against the shared
+  [wire vectors](../tests/conformance/wire-format) and play the [recorded sessions](../tests/conformance/sessions)
+  through generated models. Cover edits, events, awaited calls, cancellation and fault reporting.
+  Keep 64-bit IDs exact through QML. Verify that a `QAbstractListModel` preserves row identity
+  on moves and rejects an invalid batch before changing any rows. Compile the generated types
+  and check their use from QML with `qmllint`. Run these checks in Linux CI without a desktop.
+- [ ] **44. Building and previewing screens.** Run generation and the app's CMake build from
+  `dotnet build` and `dotnet publish`. Check clean and incremental builds. Use the same
+  [C# fixtures](previews.md) to preview a QML screen in a native process without .NET.
+- [ ] **45. Child screens and editing.** Open a [mounted child](child-screens.md) from QML.
+  Pop it during a callback and check that the ID stops resolving and subscriptions end before
+  its scope closes. Type into a field and a recycled list row. Check transformed and refused
+  edits, selection, input method composition and a row move during editing.
+- [ ] **46. KDE reference app.** Run the [reference planner](../samples/ReferenceApp/README.md)
+  with its contracts and shared project unchanged. Complete **Check the proof** in Agenda.
+  Check that the row moves, the remaining work falls from 180 to 120 minutes and the saved
+  total survives a restart. Reopen the task in its editor and verify the return to 180.
+- [ ] **47. Package and guide.** Build a first screen outside the checkout from the packed
+  packages. Run it with Qt Quick alone and run the Kirigami app on Plasma. Check Debug and
+  Native AOT on Linux Arm64 and x64. Document the tested Qt versions, QML imports and
+  deployment dependencies before proposing a preview release.
+
 ## Building and diagnosing an app's screens
 
 These need no new platform. Each starts in C# and covers iOS and Android together.
