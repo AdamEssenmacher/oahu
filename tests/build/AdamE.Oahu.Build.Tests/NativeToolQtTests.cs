@@ -149,6 +149,7 @@ public sealed class NativeToolQtTests : IDisposable
     [InlineData("System.Threading.Tasks.Task Save(); void AwaitSave();", "App", "OAHU231")]
     [InlineData("System.Threading.Tasks.Task Save(); void Completed();", "App", "OAHU231")]
     [InlineData("void DeleteLater();", "App", "OAHU230")]
+    [InlineData("void Detaching();", "App", "OAHU230")]
     [InlineData("IOahuState<int> Value_0 { get; }", "App", "OAHU230")]
     [InlineData("void Signals();", "App", "OAHU230")]
     [InlineData("IOahuState<int> Count { get; } void CountChanged();", "App", "OAHU231")]

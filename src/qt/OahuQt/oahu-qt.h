@@ -19,10 +19,12 @@ typedef struct OahuProvider {
     uint32_t version;
     uint64_t hash;
     void *(*create)(void);
-    int32_t (*open)(void *, const OahuPort *);
+    int32_t (*open)(void *, const OahuPort *, int32_t mounted);
     void (*receive)(void *, int32_t, const uint8_t *, int32_t);
     void (*complete)(void *, int64_t);
     void (*destroy)(void *);
+    int64_t (*registerMount)(void *);
+    void (*unregisterMount)(int64_t);
 } OahuProvider;
 
 #ifdef __cplusplus

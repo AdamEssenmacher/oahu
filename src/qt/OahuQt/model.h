@@ -32,6 +32,7 @@ class Model : public QObject {
 public:
     bool openWindow(const QString &uri, const QString &component, const QVariantMap &properties);
     void closeWindow();
+    Q_SIGNAL void detaching();
     bool connectPort(const OahuPort &port);
     void deliver(int stream, const uint8_t *bytes, int size) noexcept;
     void complete(int64_t call) noexcept;
@@ -59,21 +60,24 @@ private:
     void fault(const char *message);
 };
 
-// The app supplies the window, the generated model supplies its contract hash.
-// A static table outlives all windows. Nothing thrown in a factory crosses into .NET.
-template<typename T, bool (*show)(T *)>
+int64_t registerMount(Model *model);
+void unregisterMount(int64_t id);
+
+// A mounted model skips window creation. Leave show out for a child-only
+// provider. The table outlives all screens and factories never throw into .NET.
+template<typename T, bool (*show)(T *) = nullptr>
 const OahuProvider *provider()
 {
     static const OahuProvider table{
-        1, T::contractHash,
+        2, T::contractHash,
         []() -> void * {
             try { return new T; }
             catch (...) { return nullptr; }
         },
-        [](void *model, const OahuPort *port) -> int32_t {
+        [](void *model, const OahuPort *port, int32_t mounted) -> int32_t {
             try {
                 auto *target = static_cast<T *>(model);
-                return target->connectPort(*port) && show(target);
+                return target->connectPort(*port) && (mounted || (show && show(target)));
             } catch (...) { return 0; }
         },
         [](void *model, int32_t stream, const uint8_t *bytes, int32_t size) noexcept {
@@ -84,7 +88,12 @@ const OahuProvider *provider()
             auto *target = static_cast<T *>(model);
             target->closeWindow();
             delete target;
-        }
+        },
+        [](void *model) -> int64_t {
+            try { return registerMount(static_cast<T *>(model)); }
+            catch (...) { return 0; }
+        },
+        unregisterMount
     };
     return &table;
 }

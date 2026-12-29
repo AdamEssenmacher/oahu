@@ -72,6 +72,8 @@ void Model::closeWindow()
     for (int stream : std::as_const(subscriptions_))
         port.unsubscribe(port.context, stream);
     subscriptions_.clear();
+    if (port.context)
+        Q_EMIT detaching();
     engine_.reset();
 }
 

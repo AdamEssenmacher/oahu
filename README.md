@@ -9,6 +9,8 @@ with `dotnet run --project tests/qt/Counter`. Its QML works with either a native
 or a generated Qt model backed by the same C# counter as the mobile apps.
 [Preview the Alerts screen](tests/qt/README.md#preview-the-alerts-screen) from the reference
 app's C# fixture in a native Qt process.
+[Open a mounted editor](tests/qt/README.md#mounted-children-and-text-input) and try text input
+in a field and in reusable list rows with `dotnet run --project tests/qt/Editing`.
 [Check the runtime and generated QML bindings](tests/qt/README.md#headless-conformance)
 on Linux with `bash tests/qt/conformance.sh`.
 

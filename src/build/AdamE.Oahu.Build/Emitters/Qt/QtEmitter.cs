@@ -19,7 +19,7 @@ internal sealed class QtEmitter : INativeEmitter
 
     // Reserve the generated model's own names and names with special meaning in Qt, QML or C++.
     private static readonly string[] Reserved = (
-        "contractName contractHash moduleUri schema observe deliver run runAwaited cancelCall finished fault receive subscribe complete connectPort openWindow closeWindow eventFilter " +
+        "contractName contractHash moduleUri schema observe deliver run runAwaited cancelCall finished fault receive subscribe complete connectPort openWindow closeWindow eventFilter detaching " +
         "objectName objectNameChanged destroyed deleteLater parent children metaObject isWidgetType isWindowType isQuickItemType thread signalsBlocked dynamicPropertyNames signals slots emit property signal id " +
         "on default readonly required import alias function var let const return class new this super delete typeof extends in " +
         "if else while for switch case break catch continue do false finally true throw try void with yield debugger export " +
@@ -33,7 +33,7 @@ internal sealed class QtEmitter : INativeEmitter
     public void Emit(EmitContext context)
     {
         var module = context.Option("module")!;
-        context.Names.Open(module, ["QObject", "Oahu", "Qt", "Component", "Item", "State", "ListModel", "Window", "QString",
+        context.Names.Open(module, ["QObject", "Oahu", "OahuMount", "OahuTextBinding", "Qt", "Component", "Item", "State", "ListModel", "Window", "QString",
             "QByteArray", "QByteArrayView", "QColor", "QVariant", "QVariantMap", "QVariantList", "QAbstractItemModel"], ignoreCase: false);
         foreach (var contract in context.Contracts.Contracts)
         {

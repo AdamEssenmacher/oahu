@@ -1,6 +1,6 @@
 # A stack of child screens
 
-Oahu has no navigation layer. A view model that pushes screens holds their [mounts](architecture.md#other-operations) and publishes their IDs in an ordinary state, and the app's own navigation control draws them. This page shows that for a stack: the view model, the host's call, the screen in SwiftUI and in Compose, and how a .NET Android app gets Navigation 3.
+Oahu has no navigation layer. A view model that pushes screens holds their [mounts](architecture.md#other-operations) and publishes their IDs in an ordinary state, and the app's own navigation control draws them. This page shows how to build a stack in Qt Quick, SwiftUI and Compose, and how a .NET Android app gets Navigation 3.
 
 To see navigation in a running app, the reference app's guides show [a stack in each tab](../samples/ReferenceApp/Guides/tabs.md), [a sheet](../samples/ReferenceApp/Guides/sheets.md) and [a flyout or sidebar](../samples/ReferenceApp/Guides/workspaces.md).
 
@@ -69,6 +69,39 @@ OahuContainer container = OahuScreens.CreateContainer<ILibraryViewModel>(scope =
 
 On Android, `CreateContainer` takes a `Context` before the factory. The book's contract has a native screen of its own, as any contract has.
 
+On Linux, open the parent on the Qt thread inside `OahuScreens.Run`. The parent owns the
+mounts through its scope. A child can take its own scope through the factory overload of
+`Mount`.
+
+```csharp
+OahuScreens.Open<ILibraryViewModel>(scope =>
+    new Library(scope, title => OahuScreens.Mount<IBookViewModel>(new Book(title))));
+```
+
+## The screen in Qt Quick
+
+The app decides how to present a child. For example, show the top book in a `Loader`
+and leave the library visible when the path is empty. Register the book's generated
+model in the app's native provider with `Oahu::provider<BookViewModel>()`. A mount
+connects the model without opening another window.
+
+```qml
+OahuMount {
+    id: book
+    mountId: library.path.length ? library.path[library.path.length - 1] : ""
+}
+Loader {
+    active: book.model !== null
+    sourceComponent: BookPage { model: book.model as BookViewModel }
+}
+```
+
+Keep each ID as the decimal string supplied by the generated Qt model. A new placement
+of a popped ID finds no model, even inside the callback that popped it. An existing
+placement can keep the model until the native close detaches it. The app can bind its
+Back button to `library.popTo(library.path.length - 1)`. See the
+[running Qt example](../tests/qt/README.md#mounted-children-and-text-input).
+
 ## The screen in SwiftUI
 
 The path drives a `NavigationStack`. The library's own view is the stack's root, outside the path, so the path can be empty:
@@ -95,7 +128,7 @@ Navigation 3's `NavDisplay` can draw the same path. Its back stack may not be em
 - **The view model pushes.** `Open` mounts the book first and then publishes its ID, so the path never names a screen that is not there.
 - **In SwiftUI, the screen reports a pop after it happened.** SwiftUI writes a shorter path when the user goes back, and the binding's setter passes the count that is left to `PopTo`, which can remove several books at once. `PopTo` accepts every shorter path. To refuse would come too late: a SwiftUI screen that must ask first, as for unsaved changes, has to ask before it goes back.
 - **In Compose, `onBack` can ask first.** Navigation 3 does not change the back stack itself: it calls `onBack` when the user goes back, and here the path gets shorter only when `onBack` calls `popTo`. So a screen that must ask first can ask in `onBack`, and call `popTo` once the user agrees.
-- **A popped mount can close at once.** A mount view that has found its screen goes on drawing it until it leaves, so the exit animation finishes. The books still open when the library's own screen closes are closed by the scope.
+- **A popped mount can close at once.** In SwiftUI and Compose, a mount view that has found its screen goes on drawing it until it leaves, so the exit animation finishes. In Qt Quick, an existing placement clears its model when the native close runs. The scope closes any books still open when the library's own screen closes.
 - **An ID is not saved.** It names a screen of this process only. A path that is restored later needs a key of the app's own for each entry, in a record beside the ID, and a new mount for each key.
 
 ## Getting Navigation 3 in a .NET Android app

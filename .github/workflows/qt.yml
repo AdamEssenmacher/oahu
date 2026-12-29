@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   conformance:
-    name: Qt wire, sessions, builds and previews
+    name: Qt wire, sessions, screens, editing and previews
     runs-on: ubuntu-latest
     container: fedora:45
     timeout-minutes: 20
@@ -33,5 +33,7 @@ jobs:
           global-json-file: global.json
       - name: Compile and test the generated Qt model without a desktop
         run: bash tests/qt/conformance.sh
+      - name: Exercise mounted children, text input and recycled rows
+        run: bash tests/qt/editing.sh
       - name: Check incremental builds, native fixture previews and Native AOT publish
         run: bash tests/qt/build-preview.sh

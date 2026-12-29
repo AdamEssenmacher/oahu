@@ -143,10 +143,16 @@ landed on `kde`. Milestones 19–40 cover macOS, Blazor and Windows on their own
   unchanged outputs, fixture, QML and contract changes, turning previews off and back on,
   cleaning and rebuilding, and repeated Native AOT publishes.
 
-- [ ] **45. Child screens and editing.** Open a [mounted child](child-screens.md) from QML.
+- [x] **45. Child screens and editing.** Open a [mounted child](child-screens.md) from QML.
   Pop it during a callback and check that the ID stops resolving and subscriptions end before
   its scope closes. Type into a field and a recycled list row. Check transformed and refused
   edits, selection, input method composition and a row move during editing.
+
+  The [mounted editor](../tests/qt/README.md#mounted-children-and-text-input) passed on
+  Fedora KDE 45 Arm64 with Qt 6.12.1 in Debug and Native AOT. The [checks](../tests/qt/editing.sh)
+  drive Qt key and input method events through the live screen. They also close the parent
+  with a child still mounted and verify that its scope releases the child.
+
 - [ ] **46. KDE reference app.** Run the [reference planner](../samples/ReferenceApp/README.md)
   with its contracts and shared project unchanged. Complete **Check the proof** in Agenda.
   Check that the row moves, the remaining work falls from 180 to 120 minutes and the saved

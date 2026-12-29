@@ -13,10 +13,12 @@ internal sealed unsafe partial class QtScreen : IOahuScreenProvider<QtScreen>, I
         internal uint Version;
         internal ulong Hash;
         internal delegate* unmanaged<nint> Create;
-        internal delegate* unmanaged<nint, Port*, int> Open;
+        internal delegate* unmanaged<nint, Port*, int, int> Open;
         internal delegate* unmanaged<nint, int, byte*, int, void> Receive;
         internal delegate* unmanaged<nint, long, void> Complete;
         internal delegate* unmanaged<nint, void> Destroy;
+        internal delegate* unmanaged<nint, long> Register;
+        internal delegate* unmanaged<long, void> Unregister;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -35,6 +37,7 @@ internal sealed unsafe partial class QtScreen : IOahuScreenProvider<QtScreen>, I
     private readonly OahuExporter _exporter;
     private readonly HashSet<QtScreen> _screens;
     private readonly Provider* _provider;
+    private readonly bool _mounted;
     private GCHandle _handle;
     private nint _model;
     private OahuScreen<QtScreen>? _owner;
@@ -43,26 +46,30 @@ internal sealed unsafe partial class QtScreen : IOahuScreenProvider<QtScreen>, I
     [LibraryImport(QtDispatcher.Library, EntryPoint = "oahu_qt_provider", StringMarshalling = StringMarshalling.Utf8)]
     private static partial Provider* Find(string name);
 
-    internal QtScreen(OahuExporter exporter, HashSet<QtScreen> screens)
+    internal QtScreen(OahuExporter exporter, HashSet<QtScreen> screens, bool mounted)
     {
         _exporter = exporter;
         _screens = screens;
+        _mounted = mounted;
         _provider = Find(exporter.ContractName);
         if (_provider == null)
             throw new InvalidOperationException($"No Qt screen provider for {exporter.ContractName}.");
-        if (_provider->Version != 1)
+        if (_provider->Version != 2)
             throw new InvalidOperationException($"Incompatible Qt bridge for {exporter.ContractName}. Rebuild the native screens.");
     }
 
     public ulong ContractHash => _provider->Hash;
 
-    internal void Open()
+    internal void Open(IDisposable? owned)
     {
-        _owner = _exporter.CreateOwnedScreen(this, static screen => screen.Destroy());
+        _owner = _exporter.CreateOwnedScreen(this, static screen => screen.Destroy(), owned);
         _screens.Add(this);
         if (_closeRequested)
             Dispose();
     }
+
+    internal OahuMount Register() =>
+        _owner!.RegisterMount(static screen => screen._provider->Register(screen._model), id => _provider->Unregister(id));
 
     QtScreen IOahuScreenProvider<QtScreen>.CreateScreen(OahuExporter exporter)
     {
@@ -84,8 +91,8 @@ internal sealed unsafe partial class QtScreen : IOahuScreenProvider<QtScreen>, I
                 Fault = &Fault,
                 Close = &Close
             };
-            if (_provider->Open(_model, &port) == 0)
-                throw new InvalidOperationException($"Could not open the Qt window for {exporter.ContractName}.");
+            if (_provider->Open(_model, &port, _mounted ? 1 : 0) == 0)
+                throw new InvalidOperationException($"Could not open the Qt {(_mounted ? "mount" : "window")} for {exporter.ContractName}.");
             return this;
         }
         catch

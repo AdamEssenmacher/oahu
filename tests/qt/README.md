@@ -105,6 +105,93 @@ Run `bash tests/qt/build-preview.sh` to check clean and unchanged builds and pub
 fixture, QML and contract changes, disabling and restoring previews, and `dotnet clean`.
 The script uses a temporary copy of the sources and needs the Native AOT prerequisites.
 
+## Mounted children and text input
+
+Run the [editor](Editing/Program.cs) on a Linux desktop with the same Qt and build tools
+as the counter. The editor uses Qt Quick Controls and Qt Test. It works without Kirigami.
+
+```sh
+dotnet run --project tests/qt/Editing
+```
+
+Choose **Open editor**. Type in the title and a row. C# converts letters to uppercase
+and rejects edits containing `!`. Move the first row down, scroll through the list, then
+choose **Done**. Opening the editor again creates a new child with its own state.
+
+### Place a child in QML
+
+Use the factory overload of `OahuScreens.Open` for the window. The parent adds the
+child mount to its scope and publishes `OahuMount.Id` in a state, as in the
+[editor's workspace](Editing/Program.cs). The factory overload owns the view model and the resources it
+adds to that scope. For an existing instance, the host takes ownership of a resource
+only when you pass it explicitly as the second argument.
+
+In the [provider](Editing/screens.cpp), use `Oahu::provider<EditorViewModel>()` for a
+child-only model. A provider with a window function can also serve a mount. The host
+skips the window function for mounts. Rebuild the native library with the host when
+upgrading from the earlier Qt provider table. Version 2 adds mounting to the bridge.
+
+In [Workspace.qml](Editing/Workspace.qml), `OahuMount` looks up the model. Keep the ID
+as a string throughout QML. Assigning it to a JavaScript number can lose precision.
+
+```qml
+OahuMount {
+    id: placement
+    mountId: window.workspace.editorId
+}
+Loader {
+    active: placement.model !== null
+    sourceComponent: Editor { editor: placement.model as EditorViewModel }
+}
+```
+
+The placement borrows the model. Disposing a mount inside a callback removes the ID
+immediately. The existing model stays alive until the callback returns and the Qt loop
+runs the deferred close. The host detaches the model, ends subscriptions and disposes
+the exporter before closing the child's scope. See [Child screens](../../docs/child-screens.md).
+
+### Bind a text field
+
+Add `DEPENDENCIES QtQml.Models QtQuick` to the [QML module](Editing/CMakeLists.txt)
+for keyed lists and the field type. Let `OahuTextBinding` manage the text of a Qt Quick
+`TextInput` or Controls `TextField`. Bind `value` to the model and forward proposals.
+Leave the field's own `text` property unbound.
+
+```qml
+TextField {
+    id: titleField
+    OahuTextBinding {
+        field: titleField
+        value: page.editor.title
+        onProposed: (text) => page.editor.editTitle(text)
+    }
+}
+```
+
+The binding reads the settled value after each edit, including refusals that emit no
+change. It maps the selection around a replacement at grapheme boundaries. During input
+method composition, the field keeps its preedit text. If C# replaces the value during
+composition, that value wins when composition ends.
+
+In a [reusable delegate](Editing/Editor.qml), set `identity: row.key` and send that same
+key with the proposal. A move keeps the editor with its row. When Qt gives the delegate
+a different key, the binding resets the selection, composition and undo history.
+
+### Check the editor
+
+```sh
+bash tests/qt/editing.sh
+bash tests/qt/editing.sh Release
+QT_QPA_PLATFORM=wayland bash tests/qt/editing.sh
+```
+
+The first two commands run offscreen in Debug and Native AOT by default. The third runs in a
+Wayland desktop session. The [checks](Editing/checks.cpp) use Qt key events and
+`QInputMethodEvent` to exercise composition, commit, cancellation, a move during
+composition and an actual `ListView.onReused` callback. They check a failed open,
+a pop inside the child's own call and a parent close with a second child still open.
+Set `OAHU_QT_CAPTURE` to an absolute PNG path to capture the reopened editor.
+
 ## Run the counter checks
 
 ```sh
@@ -233,7 +320,7 @@ The host has no published package. See the
 [remaining KDE milestones](../../docs/roadmap.md#kde-on-linux).
 
 The desktop checks have run on Fedora KDE 45 Arm64 in UTM under Wayland with Qt 6.11.2,
-Kirigami 6.31, .NET SDK 11.0.101, CMake 4.3, Ninja 1.13 and Clang 23. The Alerts preview
-and live screen also passed under Wayland with Qt 6.12.1. The offscreen conformance suite
+Kirigami 6.31, .NET SDK 11.0.101, CMake 4.3, Ninja 1.13 and Clang 23. The Alerts preview,
+live screen, mounted editor and counter passed under Wayland with Qt 6.12.1. The offscreen conformance suite
 ran in a clean Fedora 45 Arm64 container with Qt 6.12.1. Linux x64 and the minimum Qt
 version still need verification.
