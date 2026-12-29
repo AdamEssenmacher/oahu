@@ -103,6 +103,19 @@ def check(root, cli):
     assert cli(app, "versions", "--check", exit_code=1)["diagnostics"][-1]["code"] == "OAHUCLI032"
     write_pom(dependency)
     print("PASS versions --check", flush=True)
+    packages["AdamE.Oahu/1.0.0"]["dependencies"] = {"AdamE.Oahu.Android": "1.0.0", "Xamarin.Foo": "1.0.0"}
+    graph["targets"]["net11.0/android-arm64"] = packages
+    inspect()
+    why = cli(app, "versions", "--why", "xamarin.foo")["data"]
+    assert len(why["paths"]) == 2
+    for trace in why["paths"]:
+        assert [p["id"] for p in trace["path"]] == ["AdamE.Oahu.Android", "Xamarin.Foo"]
+        assert trace["path"][-1]["requested"] == "1.2.3.4"
+    assert cli(app, "versions", "--why", "Missing")["outcome"] == "warning"
+    assert len(cli(app, "versions", "--why", "AdamE.Oahu.Build")["data"]["paths"][0]["path"]) == 1
+    cli(app, "versions", "--why", "Xamarin.Foo", "--check", exit_code=2)
+    cli(app, "versions", "--why", exit_code=2)
+    print("PASS managed dependency paths", flush=True)
 
 if __name__ == "__main__":
     def invoke(cwd, *args, exit_code=0):

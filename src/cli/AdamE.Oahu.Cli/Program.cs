@@ -7,7 +7,7 @@ namespace AdamE.Oahu.Cli;
 internal sealed class Usage(string message) : Exception(message);
 
 internal sealed record Options(string Command, string? Project, string[] Platforms, string? Framework,
-    string Configuration, bool Check, bool NoRestore, string? Id, string Appearance, string? Output, string? Device, bool Shutdown, string? From)
+    string Configuration, bool Check, bool NoRestore, string? Id, string Appearance, string? Output, string? Device, bool Shutdown, string? From, string? Why)
 {
     private static readonly Dictionary<string, string> Commands = new()
     {
@@ -38,7 +38,7 @@ internal sealed record Options(string Command, string? Project, string[] Platfor
             "[--framework <tfm>] [--configuration <name>] [--json]" +
             (command == "preview run" || gallery ? $" [--out <{output}>] [--appearance light|dark|both] [--device <name or UDID>] [--shutdown] [--no-restore]" : "") +
             (gallery ? "\n       oahu preview gallery --from <directory|previews.json> [--out <directory|file.html>] [--json]" : "") +
-            (command == "versions" ? " [--check]" : "") +
+            (command == "versions" ? " [--check | --why <package>]" : "") +
             (command == "generate" ? " [--check] [--no-restore]" : "");
     }
 
@@ -69,7 +69,7 @@ internal sealed record Options(string Command, string? Project, string[] Platfor
             if (key == "--json" || (command == "versions" && key == "--check") || (run && key == "--all") ||
                 (render && key is "--shutdown" or "--no-restore") || (command == "generate" && key is "--check" or "--no-restore"))
                 values.Add(key, "");
-            else if ((gallery && key == "--from") || (render && key is "--appearance" or "--out" or "--device") ||
+            else if ((command == "versions" && key == "--why") || (gallery && key == "--from") || (render && key is "--appearance" or "--out" or "--device") ||
                      key is "--project" or "--platform" or "--framework" or "--configuration")
             {
                 if (++i == args.Length || args[i].StartsWith('-') || string.IsNullOrWhiteSpace(args[i]))
@@ -93,6 +93,8 @@ internal sealed record Options(string Command, string? Project, string[] Platfor
             else
                 throw new Usage($"Unexpected argument '{key}'. Run oahu {command} --help.");
         }
+        if (values.ContainsKey("--why") && values.ContainsKey("--check"))
+            throw new Usage("Use either --why or --check.");
         if (values.ContainsKey("--from") && values.Keys.Any(k => k is not ("--from" or "--out" or "--json")))
             throw new Usage("--from reads a saved batch. Only --out and --json can be combined with it.");
         if (run && (batch ? id is not null : string.IsNullOrWhiteSpace(id)))
@@ -114,7 +116,8 @@ internal sealed record Options(string Command, string? Project, string[] Platfor
         return new(command, values.GetValueOrDefault("--project"), platforms.ToArray(),
             values.GetValueOrDefault("--framework"), render ? "Debug" : values.GetValueOrDefault("--configuration", "Debug"),
             values.ContainsKey("--check"), values.ContainsKey("--no-restore"), id, appearance, output,
-            values.GetValueOrDefault("--device"), values.ContainsKey("--shutdown"), values.GetValueOrDefault("--from"));
+            values.GetValueOrDefault("--device"), values.ContainsKey("--shutdown"), values.GetValueOrDefault("--from"),
+            values.GetValueOrDefault("--why"));
     }
 }
 
@@ -155,6 +158,7 @@ internal static class Program
                     case "preview gallery": PreviewGallery.Run(options, report); break;
                     case "preview run": PreviewRun.Run(options, report); break;
                     case "preview list": PreviewList.Run(options, report); break;
+                    case "versions" when options.Why is not null: DependencyWhy.Run(options, report); break;
                     case "versions": Versions.Run(options, report); break;
                     case "inspect": Inspection.Run(options, report); break;
                     case "doctor": Doctor.Run(options, report); break;
