@@ -73,6 +73,15 @@ def check(root, cli):
     assert inspect()["native"]["dependencies"] == {"a:b": "1.2.3"}
     print("PASS resolution", flush=True)
 
+    result = cli(app, "versions")["data"]["targets"][0]
+    assert result["runtime"]["version"] == "1.0.0"
+    assert result["host"]["requestedPackages"]["AdamE.Oahu.Build"] == "1.0.0"
+    assert result["packages"][0] == {"id": "AdamE.Oahu", "version": "1.0.0", "targets": ["net11.0"]}
+    original = assets.read_bytes()
+    assets.write_text("{")
+    assert cli(app, "versions")["outcome"] == "warning" and assets.read_text() == "{"
+    assets.write_bytes(original)
+    print("PASS versions", flush=True)
 
 if __name__ == "__main__":
     def invoke(cwd, *args, exit_code=0):
