@@ -98,7 +98,10 @@ internal static class Inspection
         void Add(string file, JsonElement evaluation)
         {
             var host = ReadHost(file, options.Configuration, evaluation, projects.FromSolution && options.Command != "init");
-            if (options.Command == "init" && evaluation.GetProperty("Properties").GetProperty("OutputType").GetString() is not ("Exe" or "WinExe"))
+            var properties = evaluation.GetProperty("Properties");
+            // The Android SDK changes OutputType to Library even for executable apps.
+            if (options.Command == "init" && properties.GetProperty("OutputType").GetString() is not ("Exe" or "WinExe") &&
+                !string.Equals(properties.GetProperty("AndroidApplication").GetString(), "true", StringComparison.OrdinalIgnoreCase))
                 return;
             if (host is not null && (options.Platforms.Length == 0 || options.Platforms.Contains(host.Platform)) &&
                 (options.Framework is null || host.Framework.Equals(options.Framework, StringComparison.OrdinalIgnoreCase)))
@@ -109,7 +112,7 @@ internal static class Inspection
     internal static JsonElement Evaluate(string project, string configuration, string? framework, bool planning = false)
     {
         const string properties = "TargetFramework,TargetFrameworks,TargetPlatformIdentifier,NETCoreSdkVersion," +
-            "OutputType,ManagePackageVersionsCentrally,RuntimeIdentifier,IntermediateOutputPath,ProjectAssetsFile,OahuVersion,OahuNativeToolPath,OahuSwift," +
+            "OutputType,AndroidApplication,ManagePackageVersionsCentrally,RuntimeIdentifier,IntermediateOutputPath,ProjectAssetsFile,OahuVersion,OahuNativeToolPath,OahuSwift," +
             "OahuAndroidMavenRepository,OahuAndroidVersion,OahuSwiftRuntimeFolder,DirectoryBuildPropsPath,DirectoryPackagesPropsPath," +
             "OahuSwiftModule,OahuSwiftGeneratedFolder,OahuKotlin,OahuKotlinGeneratedFolder,OahuKotlinPreviewsFolder," +
             "OahuPreviews,SupportedOSPlatformVersion,TargetPlatformVersion,AndroidSdkDirectory,JavaSdkDirectory,RecommendedXcodeVersion";

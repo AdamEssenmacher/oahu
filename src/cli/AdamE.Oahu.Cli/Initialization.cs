@@ -95,6 +95,8 @@ internal sealed partial class Initialization(Host host, Options options)
         if (refs.Distinct(StringComparer.OrdinalIgnoreCase).Count() != refs.Length)
             throw new Usage("Choose distinct Contracts, Shared and Previews projects.");
         string? package = arguments.GetValueOrDefault("--kotlin-package") ?? previous?.KotlinPackage;
+        if (previous?.KotlinPackage is not null && package != previous.KotlinPackage)
+            throw new InvalidDataException("The Kotlin package is already configured. Preserve its name or migrate the native module explicitly.");
         if (host.Platform != "android" && package is not null)
             throw new Usage("--kotlin-package applies only to Android.");
         var state = new SetupState(1, host.Platform, host.Framework, version.ToNormalizedString(),
