@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 
 import versions
+import initialization
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -217,6 +218,7 @@ with tempfile.TemporaryDirectory(prefix="oahu cli ") as tmp:
 
     gallery(root)
     versions.check(root, cli)
+    initialization.check(root, cli)
     app = root / "Hand Written"
     app.mkdir()
     project = app / "App.csproj"

@@ -92,22 +92,24 @@ internal static class Inspection
                 if (!hosts.Any(h => h.Platform == platform))
                     throw new Usage($"No matching OAHU host for '{platform}'.");
         if (hosts.Count == 0 && !report.Failed)
-            throw new Usage("No matching OAHU host. Select its .csproj with --project and check --platform and --framework.");
+            throw new Usage("No matching host. Select its .csproj with --project and check --platform and --framework.");
         return hosts;
 
         void Add(string file, JsonElement evaluation)
         {
-            var host = ReadHost(file, options.Configuration, evaluation, projects.FromSolution);
+            var host = ReadHost(file, options.Configuration, evaluation, projects.FromSolution && options.Command != "init");
+            if (options.Command == "init" && evaluation.GetProperty("Properties").GetProperty("OutputType").GetString() is not ("Exe" or "WinExe"))
+                return;
             if (host is not null && (options.Platforms.Length == 0 || options.Platforms.Contains(host.Platform)) &&
                 (options.Framework is null || host.Framework.Equals(options.Framework, StringComparison.OrdinalIgnoreCase)))
                 hosts.Add(host);
         }
     }
 
-    private static JsonElement Evaluate(string project, string configuration, string? framework)
+    internal static JsonElement Evaluate(string project, string configuration, string? framework)
     {
         const string properties = "TargetFramework,TargetFrameworks,TargetPlatformIdentifier,NETCoreSdkVersion," +
-            "RuntimeIdentifier,IntermediateOutputPath,ProjectAssetsFile,OahuVersion,OahuNativeToolPath,OahuSwift," +
+            "OutputType,ManagePackageVersionsCentrally,RuntimeIdentifier,IntermediateOutputPath,ProjectAssetsFile,OahuVersion,OahuNativeToolPath,OahuSwift," +
             "OahuAndroidMavenRepository,OahuAndroidVersion,OahuSwiftRuntimeFolder,DirectoryBuildPropsPath,DirectoryPackagesPropsPath," +
             "OahuSwiftModule,OahuSwiftGeneratedFolder,OahuKotlin,OahuKotlinGeneratedFolder,OahuKotlinPreviewsFolder," +
             "OahuPreviews,SupportedOSPlatformVersion,TargetPlatformVersion,AndroidSdkDirectory,JavaSdkDirectory,RecommendedXcodeVersion";

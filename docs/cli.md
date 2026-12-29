@@ -20,6 +20,16 @@ dotnet tool run oahu -- --help
 
 After checking out a solution with a committed manifest, use `dotnet tool restore` with access to the same package source. For a tool installed on PATH, replace `dotnet tool run oahu` with `oahu` in the examples.
 
+## Plan adoption in an existing application
+
+```sh
+dotnet tool run oahu init --project Shop.iOS --platform ios --version "$OAHU_VERSION" --dry-run --json
+```
+
+Select one existing application and an explicit platform. Provide the exact OAHU package version via `--version`, an existing `OahuVersion` property or a build package pin. The CLI package can have a different version. The plan uses evaluated project settings and the existing NuGet configuration. It does not restore or build.
+
+For Shop.iOS and Shop.Android the conventions are sibling Shop.Contracts, Shop.Shared and Shop.Previews projects. Override them with `--contracts`, `--shared` and `--previews` using project files or directories relative to the current directory. Missing optional siblings are skipped. Review `data.init.state`, `changes` and `nextSteps`. A dry run writes no files.
+
 ## Check the machine or host
 
 In a directory without a project or solution, use `doctor --platform ios` or `doctor --platform android` to check prerequisites before creating an app. In a solution, use these commands to include project checks.
