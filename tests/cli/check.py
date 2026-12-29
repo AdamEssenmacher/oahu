@@ -67,4 +67,26 @@ with tempfile.TemporaryDirectory(prefix="oahu cli ") as tmp:
     assert any("Fixtures.csproj" in d["message"] and d["docs"] for d in doctor["diagnostics"])
     assert not (app / "obj").exists()
     cli(app, "doctor", "--platform", "unknown", exit_code=2)
+
+    assert any(d["code"] == "OAHUCLI013" for d in doctor["diagnostics"])
+    (app / "Screens").mkdir()
+    (app / "Screens/build.gradle.kts").touch()
+    (app / "settings.gradle.kts").touch()
+    missing = cli(app, "doctor", exit_code=1)
+    assert any("gradle-wrapper.jar" in d["message"] for d in missing["diagnostics"])
+    empty = root / "empty"
+    empty.mkdir()
+    previous = os.environ.get("ANDROID_HOME")
+    try:
+        os.environ["ANDROID_HOME"] = str(empty)
+        env = cli(empty, "doctor", "--platform", "android", exit_code=1)
+        assert env["project"] is None
+        assert any(d["code"] == "OAHUCLI011" and d["fix"] for d in env["diagnostics"])
+    finally:
+        if previous is None:
+            os.environ.pop("ANDROID_HOME")
+        else:
+            os.environ["ANDROID_HOME"] = previous
+
+    assert any("platforms;android-37.0" in (d["fix"] or "") for d in env["diagnostics"])
     print("PASS installed CLI")

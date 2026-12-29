@@ -73,6 +73,8 @@ internal static class Doctor
 
             if (host is not null)
                 ProjectChecks(health, host);
+            if (platform == "android")
+                Android.Check(health);
             results.Add(new
             {
                 platform, project = host?.Project, framework = host?.Framework,
