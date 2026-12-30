@@ -1,0 +1,33 @@
+# Diagnostic branch only. Keep the packaged consumer, its test and the original failure.
+name: Experiment, iOS 17.5 planner after relaunch
+on:
+  push:
+    branches: [codex/experiment-ios-relaunch-175]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  relaunch:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: simulator
+          path: artifacts
+          run-id: 52634501131
+          github-token: ${{ github.token }}
+      - name: Reproduce the first test on three fresh simulators in succession
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
+          xcodebuild -version
+          for attempt in 1 2 3; do
+            if xcodebuild -downloadPlatform iOS -buildVersion 17.5; then break; fi
+            if [[ $attempt == 3 ]]; then exit 1; fi
+            sleep 15
+          done
+          ditto -x -k artifacts/ReferenceApp.zip artifacts
+          bash tests/experiment/relaunch.sh artifacts/ReferenceApp.app
