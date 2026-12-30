@@ -351,8 +351,10 @@ final class ReferenceAppTests: XCTestCase {
         XCTAssertTrue(app.staticTexts[draft].exists)
         app.navigationBars["Task"].buttons.firstMatch.tap()
         XCTAssertTrue(app.navigationBars["Garden"].waitForExistence(timeout: 5))
-        device.orientation = .portrait
+        // On iOS 17.5, terminating during rotation can relaunch the app without
+        // the test's planner identifier. Rotate while the app is stopped.
         app.terminate()
+        device.orientation = .portrait
         app.launch()
         app.buttons["Projects"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Field guide"].waitForExistence(timeout: 5))
