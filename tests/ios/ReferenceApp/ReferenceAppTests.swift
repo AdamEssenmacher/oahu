@@ -351,8 +351,8 @@ final class ReferenceAppTests: XCTestCase {
         XCTAssertTrue(app.staticTexts[draft].exists)
         app.navigationBars["Task"].buttons.firstMatch.tap()
         XCTAssertTrue(app.navigationBars["Garden"].waitForExistence(timeout: 5))
-        device.orientation = .portrait
         app.terminate()
+        device.orientation = .portrait
         app.launch()
         app.buttons["Projects"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Field guide"].waitForExistence(timeout: 5))
