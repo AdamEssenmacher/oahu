@@ -15,7 +15,8 @@ def inspect(log, root):
     _, marker, tail = log.partition("No matches found for Elements matching predicate")
     if marker and "from input {" in tail:
         block = tail.split("from input {", 1)[1].split("}", 1)[0]
-        for name in ("Choose seedlings", "Choose seedlings draft", "Prepare the soil", "Garden", "Field guide"):
+        for name in ("Choose seedlings", "Choose seedlings draft", "Default store control",
+                     "Prepare the soil", "Garden", "Field guide"):
             print("Mentioned by failed query", name, f"'{name}'" in block or f'"{name}"' in block)
     paths = list(root.rglob("test-*.json"))
     print("Fixture count", len(paths), "pending temp file", any(root.rglob("test-*.json.tmp")))
