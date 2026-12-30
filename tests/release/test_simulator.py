@@ -30,7 +30,7 @@ Restarting after unexpected exit, crash, or test timeout; summary will include t
 
 
 class SimulatorTests(unittest.TestCase):
-    def check_run(self, expected, *, passes=2, status=0, fail="", device="iPhone", log="", kept=""):
+    def check_run(self, expected, *, passes=2, status=0, fail="", device="iPhone", log="", kept="", progress=""):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             work = root / "private logs"
@@ -41,6 +41,13 @@ class SimulatorTests(unittest.TestCase):
 echo 'raw diagnostic' >&2
 for ((i=1; i<=PASSES; i++)); do echo "Test Case 'test$i' passed (0.2 seconds)."; done
 printf '%s' "$LOG"
+if [[ -n $WAIT_FOR ]]; then
+    for ((i=0; i<100; i++)); do
+        if grep -Fxq "$WAIT_FOR" artifacts/results.txt; then exit "$STATUS"; fi
+        sleep 0.05
+    done
+    exit 97
+fi
 exit "$STATUS"
 """)
             # Use a deterministic workspace to check cleanup even before a simulator exists.
@@ -58,7 +65,8 @@ esac
             for command in ("mktemp", "xcrun"):
                 (root / command).chmod(0o755)
             env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"], WORK=str(work),
-                       PASSES=str(passes), STATUS=str(status), FAIL=fail, LOG=log)
+                       PASSES=str(passes), STATUS=str(status), FAIL=fail, LOG=log,
+                       WAIT_FOR=progress.strip().split("\n")[-1])
             result = subprocess.run(["/bin/bash", WRAPPER, device, "newest", "App.app"],
                                     cwd=root, env=env, capture_output=True, text=True, timeout=30)
             self.assertEqual(expected, result.returncode, result.stderr)
@@ -71,8 +79,19 @@ esac
             summary = (root / "artifacts/results.txt").read_text()
             model = "iPad Pro 13-inch (M5)" if device == "iPad" else "iPhone 18 Pro Max"
             cases = "".join(f"Test Case 'test{i}' passed (0.2 seconds).\n" for i in range(1, passes + 1))
-            self.assertEqual(f"{model} iOS-27-2\n{cases}{kept}", summary)
+            self.assertEqual(f"{model} iOS-27-2\n{progress}{cases}{kept}", summary)
+            self.assertEqual([line for line in result.stdout.splitlines() if line.startswith("Progress ")],
+                             progress.splitlines())
             self.assertNotIn("raw diagnostic", summary + result.stdout + result.stderr)
+
+    def test_progress_is_available_while_running_and_does_not_count_as_a_pass(self):
+        log = ("Test Case '-[ReferenceAppTests.ReferenceAppTests testOne]' started.\n"
+               "Test Case '-[ReferenceAppTests.ReferenceAppTests testOne]' passed (0.2 seconds).\n"
+               "Test Case '-[ReferenceAppTests.ReferenceAppTests testPrivate]' started.\n"
+               "Test Case '-[ReferenceAppTests.ReferenceAppTests testTwo]' started. raw diagnostic\n"
+               "Test Case '-[ReferenceAppTests.ReferenceAppTests testTwo]' started.\n")
+        self.check_run(1, passes=0, log=log, kept=log.splitlines(keepends=True)[1],
+                       progress="Progress testOne started\nProgress testOne passed\nProgress testTwo started\n")
 
     def test_complete_and_incomplete_suites(self):
         self.check_run(0)

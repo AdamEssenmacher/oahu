@@ -66,7 +66,20 @@ echo "$model $runtime_id" > artifacts/results.txt
 run() {
     local log=$1 status=0
     shift
-    PROBE_SIMULATOR="$id" bash tests/ios/ReferenceApp/run.sh "$@" > "$log" 2>&1 || status=$?
+    # A job timeout may kill this script before it can summarize the log. Stream
+    # only recognized XCTest events. Progress lines never count as passes.
+    PROBE_SIMULATOR="$id" bash tests/ios/ReferenceApp/run.sh "$@" 2>&1 |
+        tee "$log" | python3 -u -c '
+import re, sys
+with open("tests/ios/ReferenceApp/ReferenceAppTests.swift", "rb") as source:
+    names = set(re.findall(rb"\bfunc\s+(test\w+)\(", source.read()))
+event = re.compile(rb"Test Case \x27-\[ReferenceAppTests\.ReferenceAppTests (test\w+)\]\x27 "
+                   rb"(started|(?:passed|failed|skipped) \([0-9.]+ seconds\))\.\r?\n")
+for line in sys.stdin.buffer:
+    match = event.fullmatch(line)
+    if match and match[1] in names:
+        print("Progress", match[1].decode("ascii"), match[2].split()[0].decode("ascii"))
+' | tee -a artifacts/results.txt || status=$?
     grep -E "^Test Case .* (passed|failed|skipped) \\(|Executed [0-9]+ tests?" "$log" >> artifacts/results.txt || true
     if (( status != 0 )); then
         LC_ALL=C sed -nE \
@@ -96,7 +109,8 @@ if [[ $status != 0 && $runtime == newest ]]; then
         run "$work/again.log" --installed "${again[@]/#/-only-testing:ReferenceAppTests/ReferenceAppTests/}" || status=$?
     fi
 fi
-cat artifacts/results.txt
+# The live progress lines have already appeared in the job log.
+sed '/^Progress /d' artifacts/results.txt
 # XCTest can print every pass before returning an error. Check its status explicitly.
 if (( status != 0 )); then exit "$status"; fi
 # A test run once more may have passed before, so each name counts once, and the second run has to pass its own tests.
