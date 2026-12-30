@@ -930,7 +930,8 @@ final class ReferenceAppTests: XCTestCase {
         let app = sampleApp()
         app.launch()
         defer { app.terminate() }
-        let tab = app.tabBars.buttons["Projects"]
+        // An iPad shows its tabs outside a tab bar.
+        let tab = app.buttons["Projects"].firstMatch
         tab.tap()
         XCTAssertTrue(app.buttons["Field guide"].waitForExistence(timeout: 5))
         // Selecting the selected tab pops to the root, which in a compact split view is the sidebar.
