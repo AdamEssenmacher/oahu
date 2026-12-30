@@ -67,7 +67,7 @@ class DragServiceTests(unittest.TestCase):
                 "    up: 1,\n", "    detached: 1,\n",
                 f"        {app}.35 targetID ABC: {{\n", "            touchIDs: F;\n", "]\n",
             ]
-        rows = contact(0.3, "ReferenceApp") + contact(3, "OtherApp") + contact(3.1, "ReferenceApp")
+        rows = contact(0.3, "ReferenceApp") + contact(3, "OtherApp") + contact(1.2, "ReferenceApp")
         self.assertEqual(list(events(rows)), [
             "2026-12-29T01:02:03.001Z contact-down pid=35",
             "2026-12-29T01:02:03.002Z contact-up pid=35",

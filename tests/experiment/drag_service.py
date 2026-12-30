@@ -76,7 +76,7 @@ def events(lines):
                     yield f"{stamp} {stage}{fields}"
                     break
         elif process == "backboardd" and message.startswith(TOUCH):
-            # The test holds for two seconds after dragging. Discard short taps
+            # The press and travel last about a second before the hold. Discard short taps
             # and require the touch summary to name the app as a destination.
             body = message[len(TOUCH):]
             contact = re.match(r"\[([0-9A-F]+)\] contact \d+ presence: (touching|none)\b", body)
@@ -86,7 +86,7 @@ def events(lines):
                 contacts.setdefault(contact[1], []).append((stamp, stage))
             elif stats:
                 samples = contacts.pop(stats[1], [])
-                if float(stats[2]) >= 2:
+                if float(stats[2]) >= 0.9:
                     summary, detached = samples, False
 
 

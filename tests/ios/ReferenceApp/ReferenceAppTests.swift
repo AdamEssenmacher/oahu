@@ -870,6 +870,8 @@ final class ReferenceAppTests: XCTestCase {
     @MainActor
     func testMoveLoop() throws {
         let first = try XCTUnwrap(ProcessInfo.processInfo.environment["FIRST_LIST"])
+        let hold = try XCTUnwrap(Double(ProcessInfo.processInfo.environment["HOLD_MS"] ?? ""))
+        guard hold == 200 || hold == 2000 else { return XCTFail("Unexpected hold duration") }
         guard first == "oahu" || first == "plain" else { return XCTFail("Missing first list") }
         let sequence = [first, first == "oahu" ? "plain" : "oahu"]
         var wrong = 0
@@ -901,7 +903,7 @@ final class ReferenceAppTests: XCTestCase {
             }
             let target = handles.element(boundBy: 2).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
             handles.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-                .press(forDuration: 0.5, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 2)
+                .press(forDuration: 0.5, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: hold / 1000)
             var seen: [(String, CGFloat)] = []
             func right() -> Bool {
                 seen = expected.flatMap { name in
