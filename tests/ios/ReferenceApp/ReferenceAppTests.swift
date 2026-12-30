@@ -925,6 +925,27 @@ final class ReferenceAppTests: XCTestCase {
     }
 
     @MainActor
+    func testProjectsTabSelectedAgain() {
+        continueAfterFailure = false
+        let app = sampleApp()
+        app.launch()
+        defer { app.terminate() }
+        let tab = app.tabBars.buttons["Projects"]
+        tab.tap()
+        XCTAssertTrue(app.buttons["Field guide"].waitForExistence(timeout: 5))
+        // Selecting the selected tab pops to the root, which in a compact split view is the sidebar.
+        tab.tap()
+        XCTAssertTrue(app.buttons["Field guide"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Field guide"].isHittable)
+        app.buttons["Field guide"].tap()
+        app.buttons["Check the proof"].tap()
+        XCTAssertTrue(app.buttons["Edit task"].waitForExistence(timeout: 5))
+        tab.tap()
+        XCTAssertTrue(app.buttons["Field guide"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Field guide"].isHittable)
+    }
+
+    @MainActor
     func testNativeFilters() {
         continueAfterFailure = false
         let app = sampleApp()

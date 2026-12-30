@@ -32,6 +32,12 @@ struct WorkspaceBrowser<Content: View>: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        // Selecting the Projects tab again pops a compact split view to its sidebar. The menu replaces
+        // the sidebar there, and nothing in it leads back. The pop ignores a column set while it runs.
+        .onChange(of: compactColumn) {
+            guard compactColumn != .detail else { return }
+            Task { @MainActor in compactColumn = .detail }
+        }
     }
 
     private var workspaceMenu: some View {
