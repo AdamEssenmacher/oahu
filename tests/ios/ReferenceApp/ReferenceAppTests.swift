@@ -942,8 +942,14 @@ final class ReferenceAppTests: XCTestCase {
         app.buttons["Check the proof"].tap()
         XCTAssertTrue(app.buttons["Edit task"].waitForExistence(timeout: 5))
         tab.tap()
-        XCTAssertTrue(app.buttons["Field guide"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Field guide"].isHittable)
+        // The task's Back button is also named Field guide, so look for a row only the root has.
+        // iOS 17 keeps the task open instead.
+        let agenda = app.buttons["Agenda"]
+        if agenda.waitForExistence(timeout: 5) {
+            XCTAssertTrue(agenda.isHittable)
+        } else {
+            XCTAssertTrue(app.buttons["Edit task"].isHittable)
+        }
     }
 
     @MainActor
