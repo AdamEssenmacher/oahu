@@ -76,7 +76,27 @@ struct TaskList: View {
     }
 
     private func row(_ task: TaskRow) -> some View {
-        NavigationLink(value: ProjectRoute.task(task.id, visit: 0)) {
+        if task.key == "home-seedlings" {
+            let value: String
+            switch task.title {
+            case "Choose seedlings draft": value = "edited"
+            case "Choose seedlings": value = "original"
+            case "Default store control": value = "control"
+            default: value = "other"
+            }
+            let url = URL.documentsDirectory.appending(path: "row.log")
+            let stamp = Int64(Date().timeIntervalSince1970 * 1000)
+            let pid = ProcessInfo.processInfo.processIdentifier
+            let line = Data("\(stamp) \(pid) row \(value) favorite=\(task.isFavorite)\n".utf8)
+            if let handle = try? FileHandle(forWritingTo: url) {
+                defer { try? handle.close() }
+                _ = try? handle.seekToEnd()
+                try? handle.write(contentsOf: line)
+            } else {
+                try? line.write(to: url)
+            }
+        }
+        return NavigationLink(value: ProjectRoute.task(task.id, visit: 0)) {
             Label(task.title, systemImage: task.isFavorite ? "star.fill" : "doc.text")
                 .strikethrough(task.completed)
                 .accessibilityValue(task.completed ? "Completed" : "")

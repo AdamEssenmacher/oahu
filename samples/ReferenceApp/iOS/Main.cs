@@ -29,6 +29,8 @@ public sealed class SceneDelegate : UIResponder, IUIWindowSceneDelegate
         var mode = Environment.GetEnvironmentVariable("OAHU_PLANNER");
         var directory = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var plannerPath = PlannerStore.PathForLaunch(directory, mode);
+        var kind = mode is null ? "absent" : Guid.TryParseExact(mode, "N", out _) ? "fixture" : "other";
+        RelaunchProbe.Write($"connect mode={kind} existing={File.Exists(plannerPath)}");
         _container = OahuScreens.CreateContainer<IGalleryViewModel>(scope => _gallery = new Gallery(new Children(scope), plannerPath));
         if (connectionOptions.UrlContexts is { Count: > 0 } contexts)
             OpenUrls(scene, contexts);

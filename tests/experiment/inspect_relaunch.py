@@ -9,6 +9,8 @@ import sys
 def inspect(log, root):
     passed = bool(re.search(r"^Test Case .* testAdaptiveEditorAndSession\]' passed \(", log, re.M))
     print("XCTest passed", passed)
+    for event in re.finditer(r"t =\s+([\d.]+)s\s+(Launch|Terminate|Activate) com\.adamessenmacher\.oahu\.referenceapp(?::(\d+))?", log):
+        print("APP", event[1], event[2], event[3] or "-")
     for line in re.finditer(r"ReferenceAppTests.swift:(\d+): error: .*?testAdaptiveEditorAndSession\] : ([^\n]*)", log):
         print("Failed line", line[1], "missing button", "No matches found" in line[2])
     # A failed query can include the hierarchy XCTest saw. Missing text is inconclusive.

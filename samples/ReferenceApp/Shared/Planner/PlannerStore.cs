@@ -55,6 +55,8 @@ public sealed class PlannerStore(string path)
         var rejected = _invalid;
         _invalid = null;
         var bytes = ReadFile();
+        var store = Path.GetFileName(path) == "planner.json" ? "default" : "fixture";
+        RelaunchProbe.Write($"open store={store} bytes={bytes is not null}");
         if (recover && rejected is not null && bytes is not null && rejected.AsSpan().SequenceEqual(bytes))
         {
             var examples = PlannerDocument.Example();
@@ -68,6 +70,7 @@ public sealed class PlannerStore(string path)
                 : JsonSerializer.Deserialize(bytes, PlannerJson.Default.PlannerDocument)
                     ?? throw new InvalidDataException("Empty planner.");
             document.Validate();
+            RelaunchProbe.Snapshot("decoded", document.Home);
             _baseline = bytes;
             return document;
         }
@@ -88,6 +91,7 @@ public sealed class PlannerStore(string path)
             throw new ConflictException();
 
         Write(document);
+        RelaunchProbe.Snapshot("replaced", document.Home);
     });
 
     private void Write(PlannerDocument document, string? backup = null)

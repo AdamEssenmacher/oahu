@@ -53,6 +53,9 @@ public sealed partial class Gallery
         if (_loaded) return;
         _studio.Restore(document.Studio);
         _home.Restore(document.Home);
+        RelaunchProbe.Snapshot("board", _home.Snapshot());
+        var row = _home.Tasks.Items.FirstOrDefault(t => t.Key == "home-seedlings");
+        RelaunchProbe.Write($"source {RelaunchProbe.Title(row?.Title)} favorite={row?.IsFavorite}");
         _loaded = true;
         _storage.Set(StoragePhase.Ready);
     }
