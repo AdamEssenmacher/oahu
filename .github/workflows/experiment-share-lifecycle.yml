@@ -1,0 +1,29 @@
+# Temporary diagnosis of #1159, #1165 and #1166. No candidate dispatch or publishing.
+name: Observe first share, Home and launch on iOS 27.2
+on:
+  push:
+    branches: [codex/experiment-ios-share-lifecycle]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  observe:
+    runs-on: xcode-27
+    timeout-minutes: 62
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        sequence: [first-share, late-share, lifecycle]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: simulator
+          run-id: 52782751112
+          github-token: ${{ github.token }}
+          path: artifacts
+      - name: Run unchanged UI tests and report sanitized stages
+        run: bash tests/experiment/observe.sh "${{ matrix.sequence }}"
