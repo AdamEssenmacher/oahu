@@ -1,6 +1,6 @@
 # Contributing to Oahu
 
-Oahu is under construction. It is being built in a planned sequence of small pull requests, and nothing is published yet.
+Oahu is under construction. It is being built in a planned sequence of small pull requests.
 
 - Bug reports and questions are welcome as [issues](https://github.com/AdamEssenmacher/oahu/issues).
 - For anything beyond a small fix (a typo, a broken link, a bug with an obvious fix), open an issue before you write code. The core is being assembled in a fixed order, so a feature pull request that was not discussed first will probably be closed, however good it is. Asking first saves you that work.
