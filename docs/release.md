@@ -76,7 +76,7 @@ gh run download "$RUN_ID" -n candidate -D "$FEED"
 version=$(python3 tests/release/candidate.py "$FEED" verify "$DIGEST")
 ```
 
-Start a fresh run if main changes before the evidence lands. Only the evidence file may differ from the candidate revision at approval. You can rerun failed jobs if the successful assembly and digest are unchanged. A copied job keeps the original start and finish times even when GitHub assigns it a new attempt number. A new assembly requires fresh evidence. For an artifact or source change, start a complete new run. Use a new version once any different bytes have been published. Keep the candidate and sanitized results for 90 days. Do not attach raw Xcode results, screenshots, video, secure input, device IDs or signing material to an issue, PR or release.
+Start a fresh run if main changes before the evidence lands. Only the evidence file may differ from the candidate revision at approval, with one exception: a correction to `tests/release/promote.py`, which always runs from main and belongs to no package. You can rerun failed jobs if the successful assembly and digest are unchanged. A copied job keeps the original start and finish times even when GitHub assigns it a new attempt number. A new assembly requires fresh evidence. For an artifact or source change, start a complete new run. Use a new version once any different bytes have been published. Keep the candidate and sanitized results for 90 days. Do not attach raw Xcode results, screenshots, video, secure input, device IDs or signing material to an issue, PR or release.
 
 ## Exercise both phones
 
