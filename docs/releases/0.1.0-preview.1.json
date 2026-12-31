@@ -38,7 +38,7 @@
       },
       "motion": {
         "pass": true,
-        "observation": "Seen with Reduce Motion on: the drawer opened, a short drag left it open with the workspace unchanged, and choosing Home showed Garden in Projects. Not run: rotation with a changed sheet. Waived by the maintainer for this preview, not observed on the iPhone. Outside this check: tapping the Projects tab while it is selected left the tab on the workspace list until a task link was opened. That is a defect of the sample app's screen, not of a package, and is corrected after this release in pull request 1167."
+        "observation": "Seen with Reduce Motion on: the drawer opened, and choosing Home showed Garden in Projects. Not confirmed: partially dismissing the drawer. After a short drag it stayed open with the workspace unchanged, but the panel did not visibly move, so the drag may not have reached the app. Not run: rotation with a changed sheet. Both waived by the maintainer for this preview, not observed on the iPhone. Outside this check: tapping the Projects tab while it is selected left the tab on the workspace list until a task link was opened. That is a defect of the sample app's screen, not of a package, and is corrected after this release in pull request 1167."
       }
     }
   },
