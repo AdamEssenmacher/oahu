@@ -63,7 +63,7 @@ Put this `NuGet.config` next to the new project or solution, with your folder's 
 
 ## Build and qualify one candidate
 
-Before starting **Qualify a coordinated preview**, move the entries in each project's `PublicAPI.Unshipped.txt` to its `PublicAPI.Shipped.txt` on main. For a `*REMOVED*` entry, delete the line it names from the shipped file and drop the entry. Each unshipped file keeps only its `#nullable enable` line. This cannot be done after the run has started: only the evidence file may differ between the candidate and main at approval, and the release tag goes on the candidate's commit. The workflow's first job fails, and lists the entries, while any is still waiting.
+Before starting **Qualify a coordinated preview**, move the entries in each project's `PublicAPI.Unshipped.txt` to its `PublicAPI.Shipped.txt` on main. For a `*REMOVED*` entry, delete the line it names from the shipped file and drop the entry. Each unshipped file keeps only its `#nullable enable` line. This cannot be done after the run has started: only the evidence file and the release script `tests/release/promote.py` may differ between the candidate and main at approval, and the release tag goes on the candidate's commit. The workflow's first job fails, and lists the entries, while any is still waiting.
 
 On the intended main revision, run **Qualify a coordinated preview** with `0.1.0-preview.1`. This workflow has no publish step. It also serves as the rehearsal. For a later preview, update the version in the guides and add its prerelease notes before starting.
 
@@ -76,7 +76,7 @@ gh run download "$RUN_ID" -n candidate -D "$FEED"
 version=$(python3 tests/release/candidate.py "$FEED" verify "$DIGEST")
 ```
 
-Start a fresh run if main changes before the evidence lands. Only the evidence file may differ from the candidate revision at approval, with one exception: a correction to `tests/release/promote.py`, which always runs from main and belongs to no package. You can rerun failed jobs if the successful assembly and digest are unchanged. A copied job keeps the original start and finish times even when GitHub assigns it a new attempt number. A new assembly requires fresh evidence. For an artifact or source change, start a complete new run. Use a new version once any different bytes have been published. Keep the candidate and sanitized results for 90 days. Do not attach raw Xcode results, screenshots, video, secure input, device IDs or signing material to an issue, PR or release.
+Start a fresh run if main changes before the evidence lands, unless the change is a correction to `tests/release/promote.py`. At approval main must differ from the candidate revision by the evidence file. It may also differ by that script, which always runs from main and belongs to no package. Nothing else may differ. You can rerun failed jobs if the successful assembly and digest are unchanged. A copied job keeps the original start and finish times even when GitHub assigns it a new attempt number. A new assembly requires fresh evidence. For an artifact or source change, start a complete new run. Use a new version once any different bytes have been published. Keep the candidate and sanitized results for 90 days. Do not attach raw Xcode results, screenshots, video, secure input, device IDs or signing material to an issue, PR or release.
 
 ## Exercise both phones
 
