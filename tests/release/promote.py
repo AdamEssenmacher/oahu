@@ -17,6 +17,7 @@ from release_tag import check_tag
 
 CHECKS = ("counter", "editing", "autofill", "navigation", "planner", "cancellation", "accessibility", "motion")
 SOURCE = "https://api.nuget.org/v3/index.json"
+SCRIPT = "tests/release/promote.py"
 
 
 def check_evidence(record, digest, *, assembled_on, utc_today=None):
@@ -84,19 +85,37 @@ def check_main():
     require(live == head, "Main changed since dispatch. Review the latest evidence and dispatch again.")
 
 
+def list_jobs(path, attempts=3, pause=5):
+    # GitHub ends a request after ten seconds with a server error. One page of 100 jobs took
+    # longer for a run with three attempts, so read small pages and try again after a failure.
+    for attempt in range(attempts):
+        try:
+            pages = json.loads(subprocess.check_output(["gh", "api", "--paginate", "--slurp",
+                                                        path + "/jobs?filter=all&per_page=20"]))
+            return [job for page in pages for job in page["jobs"]]
+        except subprocess.CalledProcessError:
+            if attempt + 1 == attempts:
+                raise
+            time.sleep(pause)
+
+
+def check_changed(changed, evidence):
+    # A merged device record is separate from the revision installed on the phones.
+    # This script always runs from main and belongs to no package.
+    require(evidence in changed and set(changed) <= {evidence, SCRIPT},
+            "Expected a main change limited to this evidence and this script")
+
+
 def authorize(manifest, digest, run_id):
     require(run_id.isdecimal(), "Invalid run ID")
     path = f"repos/AdamEssenmacher/oahu/actions/runs/{run_id}"
     run = json.loads(subprocess.check_output(["gh", "api", path]))
-    pages = json.loads(subprocess.check_output(["gh", "api", "--paginate", "--slurp",
-                                                path + "/jobs?filter=all&per_page=100"]))
-    assembled_on = check_run(run, [job for page in pages for job in page["jobs"]], manifest, run_id)
+    assembled_on = check_run(run, list_jobs(path), manifest, run_id)
     subprocess.run(["git", "merge-base", "--is-ancestor", manifest["commit"], "HEAD"], cwd=ROOT, check=True)
     evidence = ROOT / "docs/releases" / (manifest["version"] + ".json")
-    # A merged device record is separate from the revision installed on the phones.
     changed = subprocess.check_output(["git", "diff", "--name-only", "-z", manifest["commit"], "HEAD"],
                                       cwd=ROOT, text=True).strip("\0").split("\0")
-    require(changed == [evidence.relative_to(ROOT).as_posix()], "Expected a main change limited to this evidence")
+    check_changed(changed, evidence.relative_to(ROOT).as_posix())
     require(evidence.with_suffix(".md").is_file(), "Missing preview notes")
     check_evidence(json.loads(evidence.read_text()), digest, assembled_on=assembled_on)
 
