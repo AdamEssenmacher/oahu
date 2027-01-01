@@ -13,6 +13,8 @@ enum Control: String, CaseIterable {
     /// Whether the control can hold marked text: a `SecureField` had none for any `setMarkedText` (measured on macOS
     /// 27.2).
     var composes: Bool { self != .secure }
+    /// Whether Return selects the whole text: a `TextEditor` breaks the line instead.
+    var selectsOnReturn: Bool { self != .editor }
 }
 
 /// How the control is bound to the model's title.
@@ -121,4 +123,9 @@ final class ScreenWindow: NSWindow {
 
     /// The text view being edited: a field's editor, or the text view of a `TextEditor`.
     var editing: NSTextView? { firstResponder as? NSTextView }
+}
+
+extension NSView {
+    /// The text of a text view or of a control, whether it is edited or not.
+    var text: String? { (self as? NSTextView)?.string ?? (self as? NSTextField)?.stringValue }
 }

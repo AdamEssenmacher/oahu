@@ -17,7 +17,7 @@ import UIKit
 /// Where that differs from asking the application:
 /// - A text input that is neither a `UITextField` (a `.searchable` field is one) nor a `UITextView`, such as a custom
 ///   `UITextInput`, posts no such notification and is never the answer. `OahuSettled` then never takes it as its field
-///   and holds by its timer alone, as on macOS.
+///   and holds by its timer alone.
 /// - With two windows, each keeps its own first responder, and UIKit posts no new begin when the user returns to one
 ///   (measured on iOS 27.2). The answer is then still the field of the window left, so a view that does not already
 ///   have the field returned to does not find it until it begins editing again.
