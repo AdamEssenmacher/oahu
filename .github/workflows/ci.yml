@@ -916,7 +916,7 @@ jobs:
       # and calls its view model.
       - name: Run the macOS Swift package app
         if: ${{ !cancelled() && steps.swift-package-arm64.outcome == 'success' }}
-        run: bash tests/macos/run-smoke.sh "$RUNNER_TEMP/swift-package-app-arm64/$SWIFT_PACKAGE_APP/osx-arm64/SwiftPackageApp.app" "PASS the Swift package's screen appeared"
+        run: bash tests/macos/run-smoke.sh "$RUNNER_TEMP/swift-package-app-arm64/$SWIFT_PACKAGE_APP/osx-arm64/SwiftPackageApp.app" "PASS the Swift package's screen appeared, Arm64"
 
       - name: Check the build of a macOS app's Swift package for Intel
         id: swift-package-x64
@@ -925,7 +925,7 @@ jobs:
 
       - name: Run the Intel macOS Swift package app under Rosetta
         if: ${{ !cancelled() && steps.swift-package-x64.outcome == 'success' && steps.rosetta.outcome == 'success' }}
-        run: bash tests/macos/run-smoke.sh "$RUNNER_TEMP/swift-package-app-x64/$SWIFT_PACKAGE_APP/osx-x64/SwiftPackageApp.app" "PASS the Swift package's screen appeared"
+        run: bash tests/macos/run-smoke.sh "$RUNNER_TEMP/swift-package-app-x64/$SWIFT_PACKAGE_APP/osx-x64/SwiftPackageApp.app" "PASS the Swift package's screen appeared, X64"
 
   build:
     name: Build and test (${{ matrix.name }})
