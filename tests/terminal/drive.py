@@ -5,6 +5,11 @@
 It starts the app with a terminal of 80 columns and 24 rows, keeps a picture of the screen from what the app writes,
 presses keys, and checks what the screen then shows. At the end it checks that the app left the terminal as it found
 it. It prints one PASS line, or says what it waited for and shows the screen it had. Linux and macOS only.
+
+    python3 -I tests/terminal/drive.py --fault dotnet <the built AdamE.Oahu.TerminalGui.FaultProbe.dll>
+
+With --fault it starts the fault probe of the host's tests in the same terminal, once for each of three faults, and
+checks what the host gave back of the terminal before the process ended. It prints a PASS line for each.
 """
 
 import fcntl
@@ -12,6 +17,7 @@ import os
 import pty
 import re
 import select
+import signal
 import struct
 import subprocess
 import sys
@@ -88,12 +94,15 @@ class App:
         self.decoder = __import__("codecs").getincrementaldecoder("utf-8")("replace")
 
     def read(self, seconds):
+        """Reads what the app wrote, waiting up to the given time for it. Says whether there was anything."""
         ready, _, _ = select.select([self.master], [], [], seconds)
-        if ready:
-            try:
-                self.screen.feed(self.decoder.decode(os.read(self.master, 65536)))
-            except OSError:
-                pass
+        if not ready:
+            return False
+        try:
+            self.screen.feed(self.decoder.decode(os.read(self.master, 65536)))
+        except OSError:
+            return False
+        return True
 
     def wait_for(self, text, absent=None):
         """Waits until the screen shows the text and, if given, no longer shows the other."""
@@ -144,8 +153,64 @@ class App:
             if written.rfind(off) < written.rfind(on) or on not in written:
                 self.fail(f"The app did not leave {name} as it found it.")
 
+    def end_by_fault(self, on_screen, on_error):
+        """Waits for a fault to end the app, and checks what the host gave back of the terminal first."""
+        deadline = time.monotonic() + PATIENCE
+        while self.process.poll() is None and time.monotonic() < deadline:
+            self.read(0.05)
+        if self.process.poll() is None:
+            self.fail("The fault did not end the app.")
+        while self.read(0.3):
+            pass
+        if self.process.returncode != -signal.SIGABRT:
+            self.fail(f"The app ended with {self.process.returncode}, not with the abort of a fail-fast.")
+
+        written = self.screen.written
+        for name, on, off in (
+            ("on the alternate screen", "\x1b[?1049h", "\x1b[?1049l"),
+            ("reporting the mouse", "\x1b[?1003h", "\x1b[?1003l"),
+            ("with the cursor hidden", "\x1b[?25l", "\x1b[?25h"),
+        ):
+            if on not in written or written.rfind(off) < written.rfind(on):
+                self.fail(f"The fault left the terminal {name}.")
+
+        # What follows is on the screen the shell has back. A frame of the app there would cover the report.
+        after = written[written.rfind("\x1b[?1049l"):]
+        if "Tick" in after or re.search(r"\x1b\[\d+;\d+H", after):
+            self.fail(f"The app went on drawing after the host gave the screen back: {after!r}")
+        for text in on_screen:
+            if text not in after:
+                self.fail(f"The fault handler's '{text}' is not on the screen the shell has back: {after!r}")
+        errors = self.process.stderr.read().decode("utf-8", "replace")
+        for text in on_error:
+            if text not in errors:
+                sys.exit(f"FAIL Standard error does not say '{text}':\n{errors}")
+
+
+# A fault's scenario for the probe, what its fault handler leaves on the screen and what standard error says.
+FAULTS = (
+    ("an observer throws", (), ("An Oahu fault ends the app: ProbeException",)),
+    ("a worker thread", (), ("An Oahu fault ends the app: AdamE.Oahu.OahuFaultException",)),
+    ("a slow fault handler", ("REPORTING OahuFaultException", "REPORTED"), ()),
+)
+
+
+def fault(probe):
+    for scenario, on_screen, on_error in FAULTS:
+        app = App(probe + [scenario, "terminal"])
+
+        # The app has drawn. The probe with the slow handler draws again in every iteration, also after the fault.
+        app.wait_for("Fault probe")
+        app.wait_for("Tick 5" if on_screen else "Tick 0")
+        app.end_by_fault(on_screen, on_error)
+        print(f"PASS fault probe, {scenario}: the host left the alternate screen and stopped drawing first")
+
 
 def main():
+    if sys.argv[1] == "--fault":
+        fault(sys.argv[2:])
+        return
+
     app = App(sys.argv[1:])
 
     # The counter starts at 41, and Enter presses the focused button, Increment.
