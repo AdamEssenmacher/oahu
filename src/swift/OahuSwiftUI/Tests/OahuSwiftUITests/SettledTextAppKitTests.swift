@@ -155,6 +155,23 @@ struct SettledTextAppKitTests {
             set(text)
         }
 
+        /// The user replaces the control's whole text with the very text the binding gives, as by a paste: those who
+        /// watch see it as they see a write, but SwiftUI reads the binding in between, and sets nothing.
+        func replaceAll(with text: String) {
+            let editor = app.editor, watchers = Array(editor.watchers.values)
+            let before = (editor.text, editor.selection)
+            for field in watchers {
+                field.replaced = before
+                field.watch?.before()
+                field.replaced = nil
+            }
+            editor.text = text
+            editor.selection = text.utf16.count..<text.utf16.count
+            app.report()
+            #expect(shown == text)
+            for field in watchers { field.watch?.after() }
+        }
+
         /// SwiftUI writes the value it reads into the control if it shows another: those who watch hear of it once the
         /// text has changed, the caret is at the end, and the editor reports the change as it does a key's.
         func write() {
@@ -524,6 +541,24 @@ struct SettledTextAppKitTests {
         screen.app.advance(milliseconds: 5)
         screen.write()
         #expect(screen.app.editor.text == "abc")
+    }
+
+    // The user's own change to the value released leaves the caret after it, and the text a release took from the field
+    // is no longer shown: made to the value the view model changed to since, a change of "ab1" would give "Qabx".
+    @Test func theValueReleasedPutOverTheWholeTextIsTheUsersAndNoWrite() {
+        let screen = Screen(App(), "ab")
+        Self.refuseDigits(screen)
+        screen.focus()
+        screen.key("ab1")
+        screen.app.editor.selection = 0..<3
+        screen.app.advance(milliseconds: 5)
+        screen.replaceAll(with: "ab")
+        #expect(screen.app.editor.selection == 2..<2)
+        #expect(screen.app.editor.selects == 0)
+        #expect(screen.proposals == ["ab1"])
+        screen.value = "Qab1"
+        screen.key("abx")
+        #expect(screen.proposals == ["ab1", "abx"])
     }
 
     // Once the value is written, a key is typed into it and is no change of the "ab1" released: made to the value the

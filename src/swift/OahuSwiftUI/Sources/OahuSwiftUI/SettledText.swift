@@ -95,11 +95,15 @@ final class SettledText {
     /// the next edit, a reset or the field being forgotten, the window in which SwiftUI writes the released value
     /// into the field; nil outside it.
     @ObservationIgnored private var stopWatchingWrites: (@MainActor () -> Void)?
-    /// The field's text and selection just before the outermost write in progress, and how many writes are in
-    /// progress: a setter of the text can call another (SwiftUI sets the `text` of `TextEditor`'s text view, which
-    /// calls its `attributedText` setter), and the selection is set once, after the outermost.
-    @ObservationIgnored private var write: (text: String, selection: Range<Int>?)?
+    /// The field's text and selection just before the outermost write in progress, with the `reads` made by then, and
+    /// how many writes are in progress: a setter of the text can call another (SwiftUI sets the `text` of
+    /// `TextEditor`'s text view, which calls its `attributedText` setter), and the selection is set once, after the
+    /// outermost.
+    @ObservationIgnored private var write: (text: String, selection: Range<Int>?, reads: Int)?
     @ObservationIgnored private var writes = 0
+    /// How many times SwiftUI read the binding, by which a change of the field's whole text by the user is told from
+    /// SwiftUI's write under AppKit's rules (see `writeEnded`).
+    @ObservationIgnored private var reads = 0
     /// Under AppKit's rules, the text a release took from the field, until SwiftUI has written the value released: the
     /// field shows it till then, so a key typed in between is a change of this text (see `edit`). Nil once the write
     /// came, and when the window after the release ends.
@@ -151,6 +155,7 @@ final class SettledText {
     /// the record of that proposal.
     func read(_ model: String) -> String {
         _ = revision
+        reads &+= 1
         self.model = model
         let given: String
         if let field = field(), field.composing {
@@ -410,7 +415,8 @@ final class SettledText {
     private func writeBegins() {
         writes += 1
         guard writes == 1, let captured else { return }
-        write = captured.stateBeforeWrite
+        let (text, selection) = captured.stateBeforeWrite
+        write = (text, selection, reads)
     }
 
     /// Code wrote the field's text. After the outermost write, if the field still has focus, does not compose, shows
@@ -426,12 +432,20 @@ final class SettledText {
     /// release, and this check is what keeps an unrelated change in it from moving the caret. A write that comes
     /// another way, which no watch sees, sets nothing, and the caret goes where UIKit puts it, at the end; nothing else
     /// is tried.
+    ///
+    /// Under AppKit's rules a change of a field's whole text by the user is bracketed as a write is: a key, a paste or
+    /// a drop over all of it. SwiftUI sets the binding for one that makes another text than the binding gives, which
+    /// ends the watch before this runs. For one that makes the very text it gives, SwiftUI sets nothing, but it has
+    /// read the binding to find that out, in its handling of the control's report. It reads nothing while it writes,
+    /// as it writes a value it read before (measured on macOS 27.2). So a read inside the bracket says that the change
+    /// is the user's, and its caret is left alone.
     private func writeEnded() {
         guard writes > 0 else { return }
         writes -= 1
         guard writes == 0, let write else { return }
         self.write = nil
         unwritten = nil
+        if rules.reports != nil, write.reads != reads { return }
         guard let captured, captured.isFocused, !captured.composing, let selection = write.selection else { return }
         let text = captured.text
         guard text != write.text, text == settledByLastEdit else { return }
@@ -580,7 +594,8 @@ protocol SettledField: AnyObject {
     func select(_ range: Range<Int>)
     /// Calls `before` just before code sets its text, and `after` just after the setter returns, until the returned
     /// closure is called. A setter that calls another gives a nested pair. An input that learns of the write only once
-    /// its text has changed calls `before` then, and answers `stateBeforeWrite` with what it had.
+    /// its text has changed calls `before` then, and answers `stateBeforeWrite` with what it had. One that cannot tell
+    /// a write from the user's change calls both for either, `after` once SwiftUI has handled the change.
     func watchWrites(before: @escaping @MainActor () -> Void, after: @escaping @MainActor () -> Void)
         -> @MainActor () -> Void
     /// Its text and selection from before the write in progress. Asked for only while `before` runs.

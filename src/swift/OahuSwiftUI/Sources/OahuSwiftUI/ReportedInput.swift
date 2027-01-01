@@ -140,12 +140,13 @@ final class AppKitInput: SettledField {
     /// prior option brackets. It writes a focused control's editor through a method that calls no setter and tells
     /// key-value observing nothing (both measured on macOS 15.8, 26.7, 27.0 and 27.2). That write replaces the whole
     /// text in the text storage, which posts that it is about to process the edit while the view still has the
-    /// selection from before it, and then the view reports the change, with the caret at the end by then. So the text
-    /// and the selection from before are kept at the first, and `before` and `after` are both called at the second.
-    /// A change of part of the text is the user's, and neither is called for it. Neither is for a key over a selection
-    /// of the whole text, or for text an input method commits over it: the view gathers what is typed into one undo
-    /// step, and says so while the storage changes, which it did not in SwiftUI's write (measured on macOS 27.2). A
-    /// paste over the whole text is no part of such a step, so it counts as a write.
+    /// selection from before it, and then the view reports the change, with the caret at the end by then. So `before`
+    /// is called at the first, with the text and the selection from before kept for it, and `after` at the second. A
+    /// change of part of the text is the user's, and neither is called for it. A change by the user of the whole text
+    /// looks the same here and is bracketed too. `SettledText` tells it by SwiftUI's handling of the report, which has
+    /// run by the time `after` does: the control hears its editor's report first, as it observes the editor from when
+    /// the editing begins and this from a release on, and the center calls observers in that order (an order Apple
+    /// does not document; measured on macOS 27.2).
     func watchWrites(before: @escaping @MainActor () -> Void, after: @escaping @MainActor () -> Void)
         -> @MainActor () -> Void
     {
@@ -162,13 +163,15 @@ final class AppKitInput: SettledField {
         let changing = center.addObserver(
             forName: NSTextStorage.willProcessEditingNotification, object: storage, queue: nil
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.storageChanges() }
+            MainActor.assumeIsolated {
+                guard let self, self.storageChanges() else { return }
+                before()
+            }
         }
         let changed = center.addObserver(forName: NSText.didChangeNotification, object: view, queue: nil) {
             [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.replaced != nil else { return }
-                before()
                 self.replaced = nil
                 after()
             }
@@ -180,11 +183,14 @@ final class AppKitInput: SettledField {
         }
     }
 
-    private func storageChanges() {
-        guard let view, let storage = view.textStorage, storage.editedMask.contains(.editedCharacters) else { return }
-        let whole = storage.editedRange == NSRange(location: 0, length: storage.length)
-        replaced = whole && !view.isCoalescingUndo ? (lastText, selection) : nil
-        lastText = storage.string
+    /// Notes the change the text storage is about to process, and returns whether a bracket begins with it: whether it
+    /// is one of the whole text, and no such change waits for its report already.
+    private func storageChanges() -> Bool {
+        guard let storage = view?.textStorage, storage.editedMask.contains(.editedCharacters) else { return false }
+        defer { lastText = storage.string }
+        guard replaced == nil, storage.editedRange == NSRange(location: 0, length: storage.length) else { return false }
+        replaced = (lastText, selection)
+        return true
     }
 }
 #endif

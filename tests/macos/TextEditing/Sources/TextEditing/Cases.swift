@@ -244,6 +244,14 @@ enum Cases {
             try await session.type("c", .slowly)
             try await session.expect("AC")
         },
+        // So is a paste, which AppKit does not gather with what is typed.
+        each("a-paste-over-all-the-text-as-it-is-released", "2", .settled, .uppercase) { session in
+            try await session.focus()
+            try await session.type("a", selecting: 0..<1) { session in try session.paste("A") }
+            try await session.expect("A")
+            try await session.type("c", .slowly)
+            try await session.expect("AC")
+        },
         each("a-key-as-a-refusal-is-written", "2", .settled, .refuseDigits, title: "gh") { session in
             try await session.focus(caret: 1)
             try await session.type("a1", thenAsTheValueIsWritten: "b")

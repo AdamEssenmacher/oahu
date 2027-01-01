@@ -235,9 +235,10 @@ import SwiftUI
 ///   text view then reports the change. Return selects the whole text, and that selection is kept in the write that
 ///   follows: a "c" that made "ABc" and a Return leave "ABC" selected. Text the view model adds before it is not in it,
 ///   by the mapping's rule: "1" and Return, settled as "$1", leave the "1" selected.
-/// - A key over the whole text changes all of it too, and is told from SwiftUI's write by the text view's gathering of
-///   what is typed into one undo step (`isCoalescingUndo`). A paste is not gathered: one over the whole selected text,
-///   between a release and SwiftUI's write, of the very value released, leaves that text selected.
+/// - A key, a paste or any other change by the user of the whole text changes all of it too, and is told from SwiftUI's
+///   write by what SwiftUI does while the control reports it: for a change by the user it reads the binding, to set it
+///   if the text is another, and for its own write it reads nothing (macOS 27.2). So the caret stays after what the
+///   user put there, also where that is the very value released.
 @available(macOS 14, iOS 17, *)
 public struct OahuSettled<Content: View>: View {
     private let text: Binding<String>

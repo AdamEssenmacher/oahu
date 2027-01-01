@@ -167,18 +167,31 @@ final class Session {
         try await received()
     }
 
-    /// Types `keys` in one main-queue turn, and `last` right after the release that follows, once the model's value is
-    /// due in the control and before SwiftUI has looked at it. The order is made and not hoped for: the turn blocks the
-    /// main thread until both the release, whose hold is at most 50 ms on any platform, and the block that sends `last`
-    /// are due, and the main queue runs them in the order they fell due, with nothing of the run loop in between.
-    /// `selected`, if given, is selected before the release, so `last` replaces it.
+    /// Types `keys` in one main-queue turn, and `last` as `type(_:selecting:andAsTheReleaseIsMade:)` runs its `body`.
     func type(_ keys: String, selecting selected: Range<Int>? = nil, thenAsTheReleaseIsMade last: Character)
         async throws
     {
+        try await type(keys, selecting: selected) { session in try session.send(last) }
+    }
+
+    /// Types `keys` in one main-queue turn, and runs `body` right after the release that follows, once the model's
+    /// value is due in the control and before SwiftUI has looked at it. The order is made and not hoped for: the turn
+    /// blocks the main thread until both the release, whose hold is at most 50 ms on any platform, and the block that
+    /// runs `body` are due, and the main queue runs them in the order they fell due, with nothing of the run loop in
+    /// between. `selected`, if given, is selected before the release, so what `body` types or pastes replaces it.
+    func type(
+        _ keys: String, selecting selected: Range<Int>? = nil,
+        andAsTheReleaseIsMade body: @escaping @MainActor (Session) throws -> Void
+    ) async throws {
         for key in keys { try send(key) }
         if let selected { select(selected) }
-        sendLater(last, after: .now() + 0.06)
+        var result: Result<Void, any Error>?
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+            MainActor.assumeIsolated { result = Result { try body(self) } }
+        }
         Self.block(seconds: 0.1)
+        try await wait("what comes as the release is made has run") { result != nil }
+        try result?.get()
         try await received()
     }
 
@@ -193,16 +206,23 @@ final class Session {
         try send(last)
     }
 
-    private func sendLater(_ key: Character, after deadline: DispatchTime) {
-        DispatchQueue.main.asyncAfter(deadline: deadline) { MainActor.assumeIsolated { try? self.send(key) } }
-    }
-
     private static func block(seconds: Double) {
         Thread.sleep(forTimeInterval: seconds)
     }
 
     private func received() async throws {
         try await wait("the window received \(keysSent) keys") { window.keysReceived >= keysSent }
+    }
+
+    /// Pastes `text` over the selection, as Paste does once it has found a pasteboard. The pasteboard is one of its own
+    /// and gone afterwards: the general one is the clipboard of whoever is at the Mac.
+    func paste(_ text: String) throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.clearContents()
+        try require("the pasteboard holds \(Trace.quoted(text))", pasteboard.setString(text, forType: .string))
+        try require(
+            "the control takes the paste", window.editing?.readSelection(from: pasteboard, type: .string) == true)
     }
 
     // MARK: Compositions

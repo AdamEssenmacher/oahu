@@ -142,7 +142,63 @@ struct ReportedInputTests {
         #expect(tracker.claim("ones", by: View())?.identity == ObjectIdentifier(first))
     }
 
-    // The whole text replaced is a write; a key's change of part of it is not, nor is a key's change of all of it.
+    /// Stands in for SwiftUI behind a field: reads the binding when the field reports a change, and sets it if the text
+    /// is another.
+    @available(macOS 14, *)
+    @MainActor
+    private final class Binder: NSObject, NSTextFieldDelegate {
+        let settled: SettledText
+        var value = ""
+        var due: [@MainActor () -> Void] = []
+
+        init(_ settled: SettledText) {
+            self.settled = settled
+            super.init()
+            settled.schedule = { [unowned self] _, body in due.append(body) }
+        }
+
+        func controlTextDidChange(_ notification: Notification) {
+            guard let text = (notification.object as? NSTextField)?.currentEditor()?.string else { return }
+            guard settled.read(value) != text else { return }
+            settled.set(text, read: { value }, propose: { value = $0.uppercased() })
+        }
+    }
+
+    // What the user puts over the whole selected text, after a release and before SwiftUI writes the value released, is
+    // no write, also where it makes that value: the caret stays after it. The pasteboard is a private one.
+    @Test(arguments: [true, false])
+    func whatTheUserPutsOverTheWholeTextIsNotSelected(pasted: Bool) throws {
+        _ = ReportedInput.shared
+        let (window, first, _, _) = window()
+        let binder = Binder(SettledText(rules: .appKit(.shared)))
+        first.delegate = binder
+        first.stringValue = ""
+        #expect(window.makeFirstResponder(first))
+        let editor = try #require(window.firstResponder as? NSTextView)
+        let none = NSRange(location: NSNotFound, length: 0)
+        editor.insertText("a", replacementRange: none)
+        #expect(binder.value == "A")
+        #expect(binder.settled.held == "a")
+        editor.selectAll(nil)
+        binder.due.removeFirst()()
+        #expect(binder.settled.held == nil)
+        if pasted {
+            let pasteboard = NSPasteboard.withUniqueName()
+            defer { pasteboard.releaseGlobally() }
+            pasteboard.clearContents()
+            #expect(pasteboard.setString("A", forType: .string))
+            #expect(editor.readSelection(from: pasteboard, type: .string))
+        } else {
+            editor.insertText("A", replacementRange: none)
+        }
+        #expect(editor.string == "A")
+        #expect(editor.selectedRange() == NSRange(location: 1, length: 0))
+        editor.insertText("c", replacementRange: none)
+        #expect(editor.string == "Ac")
+        #expect(binder.value == "AC")
+    }
+
+    // The whole text replaced is bracketed, by a key as by a write; a key's change of part of it is not.
     @Test func aWriteOfAFieldsWholeTextIsBracketedWithWhatWasThereBefore() throws {
         let (window, first, _, _) = window()
         #expect(window.makeFirstResponder(first))
@@ -156,20 +212,22 @@ struct ReportedInputTests {
         #expect(before.isEmpty && after.isEmpty)
         editor.selectAll(nil)
         editor.insertText("k", replacementRange: NSRange(location: NSNotFound, length: 0))
-        #expect(editor.string == "k")
-        #expect(before.isEmpty && after.isEmpty)
+        #expect(before.map(\.text) == ["oxne"])
+        #expect(before.first?.selection == 0..<4)
+        #expect(after == ["k"])
         // As SwiftUI writes a field, here right after a key.
         let replaceAll = { (text: String) in
             let whole = NSRange(location: 0, length: editor.string.utf16.count)
             #expect(editor.performValidatedReplacement(in: whole, with: NSAttributedString(string: text)))
         }
         replaceAll("new")
-        #expect(before.map(\.text) == ["k"])
-        #expect(before.first?.selection == 1..<1)
-        #expect(after == ["new"])
+        #expect(before.map(\.text) == ["oxne", "k"])
+        #expect(before.last?.selection == 1..<1)
+        #expect(after == ["k", "new"])
         stop()
         replaceAll("later")
-        #expect(after == ["new"])
+        #expect(before.count == 2)
+        #expect(after == ["k", "new"])
     }
 
     @Test func aWriteOfATextViewIsBracketedWithWhatWasThereBefore() throws {
