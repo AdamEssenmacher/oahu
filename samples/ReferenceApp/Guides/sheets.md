@@ -22,6 +22,8 @@ Choose **Rename in place**, type a new title and switch tabs. Keep editing leave
 
 The [SwiftUI gallery](../iOS/Screens/Sources/Screens/GalleryViewModelScreen.swift) presents the discard alert on the tab container. Switching tabs can hide the editor before it can present an alert. A task can also be open in both tabs, so the gallery identifies the editing visit by its tab and model. The container stays present while [ProjectNavigation](../iOS/Screens/Sources/Screens/ProjectNavigation.swift) holds the pending action.
 
+Selecting the Projects tab again pops its stack on iOS 27, though not on iOS 17 or 18, and SwiftUI offers no way to refuse that. The stack's path goes through `systemSetPath`, which lets the pop happen, puts the editor back in a later task and then asks. Keeping the old path in the binding's setter left the navigation bar with a second Back button and no title.
+
 The [Compose gallery](../Android/Screens/src/main/kotlin/GalleryViewModelScreen.kt) routes Back, Up, tab changes and sidebar workspace changes through the same inline editor. It remembers where to go while the user decides. The managed task still owns the draft. Both editors also guard [incoming links](links.md#defer-a-link-during-a-save).
 
 ## Handle both ways out on iOS

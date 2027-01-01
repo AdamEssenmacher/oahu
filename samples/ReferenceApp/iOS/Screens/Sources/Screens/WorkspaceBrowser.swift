@@ -13,12 +13,12 @@ struct WorkspaceBrowser<Content: View>: View {
     @Environment(ProjectNavigation.self) private var navigation
 
     var body: some View {
-        @Bindable var navigation = navigation
+        let path = Binding(get: { navigation.path }, set: { navigation.systemSetPath($0) })
         NavigationSplitView(preferredCompactColumn: $compactColumn) {
             WorkspaceList(selection: $selection)
                 .navigationTitle("Workspaces")
         } detail: {
-            NavigationStack(path: $navigation.path) {
+            NavigationStack(path: path) {
                 content()
                     // The compact root already offers workspace selection in the menu.
                     .navigationBarBackButtonHidden(sizeClass == .compact)
