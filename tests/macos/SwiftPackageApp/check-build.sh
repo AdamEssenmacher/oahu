@@ -31,7 +31,8 @@ set -Eeuo pipefail
 # resource, the package's resource bundle is checked too: it is in the app once, in its framework's
 # Versions/A/Resources, with the compiled asset catalog, the localized string and the plain file. With universal, the
 # app is the merged one. After the same three builds the two apps it is merged from are checked as well, their
-# frameworks for one architecture each and their resource bundle, but no signature, as the SDK signs only the merged app.
+# frameworks for one architecture each and their resource bundle, but not a signature, as the SDK signs only the merged
+# app.
 #
 # It is a copy of tests/ios/SwiftPackageApp/check-build.sh, whose build from the packed packages it does not have. The
 # universal steps are a run of their own, in a copy of their own: after a build for each identifier alone, the SDK
