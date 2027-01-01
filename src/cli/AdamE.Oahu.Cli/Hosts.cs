@@ -27,7 +27,6 @@ internal sealed record NativeModule(string Path, string? Package);
 /// <param name="NetVersion">The .NET version of the target framework, such as <c>v11.0</c>.</param>
 /// <param name="Platform"><c>ios</c> or <c>android</c>.</param>
 /// <param name="MultiTargeted">Whether the project has more than one target framework.</param>
-/// <param name="PlatformShared">Whether another target framework of the project is for the same platform.</param>
 /// <param name="Application">Whether the project builds an app, and not a library.</param>
 /// <param name="MinimumVersion">The oldest operating system version the app supports, or null when it states none.</param>
 /// <param name="OahuVersion">The <c>OahuVersion</c> property, or null when the app sets none.</param>
@@ -40,8 +39,8 @@ internal sealed record NativeModule(string Path, string? Package);
 /// <param name="Packages">Each package the app references itself, with the version it asks for, empty if it gives none.</param>
 /// <param name="Pins">Each package with a central version, with that version.</param>
 internal sealed record Host(string Project, string Framework, string? NetVersion, string Platform, bool MultiTargeted,
-    bool PlatformShared, bool Application, string? MinimumVersion, string? OahuVersion, string? ApplicationId, bool Generates,
-    bool CentralVersions, string? CentralFile,
+    bool Application, string? MinimumVersion, string? OahuVersion, string? ApplicationId, bool Generates, bool CentralVersions,
+    string? CentralFile,
     Reference[] References, NativeModule[] Modules, Dictionary<string, string> Packages, Dictionary<string, string> Pins)
 {
     /// <summary>The folder of the project file.</summary>
@@ -64,6 +63,10 @@ internal static class Hosts
     /// and <c>--framework</c> leave. A project MSBuild cannot evaluate is an error when it was named itself, and a
     /// warning when it came from a solution, which can hold projects this machine has no workload for.
     /// </summary>
+    /// <remarks>
+    /// With <c>--framework</c>, that target framework alone is evaluated, so that another one MSBuild cannot evaluate
+    /// is nothing to the one chosen. Without it, every target framework is, to find the ones of the platform.
+    /// </remarks>
     public static List<Host> Select(Arguments arguments, Report report)
     {
         var projects = Projects.Find(report.Project!);
@@ -73,14 +76,14 @@ internal static class Hosts
             try
             {
                 var outer = Evaluate(file, null);
-                var frameworks = Property(outer, "TargetFrameworks")?.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
+                string[] frameworks = [.. (Property(outer, "TargetFrameworks") ?? "")
+                    .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase)];
+                var chosen = arguments["--framework"];
                 Host?[] read = frameworks.Length == 0
                     ? [Read(file, outer, multiTargeted: false)]
-                    : [.. frameworks.Select(framework => Read(file, Evaluate(file, framework), frameworks.Length > 1))];
-                var found = read.OfType<Host>().ToList();
-                hosts.AddRange(found
-                    .Select(host => host with { PlatformShared = found.Count(other => other.Platform == host.Platform) > 1 })
-                    .Where(Selected));
+                    : [.. frameworks.Where(framework => chosen is null || framework.Equals(chosen, StringComparison.OrdinalIgnoreCase))
+                        .Select(framework => Read(file, Evaluate(file, framework, hint: chosen is null && frameworks.Length > 1), frameworks.Length > 1))];
+                hosts.AddRange(read.OfType<Host>().Where(Selected));
             }
             catch (InvalidDataException e)
             {
@@ -98,9 +101,12 @@ internal static class Hosts
     }
 
     // One evaluation: the properties and items above as MSBuild's JSON, for the project's only target framework, for
-    // the one named, or, with none named, for the outer project of several.
-    private static JsonElement Evaluate(string project, string? framework)
+    // the one named, or, with none named, for the outer project of several. A failure's message can hint at reading
+    // one target framework alone.
+    private static JsonElement Evaluate(string project, string? framework, bool hint = false)
     {
+        var failed = $"MSBuild could not evaluate the project{(framework is null ? "" : $" for {framework}")}." +
+            (hint ? " To set up one target framework without reading the others, name it with --framework." : "");
         List<string> arguments = ["msbuild", project, "-nologo", "-tl:off", "-p:Configuration=Debug", "-getProperty:" + Properties, "-getItem:" + Items];
         if (framework is not null)
             arguments.Add("-p:TargetFramework=" + framework);
@@ -108,7 +114,7 @@ internal static class Hosts
         var start = result.Output.IndexOf('{');
         var end = result.Output.LastIndexOf('}');
         if (result.ExitCode != 0 || start < 0 || end < start)
-            throw new InvalidDataException($"MSBuild could not evaluate the project. {result.Text}");
+            throw new InvalidDataException($"{failed} {result.Text}");
         try
         {
             using var json = JsonDocument.Parse(result.Output[start..(end + 1)]);
@@ -116,7 +122,7 @@ internal static class Hosts
         }
         catch (JsonException)
         {
-            throw new InvalidDataException($"MSBuild could not evaluate the project. {result.Text}");
+            throw new InvalidDataException($"{failed} {result.Text}");
         }
     }
 
@@ -131,7 +137,13 @@ internal static class Hosts
 
         string? Value(string name) => Property(evaluation, name);
         IEnumerable<JsonElement> Items(string name) => evaluation.GetProperty("Items").GetProperty(name).EnumerateArray();
-        static string Metadata(JsonElement item, string name) => item.TryGetProperty(name, out var value) ? value.GetString() ?? "" : "";
+
+        // MSBuild reads a metadata name without regard to letter case, and its JSON keeps the project's spelling.
+        static string Metadata(JsonElement item, string name) =>
+            item.EnumerateObject().FirstOrDefault(metadata => metadata.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is { Value.ValueKind: JsonValueKind.String } found
+                ? found.Value.GetString()!
+                : "";
+
         static bool Is(string value, string expected) => value.Equals(expected, StringComparison.OrdinalIgnoreCase);
 
         var pins = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -149,7 +161,7 @@ internal static class Hosts
 
         var ios = platform == "ios";
         var output = Value("OutputType") ?? "";
-        return new(project, Value("TargetFramework") ?? "", Value("TargetFrameworkVersion"), platform, multiTargeted, PlatformShared: false,
+        return new(project, Value("TargetFramework") ?? "", Value("TargetFrameworkVersion"), platform, multiTargeted,
             // MSBuild compares the output type without regard to letter case. The Android SDK can report Library for an
             // app, which it marks with AndroidApplication.
             Is(output, "Exe") || Is(output, "WinExe") || Is(Value("AndroidApplication") ?? "", "true"),

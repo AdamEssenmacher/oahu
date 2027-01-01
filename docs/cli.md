@@ -72,7 +72,7 @@ The Kotlin package of the screens is the app's application ID as it is in Debug.
 - **Central package versions.** If the app uses a `Directory.Packages.props`, the references are written without a version and the missing versions are added to that file.
 - **An `OahuVersion` property.** If the app sets one, the package references use `$(OahuVersion)`.
 - **A native module you already have.** If the project declares an `OahuSwiftPackage` or an `OahuGradleModule`, the tool keeps it and writes no starter.
-- **A project for both platforms.** If the project has several target frameworks, the item group gets a condition that limits it to the platform you named. Run `init` once for each platform. If two of the frameworks are for the same platform, choose one with `--framework`, and the condition names that framework.
+- **A project for both platforms.** If the project has several target frameworks, the item group gets a condition that limits it to the platform you named. Run `init` once for each platform. With `--framework`, the tool reads that target framework alone and the condition names it. Use it when two frameworks are for the same platform, or when MSBuild cannot evaluate one of the others on your machine.
 
 The tool does not restore or build, and it does not change your startup code or your NuGet sources.
 

@@ -35,8 +35,8 @@ internal sealed record FileChange(string Path, byte[] Content, bool Executable)
 /// <para>
 /// The app is read once: as MSBuild evaluates it in Debug for the one target framework chosen, as
 /// <c>dotnet add package</c> reads a project. In a project of several target frameworks, the item group's condition
-/// lets through only the framework that was read. What the project keeps under a condition that this evaluation does
-/// not meet, such as a reference for Release alone, is not read, and bringing it in line is left to the app.
+/// lets through only what was read. What the project keeps under a condition that this evaluation does not meet, such
+/// as a reference for Release alone, is not read, and bringing it in line is left to the app.
 /// </para>
 /// <para>
 /// The whole change is planned before any file is written, and an app that cannot be set up as it stands has nothing
@@ -160,11 +160,12 @@ internal sealed partial class Initialization
             items.Add(_module);
         if (items.Count > 0)
         {
-            // In a project of several target frameworks the group must reach only the one that was checked. That is
-            // the platform's only framework, named by its platform so that a move to a later .NET keeps the group, or,
-            // when several are for the platform, the one chosen.
+            // In a project of several target frameworks the group must reach only what was read. With --framework
+            // that is the one framework, and the others were not read. Without it every framework was read and the
+            // platform has this one alone, which the group names by its platform so that a move to a later .NET
+            // keeps the group.
             Edit(_host.Project, items, !_host.MultiTargeted ? null
-                : _host.PlatformShared ? $"'$(TargetFramework)' == '{_host.Framework}'"
+                : _arguments["--framework"] is not null ? $"'$(TargetFramework)' == '{_host.Framework}'"
                 : $"$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == '{_host.Platform}'");
         }
 

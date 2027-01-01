@@ -562,6 +562,77 @@ public sealed class InitTests
     }
 
     [Fact]
+    public void With_a_framework_named_no_other_is_read_and_the_group_is_for_that_one()
+    {
+        using var app = new Workspace();
+        var project = app.Write("Shop/Shop.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFrameworks>net11.0-ios;net11.0-android</TargetFrameworks>
+                <OutputType>Exe</OutputType>
+                <SupportedOSPlatformVersion>28</SupportedOSPlatformVersion>
+              </PropertyGroup>
+              <Import Project="Missing.targets" Condition="'$(TargetFramework)' == 'net11.0-android'" />
+            </Project>
+            """);
+        string[] init = ["init", "--platform", "ios", "--project", project];
+        var before = app.Snapshot();
+
+        var all = app.Tool(1, init);
+
+        Assert.Equal(["OAHUCLI002"], all.Codes);
+        Assert.StartsWith("MSBuild could not evaluate the project for net11.0-android. To set up one target framework without reading the others, name it with --framework.", all.Message);
+        Assert.Equal(before, app.Snapshot());
+
+        app.Tool(0, [.. init, "--framework", "NET11.0-iOS"]);
+
+        Assert.Contains("""  <ItemGroup Condition="'$(TargetFramework)' == 'net11.0-ios'">""", File.ReadAllText(project));
+        Assert.Equal(["Screens"], app.Items(project, "net11.0-ios", "OahuSwiftPackage"));
+        Assert.Empty(app.Changes(app.Tool(0, [.. init, "--framework", "net11.0-ios"])));
+    }
+
+    [Fact]
+    public void Metadata_is_read_whatever_the_letter_case_of_its_name()
+    {
+        using var app = new Workspace();
+        var project = app.Ios(items: $"""
+            <ItemGroup>
+                <PackageReference Include="AdamE.Oahu.Build" version="{V}" privateassets="all" />
+                <ProjectReference Include="../Shop.Previews/Shop.Previews.csproj" oahupreview="true" referenceoutputassembly="false" />
+            </ItemGroup>
+            """);
+        app.Library("Shop.Previews");
+
+        app.Tool(0, Ios(app));
+
+        var text = File.ReadAllText(project);
+        Assert.Equal(1, Count(text, "AdamE.Oahu.Build"));
+        Assert.Equal(1, Count(text, "Shop.Previews.csproj"));
+    }
+
+    [Fact]
+    public void A_version_override_in_small_letters_is_the_version_the_reference_asks_for()
+    {
+        using var app = new Workspace();
+        app.Ios(items: """<ItemGroup><PackageReference Include="AdamE.Oahu.Build" versionoverride="9.9.9" /></ItemGroup>""");
+        app.Write("Directory.Packages.props", $"""
+            <Project>
+                <PropertyGroup>
+                    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+                </PropertyGroup>
+                <ItemGroup>
+                    <PackageVersion Include="AdamE.Oahu.Build" Version="{V}" />
+                </ItemGroup>
+            </Project>
+            """);
+
+        var run = app.Tool(1, Ios(app, "--dry-run"));
+
+        Assert.Equal([OahuVersion], run.Codes);
+        Assert.StartsWith("It references AdamE.Oahu.Build 9.9.9", run.Message);
+    }
+
+    [Fact]
     public void With_no_project_named_the_app_is_the_one_of_the_platform_in_the_current_folders_solution()
     {
         using var app = new Workspace();
