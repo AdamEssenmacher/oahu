@@ -268,7 +268,10 @@ public sealed class SwiftMacRuntimeArchiveTests : IDisposable
         Settings().Succeeded();
         var key = Assert.Single(Folders);
 
-        _app.MSBuild("-t:Clean", ArchivesProperty).Succeeded();
+        // The file named complete goes by itself, before the folder, whose own removal a build that is ended could leave
+        // half done.
+        var clean = _app.MSBuild("-t:Clean", "-v:n", ArchivesProperty).Succeeded();
+        Assert.Contains($"Deleting file \"{Path.Combine(Extracted, key, "complete")}\".", clean.Output, StringComparison.Ordinal);
         Assert.False(Directory.Exists(Extracted));
 
         Settings().Succeeded();
@@ -296,8 +299,9 @@ public sealed class SwiftMacRuntimeArchiveTests : IDisposable
         AssertWhole(Path.Combine(Extracted, key), "one");
     }
 
-    // Each of two builds has extracted both archives before either gives its folder the name: a stand-in for ditto waits
-    // for the other's. One of them makes the folder, and the other uses it.
+    // Each of two builds has extracted both archives before either gives its folder the name, and the second then finds the
+    // first's there: a stand-in for ditto waits for the other build's, and in one of the two until that folder is
+    // there. One makes the folder, and the other uses it.
     [Fact]
     public async Task Two_builds_at_once_end_with_one_complete_folder()
     {
@@ -305,17 +309,21 @@ public sealed class SwiftMacRuntimeArchiveTests : IDisposable
         Pack("one");
         ShellPathTests.Tool(StandIns, "ditto", """
             /usr/bin/ditto "$@" || exit
-            if [[ $* == *OahuSwiftUI* ]]; then
-                here=$(dirname "$0")
-                touch "$here/extracted.$$"
+            [[ $* == *OahuSwiftUI* ]] || exit 0
+            here=$(dirname "$0") folder=${!#}
+            both() { files=("$here"/extracted.*); (( ${#files[@]} == 2 )); }
+            named() { [[ -e $(dirname "$(dirname "$folder")")/$(basename "$folder")/complete ]]; }
+            await() {
                 for (( i = 0; i < 1200; i++ )); do
-                    files=("$here"/extracted.*)
-                    (( ${#files[@]} == 2 )) && exit 0
+                    "$1" && return
                     sleep 0.1
                 done
-                echo 'The other build extracted nothing.'
+                echo "The other build's $1 took two minutes."
                 exit 1
-            fi
+            }
+            touch "$here/extracted.$$"
+            await both
+            mkdir "$here/first" 2> /dev/null || await named
             """);
 
         var runs = await Task.WhenAll(
