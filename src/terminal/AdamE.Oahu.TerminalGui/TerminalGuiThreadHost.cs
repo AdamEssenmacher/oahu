@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using AdamE.Oahu.Hosting;
 using Terminal.Gui.App;
 
@@ -11,14 +12,16 @@ namespace AdamE.Oahu.TerminalGui;
 /// <para>
 /// Terminal.Gui's own <c>IApplication.Invoke</c> and the <c>Post</c> of the context it installs for a session run
 /// the callback at once when they are called on the UI thread, so neither can be the loop's <c>TryPost</c>. This host
-/// owns a first-in, first-out queue shared by every thread and empties it from the application's <c>Iteration</c>
+/// owns a first-in, first-out queue shared by every thread and runs it from the application's <c>Iteration</c>
 /// event, which the main loop raises on the UI thread at the start of each iteration, before it reads input and
 /// draws. That loop iterates at a fixed rate whether or not there is input, so a post from a worker thread needs no
 /// wake-up: the next iteration finds it.
 /// </para>
 /// <para>
-/// A pass runs the callbacks that were queued when it started. One queued during a pass waits for the next
-/// iteration, so the loop's turn never runs inside the call that posted it.
+/// A pass runs the callbacks that were queued when it started. One queued during a pass waits for the next pass, so
+/// the loop's turn never runs inside the call that posted it. An iteration goes on to another pass while the queue
+/// holds work, for a few milliseconds: the code after each of several awaits in a row would otherwise wait a whole
+/// iteration, and code that never stops awaiting would otherwise keep the main loop from its input and its drawing.
 /// </para>
 /// </remarks>
 internal sealed class TerminalGuiThreadHost(OahuHostOptions? options, Action<Exception> endProcess)
@@ -27,14 +30,30 @@ internal sealed class TerminalGuiThreadHost(OahuHostOptions? options, Action<Exc
     [ThreadStatic]
     private static TerminalGuiThreadHost? t_active;
 
-    // A posted loop turn can deliver several sources and several rounds of changes. Their refreshes run when the
-    // callback that delivered them has returned, before the next queued callback.
+    // The host whose queued callback is running on this thread. A posted loop turn can deliver several sources and
+    // several rounds of changes, and what a view does about them waits for the callback to return.
     [ThreadStatic]
-    private static List<Action>? t_refreshes;
+    private static TerminalGuiThreadHost? t_delivering;
+
+    // How long an iteration of the main loop goes on starting passes. The main loop iterates some forty times a
+    // second, so this is a fraction of an iteration's time.
+    private static readonly TimeSpan s_passesFor = TimeSpan.FromMilliseconds(5);
 
     // IsOnThread must keep working after the queue has stopped.
     private readonly int _thread = Environment.CurrentManagedThreadId;
     private readonly Queue<Action> _pending = new();
+
+    // What runs when a queued callback has returned: the handlers of the events it delivered, then the refreshes it
+    // asked for. They are the host's, not one callback's: a handler that runs a dialog leaves the rest to the passes
+    // the dialog's session runs. UI thread only.
+    private readonly Queue<Action> _handlers = new();
+    private readonly Queue<Action> _refreshes = new();
+
+    // A fault on another thread stops this one before it gives the terminal back, as StopDrawing says.
+    private readonly object _parking = new();
+    private bool _running;
+    private bool _parked;
+    private bool _faultedElsewhere;
     private SynchronizationContext? _previous;
     private OahuLoop? _loop;
     private IApplication? _app;
@@ -100,11 +119,17 @@ internal sealed class TerminalGuiThreadHost(OahuHostOptions? options, Action<Exc
     /// <summary>Runs the root the factory builds until its session ends, then takes the host down.</summary>
     internal void Run(IApplication app, Func<IRunnable> createRoot)
     {
-        EventHandler<EventArgs<IApplication?>> iterate = (_, _) => Pump();
+        EventHandler<EventArgs<IApplication?>> iterate = (_, _) =>
+        {
+            ParkAfterFault();
+            Iterate(s_passesFor);
+        };
         // Each session begins by installing Terminal.Gui's context, whose Post runs inline on this thread.
         EventHandler<SessionTokenEventArgs> begun = (_, _) => KeepContext();
         Start();
         Volatile.Write(ref _app, app);
+        lock (_parking)
+            _running = true;
         try
         {
             app.Iteration += iterate;
@@ -119,6 +144,8 @@ internal sealed class TerminalGuiThreadHost(OahuHostOptions? options, Action<Exc
                 }
                 finally
                 {
+                    ParkAfterFault();
+
                     // The views release their subscriptions and leases while the loop is still the thread's.
                     (root as IDisposable)?.Dispose();
                 }
@@ -131,8 +158,23 @@ internal sealed class TerminalGuiThreadHost(OahuHostOptions? options, Action<Exc
         }
         finally
         {
-            End();
-            Volatile.Write(ref _app, null);
+            try
+            {
+                End();
+            }
+            finally
+            {
+                // From here on nothing stops for a fault on another thread, and so none waits for it. A fault that
+                // was raised before this does not find the process ended by the return from Main first.
+                lock (_parking)
+                {
+                    if (_faultedElsewhere)
+                        Park();
+                    _running = false;
+                }
+
+                Volatile.Write(ref _app, null);
+            }
         }
     }
 
@@ -142,9 +184,35 @@ internal sealed class TerminalGuiThreadHost(OahuHostOptions? options, Action<Exc
             SetSynchronizationContext(this);
     }
 
+    /// <summary>
+    /// What an iteration of the main loop runs: a pass, and further passes while the queue holds work and the time
+    /// given for them lasts.
+    /// </summary>
+    internal void Iterate(TimeSpan passesFor)
+    {
+        var started = Stopwatch.GetTimestamp();
+        while (true)
+        {
+            Pump();
+            lock (_pending)
+            {
+                if (_pending.Count == 0)
+                    return;
+            }
+
+            if (Stopwatch.GetElapsedTime(started) >= passesFor)
+                return;
+        }
+    }
+
     /// <summary>One pass of the queue: the callbacks queued when it starts, in order.</summary>
     internal void Pump()
     {
+        // A handler that began a session, as one that shows a dialog does, is still running, and this pass is one
+        // of that session's. What waited behind the handler runs now, not when the dialog closes.
+        if (_handlers.Count > 0 || _refreshes.Count > 0)
+            Execute(null);
+
         int count;
         lock (_pending)
             count = _pending.Count;
@@ -163,39 +231,55 @@ internal sealed class TerminalGuiThreadHost(OahuHostOptions? options, Action<Exc
     }
 
     /// <summary>
-    /// Runs the refresh when the callback delivering on this thread has returned, or at once outside one.
+    /// Runs the refresh when the callback delivering on this thread has returned, after the handlers of the events
+    /// it delivered, or at once outside one.
     /// </summary>
     internal static void AfterDelivery(Action refresh)
     {
-        if (t_refreshes is { } pending)
-            pending.Add(refresh);
+        if (t_delivering is { } host)
+            host._refreshes.Enqueue(refresh);
         else
             refresh();
     }
 
-    private void Execute(Action action)
+    /// <summary>
+    /// Runs an event's handler when the callback delivering on this thread has returned, before the refreshes it
+    /// asked for, or at once outside one. The loop has ended its turn by then, so the handler can begin a session.
+    /// </summary>
+    internal static void HandleAfterDelivery(Action handler)
     {
-        var outer = t_refreshes;
-        var pending = new List<Action>();
-        t_refreshes = pending;
+        if (t_delivering is { } host)
+            host._handlers.Enqueue(handler);
+        else
+            handler();
+    }
+
+    private void Execute(Action? action)
+    {
         try
         {
-            try
+            if (action is not null)
             {
-                action();
-            }
-            finally
-            {
-                t_refreshes = outer;
+                var outer = t_delivering;
+                t_delivering = this;
+                try
+                {
+                    action();
+                }
+                finally
+                {
+                    t_delivering = outer;
+                }
             }
 
-            // The loop has returned, so it can no longer report a throwing refresh for us.
-            foreach (var refresh in pending)
-                refresh();
+            // The loop has returned, so it can no longer report a throwing handler or refresh for us.
+            while (_handlers.TryDequeue(out var next) || _refreshes.TryDequeue(out next))
+                next();
         }
         catch (Exception error)
         {
-            // A continuation or a refresh that throws would otherwise end Terminal.Gui's session from inside it.
+            // A continuation, a handler or a refresh that throws would otherwise end Terminal.Gui's session from
+            // inside it.
             try
             {
                 HandleFatalFault(error);
@@ -286,6 +370,7 @@ internal sealed class TerminalGuiThreadHost(OahuHostOptions? options, Action<Exc
     {
         try
         {
+            StopDrawing();
             RestoreTerminal();
             if (options?.OnFault is { } report)
                 report(cause);
@@ -299,12 +384,50 @@ internal sealed class TerminalGuiThreadHost(OahuHostOptions? options, Action<Exc
         }
     }
 
+    // The UI thread draws in every iteration of the main loop. A frame it wrote after the terminal was given back
+    // would go to the shell's screen, over the report of the fault, and hide the cursor again. So a fault on another
+    // thread first asks the UI thread to stop, and waits until it has: at the start of its next iteration, where it
+    // is inside nothing of the library's, or as its session ends. The wait is for two seconds at most, because the
+    // UI thread may be blocked in the app's code, and then it is not drawing either. A fault on the UI thread, or
+    // outside a run, waits for nothing.
+    private void StopDrawing()
+    {
+        if (IsOnThread)
+            return;
+
+        lock (_parking)
+        {
+            _faultedElsewhere = true;
+            if (_running && !_parked)
+                Monitor.Wait(_parking, TimeSpan.FromSeconds(2));
+        }
+    }
+
+    private void ParkAfterFault()
+    {
+        lock (_parking)
+        {
+            if (_faultedElsewhere)
+                Park();
+        }
+    }
+
+    // The process is ending on the thread that faulted, and this thread does nothing more until it has. Call with
+    // the lock held: the wait gives it up, and nothing that wakes the thread lets it leave.
+    private void Park()
+    {
+        _parked = true;
+        Monitor.PulseAll(_parking);
+        while (true)
+            Monitor.Wait(_parking);
+    }
+
     // The end of the process runs no cleanup, and Terminal.Gui has the terminal on the alternate screen, with the
     // cursor hidden and the mouse reported. Left so, the shell the app was started from shows no report of the fault
     // and prints a sequence for every move of the mouse. Disposing the driver's output writes what the end of a
     // session writes to give those back. It is the library's code, not the app's, and it gets two seconds on a
-    // thread of its own: the fault can be on any thread, with the UI thread still drawing. The terminal's raw input
-    // mode is the input's to restore, which the library offers no way to ask for from here.
+    // thread of its own: the fault can be on any thread, and the UI thread may hold what the output waits for. The
+    // terminal's raw input mode is the input's to restore, which the library offers no way to ask for from here.
     private void RestoreTerminal()
     {
         if (Volatile.Read(ref _app)?.Driver is not { } driver)

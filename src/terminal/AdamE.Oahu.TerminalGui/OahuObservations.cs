@@ -24,11 +24,25 @@ public sealed class OahuObservations : IDisposable
     /// </param>
     /// <param name="observe">Calls Observe synchronously for each source the view uses.</param>
     /// <remarks>
+    /// <para>
     /// Synchronous replays during setup share one initial refresh. Subsequent changes delivered by one callback of
     /// the host's queue, such as one turn of the loop, share a refresh when it returns. A source delivering outside
-    /// the host's queue refreshes immediately. Events invoke their own callbacks and do not request a refresh. Use
-    /// synchronous callbacks. If setup or the initial refresh throws, the group unsubscribes and the caller gets the
-    /// exception. A throw during delivery or its final refresh is a fault, which ends the process.
+    /// the host's queue refreshes immediately. Use synchronous callbacks. If setup or the initial refresh throws, the
+    /// group unsubscribes and the caller gets the exception. A throw during delivery, in an event's handler or in a
+    /// refresh is a fault, which ends the process.
+    /// </para>
+    /// <para>
+    /// An event's handler runs once for each occurrence, in order, and requests no refresh. It runs when the
+    /// callback that delivered the occurrence has returned, before the refreshes of that callback, so the loop is
+    /// outside its turn: the handler can show a dialog with <c>app.Run</c>, and the dialog's views and the views
+    /// behind it follow the view model while it is open. A state the handler changes is delivered in the next pass.
+    /// </para>
+    /// <para>
+    /// An observer the app subscribes itself, without a group, runs inside the loop's turn. The loop delivers
+    /// nothing more until that observer returns, so do not run a dialog from one: its views would show no change
+    /// until it closed. The same holds for the handlers of a list view's or a text field's own events that are
+    /// raised as <see cref="OahuListSource{T}"/> applies a batch or <see cref="OahuTextField"/> shows a value.
+    /// </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException">Either callback is null.</exception>
     public static OahuObservations Attach(Action refresh, Action<OahuObservations> observe)
@@ -63,11 +77,19 @@ public sealed class OahuObservations : IDisposable
     /// <summary>Refresh from the current rows when a batch arrives. Call during attachment.</summary>
     public void Observe<T>(IOahuKeyedList<T> list) where T : IOahuKeyed => Subscribe(list, _ => Changed());
 
-    /// <summary>Run a synchronous handler for every occurrence in delivery order. Call during attachment.</summary>
+    /// <summary>
+    /// Run a synchronous handler for every occurrence in delivery order, when the delivery has returned. Call during
+    /// attachment.
+    /// </summary>
     public void Observe<T>(IOahuEvents<T> events, Action<T> onEvent)
     {
         ArgumentNullException.ThrowIfNull(onEvent);
-        Subscribe(events, onEvent);
+        Subscribe(events, occurrence => TerminalGuiThreadHost.HandleAfterDelivery(() =>
+        {
+            // The group can be disposed between the delivery and its end, by an earlier occurrence's handler.
+            if (_refresh != null)
+                onEvent(occurrence);
+        }));
     }
 
     private void Subscribe<T>(IObservable<T> source, Action<T> receive)
