@@ -117,13 +117,15 @@ def check_framework(archive, module, bundle_version):
     other_links = sorted(path for path, info in entries.items() if is_link(info) and path not in links)
     if other_links:
         errors.append(f"it holds links that the frameworks do not have: {other_links[:5]}")
+    # By each entry's whole path, since an archive need not hold an entry for a file's folder. What is below a link's path
+    # counts too: the link has nothing below it.
     versions = f"{framework}/Versions"
-    beside = sorted(path for path in entries if path.rpartition("/")[0] in (framework, versions)
-                    and path not in links and path not in (versions, f"{versions}/A"))
-    if beside:
-        errors.append(f"{framework} holds more than its links and Versions/A: {beside}")
-
     contents = f"{versions}/A"
+    beside = sorted(path for path in entries if path.startswith(f"{framework}/")
+                    and path not in links and path not in (versions, contents) and not path.startswith(f"{contents}/"))
+    if beside:
+        errors.append(f"{framework} holds more than its links and Versions/A: {beside[:5]}")
+
     if f"{contents}/{module}" not in files:
         errors.append(f"missing {contents}/{module}.")
     plist_path = f"{contents}/Resources/Info.plist"

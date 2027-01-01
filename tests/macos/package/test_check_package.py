@@ -212,6 +212,22 @@ class CheckPackage(unittest.TestCase):
             with self.subTest(path):
                 self.refused_archive(lambda entries, p=path: entries.update({p: b""}), message)
 
+    def test_a_file_beside_the_links_and_Versions_A_is_refused_without_an_entry_for_its_folder(self):
+        # Not every tool writes an entry for each folder, as ditto does. An extraction makes the folder all the same.
+        for path in ("Extra/file", "Extra/folder/file", "Versions/B/file", "Modules/file", "Resources/Info.plist",
+                     "OahuSwiftUI/file", "Versions/Current/file"):
+            with self.subTest(path):
+                self.refused_archive(lambda entries, p=f"{self.framework}/{path}": entries.update({p: b""}),
+                                     f"{self.framework} holds more than its links and Versions/A: "
+                                     f"['{self.framework}/{path}']")
+
+    def test_an_archive_without_entries_for_folders_is_accepted(self):
+        files = package_files()
+        for module in check_package.MODULES:
+            entries = {path: value for path, value in framework_entries(module).items() if value is not None}
+            files[f"xcframeworks/{module}.xcframework.zip"] = archive(entries)
+        self.assertEqual([], self.check(files))
+
     def test_an_archive_that_is_no_zip_or_missing_is_refused(self):
         files = package_files()
         files["xcframeworks/OahuRuntime.xcframework.zip"] = b"no archive"
