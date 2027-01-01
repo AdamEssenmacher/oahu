@@ -20,9 +20,13 @@ public sealed class SwiftBuildScriptTests : IDisposable
         // xcodebuild archive makes the archive's framework, and each resource bundle that the file bundles lists, one a
         // line with its files, as Xcode does: in its intermediate folder, linked from its products for the configuration
         // and platform, and a bundle built for the Mac beside them. -create-xcframework copies the framework it is given
-        // into the folder it makes. Each archive adds its OAHU_SWIFT_ARCHIVE to archives.log.
+        // into the folder it makes, with its links. Each archive adds its OAHU_SWIFT_ARCHIVE to archives.log, and writes
+        // its arguments, one a line, in arguments.log. For macOS the framework is a versioned bundle, whose files are in
+        // Versions/A behind links; each resource bundle is a deep one, whose files are in Contents, with a link to the
+        // first of them, latest; and the products are in a folder named by the configuration alone.
         // plutil writes what it was asked to do in plutil.log.
         Tool("xcodebuild", """
+            arguments=("$@")
             output= archive= derived= destination= configuration= framework=
             while (( $# )); do
                 case $1 in
@@ -37,19 +41,35 @@ public sealed class SwiftBuildScriptTests : IDisposable
             done
             if [[ -n $archive ]]; then
                 printf '%s\n' "$OAHU_SWIFT_ARCHIVE" >> "$(dirname "$0")/archives.log"
-                mkdir -p "$archive/Products/usr/local/lib/Screens.framework"
-                touch "$archive/Products/usr/local/lib/Screens.framework/Info.plist"
-                platform=iphoneos
-                [[ $destination == *Simulator* ]] && platform=iphonesimulator
+                printf '%s\n' "${arguments[@]}" > "$(dirname "$0")/arguments.log"
+                built=$archive/Products/usr/local/lib/Screens.framework
                 build=$derived/Build/Intermediates.noindex/ArchiveIntermediates/Screens
-                mkdir -p "$build/BuildProductsPath/$configuration/Host_Host.bundle"
+                case $destination in
+                    'generic/platform=macOS') platform=macosx products=$configuration ;;
+                    'generic/platform=iOS') platform=iphoneos products=$configuration-iphoneos ;;
+                    'generic/platform=iOS Simulator') platform=iphonesimulator products=$configuration-iphonesimulator ;;
+                    *) exit 70 ;;
+                esac
+                if [[ $platform == macosx ]]; then
+                    mkdir -p "$built/Versions/A/Resources"
+                    touch "$built/Versions/A/Screens" "$built/Versions/A/Resources/Info.plist"
+                    ln -s A "$built/Versions/Current"
+                    ln -s Versions/Current/Screens "$built/Screens"
+                    ln -s Versions/Current/Resources "$built/Resources"
+                else
+                    mkdir -p "$built" "$build/BuildProductsPath/$configuration/Host_Host.bundle"
+                    touch "$built/Info.plist"
+                fi
                 if [[ -f $(dirname "$0")/bundles ]]; then
                     while read -r name files; do
                         bundle=$build/IntermediateBuildFilesPath/UninstalledProducts/$platform/$name.bundle
-                        mkdir -p "$bundle" "$build/BuildProductsPath/$configuration-$platform"
-                        touch "$bundle/Info.plist"
-                        for file in $files; do touch "$bundle/$file"; done
-                        ln -sfn "$bundle" "$build/BuildProductsPath/$configuration-$platform/$name.bundle"
+                        plist=$bundle/Info.plist resources=$bundle
+                        [[ $platform == macosx ]] && plist=$bundle/Contents/Info.plist resources=$bundle/Contents/Resources
+                        mkdir -p "$resources" "$build/BuildProductsPath/$products"
+                        touch "$plist"
+                        for file in $files; do touch "$resources/$file"; done
+                        [[ $platform == macosx ]] && ln -sfn "${files%% *}" "$resources/latest"
+                        ln -sfn "$bundle" "$build/BuildProductsPath/$products/$name.bundle"
                     done < "$(dirname "$0")/bundles"
                 fi
             else
@@ -79,7 +99,8 @@ public sealed class SwiftBuildScriptTests : IDisposable
     private string Framework => Path.Combine(Work, "Screens.xcframework", "Screens.framework");
 
     private string Products(string platform) => Path.Combine(
-        Work, "DerivedData", "Build", "Intermediates.noindex", "ArchiveIntermediates", "Screens", "BuildProductsPath", "Release-" + platform);
+        Work, "DerivedData", "Build", "Intermediates.noindex", "ArchiveIntermediates", "Screens", "BuildProductsPath",
+        platform == "macosx" ? "Release" : "Release-" + platform);
 
     private string Intermediate(string platform) => Path.Combine(
         Work, "DerivedData", "Build", "Intermediates.noindex", "ArchiveIntermediates", "Screens", "IntermediateBuildFilesPath", "UninstalledProducts", platform);
@@ -91,13 +112,13 @@ public sealed class SwiftBuildScriptTests : IDisposable
         ? [.. File.ReadAllLines(Path.Combine(Tools, "plutil.log")).Where(line => line.StartsWith("-convert xml1 ", StringComparison.Ordinal))]
         : [];
 
-    private (int ExitCode, string Output) Run(string destination = "generic/platform=iOS Simulator")
+    private (int ExitCode, string Output) Run(string platform = "iphonesimulator", string minimum = "17.0")
     {
         var start = new ProcessStartInfo("/bin/bash") { RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var argument in new[]
         {
             Path.Combine(AppContext.BaseDirectory, "BuildTargets", "oahu-swift-build.sh"), Package, "Screens",
-            destination, "arm64", "Release", "17.0", Work, "com.example.app.Screens", "1.0", "1",
+            platform, "arm64", "Release", minimum, Work, "com.example.app.Screens", "1.0", "1",
         })
         {
             start.ArgumentList.Add(argument);
@@ -109,6 +130,8 @@ public sealed class SwiftBuildScriptTests : IDisposable
         run.WaitForExit();
         return (run.ExitCode, output);
     }
+
+    private (int ExitCode, string Output) RunForMac() => Run("macosx", "14.0");
 
     [Fact]
     public void A_run_puts_the_XCFramework_in_place_and_leaves_no_staging_folder()
@@ -178,7 +201,7 @@ public sealed class SwiftBuildScriptTests : IDisposable
         Assert.SkipWhen(OperatingSystem.IsWindows(), "The script runs on macOS.");
         Bundles("Screens_Screens note.txt");
 
-        var (exitCode, output) = Run("generic/platform=iOS");
+        var (exitCode, output) = Run("iphoneos");
 
         Assert.True(exitCode == 0, output);
         Assert.True(Directory.Exists(Products("iphoneos")));
@@ -234,5 +257,104 @@ public sealed class SwiftBuildScriptTests : IDisposable
         Assert.True(exitCode == 0, output);
         Assert.Equal(["Info.plist"], Directory.EnumerateFileSystemEntries(Framework).Select(Path.GetFileName));
         Assert.Equal(["-convert xml1 " + Path.Combine(Work, "archive.xcarchive", "Products", "usr", "local", "lib", "Screens.framework", "Info.plist")], Converted);
+    }
+
+    // The link to the bundle that the build's products hold is followed, and a link inside the bundle is not.
+    [Fact]
+    public void A_Mac_framework_holds_the_bundles_in_its_version_s_resources_and_keeps_its_links()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "The script runs on macOS.");
+        Bundles("Screens_Screens note.txt Assets.car", "Local_Local local.txt");
+
+        var (exitCode, output) = RunForMac();
+
+        Assert.True(exitCode == 0, output);
+        var resources = Path.Combine(Framework, "Versions", "A", "Resources");
+        var screens = Path.Combine(resources, "Screens_Screens.bundle");
+        Assert.Null(new DirectoryInfo(screens).LinkTarget);
+        Assert.True(File.Exists(Path.Combine(screens, "Contents", "Resources", "note.txt")));
+        Assert.True(File.Exists(Path.Combine(screens, "Contents", "Resources", "Assets.car")));
+        Assert.Equal("note.txt", new FileInfo(Path.Combine(screens, "Contents", "Resources", "latest")).LinkTarget);
+        Assert.True(File.Exists(Path.Combine(resources, "Local_Local.bundle", "Contents", "Resources", "local.txt")));
+        // The root holds no bundle, as codesign refuses one there: only the links, and the versions.
+        Assert.Equal(["Resources", "Screens", "Versions"], Directory.EnumerateFileSystemEntries(Framework).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        Assert.Equal("Versions/Current/Resources", new DirectoryInfo(Path.Combine(Framework, "Resources")).LinkTarget);
+        Assert.Equal("Versions/Current/Screens", new FileInfo(Path.Combine(Framework, "Screens")).LinkTarget);
+        Assert.Equal("A", new DirectoryInfo(Path.Combine(Framework, "Versions", "Current")).LinkTarget);
+    }
+
+    [Fact]
+    public void A_Mac_framework_s_Info_plist_is_set_and_converted_in_its_resources_and_each_bundle_s_in_its_contents()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "The script runs on macOS.");
+        Bundles("Screens_Screens note.txt");
+
+        var (exitCode, output) = RunForMac();
+
+        Assert.True(exitCode == 0, output);
+        var resources = Path.Combine(Work, "archive.xcarchive", "Products", "usr", "local", "lib", "Screens.framework", "Versions", "A", "Resources");
+        var plist = Path.Combine(resources, "Info.plist");
+        Assert.Equal(
+            [
+                "-replace CFBundleIdentifier -string com.example.app.Screens " + plist,
+                "-replace CFBundleShortVersionString -string 1.0 " + plist,
+                "-replace CFBundleVersion -string 1 " + plist,
+                "-convert xml1 " + plist,
+                "-convert xml1 " + Path.Combine(resources, "Screens_Screens.bundle", "Contents", "Info.plist"),
+            ],
+            File.ReadAllLines(Path.Combine(Tools, "plutil.log")));
+    }
+
+    [Theory]
+    [InlineData("iphoneos", "generic/platform=iOS", "17.2", "IPHONEOS_DEPLOYMENT_TARGET=17.2")]
+    [InlineData("iphonesimulator", "generic/platform=iOS Simulator", "17.2", "IPHONEOS_DEPLOYMENT_TARGET=17.2")]
+    [InlineData("macosx", "generic/platform=macOS", "14.2", "MACOSX_DEPLOYMENT_TARGET=14.2")]
+    public void Each_platform_archives_with_its_destination_and_the_minimum_system_version_as_its_deployment_target(
+        string platform, string destination, string minimum, string setting)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "The script runs on macOS.");
+
+        var (exitCode, output) = Run(platform, minimum);
+
+        Assert.True(exitCode == 0, output);
+        var arguments = File.ReadAllLines(Path.Combine(Tools, "arguments.log"));
+        Assert.Equal([setting], arguments.Where(argument => argument.Contains("DEPLOYMENT_TARGET", StringComparison.Ordinal)));
+        Assert.Equal(destination, arguments[Array.IndexOf(arguments, "-destination") + 1]);
+        Assert.Contains("ARCHS=arm64", arguments);
+    }
+
+    [Fact]
+    public void A_bundle_that_the_next_Mac_archive_does_not_build_is_not_in_its_framework()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "The script runs on macOS.");
+        Bundles("Screens_Screens old.txt", "Local_Local local.txt");
+        Assert.Equal(0, RunForMac().ExitCode);
+        Bundles("Screens_Screens new.txt");
+
+        var (exitCode, output) = RunForMac();
+
+        Assert.True(exitCode == 0, output);
+        var resources = Path.Combine(Framework, "Versions", "A", "Resources");
+        Assert.Equal(
+            ["latest", "new.txt"],
+            Directory.EnumerateFiles(Path.Combine(resources, "Screens_Screens.bundle", "Contents", "Resources")).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        Assert.False(Directory.Exists(Path.Combine(resources, "Local_Local.bundle")));
+        Assert.False(Directory.Exists(Path.Combine(Products("macosx"), "Local_Local.bundle")));
+        Assert.False(Directory.Exists(Path.Combine(Intermediate("macosx"), "Local_Local.bundle")));
+    }
+
+    [Theory]
+    [InlineData("maccatalyst")]
+    [InlineData("")]
+    public void A_platform_the_script_does_not_know_is_a_failure_that_names_it_before_anything_is_written(string platform)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "The script runs on macOS.");
+
+        var (exitCode, output) = Run(platform);
+
+        Assert.Equal(2, exitCode);
+        Assert.Contains($"The platform '{platform}' is not one this script builds for: iphoneos, iphonesimulator or macosx.", output, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Work));
+        Assert.False(File.Exists(Path.Combine(Tools, "archives.log")));
     }
 }

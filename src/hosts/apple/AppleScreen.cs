@@ -1,22 +1,21 @@
 using AdamE.Oahu.Hosting;
 using ObjCRuntime;
-using UIKit;
 
-namespace AdamE.Oahu.iOS;
+namespace AdamE.Oahu.Apple;
 
 /// <summary>
 /// One native screen: a retained Swift <c>OAHUScreenHandle</c>, called by selector, and the port its model was
 /// connected through. The core's <see cref="OahuScreen{TScreen}"/> owns it.
 /// </summary>
-internal sealed class IosScreen
+internal sealed class AppleScreen
 {
     private static readonly IntPtr ViewControllerSelector = ObjectiveC.Selector("viewController");
     private static readonly IntPtr CloseSelector = ObjectiveC.Selector("close");
 
     private IntPtr _handle;
-    private readonly IosExporterPort _port;
+    private readonly AppleExporterPort _port;
 
-    private IosScreen(IntPtr handle, IosExporterPort port)
+    private AppleScreen(IntPtr handle, AppleExporterPort port)
     {
         _handle = handle;
         _port = port;
@@ -77,8 +76,8 @@ internal sealed class IosScreen
     }
 
     /// <summary>The handle's view controller, built on first read, for a container. Main thread.</summary>
-    internal UIViewController ViewController =>
-        Runtime.GetNSObject<UIViewController>(ObjectiveC.Send(_handle, ViewControllerSelector))
+    internal PlatformViewController ViewController =>
+        Runtime.GetNSObject<PlatformViewController>(ObjectiveC.Send(_handle, ViewControllerSelector))
             ?? throw new InvalidOperationException("The native screen returned no view controller.");
 
     /// <summary>
@@ -97,7 +96,7 @@ internal sealed class IosScreen
     /// The contract's name, which this sets to the exporter's once the exporter exists, so a caller that cleans up
     /// after a failure can name the contract.
     /// </param>
-    internal static OahuScreen<IosScreen> Open<[OahuContractLookup] TContract>(TContract viewModel, IDisposable? owned,
+    internal static OahuScreen<AppleScreen> Open<[OahuContractLookup] TContract>(TContract viewModel, IDisposable? owned,
         ref string contractName)
         where TContract : class
     {
@@ -141,16 +140,16 @@ internal sealed class IosScreen
     }
 
     // The core reads the hash, and calls CreateScreen only if it matches.
-    private sealed class Provider(SwiftScreenProvider native) : IOahuScreenProvider<IosScreen>
+    private sealed class Provider(SwiftScreenProvider native) : IOahuScreenProvider<AppleScreen>
     {
         public ulong ContractHash => native.ContractHash;
 
-        IosScreen IOahuScreenProvider<IosScreen>.CreateScreen(OahuExporter exporter)
+        AppleScreen IOahuScreenProvider<AppleScreen>.CreateScreen(OahuExporter exporter)
         {
-            var port = new IosExporterPort(exporter);
+            var port = new AppleExporterPort(exporter);
             try
             {
-                return new IosScreen(native.CreateScreen(port), port);
+                return new AppleScreen(native.CreateScreen(port), port);
             }
             catch
             {

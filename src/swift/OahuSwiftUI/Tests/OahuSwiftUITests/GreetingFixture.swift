@@ -10,8 +10,7 @@ import SwiftUI
 //         void Rename(string title);         // member 0
 //     }
 //
-// It uses only the runtime's public API, as generated code does. Like a generated model it is @Observable, so its
-// tests need macOS 14; the package's floor is macOS 13.
+// It uses only the runtime's public API, as generated code does. Like a generated model it is @Observable.
 
 @available(macOS 14, iOS 17, *)
 @Observable

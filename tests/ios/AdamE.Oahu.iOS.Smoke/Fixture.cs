@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using AdamE.Oahu.Apple;
 using CoreFoundation;
 using Foundation;
 using ObjCRuntime;
@@ -21,7 +22,7 @@ internal sealed partial class Fixture : IDisposable
     private Fixture(IntPtr handle) => _handle = handle;
 
     /// <summary>A fixture over the port, which it holds weakly.</summary>
-    internal static Fixture Create(IosExporterPort port)
+    internal static Fixture Create(AppleExporterPort port)
     {
         if (FixtureClass == IntPtr.Zero)
             throw new InvalidOperationException("The app has no OAHUSmokeFixture class: the fixture framework was not loaded.");

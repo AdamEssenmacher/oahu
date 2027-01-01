@@ -1,5 +1,5 @@
+using AdamE.Oahu.Apple;
 using AdamE.Oahu.Hosting;
-using AdamE.Oahu.iOS;
 
 namespace AdamE.Oahu;
 
@@ -10,9 +10,9 @@ namespace AdamE.Oahu;
 /// </remarks>
 public sealed class OahuContainer : IDisposable
 {
-    private readonly OahuScreen<IosScreen> _screen;
+    private readonly OahuScreen<AppleScreen> _screen;
 
-    internal OahuContainer(OahuScreen<IosScreen> screen, UIKit.UIViewController viewController)
+    internal OahuContainer(OahuScreen<AppleScreen> screen, PlatformViewController viewController)
     {
         _screen = screen;
         ViewController = viewController;
@@ -20,7 +20,7 @@ public sealed class OahuContainer : IDisposable
 
     /// <summary>The screen's view controller, to present or to add to the app's view controller hierarchy.</summary>
     /// <remarks>After <see cref="Dispose"/> the view controller stays, with nothing drawn in it.</remarks>
-    public UIKit.UIViewController ViewController { get; }
+    public PlatformViewController ViewController { get; }
 
     /// <summary>
     /// Closes the screen, on the main thread: the native screen closes first, then the view model's exporter is

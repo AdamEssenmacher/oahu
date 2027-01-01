@@ -5,7 +5,7 @@ import PackageDescription
 // runtime does. Running it checks that the app has one runtime.
 let package = Package(
     name: "OneRuntime",
-    platforms: [.macOS(.v13)],
+    platforms: [.macOS(.v14)],
     dependencies: [
         .package(path: "../../../src/swift/OahuRuntime"),
         .package(path: "../../../src/swift/OahuSwiftUI"),

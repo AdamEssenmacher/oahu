@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <Import Project="../../../src/core/AdamE.Oahu/buildTransitive/AdamE.Oahu.props" />
+    <PropertyGroup>
+        <TargetFramework>net11.0-macos</TargetFramework>
+        <OutputType>Exe</OutputType>
+        <SupportedOSPlatformVersion>14.0</SupportedOSPlatformVersion>
+        <ApplicationId>com.adamessenmacher.oahu.macossmoke</ApplicationId>
+        <ApplicationVersion>1</ApplicationVersion>
+        <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <!-- Release links everything, as the iOS smoke app does, so the run also checks what the linker keeps. -->
+        <LinkMode Condition="'$(Configuration)' == 'Release'">Full</LinkMode>
+        <SmokeFixtureDir>$(BaseIntermediateOutputPath)fixture/</SmokeFixtureDir>
+        <SmokeRuntimeDir Condition="'$(OahuSwiftRuntimeFolder)' != ''">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OahuSwiftRuntimeFolder)'))</SmokeRuntimeDir>
+        <IosSmokeDir>../../ios/AdamE.Oahu.iOS.Smoke/</IosSmokeDir>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="../../../src/macos/AdamE.Oahu.macOS/AdamE.Oahu.macOS.csproj" />
+        <!-- The generator writes the exporters of the test contracts in ContainerChecks.cs. -->
+        <ProjectReference Include="../../../src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj"
+                          OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+        <!-- The checks both platforms have, in the iOS smoke app's folder. This app's own files are in the same
+             namespace: Main.cs, and PlatformChecks.cs in place of that app's file of the same name. -->
+        <Compile Include="$(IosSmokeDir)Fixture.cs;$(IosSmokeDir)PortChecks.cs;$(IosSmokeDir)HostLoopChecks.cs;$(IosSmokeDir)ContainerChecks.cs;$(IosSmokeDir)MountChecks.cs"
+                 Link="Shared/%(Filename)%(Extension)" />
+        <NativeReference Include="$(SmokeRuntimeDir)OahuRuntime.xcframework" Kind="Framework" />
+        <NativeReference Include="$(SmokeRuntimeDir)OahuSwiftUI.xcframework" Kind="Framework" />
+        <NativeReference Include="$(SmokeFixtureDir)OahuSmokeFixture.xcframework" Kind="Framework" />
+    </ItemGroup>
+
+    <!-- The Swift fixture, built with each build against the runtime's XCFrameworks, which the build does not make: it
+         takes seconds, and so it is never older than the sources or the frameworks it is built from. -->
+    <Target Name="BuildSmokeFixture" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'">
+        <Error Condition="!Exists('$(SmokeRuntimeDir)OahuRuntime.xcframework/Info.plist') or !Exists('$(SmokeRuntimeDir)OahuSwiftUI.xcframework/Info.plist')"
+               Text="OahuSwiftRuntimeFolder must name a folder that holds OahuRuntime.xcframework and OahuSwiftUI.xcframework for macOS; it is '$(OahuSwiftRuntimeFolder)'. Build them with src/swift/build-xcframeworks.sh FOLDER VERSION macos." />
+        <Exec Command="bash Fixture/build-fixture.sh &quot;$(SmokeRuntimeDir)&quot; &quot;$(SmokeFixtureDir)&quot;" />
+    </Target>
+</Project>

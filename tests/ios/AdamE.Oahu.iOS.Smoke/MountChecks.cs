@@ -1,3 +1,4 @@
+using AdamE.Oahu.Apple;
 using AdamE.Oahu.Hosting;
 using Foundation;
 using static AdamE.Oahu.iOS.Smoke.ContainerChecks;
@@ -49,7 +50,7 @@ internal static class MountChecks
         using var plain = new NSObject();
         Console.WriteLine("Registering an object that is not a screen.");
         ObjectiveC.SendPointerReturnInt64(
-            ObjectiveC.Class(IosScreen.MountsClassName), ObjectiveC.Selector("registerScreen:"), plain.Handle);
+            ObjectiveC.Class(AppleScreen.MountsClassName), ObjectiveC.Selector("registerScreen:"), plain.Handle);
         Console.WriteLine("FAIL the registry took an object that is not a screen");
     }
 
@@ -64,7 +65,7 @@ internal static class MountChecks
         Expect<ArgumentNullException>(() => OahuScreens.Mount<ISmokeGreeting>(viewModel, null!), "a null owned");
         Expect<ArgumentNullException>(() => OahuScreens.Mount<ISmokeGreeting>((ISmokeGreeting)null!), "a null view model without owned");
         var offThread = await Task.Run(() => Catch(() => OahuScreens.Mount<ISmokeGreeting>(viewModel, owned)));
-        if (offThread is not InvalidOperationException || offThread.Message != "OahuScreens.Mount must be called on the iOS main thread.")
+        if (offThread is not InvalidOperationException || offThread.Message != $"OahuScreens.Mount must be called on the {ApplePlatform.Name} main thread.")
             throw new InvalidOperationException("A mount from a worker did not throw the main-thread exception.", offThread);
         var offThreadWithout = await Task.Run(() => Catch(() => OahuScreens.Mount<ISmokeGreeting>(viewModel)));
         if (offThreadWithout is not InvalidOperationException)
@@ -84,7 +85,7 @@ internal static class MountChecks
         };
         Expect<ArgumentNullException>(() => OahuScreens.Mount<ISmokeGreeting>((Func<OahuScope, ISmokeGreeting>)null!), "a null factory");
         var offThread = await Task.Run(() => Catch(() => OahuScreens.Mount<ISmokeGreeting>(factory)));
-        if (offThread is not InvalidOperationException || offThread.Message != "OahuScreens.Mount must be called on the iOS main thread.")
+        if (offThread is not InvalidOperationException || offThread.Message != $"OahuScreens.Mount must be called on the {ApplePlatform.Name} main thread.")
             throw new InvalidOperationException("A mount with a factory from a worker did not throw the main-thread exception.", offThread);
         if (ran)
             throw new InvalidOperationException("A refused mount ran its factory.");
@@ -109,7 +110,7 @@ internal static class MountChecks
                 throw new InvalidOperationException($"The mount is not open under a positive ID: {mount.Id}, {mount.State}.");
             if (!Screens.Resolves(mount.Id))
                 throw new InvalidOperationException("The registry does not resolve an open mount's ID.");
-            if (Screens.LastPort() is not IosExporterPort)
+            if (Screens.LastPort() is not AppleExporterPort)
                 throw new InvalidOperationException("The provider was not given the exporter's port.");
             ExpectNoLiveProvider("once the mounted screen was created");
 
@@ -508,7 +509,7 @@ internal static class MountChecks
         var failuresBefore = failures.Count;
         var log = new List<string>();
         Exception? failure;
-        IosScreen.MountsClassName = "OAHUSmokeNoMounts";
+        AppleScreen.MountsClassName = "OAHUSmokeNoMounts";
         try
         {
             using (new NSAutoreleasePool())
@@ -516,7 +517,7 @@ internal static class MountChecks
         }
         finally
         {
-            IosScreen.MountsClassName = "OAHUMounts";
+            AppleScreen.MountsClassName = "OAHUMounts";
         }
 
         try
@@ -647,7 +648,7 @@ internal static class MountChecks
     // The scene connects after the app starts, so the first placement may wait for it.
     private static Task PlaceAsync(long id) => WaitForAsync(() => Screens.Place(id), "the app's window scene");
 
-    private static async Task WaitForAsync(Func<bool> condition, string what)
+    internal static async Task WaitForAsync(Func<bool> condition, string what)
     {
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
         while (!condition())

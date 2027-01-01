@@ -103,4 +103,22 @@ public sealed class SwiftEmbeddedFrameworkTests : IDisposable
             "Skipping target \"_OahuRemoveEmbeddedSwiftFramework\" because all output files are up-to-date", again.Output,
             StringComparison.Ordinal);
     }
+
+    // A file the SDK compares, replaced by one of an older date than the last copy: the SDK's own inputs do not say so.
+    [Theory]
+    [InlineData("Screens")]
+    [InlineData("Info.plist")]
+    public void A_file_replaced_by_an_older_one_is_copied(string changed)
+    {
+        Copy("A");
+        var file = Path.Combine(Framework, changed);
+        File.WriteAllText(file, "two");
+        File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddDays(-1));
+        File.Delete(Path.Combine(Framework, "Screens_Screens.bundle", "note.txt"));
+
+        Copy("A");
+
+        Assert.Equal("two", File.ReadAllText(Path.Combine(_app.Root, "A", "Frameworks", "Screens.framework", changed)));
+        Assert.False(File.Exists(Note("A")));
+    }
 }

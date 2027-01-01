@@ -1,3 +1,4 @@
+using AdamE.Oahu.Apple;
 using AdamE.Oahu.Hosting;
 using Foundation;
 
@@ -8,8 +9,8 @@ namespace AdamE.Oahu.iOS.Smoke;
 /// </summary>
 /// <remarks>
 /// No public API creates a port yet, so each check builds the pieces a host will: an
-/// <see cref="IosMainThreadHost"/> whose fault and end calls only record, an <see cref="OahuLoop"/> over it, a
-/// <see cref="ProbeExporter"/>, an <see cref="IosExporterPort"/> for it, and a fixture over the port. Each creates a
+/// <see cref="AppleMainThreadHost"/> whose fault and end calls only record, an <see cref="OahuLoop"/> over it, a
+/// <see cref="ProbeExporter"/>, an <see cref="AppleExporterPort"/> for it, and a fixture over the port. Each creates a
 /// loop of its own on the main thread, so they run before the process's loop exists.
 /// </remarks>
 internal static class PortChecks
@@ -103,7 +104,7 @@ internal static class PortChecks
             !fault.Message.Contains("list size 2", StringComparison.Ordinal))
             throw new InvalidOperationException("The rejected batch's report lost its diagnostic.", fault);
         var stack = fault.StackTrace ?? "";
-        if (!stack.Contains("IosExporterPort.ReportFault", StringComparison.Ordinal) ||
+        if (!stack.Contains("AppleExporterPort.ReportFault", StringComparison.Ordinal) ||
             !stack.Contains("NativeSink.Receive", StringComparison.Ordinal) ||
             !stack.Contains("OahuLoop.ExitNativeCall", StringComparison.Ordinal) ||
             stack.Contains("ProbeExporter.CallMember", StringComparison.Ordinal) ||
@@ -223,7 +224,7 @@ internal static class PortChecks
             screen.Fixture.ReportFault(message);
         var (fault, onMain) = screen.Faults.Single();
         if (!fault.Message.Contains(message, StringComparison.Ordinal) || onMain == offMain ||
-            fault.StackTrace?.Contains("IosExporterPort.ReportFault", StringComparison.Ordinal) != true)
+            fault.StackTrace?.Contains("AppleExporterPort.ReportFault", StringComparison.Ordinal) != true)
             throw new InvalidOperationException($"The native fault lost its message, thread or stack (on main: {onMain}).", fault);
     }
 
@@ -401,8 +402,8 @@ internal static class PortChecks
         internal Screen(bool endsProcess = false)
         {
             Host = endsProcess
-                ? new IosMainThreadHost(null)
-                : new IosMainThreadHost(
+                ? new AppleMainThreadHost(null)
+                : new AppleMainThreadHost(
                     new OahuHostOptions
                     {
                         OnFailure = failure => Failures.Add(failure.Exception),
@@ -412,7 +413,7 @@ internal static class PortChecks
                     failFast: static message => throw new InvalidOperationException("Unexpected fail-fast: " + message));
             Loop = new OahuLoop(Host, Host, Host);
             Exporter = new ProbeExporter();
-            Port = new IosExporterPort(Exporter);
+            Port = new AppleExporterPort(Exporter);
             Fixture = Fixture.Create(Port);
             // What an earlier check's objects logged as they went, such as a connection released with its fixture.
             Fixture.TakeLog();
@@ -422,13 +423,13 @@ internal static class PortChecks
 
         internal List<Exception> Failures { get; } = [];
 
-        internal IosMainThreadHost Host { get; }
+        internal AppleMainThreadHost Host { get; }
 
         internal OahuLoop Loop { get; }
 
         internal ProbeExporter Exporter { get; }
 
-        internal IosExporterPort Port { get; }
+        internal AppleExporterPort Port { get; }
 
         internal Fixture Fixture { get; }
 

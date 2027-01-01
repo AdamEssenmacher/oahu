@@ -27,10 +27,10 @@ if FileManager.default.fileExists(atPath: Context.packageDirectory + "/Tests") {
 
 let package = Package(
     name: "OahuSwiftUI",
-    platforms: [.iOS(.v17), .macOS(.v13)],
+    platforms: [.iOS(.v17), .macOS(.v14)],
     products: [
-        // The SwiftUI library ships for iOS only. Its sources also build for macOS, so that what needs no UIKit, and
-        // the exit tests, run in `swift test` on the build machine.
+        // The SwiftUI library builds for iOS and macOS, with a container on each. The AdamE.Oahu.iOS package ships it
+        // for iOS. On macOS, `swift test` runs the tests that need no UIKit, and the exit tests, on the build machine.
         .library(name: "OahuSwiftUI", type: .dynamic, targets: ["OahuSwiftUI"])
     ],
     dependencies: [

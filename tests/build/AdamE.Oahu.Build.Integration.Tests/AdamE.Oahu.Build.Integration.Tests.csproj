@@ -12,8 +12,8 @@
 
     <!--
         The tests build throwaway apps with the package's build targets, as an app that references the package does: the
-        targets from beside the test assembly, with AdamE.Oahu.iOS's, which an iOS app has with them, and the tool, the
-        preview runner, the core and its generator, and the testing package a preview project references, as this build
+        targets from beside the test assembly, with those of a host package, which an iOS or macOS app has with them, each
+        beside the file they share, as in the package, and the tool, the preview runner, the core and its generator, and the testing package a preview project references, as this build
         made them.
     -->
     <ItemGroup>
@@ -27,6 +27,9 @@
     <ItemGroup>
         <None Include="../../../src/build/AdamE.Oahu.Build/buildTransitive/*" Link="BuildTargets/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
         <None Include="../../../src/ios/AdamE.Oahu.iOS/buildTransitive/AdamE.Oahu.iOS.targets" Link="IosTargets/AdamE.Oahu.iOS.targets" CopyToOutputDirectory="PreserveNewest" />
+        <None Include="../../../src/hosts/apple/AdamE.Oahu.Apple.targets" Link="IosTargets/AdamE.Oahu.Apple.targets" CopyToOutputDirectory="PreserveNewest" />
+        <None Include="../../../src/macos/AdamE.Oahu.macOS/buildTransitive/AdamE.Oahu.macOS.targets" Link="MacTargets/AdamE.Oahu.macOS.targets" CopyToOutputDirectory="PreserveNewest" />
+        <None Include="../../../src/hosts/apple/AdamE.Oahu.Apple.targets" Link="MacTargets/AdamE.Oahu.Apple.targets" CopyToOutputDirectory="PreserveNewest" />
         <None Include="../../../src/core/AdamE.Oahu/buildTransitive/AdamE.Oahu.props" Link="Props/AdamE.Oahu.props" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 

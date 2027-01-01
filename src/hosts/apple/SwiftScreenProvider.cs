@@ -1,4 +1,4 @@
-namespace AdamE.Oahu.iOS;
+namespace AdamE.Oahu.Apple;
 
 /// <summary>
 /// A contract's generated Swift screen provider, found by its Objective-C class name and called by selector. Nothing
@@ -59,7 +59,7 @@ internal sealed class SwiftScreenProvider : IDisposable
 
     /// <summary>Calls the provider's <c>createScreenWithPort:</c>, and returns the handle, retained.</summary>
     /// <exception cref="InvalidOperationException">The provider returned nil.</exception>
-    internal IntPtr CreateScreen(IosExporterPort port)
+    internal IntPtr CreateScreen(AppleExporterPort port)
     {
         var handle = ObjectiveC.SendPointer(Instance, CreateScreenSelector, port.Handle);
         GC.KeepAlive(port);

@@ -1,6 +1,6 @@
 namespace AdamE.Oahu;
 
-/// <summary>What the iOS host does with the failures and faults its loop reports.</summary>
+/// <summary>What the host does with the failures and faults its loop reports.</summary>
 /// <remarks>
 /// <para>
 /// Pass it to <see cref="OahuScreens.Initialize(OahuHostOptions)"/>. A handler left <see langword="null"/> keeps its

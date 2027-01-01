@@ -1,6 +1,6 @@
 using AdamE.Oahu.Hosting;
 
-namespace AdamE.Oahu.iOS;
+namespace AdamE.Oahu.Apple;
 
 /// <summary>
 /// The exporter's view of the Swift connection, the screen's sink. It holds the connection by a raw retain, released

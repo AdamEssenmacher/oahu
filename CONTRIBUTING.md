@@ -93,6 +93,13 @@ bash src/swift/build-xcframeworks.sh artifacts/xcframeworks
 
 It checks what it built, and fails naming what is wrong: a missing or unexpected slice or architecture (each framework has device arm64 and simulator arm64 and x86_64), a binary not marked safe for app extensions, a slice without a module interface, a SwiftUI framework that does not load the runtime framework or holds a copy of it in any architecture, a file that names the checkout or a home folder, dSYMs included, or a client that does not compile against the interfaces alone. The build writes the checkout into the debug information as `/oahu`; the dSYMs still name the build's work folder, a new folder under the temporary folder, so a temporary folder inside the home folder fails the check.
 
+A third argument of `macos` builds the pair for macOS instead, one universal slice of arm64 and x86_64 for each framework. The version, the second argument, must then be given. The second command tests the script: the arguments it refuses, and, with the folder of the macOS pair, that its checks refuse damaged copies of it. CI's `Build and check the macOS host` job runs both, and then the [macOS smoke app](tests/macos/README.md) and the test of its runner, `tests/macos/test-run-smoke.sh`, on `main` and on a pull request that is not a draft, when one of its inputs changes, which that page lists.
+
+```sh
+bash src/swift/build-xcframeworks.sh artifacts/xcframeworks-macos 0.0.0 macos
+bash tests/swift/test-build-xcframeworks.sh artifacts/xcframeworks-macos
+```
+
 The SwiftUI library's tests also run on an iOS simulator, in CI's `Test the SwiftUI library on a simulator` job. The job does not run on pull requests: it runs on `main`, when `src/swift/`, the CI workflow or the script that decides, in `tests/ci/`, changed since it last passed there, after a failed or cancelled SwiftUI run, and when the workflow is started by hand. So do the text-editing UI tests in [tests/swift/TextEditing](tests/swift/TextEditing), on iOS 17 and on the oldest iOS a hosted image has, which `tests/swift/TextEditing/` and the steps that run them, in `.github/actions/text-editing/`, start as well. On the newest hosted iOS the same tests need 35 to 40 minutes, so a push does not run them there: the `Text editing on the newest iOS` workflow runs them each night, and CI runs them when it is started by hand or qualifies a candidate. On that iOS alone, when a run's only failures are tests whose app did not launch or quit in time, or whose query of the screen was not answered in time, those tests run once more, with the test that had launched an app that did not quit, and the run then carries a warning that names them all. About five macOS jobs run at once for the whole repository, and the simulator jobs on every pull request made every check wait; run them locally before you open a pull request that changes Swift. To run them locally, name an available iPhone simulator, from `xcrun simctl list devices available`, and run this command from `src/swift/OahuSwiftUI`:
 
 ```sh
@@ -106,6 +113,12 @@ The text-editing UI tests type into a text field with the simulator's keyboard. 
 
 ```sh
 xcodebuild test -scheme TextEditing -destination "platform=iOS Simulator,name=<iPhone>"
+```
+
+The [macOS text-editing harness](tests/macos/TextEditing/README.md) types into the same controls on the Mac itself, with no simulator, and does not take the keyboard from you. CI's `Test text editing on macOS` jobs run it on each macOS a hosted image has, on `main` and on a pull request that is not a draft, when `src/swift/` or the harness changes.
+
+```sh
+bash tests/macos/TextEditing/run.sh "$(mktemp -d)"
 ```
 
 The Kotlin runtime and the Compose presentation library are the two projects of one Gradle build in `src/android`, which pins their plugin and library versions in `src/android/gradle/libs.gradle.versions.toml`. The Compose library depends on the runtime. The runtime builds separately from .NET with JDK 17 or 21 and needs no Android SDK: the Android Gradle plugin looks for the SDK only when a Compose task runs. From the repository root, run the following command. On Windows use `.\src\android\gradlew.bat` in place of `./src/android/gradlew`.
@@ -166,7 +179,7 @@ A pull request must:
 - Add any new package version to `Directory.Packages.props`. Project files reference packages without a version.
 - Keep the wire format's specification, test vectors and code in step. A change to the format changes [`docs/wire-format.md`](docs/wire-format.md), the vectors in [`tests/conformance/wire-format`](tests/conformance/wire-format/README.md) and the code together, in the same pull request.
 
-Add new library projects to `Oahu.slnx`, except for Android and iOS projects covered by the dedicated Android and iOS builds. Their platform-free parts can still be tested in the solution, as the iOS host's are by `tests/ios/AdamE.Oahu.iOS.Tests`, which links the files it tests. For every library project, copy `IsAotCompatible`, `GenerateDocumentationFile` and the `Microsoft.CodeAnalysis.PublicApiAnalyzers` reference from `src/core/AdamE.Oahu/AdamE.Oahu.csproj`. If the library ships as a package, also copy `IsPackable` and give it its own `PackageId` and `Description`; projects are not packed unless they set `IsPackable`. Then create `PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` next to the project file, each starting with the line `#nullable enable`, as in `src/core/AdamE.Oahu`. If one file is missing, the build fails with RS0048.
+Add new library projects to `Oahu.slnx`, except for Android, iOS and macOS projects covered by the dedicated Android, iOS and macOS builds. Their platform-free parts can still be tested in the solution, as the iOS host's are by `tests/ios/AdamE.Oahu.iOS.Tests`, which links the files it tests. For every library project, copy `IsAotCompatible`, `GenerateDocumentationFile` and the `Microsoft.CodeAnalysis.PublicApiAnalyzers` reference from `src/core/AdamE.Oahu/AdamE.Oahu.csproj`. If the library ships as a package, also copy `IsPackable` and give it its own `PackageId` and `Description`; projects are not packed unless they set `IsPackable`. Then create `PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` next to the project file, each starting with the line `#nullable enable`, as in `src/core/AdamE.Oahu`. If one file is missing, the build fails with RS0048.
 
 ## License
 

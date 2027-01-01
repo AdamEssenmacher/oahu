@@ -14,7 +14,7 @@ if FileManager.default.fileExists(atPath: Context.packageDirectory + "/Tests") {
 
 let package = Package(
     name: "OahuRuntime",
-    platforms: [.iOS(.v17), .macOS(.v13)],
+    platforms: [.iOS(.v17), .macOS(.v14)],
     products: [
         .library(name: "OahuRuntime", type: .dynamic, targets: ["OahuRuntime"])
     ],

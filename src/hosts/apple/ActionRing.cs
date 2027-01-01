@@ -1,4 +1,4 @@
-namespace AdamE.Oahu.iOS;
+namespace AdamE.Oahu.Apple;
 
 /// <summary>
 /// The actions a host has queued for its thread, oldest first, with one native post for each. Platform-free, so the

@@ -11,8 +11,7 @@ import OahuRuntime
 //     }
 //
 // It uses only the runtime's public API, as generated code does: it imports the runtime without @testable. A
-// generated model is also @Observable; this one is not, because Observation needs macOS 14 and the package's tests
-// run from macOS 13.
+// generated model is also @Observable; this one is not, because the runtime does not need Observation.
 
 /// The model: one state, one events stream, one keyed list and one method.
 @MainActor

@@ -1,6 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
-using AdamE.Oahu.iOS;
+using AdamE.Oahu.Apple;
 using Xunit;
 
 namespace AdamE.Oahu.iOS.Tests;

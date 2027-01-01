@@ -187,8 +187,8 @@ struct RegistryTests {
     @Test func theContainerCanBeChosenAgainUntilClose() {
         var closes = 0
         let screen = OahuScreen(onClose: { closes += 1 }) { EmptyView() }
-        _ = screen.presentContainer { _ in 0 }
-        _ = screen.presentContainer { _ in 0 }
+        _ = screen.viewController
+        _ = screen.viewController
         screen.close()
         screen.close()
         #expect(closes == 1)
