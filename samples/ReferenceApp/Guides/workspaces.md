@@ -20,7 +20,7 @@ In **Explore → Workspace drawer**, tap **Show workspaces**. Drag the panel slo
 
 [WorkspaceBrowser.swift](../iOS/Screens/Sources/Screens/WorkspaceBrowser.swift) keeps one `NavigationSplitView` in the Projects tab. Its sidebar shows the workspace choices. Its detail column contains the `NavigationStack` bound to [ProjectNavigation](../iOS/Screens/Sources/Screens/ProjectNavigation.swift). SwiftUI can collapse the columns without replacing that stack, so the current screen and its local state stay together.
 
-Initialize the preferred compact column to `.detail` so a phone opens on Projects. In compact width the root offers the workspace menu and hides the Back button to the sidebar. Pushed screens keep their own Back buttons. In regular width SwiftUI manages the sidebar and its visibility control. The menu, sidebar and Explore drawer all use the same selection binding.
+Initialize the preferred compact column to `.detail` so a phone opens on Projects. In compact width the root offers the workspace menu and hides the Back button to the sidebar. Pushed screens keep their own Back buttons. Selecting the Projects tab again still pops a compact split view to the sidebar, so return the column to `.detail` when it changes. Set it in a later task, because the pop ignores a column set while it runs. In regular width SwiftUI manages the sidebar and its visibility control. The menu, sidebar and Explore drawer all use the same selection binding.
 
 Keep the size-class condition inside the toolbar. Switching between two navigation containers during rotation caused long XCTest animation waits in this example, including in a standalone SwiftUI comparison.
 

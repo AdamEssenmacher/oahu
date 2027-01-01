@@ -925,6 +925,34 @@ final class ReferenceAppTests: XCTestCase {
     }
 
     @MainActor
+    func testProjectsTabSelectedAgain() {
+        continueAfterFailure = false
+        let app = sampleApp()
+        app.launch()
+        defer { app.terminate() }
+        // An iPad shows its tabs outside a tab bar.
+        let tab = app.buttons["Projects"].firstMatch
+        tab.tap()
+        XCTAssertTrue(app.buttons["Field guide"].waitForExistence(timeout: 5))
+        // Selecting the selected tab pops to the root, which in a compact split view is the sidebar.
+        tab.tap()
+        XCTAssertTrue(app.buttons["Field guide"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Field guide"].isHittable)
+        app.buttons["Field guide"].tap()
+        app.buttons["Check the proof"].tap()
+        XCTAssertTrue(app.buttons["Edit task"].waitForExistence(timeout: 5))
+        tab.tap()
+        // The task's Back button is also named Field guide, so look for a row only the root has.
+        // iOS 17 keeps the task open instead.
+        let agenda = app.buttons["Agenda"]
+        if agenda.waitForExistence(timeout: 5) {
+            XCTAssertTrue(agenda.isHittable)
+        } else {
+            XCTAssertTrue(app.buttons["Edit task"].isHittable)
+        }
+    }
+
+    @MainActor
     func testNativeFilters() {
         continueAfterFailure = false
         let app = sampleApp()
