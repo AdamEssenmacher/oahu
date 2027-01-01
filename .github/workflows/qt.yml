@@ -1,0 +1,104 @@
+name: Qt on Linux
+
+on:
+  push:
+    branches: [kde, main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  conformance:
+    name: Qt and KDE on ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    container: fedora:45
+    timeout-minutes: 25
+    env:
+      LANG: C.UTF-8
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+      QT_QPA_PLATFORM: offscreen
+      QT_QUICK_BACKEND: software
+    steps:
+      - name: Install the build tools and distribution Qt
+        run: |
+          dnf install -y git tar gzip findutils diffutils which libicu krb5-libs openssl-libs \
+            cmake ninja-build gcc-c++ clang zlib-ng-compat-devel qt6-qtbase-devel qt6-qtdeclarative-devel \
+            google-noto-sans-fonts
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Compile and test the generated Qt model without a desktop
+        run: bash tests/qt/conformance.sh
+      - name: Exercise mounted children, text input and recycled rows
+        run: bash tests/qt/editing.sh
+      - name: Check incremental builds, native fixture previews and Native AOT publish
+        run: bash tests/qt/build-preview.sh
+      - name: Build the packaged Qt Quick counter outside the checkout without KDE
+        run: bash tests/qt/package.sh
+      - name: Install the KDE controls and icons
+        run: dnf install -y kf6-kirigami kf6-qqc2-desktop-style breeze-icon-theme
+      - name: Check the shared planner across restarts
+        run: |
+          bash tests/qt/planner.sh Debug
+          bash tests/qt/planner.sh Release
+
+  plasma:
+    name: Qt 6.8 and Plasma X11 on x64
+    runs-on: ubuntu-latest
+    container: debian:13-slim
+    timeout-minutes: 25
+    env:
+      LANG: C.UTF-8
+      DEBIAN_FRONTEND: noninteractive
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+    steps:
+      - name: Install Debian's Qt 6.8 development files
+        run: |
+          test "$RUNNER_ARCH" = X64
+          test "$(uname -m)" = x86_64
+          apt-get update -qq
+          apt-get install -y --no-install-recommends ca-certificates curl git gzip tar \
+            g++ clang zlib1g-dev cmake ninja-build libicu76 libkrb5-3 libssl3t64 libgl1-mesa-dri libgl-dev libxkbcommon-dev \
+            fonts-noto-core qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools qt6-qpa-plugins \
+            qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts \
+            qml6-module-qtquick-templates qml6-module-qtquick-window qml6-module-qtqml-workerscript \
+            qml6-module-qtqml-models qml6-module-qtqml
+          qmake6 -query QT_VERSION | grep '^6\.8\.'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Verify the runtime and the standalone Qt Quick package at the minimum Qt series
+        run: |
+          bash tests/qt/conformance.sh
+          bash tests/qt/package.sh
+      - name: Install Plasma and the virtual display
+        run: |
+          apt-get install -y --no-install-recommends dbus-x11 xvfb xauth x11-utils wmctrl scrot procps \
+            kwin-x11 plasma-workspace plasma-desktop qml6-module-org-kde-kirigami \
+            qml6-module-org-kde-desktop breeze-icon-theme
+          dpkg-query -W plasma-workspace kwin-x11 qml6-module-org-kde-kirigami
+      - name: Check simultaneous Kirigami windows on Qt 6.8
+        run: QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software bash tests/qt/run.sh Debug
+      - name: Check the Debug and Native AOT planner on a Plasma desktop
+        run: bash tests/qt/plasma.sh
+      - name: Save the desktop and planner screenshots
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plasma-x64
+          path: artifacts/qt/Plasma/**/*.png
+          if-no-files-found: error
+          retention-days: 7

@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <Import Project="../../../src/core/AdamE.Oahu/buildTransitive/AdamE.Oahu.props" />
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="../../../src/core/AdamE.Oahu/AdamE.Oahu.csproj" />
+        <ProjectReference Include="../../../src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj"
+                          OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+        <Compile Include="../../../samples/ReferenceApp/Contracts/Counter.cs" Link="Contracts/Counter.cs" />
+        <Compile Include="../../../samples/ReferenceApp/Shared/Examples/Counter.cs" Link="Shared/Counter.cs" />
+    </ItemGroup>
+</Project>

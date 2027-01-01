@@ -18,6 +18,18 @@ public sealed class GenerationBuildTests : IDisposable
         Directory.EnumerateFiles(_app.Swift, "*", SearchOption.AllDirectories).ToDictionary(path => path, File.GetLastWriteTimeUtc);
 
     [Fact]
+    public void A_Qt_module_uses_the_referenced_contract_and_keeps_an_unchanged_header()
+    {
+        using var app = new AppBuild(appItems: """<OahuNativeLanguage Include="qt" Folder="Qt/Generated" Name="App.Counter" />""");
+        app.Build().Succeeded();
+        var header = Path.Combine(app.Root, "App", "Qt", "Generated", "CounterViewModel.h");
+        Assert.Contains("moduleUri = \"App.Counter\"", File.ReadAllText(header), StringComparison.Ordinal);
+        var written = File.GetLastWriteTimeUtc(header);
+        app.Build().Succeeded();
+        Assert.Equal(written, File.GetLastWriteTimeUtc(header));
+    }
+
+    [Fact]
     public void A_Vala_namespace_uses_the_referenced_contract_and_preserves_unchanged_output()
     {
         using var app = new AppBuild(appItems: """<OahuNativeLanguage Include="vala" Folder="Gtk/Generated" Name="App.Counter" />""");

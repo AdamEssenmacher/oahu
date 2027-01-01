@@ -16,6 +16,10 @@ On Linux, [build the standalone GTK 4 counter](getting-started-gtk.md) from loca
 NuGet packages. The [GNOME planner](../samples/ReferenceApp/README.md#run-on-gnome)
 uses libadwaita and the same C# task models as the mobile apps.
 
+For Qt, [build a Qt Quick counter from local packages](getting-started-qt.md).
+Then [run the planner on KDE](../samples/ReferenceApp/README.md#run-on-kde) or compare
+the [same QML backed by a native C++ model and by Oahu](../tests/qt/README.md#try-the-kde-counter).
+
 ## Understand how it fits together
 
 [How Oahu fits together](concepts.md) explains the six pieces of a screen, how a change travels between them and the words the reference pages use. Read it before the reference.

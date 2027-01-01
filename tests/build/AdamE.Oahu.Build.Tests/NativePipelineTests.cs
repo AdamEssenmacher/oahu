@@ -253,9 +253,9 @@ public sealed class NativePipelineTests : IDisposable
     }
 
     [Fact]
-    public void The_registry_includes_Vala_and_can_run_Swift_and_Kotlin_together()
+    public void The_registry_includes_Qt_and_Vala_and_can_run_Swift_and_Kotlin_together()
     {
-        Assert.Equal(["kotlin", "swift", "vala"], NativeEmitters.All.Keys);
+        Assert.Equal(["kotlin", "qt", "swift", "vala"], NativeEmitters.All.Keys);
         var swift = new LanguageRequest("swift", Swift, Options(("module", "App")));
         var kotlin = new LanguageRequest("kotlin", Kotlin, Options(("package", "app.screens")));
 

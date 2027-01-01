@@ -120,7 +120,7 @@ public sealed class NativeCommandLineTests : IDisposable
         Assert.Equal([error], Errors(arguments));
 
     [Theory]
-    [InlineData(new[] { "--assembly", "A.dll", "--swift-out", "O", "--swift-module", "M", "--verbose" }, "The option --verbose is not one the tool takes, which takes --assembly, --check, --kotlin-out, --kotlin-package, --kotlin-previews-out, --previews, --reference, --swift-module, --swift-out, --vala-namespace, --vala-out.")]
+    [InlineData(new[] { "--assembly", "A.dll", "--swift-out", "O", "--swift-module", "M", "--verbose" }, "The option --verbose is not one the tool takes, which takes --assembly, --check, --kotlin-out, --kotlin-package, --kotlin-previews-out, --previews, --qt-module, --qt-out, --reference, --swift-module, --swift-out, --vala-namespace, --vala-out.")]
     [InlineData(new[] { "--assembly", "A.dll", "--swift-out", "O", "--swift-module" }, "The option --swift-module needs a value.")]
     [InlineData(new[] { "--assembly", "B.dll", "--assembly", "--swift-out", "O", "--swift-module", "M" }, "The option --assembly needs a value.")]
     [InlineData(new[] { "--assembly=", "--assembly", "A.dll", "--swift-out", "O", "--swift-module", "M" }, "The option --assembly needs a value.")]
@@ -130,7 +130,7 @@ public sealed class NativeCommandLineTests : IDisposable
     [InlineData(new[] { "--assembly", "A.dll", "--swift-out", "O", "--swift-module", "M", "--check", "--check" }, "The option --check is given twice.")]
     [InlineData(new[] { "--assembly", "A.dll", "--swift-out", "O", "--swift-module", "M", "--check=yes" }, "The option --check takes no value.")]
     [InlineData(new[] { "--assembly", "A.dll", "B.dll", "--swift-out", "O", "--swift-module", "M" }, "The argument \"B.dll\" is no option, nor an option's value. Usage: " + NativeCommandLine.Usage)]
-    [InlineData(new[] { "--assembly", "A.dll" }, "No language is asked for: give --kotlin-out with --kotlin-package or --swift-out with --swift-module or --vala-out with --vala-namespace. Usage: " + NativeCommandLine.Usage)]
+    [InlineData(new[] { "--assembly", "A.dll" }, "No language is asked for: give --kotlin-out with --kotlin-package or --qt-out with --qt-module or --swift-out with --swift-module or --vala-out with --vala-namespace. Usage: " + NativeCommandLine.Usage)]
     [InlineData(new[] { "--swift-out", "O", "--swift-module", "M" }, "No --assembly or --reference is given: a run reads at least one assembly. Usage: " + NativeCommandLine.Usage)]
     public void Each_mistake_is_one_error_that_names_it(string[] arguments, string error)
     {
@@ -143,7 +143,7 @@ public sealed class NativeCommandLineTests : IDisposable
     {
         Assert.Equal(
             [
-                "The option --Swift-Module is not one the tool takes, which takes --assembly, --check, --kotlin-out, --kotlin-package, --kotlin-previews-out, --previews, --reference, --swift-module, --swift-out, --vala-namespace, --vala-out.",
+                "The option --Swift-Module is not one the tool takes, which takes --assembly, --check, --kotlin-out, --kotlin-package, --kotlin-previews-out, --previews, --qt-module, --qt-out, --reference, --swift-module, --swift-out, --vala-namespace, --vala-out.",
                 "The option --swift-out is given without --swift-module: the swift output needs both.",
             ],
             Errors("--assembly", "A.dll", "--swift-out", "O", "--Swift-Module", "M"));
@@ -154,7 +154,7 @@ public sealed class NativeCommandLineTests : IDisposable
     {
         Assert.Equal(
             [
-                "The option --what is not one the tool takes, which takes --assembly, --check, --kotlin-out, --kotlin-package, --kotlin-previews-out, --previews, --reference, --swift-module, --swift-out, --vala-namespace, --vala-out.",
+                "The option --what is not one the tool takes, which takes --assembly, --check, --kotlin-out, --kotlin-package, --kotlin-previews-out, --previews, --qt-module, --qt-out, --reference, --swift-module, --swift-out, --vala-namespace, --vala-out.",
                 "The option --swift-module needs a value.",
                 "No --assembly or --reference is given: a run reads at least one assembly. Usage: " + NativeCommandLine.Usage,
             ],
@@ -167,7 +167,7 @@ public sealed class NativeCommandLineTests : IDisposable
         Assert.Equal(
             [
                 "No --assembly or --reference is given: a run reads at least one assembly. Usage: " + NativeCommandLine.Usage,
-                "No language is asked for: give --kotlin-out with --kotlin-package or --swift-out with --swift-module or --vala-out with --vala-namespace. Usage: " + NativeCommandLine.Usage,
+                "No language is asked for: give --kotlin-out with --kotlin-package or --qt-out with --qt-module or --swift-out with --swift-module or --vala-out with --vala-namespace. Usage: " + NativeCommandLine.Usage,
             ],
             Errors());
     }

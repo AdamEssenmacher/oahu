@@ -12,6 +12,9 @@
   <Folder Name="/src/gtk/">
     <Project Path="src/gtk/AdamE.Oahu.Gtk/AdamE.Oahu.Gtk.csproj" />
   </Folder>
+  <Folder Name="/src/qt/">
+    <Project Path="src/qt/AdamE.Oahu.Qt/AdamE.Oahu.Qt.csproj" />
+  </Folder>
   <Folder Name="/src/testing/">
     <Project Path="src/testing/AdamE.Oahu.Testing/AdamE.Oahu.Testing.csproj" />
   </Folder>

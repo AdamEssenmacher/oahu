@@ -188,6 +188,96 @@ The model runtime uses GLib, GObject and GIO. GTK text bindings are optional.
   Arm64 under GNOME 51 on Wayland. The [tested versions](getting-started-gtk.md#tested-versions)
   start at GTK 4.14.5 and, for the planner, libadwaita 1.5.0.
 
+## KDE on Linux
+
+The experimental `AdamE.Oahu.Qt` host uses Qt 6 on Linux. The .NET app owns the C# view models.
+Oahu generates C++ models that expose properties, signals and methods to QML. You write the
+windows, screens and navigation in Qt Quick. The KDE counter adds Kirigami and
+KDE's desktop style. A plain Qt Quick app can use the same host without KDE libraries.
+
+The `kde` branch follows `main`. Until it merges, a check in this section means the work has
+landed on `kde`. Milestones 19–40 cover macOS, Blazor and Windows on their own branches.
+
+- [x] **41. Qt event loop.** Run the [Oahu loop](loop.md#for-hosts) on the Qt application
+  thread. Check that posts from the UI thread and workers run in order, a post never runs
+  inline, and C# resumes on the UI thread after `await`. Exercise shutdown with work pending
+  and a fault in a separate process.
+- [x] **42. Kirigami counter.** Start with a native `QObject` counter, then use the same
+  QML with the [shared C# counter](../samples/ReferenceApp/Shared/Examples/Counter.cs).
+  Generate just enough of the model and screen provider to exercise the
+  [fixed interface](architecture.md#the-wire-format-and-the-fixed-interface) through a small
+  C ABI. Reject a stale provider before creating a screen. On a Fedora KDE desktop under
+  Wayland, check that the initial value is 41, a click shows 42, and Reset restores 41.
+  Open a second window on the same C# counter. Close the first and check that only the
+  second receives the next change.
+
+  The [counter checks](../tests/qt/README.md) passed on Fedora KDE 45 Arm64 under Wayland
+  in Debug and from a clean Native AOT publish. They cover both forms of the same QML,
+  a failed open with a pending change, and faults on a worker before and after shutdown.
+  The Release checks also passed offscreen. The build runs CMake and copies the native library
+  beside the app. An unchanged build reuses it.
+
+- [x] **43. Qt runtime and generator.** Check the C++ codec against the shared
+  [wire vectors](../tests/conformance/wire-format) and play the [recorded sessions](../tests/conformance/sessions)
+  through generated models. Cover edits, events, awaited calls, cancellation and fault reporting.
+  Keep 64-bit IDs exact through QML. Verify that a `QAbstractListModel` preserves row identity
+  on moves and rejects an invalid batch before changing any rows. Compile the generated types
+  and check their use from QML with `qmllint`. Run these checks in Linux CI without a desktop.
+
+  The [Qt checks](../tests/qt/README.md#headless-conformance) passed on Fedora 45 Arm64
+  in Debug and Native AOT. They run all 562 wire vectors, both sessions and a live Qt Quick
+  screen backed by the session contract. The [Linux job](../.github/workflows/qt.yml) runs
+  the Debug checks with the offscreen platform plugin.
+
+- [x] **44. Building and previewing screens.** Run generation and the app's CMake build from
+  `dotnet build` and `dotnet publish`. Check clean and incremental builds. Use the same
+  [C# fixtures](previews.md) to preview a QML screen in a native process without .NET.
+
+  The [Alerts preview](../tests/qt/README.md#preview-the-alerts-screen) uses the reference app's
+  `WeeklyAlerts` fixture. Debug builds a separate native executable that opens the app's QML
+  with the captured values. [Build checks](../tests/qt/build-preview.sh) cover a clean build,
+  unchanged outputs, fixture, QML and contract changes, turning previews off and back on,
+  cleaning and rebuilding, and repeated Native AOT publishes.
+
+- [x] **45. Child screens and editing.** Open a [mounted child](child-screens.md) from QML.
+  Pop it during a callback and check that the ID stops resolving and subscriptions end before
+  its scope closes. Type into a field and a recycled list row. Check transformed and refused
+  edits, selection, input method composition and a row move during editing.
+
+  The [mounted editor](../tests/qt/README.md#mounted-children-and-text-input) passed on
+  Fedora KDE 45 Arm64 with Qt 6.12.1 in Debug and Native AOT. The [checks](../tests/qt/editing.sh)
+  drive Qt key and input method events through the live screen. They also close the parent
+  with a child still mounted and verify that its scope releases the child.
+
+- [x] **46. KDE reference app.** Run the [reference planner](../samples/ReferenceApp/README.md#run-on-kde)
+  with its contracts and shared project unchanged. Complete **Check the proof** in Agenda.
+  Check that the row moves, the remaining work falls from 180 to 120 minutes and the saved
+  total survives a restart. Reopen the task in its editor and verify the return to 180.
+
+  The [planner checks](../tests/qt/planner.sh) passed on Fedora KDE 45 Arm64 under
+  Wayland with Qt 6.12.1 in Debug and Native AOT. They check the same keyed row after
+  the move and the saved total on two relaunches. They also exercise editing, deletion
+  and undo, the inbox and recovery with a backup of the damaged file.
+
+- [x] **47. Package and guide.** Build a first screen outside the checkout from the packed
+  packages. Run it with Qt Quick alone and run the Kirigami app on Plasma. Check Debug and
+  Native AOT on Linux Arm64 and x64. Document the tested Qt versions, QML imports and
+  deployment dependencies before proposing a preview release.
+
+  The [first screen guide](getting-started-qt.md) uses the local core, build and Qt
+  packages. The [isolated counter check](../tests/qt/package.sh) and the
+  [Kirigami planner](../samples/ReferenceApp/README.md#run-on-kde) passed in Debug
+  and Native AOT on Fedora 45 Arm64 with Qt 6.12.1 and Ubuntu 26.04 x64 with Qt 6.10.2.
+  The Arm64 planner ran on Plasma Wayland. The Ubuntu tests ran under Docker
+  emulation. Both [native GitHub runners](https://github.com/AdamEssenmacher/oahu/actions/runs/52591175610)
+  passed the Fedora 45 checks offscreen. The [Qt workflow](../.github/workflows/qt.yml)
+  also tests Debian 13 on x64 with Qt 6.8 and a virtual Plasma X11 desktop.
+
+  **Preview proposal.** Keep the first Qt preview opt-in for Linux Arm64 and x64.
+  Ship the C++ runtime sources with the host so apps build against their system Qt.
+  Keep Qt 6.8 as the minimum series. The oldest [tested version](getting-started-qt.md#tested-configurations)
+  is 6.8.2. The existing mobile release feed is unchanged.
+
 ## Building and diagnosing an app's screens
 
 These need no new platform. Each starts in C# and covers iOS and Android together.

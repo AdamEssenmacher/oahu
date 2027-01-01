@@ -10,6 +10,21 @@ on Linux x64 or Arm64. The experimental GTK host generates Vala models from
 the same C# contracts. You can also [preview the Alerts screen](https://github.com/AdamEssenmacher/oahu/blob/gnome/tests/gtk/README.md#preview-alerts-on-gnome)
 from a C# fixture.
 
+**Qt on Linux** · [Build a first Qt Quick screen](docs/getting-started-qt.md) outside
+the checkout from local NuGet packages. The experimental host supports Linux Arm64
+and x64 with or without KDE. [Open the KDE reference planner](samples/ReferenceApp/README.md#run-on-kde)
+with `bash tests/qt/planner.sh Debug --run`. Complete a task in Agenda, restart the app and
+reopen the task in its editor. The planner uses the same C# projects as the mobile apps.
+For a smaller example, [run the experimental Kirigami counter](tests/qt/README.md)
+with `dotnet run --project tests/qt/Counter`. Its QML works with either a native C++ model
+or a generated Qt model backed by the same C# counter as the mobile apps.
+[Preview the Alerts screen](tests/qt/README.md#preview-the-alerts-screen) from the reference
+app's C# fixture in a native Qt process.
+[Open a mounted editor](tests/qt/README.md#mounted-children-and-text-input) and try text input
+in a field and in reusable list rows with `dotnet run --project tests/qt/Editing`.
+[Check the runtime and generated QML bindings](tests/qt/README.md#headless-conformance)
+on Linux with `bash tests/qt/conformance.sh`.
+
 ## At a glance
 
 Keep your business rules, persistence, and view models in a shared .NET library. A view model implements a **contract**, a C# interface that says what a screen can observe, what it can edit, and which methods it can call.

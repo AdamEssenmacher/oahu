@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <Import Project="../../../src/core/AdamE.Oahu/buildTransitive/AdamE.Oahu.props" />
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <OutputType>Exe</OutputType>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <PublishAot Condition="'$(Configuration)' == 'Release'">true</PublishAot>
+        <OahuQtProject>.</OahuQtProject>
+        <OahuQtModule>OahuConformance</OahuQtModule>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="../../analyzers/AdamE.Oahu.Generated.Sessions/AdamE.Oahu.Generated.Sessions.csproj" />
+    </ItemGroup>
+    <Import Project="../RepositoryApp.targets" />
+</Project>

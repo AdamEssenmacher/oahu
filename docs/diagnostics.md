@@ -16,6 +16,7 @@ Each one is an error, except the four whose rows say **Warning**.
 | [`OAHU260` to `OAHU266`](#previews-the-gradle-modules-src-and-app-extensions-oahu260-to-oahu266) | The build targets, the Apple host packages' among them, and the preview runner | Preview fixtures and preview projects, the Gradle module's `src` folder, the Swift frameworks of an app and its app extensions, and an app's reference to an extension |
 | [`OAHU300` to `OAHU304`](#swift-names-oahu300-to-oahu304) | The Swift emitter | Names that Swift cannot take |
 | [`OAHU400` to `OAHU404`](#kotlin-names-and-limits-oahu400-to-oahu404) | The Kotlin emitter | Names and sizes that Kotlin or the JVM cannot take |
+| [`OAHU500`](#qt-models) | The experimental Qt emitter | QML module names |
 | [`OAHU550` and `OAHU551`](#vala-models) | The experimental Vala emitter | Namespace names and preview metadata |
 
 A contract rule keeps its ID wherever it is found, so the native code generator can report an `OAHU0nn` too.
@@ -178,6 +179,12 @@ Each native emitter can report these as it plans its output. Each message starts
 | `OAHU402` | A file the Kotlin emitter would write for a type or a model has, before its first dot, a name Windows reserves for a device, such as `AUX`. It is refused on every system. | [Names](contracts.md#names) |
 | `OAHU403` | A record's or a union case's data class would have a method of more than the 255 JVM parameter slots a method may have. | [Names](contracts.md#names) |
 | `OAHU404` | More of something than the Kotlin emitter generates, because its class would pass a JVM limit or come near it: a model of more than 500 streams and members, an enum of more than 2,800 entries, a union of more than 1,900 cases or of more than 500 fields in its cases, a record or a case whose data class has a method descriptor or signature of more than 65,535 bytes, or a preview catalog that is too large. | [Names](contracts.md#names), [Preview catalogs](architecture.md#preview-catalogs) |
+
+## Qt models
+
+| ID | What it reports | Explained in |
+| --- | --- | --- |
+| `OAHU500` | A QML module name is empty or has an invalid part. Use a name such as `App.Screens`. | [Current limits](../tests/qt/README.md#current-limits) |
 
 ## Vala models
 

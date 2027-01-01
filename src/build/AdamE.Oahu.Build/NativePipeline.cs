@@ -16,6 +16,7 @@ internal static class NativeEmitters
             StringComparer.Ordinal,
             [
                 new(NativeLanguage.Kotlin.Name, () => new Emitters.Kotlin.KotlinEmitter()),
+                new(NativeLanguage.Qt.Name, () => new Emitters.Qt.QtEmitter()),
                 new(NativeLanguage.Swift.Name, () => new Emitters.Swift.SwiftEmitter()),
                 new(NativeLanguage.Vala.Name, () => new Emitters.Vala.ValaEmitter()),
             ]);

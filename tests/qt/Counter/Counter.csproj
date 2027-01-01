@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <Import Project="../../../src/core/AdamE.Oahu/buildTransitive/AdamE.Oahu.props" />
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <OutputType>Exe</OutputType>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <PublishAot Condition="'$(Configuration)' == 'Release'">true</PublishAot>
+        <OahuQtProject>.</OahuQtProject>
+        <OahuQtModule>OahuCounter</OahuQtModule>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="../Counter.Shared/Counter.Shared.csproj" />
+    </ItemGroup>
+    <Import Project="../RepositoryApp.targets" />
+</Project>

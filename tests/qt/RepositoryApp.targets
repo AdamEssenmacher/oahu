@@ -1,0 +1,26 @@
+<Project>
+    <PropertyGroup>
+        <OahuQtRuntimeDirectory>$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '../../src/qt/OahuQt'))</OahuQtRuntimeDirectory>
+    </PropertyGroup>
+    <Import Project="$(MSBuildThisFileDirectory)../../src/build/AdamE.Oahu.Build/buildTransitive/AdamE.Oahu.Build.props" />
+    <!-- Use the same tool and runner as a packaged build, from project outputs in this checkout. -->
+    <ItemGroup>
+        <ProjectReference Include="$(MSBuildThisFileDirectory)../../src/qt/AdamE.Oahu.Qt/AdamE.Oahu.Qt.csproj" />
+        <ProjectReference Include="$(MSBuildThisFileDirectory)../../src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj"
+                          OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+        <ProjectReference Include="$(MSBuildThisFileDirectory)../../src/build/AdamE.Oahu.Build/AdamE.Oahu.Build.csproj"
+                          OutputItemType="_QtGenerator" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true"
+                          GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishAot;PublishDir" />
+        <ProjectReference Include="$(MSBuildThisFileDirectory)../../src/build/AdamE.Oahu.Build.PreviewRunner/AdamE.Oahu.Build.PreviewRunner.csproj"
+                          OutputItemType="_QtRunner" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true"
+                          GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishAot;PublishDir" />
+    </ItemGroup>
+    <Target Name="UseRepositoryGenerator" BeforeTargets="_OahuPreviewInputs;_OahuNativeArguments">
+        <PropertyGroup>
+            <OahuNativeToolPath>@(_QtGenerator)</OahuNativeToolPath>
+            <OahuPreviewRunnerPath>@(_QtRunner)</OahuPreviewRunnerPath>
+        </PropertyGroup>
+    </Target>
+    <Import Project="$(MSBuildThisFileDirectory)../../src/build/AdamE.Oahu.Build/buildTransitive/AdamE.Oahu.Build.targets" />
+    <Import Project="$(MSBuildThisFileDirectory)../../src/qt/AdamE.Oahu.Qt/buildTransitive/AdamE.Oahu.Qt.targets" />
+</Project>
