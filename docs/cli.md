@@ -74,11 +74,13 @@ The Kotlin package of the screens is the app's application ID as it is in Debug.
 - **Central package versions.** If the app uses a `Directory.Packages.props`, the references are written without a version and the missing versions are added to that file.
 - **An `OahuVersion` property.** If the app sets one, the package references use `$(OahuVersion)`. With central package versions the references have no version to write it in, and the versions added to `Directory.Packages.props` are written out.
 - **A native module you already have.** If the project declares an `OahuSwiftPackage` or an `OahuGradleModule`, the tool keeps it and writes no starter.
-- **A project for both platforms.** If the project has several target frameworks, the item group gets a condition that limits it to the platform you named. Run `init` once for each platform. If another of the project's frameworks is for the same platform, the condition names the one target framework instead, so that the other does not get the group. With `--framework`, the tool reads that target framework alone and the condition names it. Use it when two frameworks are for the same platform, or when MSBuild cannot evaluate one of the others on your machine.
+- **A project for both platforms.** If the project has several target frameworks, the item group gets a condition that limits it to the platform you named. Run `init` once for each platform. If another of the project's frameworks is for the same platform, the condition names the one target framework instead, so that the other does not get the group. The starter files are in the project's folder all the same: a second Android framework takes the Gradle wrapper in `OahuAndroid`, a `.jar`, for a library, so remove it there with `<AndroidLibrary Remove="OahuAndroid/**" />`. With `--framework`, the tool reads that target framework alone and the condition names it. Use it when two frameworks are for the same platform, or when MSBuild cannot evaluate one of the others on your machine.
 
 The tool does not restore or build, and it does not change your startup code or your NuGet sources.
 
 **The tool reads the project once**, as MSBuild evaluates it in Debug for the one target framework, which is how `dotnet add package` reads a project. It does not see what your project keeps under a condition that this evaluation does not meet: a reference for Release alone, a central version for another target framework, or a list of target frameworks that changes with the configuration or with the machine, as one that adds iOS on a Mac alone does. If your project has Oahu settings of that kind, bring them in line yourself after `init`. Restore reports a package that is then referenced or versioned twice.
+
+What the tool adds is read by your build like anything else in the project. If a `Directory.Build.targets` changes package references with `Update` or `Remove`, that applies to the new references too, and the tool learns of it only on its next run.
 
 MSBuild does that reading, and it applies a `Directory.Build.rsp` as it does for a build. If yours names a logger, such as `-bl`, MSBuild writes that log also during a dry run.
 
@@ -118,7 +120,7 @@ Add `--json` to get one JSON document on standard output, also when the command 
 | ID | What it reports |
 | --- | --- |
 | OAHUCLI001 | The tool failed in a way no other ID covers, such as a file it could not write. Files written before the failure stay. |
-| OAHUCLI002 | MSBuild could not evaluate a project. The message holds MSBuild's own. A project that came from a solution gives a warning, and the others are still read. |
+| OAHUCLI002 | MSBuild could not evaluate a project, or one of its target frameworks. The message holds MSBuild's own. A project that came from a solution gives a warning, and the solution's other projects and that project's other target frameworks are still read. |
 | OAHUCLI003 | The command line is wrong, or it selects no app or more than one. |
 | OAHUCLI004 | The app supports an operating system version older than Oahu does. |
 | OAHUCLI005 | The app already uses another Oahu version than the tool's. |

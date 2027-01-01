@@ -240,7 +240,7 @@ internal sealed partial class Initialization
         foreach (var central in _host.Pins.Where(central => _host.CentralVersions && IsOahu(central.Key)).OrderBy(central => central.Key, StringComparer.OrdinalIgnoreCase))
         {
             if (central.FirstOrDefault(pin => !Same(pin, Program.Version)) is { } pin)
-                throw OtherVersion($"Its central version of {central.Key} is {pin}");
+                throw OtherVersion(pin.Length > 0 ? $"Its central version of {central.Key} is {pin}" : $"Its central version of {central.Key} has no version");
         }
 
         var (floor, needed, value) = Ios ? (17, "iOS 17.0", "17.0") : (28, "Android 9 (API 28)", "28");

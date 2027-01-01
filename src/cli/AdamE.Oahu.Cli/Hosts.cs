@@ -37,8 +37,9 @@ internal sealed record NativeModule(string Path, string? Package);
 /// <param name="References">The projects the app references.</param>
 /// <param name="Modules">The native modules the app declares.</param>
 /// <param name="Packages">
-/// Each package the app references itself, with the version every reference to it asks for, empty for one that gives
-/// none. A project can reference a package more than once, and each reference is kept.
+/// Each package the app references, with the version every reference to it asks for. A project can reference a package
+/// more than once, and each reference is kept. With central versions, a reference that gives no version asks for the
+/// central one, or for each of them when the package has several. A version is empty when there is none at all.
 /// </param>
 /// <param name="Pins">Each package with a central version, with every version the project gives it.</param>
 internal sealed record Host(string Project, string Framework, string? NetVersion, string Platform, bool MultiTargeted,
@@ -47,8 +48,9 @@ internal sealed record Host(string Project, string Framework, string? NetVersion
     Reference[] References, NativeModule[] Modules, ILookup<string, string> Packages, ILookup<string, string> Pins)
 {
     /// <summary>
-    /// Whether another target framework of the project, an app's or a library's, is for the same platform. It is
-    /// known only when every target framework was read, which is when no one was named.
+    /// Whether another target framework of the project, an app's or a library's, is or may be for the same platform:
+    /// one that MSBuild could not evaluate may be. It is known only when every target framework was read, which is
+    /// when no one was named.
     /// </summary>
     public bool SharesPlatform { get; init; }
 
@@ -63,14 +65,16 @@ internal sealed record Host(string Project, string Framework, string? NetVersion
 internal static class Hosts
 {
     private const string Properties = "TargetFramework,TargetFrameworks,TargetFrameworkVersion,TargetPlatformIdentifier,OutputType,AndroidApplication," +
-        "SupportedOSPlatformVersion,OahuVersion,ApplicationId,OahuSwift,OahuKotlin,ManagePackageVersionsCentrally,DirectoryPackagesPropsPath";
+        "SupportedOSPlatformVersion,OahuVersion,ApplicationId,OahuSwift,OahuKotlin,ManagePackageVersionsCentrally,CentralPackageVersionsFileImported," +
+        "DirectoryPackagesPropsPath";
 
     private const string Items = "ProjectReference,PackageReference,PackageVersion,OahuSwiftPackage,OahuGradleModule";
 
     /// <summary>
     /// The iOS and Android projects the command line selects, one for each target framework that <c>--platform</c>
     /// and <c>--framework</c> leave. A project MSBuild cannot evaluate is an error when it was named itself, and a
-    /// warning when it came from a solution, which can hold projects this machine has no workload for.
+    /// warning when it came from a solution, which can hold projects this machine has no workload for. In a solution
+    /// that goes for one target framework of a project too: the project's others are still read.
     /// </summary>
     /// <remarks>
     /// With <c>--framework</c>, that target framework alone is evaluated, so that another one MSBuild cannot evaluate
@@ -87,18 +91,36 @@ internal static class Hosts
                 if (!File.Exists(file))
                     throw new InvalidDataException("The solution lists this project file, and it does not exist.");
                 var outer = Evaluate(file, null);
-                string[] frameworks = [.. (Property(outer, "TargetFrameworks") ?? "")
+                // A project that states a target framework itself builds for that one, whatever list it also has,
+                // as one gets from a Directory.Build.props: the .NET SDK reads the list only when there is no one.
+                string[] frameworks = Property(outer, "TargetFramework") is not null ? [] : [.. (Property(outer, "TargetFrameworks") ?? "")
                     .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase)];
                 var chosen = arguments["--framework"];
                 string[] own = frameworks.Length > 0 ? frameworks : [Property(outer, "TargetFramework") ?? ""];
                 if (chosen is not null && !projects.FromSolution && !own.Contains(chosen, StringComparer.OrdinalIgnoreCase))
                     throw new UsageException($"{file} has no target framework {chosen}. It has {string.Join(", ", own)}.");
+                var unread = false;
+                Host? One(string framework)
+                {
+                    try
+                    {
+                        return Read(file, Evaluate(file, framework, hint: chosen is null && frameworks.Length > 1), frameworks.Length > 1);
+                    }
+                    catch (InvalidDataException e) when (projects.FromSolution)
+                    {
+                        // The project's other target frameworks are still read: one of them can be the app asked for,
+                        // or a second app that makes the choice ambiguous.
+                        report.Warn(Report.Evaluation, e.Message, file);
+                        unread = true;
+                        return null;
+                    }
+                }
+
                 Host?[] all = frameworks.Length == 0
                     ? [Read(file, outer, multiTargeted: false)]
-                    : [.. frameworks.Where(framework => chosen is null || framework.Equals(chosen, StringComparison.OrdinalIgnoreCase))
-                        .Select(framework => Read(file, Evaluate(file, framework, hint: chosen is null && frameworks.Length > 1), frameworks.Length > 1))];
+                    : [.. frameworks.Where(framework => chosen is null || framework.Equals(chosen, StringComparison.OrdinalIgnoreCase)).Select(One)];
                 Host[] read = [.. all.OfType<Host>()];
-                hosts.AddRange(read.Select(host => host with { SharesPlatform = read.Count(other => other.Platform == host.Platform) > 1 }).Where(Selected));
+                hosts.AddRange(read.Select(host => host with { SharesPlatform = unread || read.Count(other => other.Platform == host.Platform) > 1 }).Where(Selected));
             }
             catch (InvalidDataException e)
             {
@@ -163,17 +185,20 @@ internal static class Hosts
 
         // A project can give a package more than one reference or central version, and MSBuild keeps each. So does
         // this: which of them a restore takes is not for init to guess.
-        var central = Is(Value("ManagePackageVersionsCentrally") ?? "", "true");
+        // NuGet manages versions centrally when the property says so and a Directory.Packages.props was imported.
+        var central = Is(Value("ManagePackageVersionsCentrally") ?? "", "true") && Is(Value("CentralPackageVersionsFileImported") ?? "", "true");
         var pins = Items("PackageVersion").ToLookup(item => Metadata(item, "Identity"), item => Metadata(item, "Version"), StringComparer.OrdinalIgnoreCase);
 
         // The version a reference asks for is its own or its override. With central versions, one that gives neither
-        // asks for the central one, or for each of them when the package has several.
-        var packages = Items("PackageReference").Where(item => !Is(Metadata(item, "IsImplicitlyDefined"), "true"))
+        // asks for the central one, or for each of them when the package has several. A reference marked as
+        // implicitly defined, as an SDK's are, takes no central version.
+        var packages = Items("PackageReference")
             .SelectMany(item =>
             {
                 var id = Metadata(item, "Identity");
                 var own = Metadata(item, "VersionOverride") is { Length: > 0 } over ? over : Metadata(item, "Version");
-                string[] asked = own.Length > 0 || !central || !pins.Contains(id) ? [own] : [.. pins[id]];
+                var takesCentral = central && !Is(Metadata(item, "IsImplicitlyDefined"), "true") && pins.Contains(id);
+                string[] asked = own.Length > 0 || !takesCentral ? [own] : [.. pins[id]];
                 return asked.Select(version => (id, version));
             })
             .ToLookup(reference => reference.id, reference => reference.version, StringComparer.OrdinalIgnoreCase);

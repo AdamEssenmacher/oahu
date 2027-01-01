@@ -147,7 +147,6 @@ public sealed class InitReportTests
     [Theory]
     [InlineData("<OahuSwift>false</OahuSwift>", "", "The app turns native code generation off with OahuSwift.")]
     [InlineData("", """<ItemGroup><OahuSwiftPackage Include="One" /><OahuSwiftPackage Include="Two" /></ItemGroup>""", "The app declares 2 native modules")]
-    [InlineData("<ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>", "", "init found no Directory.Packages.props above it to add to.")]
     public void A_setting_of_the_apps_that_is_in_the_way_is_a_conflict(string properties, string items, string message)
     {
         using var app = new Workspace();
@@ -159,6 +158,150 @@ public sealed class InitReportTests
         Assert.Equal([Conflict], run.Codes);
         Assert.Contains(message, run.Message);
         Assert.Equal(before, app.Snapshot());
+    }
+
+    [Fact]
+    public void Central_versions_kept_in_a_file_of_another_name_are_not_added_to()
+    {
+        using var app = new Workspace();
+        app.Ios();
+        app.Write("Directory.Build.props", """
+            <Project>
+                <PropertyGroup>
+                    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+                    <DirectoryPackagesPropsPath>$(MSBuildThisFileDirectory)Versions.props</DirectoryPackagesPropsPath>
+                </PropertyGroup>
+            </Project>
+            """);
+        app.Write("Versions.props", "<Project />");
+        var before = app.Snapshot();
+
+        var run = app.Tool(1, app.InitIos());
+
+        Assert.Equal([Conflict], run.Codes);
+        Assert.Contains("init found no Directory.Packages.props above it to add to.", run.Message);
+        Assert.Contains($"AdamE.Oahu.iOS {V}", run.Message);
+        Assert.Equal(before, app.Snapshot());
+    }
+
+    [Fact]
+    public void Versions_are_central_only_when_NuGet_reads_a_central_file()
+    {
+        using var app = new Workspace();
+        var project = app.Ios(items: """<ItemGroup><PackageReference Include="AdamE.Oahu.Build" /></ItemGroup>""");
+
+        // The property alone, with no Directory.Packages.props, leaves NuGet reading versions from the references,
+        // and a PackageVersion item anywhere is nothing to it.
+        app.Write("Directory.Build.props", $"""
+            <Project>
+                <PropertyGroup>
+                    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+                </PropertyGroup>
+                <ItemGroup>
+                    <PackageVersion Include="AdamE.Oahu.Build" Version="{V}" />
+                </ItemGroup>
+            </Project>
+            """);
+
+        var refused = app.Tool(1, app.InitIos());
+
+        Assert.StartsWith("It references AdamE.Oahu.Build with no version", refused.Message);
+
+        app.Ios();
+        app.Tool(0, app.InitIos());
+
+        Assert.Contains($"""<PackageReference Include="AdamE.Oahu.iOS" Version="{V}" />""", File.ReadAllText(project));
+        Assert.Empty(app.Changes(app.Tool(0, app.InitIos())));
+    }
+
+    [Fact]
+    public void A_solutions_project_with_one_framework_that_cannot_be_read_still_counts_for_its_others()
+    {
+        using var app = new Workspace();
+        app.Ios();
+        var multi = app.Write("Shop.Multi/Shop.Multi.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFrameworks>net11.0-ios;net11.0-android</TargetFrameworks>
+                <OutputType>Exe</OutputType>
+                <SupportedOSPlatformVersion>28</SupportedOSPlatformVersion>
+              </PropertyGroup>
+              <Import Project="Missing.targets" Condition="'$(TargetFramework)' == 'net11.0-android'" />
+            </Project>
+            """);
+        app.Write("Shop.slnx", """
+            <Solution>
+              <Project Path="Shop.iOS/Shop.iOS.csproj" />
+              <Project Path="Shop.Multi/Shop.Multi.csproj" />
+            </Solution>
+            """);
+        var before = app.Snapshot();
+
+        // Two iOS apps, though the second one's Android framework cannot be read.
+        var both = app.Tool(2, "init", "--platform", "ios");
+
+        Assert.Equal([Evaluation, Usage], both.Codes);
+        Assert.Contains("More than one app matches", both.Json.GetProperty("diagnostics")[1].GetProperty("message").GetString());
+        Assert.Equal(before, app.Snapshot());
+
+        // The framework that was not read may be for the same platform, so the group names the one that was.
+        app.Write("Shop.slnx", """<Solution><Project Path="Shop.Multi/Shop.Multi.csproj" /></Solution>""");
+        var run = app.Tool(0, "init", "--platform", "ios");
+
+        Assert.Equal("warning", run.Json.GetProperty("outcome").GetString());
+        Assert.Contains("""<ItemGroup Condition="'$(TargetFramework)' == 'net11.0-ios'">""", File.ReadAllText(multi));
+    }
+
+    [Fact]
+    public void A_project_that_states_one_framework_is_read_for_that_one_whatever_list_it_also_has()
+    {
+        using var app = new Workspace();
+        app.Write("Directory.Build.props", "<Project><PropertyGroup><TargetFrameworks>net11.0-ios;net11.0-android</TargetFrameworks></PropertyGroup></Project>");
+        var project = app.Write("Shop/Shop.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>net11.0-android</TargetFramework>
+                <OutputType>Exe</OutputType>
+                <SupportedOSPlatformVersion>28</SupportedOSPlatformVersion>
+                <ApplicationId>com.example.shop</ApplicationId>
+              </PropertyGroup>
+            </Project>
+            """);
+
+        Assert.Equal([Usage], app.Tool(2, "init", "--platform", "ios", "--project", project, "--dry-run").Codes);
+        app.Tool(0, "init", "--platform", "android", "--project", project);
+
+        Assert.Contains("\n  <ItemGroup>\n", File.ReadAllText(project));
+        Assert.Contains("AdamE.Oahu.Android", File.ReadAllText(project));
+    }
+
+    [Fact]
+    public void A_central_version_with_no_version_is_told_as_that()
+    {
+        using var app = new Workspace();
+        app.Ios();
+        app.Write("Directory.Packages.props", """
+            <Project>
+                <PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>
+                <ItemGroup><PackageVersion Include="AdamE.Oahu.Build" /></ItemGroup>
+            </Project>
+            """);
+
+        Assert.StartsWith("Its central version of AdamE.Oahu.Build has no version, and", app.Tool(1, app.InitIos("--dry-run")).Message);
+    }
+
+    [Fact]
+    public void A_reference_marked_as_implicitly_defined_is_a_reference_all_the_same()
+    {
+        using var app = new Workspace();
+        var project = app.Ios(items: """<ItemGroup><PackageReference Include="AdamE.Oahu.Build" Version="9.9.9" IsImplicitlyDefined="true" /></ItemGroup>""");
+
+        Assert.StartsWith("It references AdamE.Oahu.Build 9.9.9", app.Tool(1, app.InitIos("--dry-run")).Message);
+
+        app.Ios(items: $"""<ItemGroup><PackageReference Include="AdamE.Oahu.Build" Version="{V}" IsImplicitlyDefined="true" /></ItemGroup>""");
+        app.Tool(0, app.InitIos());
+
+        Assert.Single(File.ReadAllText(project).Split("AdamE.Oahu.Build")[1..]);
     }
 
     [Fact]
