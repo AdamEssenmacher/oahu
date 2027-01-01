@@ -154,6 +154,55 @@ public sealed class SwiftBuildSettingsTests : IDisposable
             run.Output, StringComparison.Ordinal);
     }
 
+    // The stand-in's property list for a platform, in Base64, as plutil -convert binary1 writes it: the platform is a
+    // string among its objects, and no text the check can read.
+    private static readonly Dictionary<string, string> BinaryPropertyList = new()
+    {
+        ["ios"] = "YnBsaXN0MDDSAQIDDl8QEkF2YWlsYWJsZUxpYnJhcmllc18QE0NGQnVuZGxlUGFja2FnZVR5cGWhBNQFBgcICQoLDFtMaWJyYXJ5UGF0aF8QEVN1cHBvcnRlZFBsYXRmb3JtXxARTGlicmFyeUlkZW50aWZpZXJfEBZTdXBwb3J0ZWRBcmNoaXRlY3R1cmVzXxAVT2FodVJ1bnRpbWUuZnJhbWV3b3JrU2lvc1VzbGljZaENVWFybTY0VFhGV0sIDSI4OkNPY3eQqKyytLoAAAAAAAABAQAAAAAAAAAPAAAAAAAAAAAAAAAAAAAAvw==",
+        ["macos"] = "YnBsaXN0MDDSAQIDDl8QEkF2YWlsYWJsZUxpYnJhcmllc18QE0NGQnVuZGxlUGFja2FnZVR5cGWhBNQFBgcICQoLDFtMaWJyYXJ5UGF0aF8QEVN1cHBvcnRlZFBsYXRmb3JtXxARTGlicmFyeUlkZW50aWZpZXJfEBZTdXBwb3J0ZWRBcmNoaXRlY3R1cmVzXxAVT2FodVJ1bnRpbWUuZnJhbWV3b3JrVW1hY29zVXNsaWNloQ1VYXJtNjRUWEZXSwgNIjg6Q09jd5CorrS2vAAAAAAAAAEBAAAAAAAAAA8AAAAAAAAAAAAAAAAAAADB",
+    };
+
+    private string PropertyList(string module) => Path.Combine(Runtime, $"{module}.xcframework", "Info.plist");
+
+    // A pair whose property lists something converted to the binary format after xcodebuild wrote them, which the review
+    // of this check saw xcodebuild build with. It is no error here, for either platform's app: the check reads a platform
+    // in XML alone, so the other platform's pair in the binary format is left to xcodebuild too.
+    [Theory]
+    [InlineData("iOS", "ios")]
+    [InlineData("macOS", "macos")]
+    [InlineData("iOS", "macos")]
+    [InlineData("macOS", "ios")]
+    public void A_runtime_folder_whose_property_lists_are_binary_is_not_checked_for_its_platform(string platform, string runtime)
+    {
+        foreach (var module in new[] { "OahuRuntime", "OahuSwiftUI" })
+            File.WriteAllBytes(PropertyList(module), Convert.FromBase64String(BinaryPropertyList[runtime]));
+
+        var run = Settings([.. platform == "macOS" ? MacApp : [], "-clp:NoSummary"]);
+
+        run.Succeeded();
+        Assert.DoesNotContain("OAHU220", run.Output, StringComparison.Ordinal);
+    }
+
+    // One of the pair in the binary format does not hide the other's platform, and neither does a line before the XML.
+    [Theory]
+    [InlineData("iOS", "macos", "OahuRuntime")]
+    [InlineData("iOS", "macos", "OahuSwiftUI")]
+    [InlineData("macOS", "ios", "OahuRuntime")]
+    [InlineData("macOS", "ios", "OahuSwiftUI")]
+    public void A_framework_of_another_platform_beside_a_binary_property_list_is_an_error(string platform, string runtime, string binary)
+    {
+        WriteRuntime(runtime, runtime);
+        var xml = PropertyList(binary == "OahuRuntime" ? "OahuSwiftUI" : "OahuRuntime");
+        File.WriteAllText(xml, "\n  " + File.ReadAllText(xml));
+        File.WriteAllBytes(PropertyList(binary), Convert.FromBase64String(BinaryPropertyList[runtime]));
+
+        var run = Settings([.. platform == "macOS" ? MacApp : [], "-clp:NoSummary"]);
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(run.Output, "error OAHU220: "));
+        Assert.Contains($"for {platform}: one of them, or both, is for another platform.", run.Output, StringComparison.Ordinal);
+    }
+
     // Without AdamE.Oahu.iOS's targets, or with those of an older version, which remove no marked framework: the app's
     // copy of the package's framework would never be removed. Each other test here has them, as AppBuild imports them.
     [Fact]
