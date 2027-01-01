@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net11.0-windows10.0.26100.0</TargetFramework>
+        <OutputType>WinExe</OutputType>
+        <UseWinUI>true</UseWinUI>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <RuntimeIdentifier>$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
+        <WindowsPackageType>None</WindowsPackageType>
+        <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+        <SelfContained>true</SelfContained>
+        <PublishAot Condition="'$(Configuration)' == 'Release'">true</PublishAot>
+        <CsWinRTAotOptimizerEnabled Condition="'$(PublishAot)' == 'true'">true</CsWinRTAotOptimizerEnabled>
+        <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.0" />
+        <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.9457" />
+        <PackageReference Include="AdamE.Oahu.WinUI" Version="$(OahuVersion)" />
+        <ProjectReference Include="../Contracts/Contracts.csproj" />
+        <ProjectReference Include="../Shared/Shared.csproj" />
+        <Compile Include="../../../tests/windows/TextInput.cs" Link="TextInput.cs"
+                 Condition="'$(CheckPlanner)' == 'true'" />
+        <Compile Include="../../../tests/windows/PlannerCheck.cs" Link="PlannerCheck.cs"
+                 Condition="'$(CheckPlanner)' == 'true'" />
+    </ItemGroup>
+
+    <!-- Include the compiled pages and resource index in unpackaged Native AOT publishes. -->
+    <Target Name="PublishXamlResources" AfterTargets="ComputeFilesToPublish" Condition="'$(PublishAot)' == 'true'">
+        <ItemGroup>
+            <_XamlResource Include="$(TargetDir)*.xbf;$(TargetDir)$(AssemblyName).pri" />
+            <ResolvedFileToPublish Include="@(_XamlResource)" Exclude="@(ResolvedFileToPublish)">
+                <RelativePath>%(_XamlResource.Filename)%(_XamlResource.Extension)</RelativePath>
+                <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+            </ResolvedFileToPublish>
+        </ItemGroup>
+    </Target>
+</Project>

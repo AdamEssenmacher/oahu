@@ -16,9 +16,9 @@ public sealed partial class LoopPageTests
         var page = Normalized(File.ReadAllText(Path.Combine(root, "docs", "loop.md")));
         var tests = Path.Combine(root, "tests", "analyzers", "AdamE.Oahu.Generated.Tests");
 
-        // The shelf's book and its contract are those of docs/child-screens.md, which ChildStackTests.cs has: one
+        // The shelf's book and its contract are those of docs/child-screens.md, which Library.cs has: one
         // assembly cannot hold two contracts named IBookViewModel, so the two pages show the same two types.
-        string[] files = ["LoopPageTests.cs", "ChildStackTests.cs"];
+        string[] files = ["LoopPageTests.cs", "Library.cs"];
 
         // What the tests declare: each file's declarations, and the members of each, which are the tests of a class.
         // The page and the files are split in the same way, at a blank line before a line at the margin, or for a

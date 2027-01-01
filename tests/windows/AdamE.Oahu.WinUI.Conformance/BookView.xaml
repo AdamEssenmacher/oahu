@@ -1,0 +1,6 @@
+<UserControl
+    x:Class="AdamE.Oahu.WinUI.Conformance.BookView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <TextBlock x:Name="Heading" Text="{x:Bind Model.Title.Current}" Style="{ThemeResource TitleLargeTextBlockStyle}" />
+</UserControl>

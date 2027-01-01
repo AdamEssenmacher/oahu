@@ -1,0 +1,146 @@
+<Window
+    x:Class="ReferenceApp.WinUI.PlannerWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:ReferenceApp.WinUI">
+    <Grid x:Name="Shell" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="216" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <Grid Background="{ThemeResource LayerFillColorDefaultBrush}" Padding="16,28,16,22">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <StackPanel Spacing="24">
+                <StackPanel Orientation="Horizontal" Spacing="12" Margin="6,0">
+                    <Border Background="#09776C" CornerRadius="10" Width="36" Height="36">
+                        <FontIcon Glyph="&#xE73E;" FontSize="20" Foreground="White" />
+                    </Border>
+                    <TextBlock Text="Oahu Planner" Style="{ThemeResource SubtitleTextBlockStyle}" VerticalAlignment="Center" />
+                </StackPanel>
+                <ComboBox x:Name="WorkspacePicker" Header="Workspace" HorizontalAlignment="Stretch"
+                          SelectionChanged="ChangeWorkspace" IsEnabled="{x:Bind Available}">
+                    <ComboBoxItem Content="Studio" />
+                    <ComboBoxItem Content="Home" />
+                </ComboBox>
+                <ListView x:Name="Sections" SelectionChanged="ChangeSection" IsEnabled="{x:Bind Available}"
+                          AutomationProperties.Name="Planner views" SelectionMode="Single">
+                    <ListViewItem>
+                        <StackPanel Orientation="Horizontal" Spacing="14">
+                            <FontIcon Glyph="&#xE787;" FontSize="16" />
+                            <TextBlock Text="Agenda" />
+                        </StackPanel>
+                    </ListViewItem>
+                    <ListViewItem>
+                        <StackPanel Orientation="Horizontal" Spacing="14">
+                            <FontIcon Glyph="&#xE9D5;" FontSize="16" />
+                            <TextBlock Text="All tasks" />
+                        </StackPanel>
+                    </ListViewItem>
+                    <ListViewItem>
+                        <StackPanel Orientation="Horizontal" Spacing="14">
+                            <FontIcon Glyph="&#xE734;" FontSize="16" />
+                            <TextBlock Text="Favorites" />
+                        </StackPanel>
+                    </ListViewItem>
+                </ListView>
+            </StackPanel>
+            <StackPanel Grid.Row="2" Margin="6,0" Spacing="8">
+                <TextBlock Text="LOCAL PLANNER" CharacterSpacing="110" Style="{ThemeResource CaptionTextBlockStyle}"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock x:Name="StorageLabel" Text="{x:Bind StorageText}" TextWrapping="Wrap"
+                           AutomationProperties.LiveSetting="Polite" />
+                <Button Content="Retry" Click="Retry" Visibility="{x:Bind RetryVisibility}" />
+                <Button Content="Recover planner" Click="Recover" Visibility="{x:Bind RecoverVisibility}" />
+            </StackPanel>
+        </Grid>
+        <Grid Grid.Column="1" Padding="32,28,32,20" RowSpacing="20" ColumnSpacing="12">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <Grid>
+                <StackPanel Spacing="4">
+                    <TextBlock Text="{x:Bind Model.Project.Current}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <TextBlock Text="{x:Bind Heading}" Style="{ThemeResource TitleTextBlockStyle}" />
+                </StackPanel>
+                <Button HorizontalAlignment="Right" Style="{ThemeResource AccentButtonStyle}"
+                        IsEnabled="{x:Bind Available}" Click="AddTask">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE710;" FontSize="14" />
+                        <TextBlock Text="New task" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+            <Grid Grid.Row="1" Background="#125A55" CornerRadius="12" Padding="20,16" RowSpacing="12">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <TextBlock x:Name="MinutesLabel" Text="{x:Bind Remaining}" Foreground="White"
+                           Style="{ThemeResource SubtitleTextBlockStyle}" AutomationProperties.LiveSetting="Polite" />
+                <TextBlock HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="#D3F7EC"
+                           Text="{x:Bind ProgressLabel}" />
+                <ProgressBar Grid.Row="1" Value="{x:Bind PercentDone}" Foreground="#8FE9CA"
+                             Background="#528985" AutomationProperties.Name="Tasks completed" />
+            </Grid>
+            <Grid Grid.Row="2" ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBox x:Name="Search" PlaceholderText="Search tasks" AutomationProperties.Name="Search tasks"
+                         TextChanged="Filter" IsEnabled="{x:Bind Available}" />
+                <Button Grid.Column="1" Content="Undo delete" Click="{x:Bind Model.UndoDelete}"
+                        Visibility="{x:Bind UndoVisibility}" />
+            </Grid>
+            <TextBlock Grid.Row="3" Text="{x:Bind EmptyText}" Visibility="{x:Bind EmptyVisibility}"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" Margin="0,40" />
+            <ScrollViewer Grid.Row="3" HorizontalScrollMode="Disabled">
+                <ItemsRepeater x:Name="Tasks" ItemsSource="{x:Bind Rows}">
+                    <ItemsRepeater.ItemTemplate>
+                        <DataTemplate x:DataType="local:PlannerRow">
+                            <Grid Padding="14,12,12,12" Margin="0,0,0,8" ColumnSpacing="8" CornerRadius="8"
+                                  Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                  BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <CheckBox x:Name="Done" MinWidth="28" IsChecked="{x:Bind Task.Completed}"
+                                          AutomationProperties.Name="{x:Bind ToggleLabel}" Tag="{x:Bind Task.Key}" Click="Toggle" />
+                                <Button x:Name="Open" Grid.Column="1" HorizontalAlignment="Stretch"
+                                        HorizontalContentAlignment="Stretch" Padding="6,2" Background="Transparent"
+                                        BorderThickness="0" AutomationProperties.Name="{x:Bind Task.Title}"
+                                        Tag="{x:Bind Task.Key}" Click="EditTask">
+                                    <StackPanel Spacing="4">
+                                        <TextBlock x:Name="TaskTitle" Text="{x:Bind Task.Title}" FontSize="16" FontWeight="SemiBold"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{x:Bind Schedule}" Style="{ThemeResource CaptionTextBlockStyle}"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                </Button>
+                                <Border Grid.Column="2" VerticalAlignment="Center" Background="#FFEDCC"
+                                        CornerRadius="5" Padding="9,4" Visibility="{x:Bind ConflictVisibility}">
+                                    <TextBlock Text="Conflict" Foreground="#894309" Style="{ThemeResource CaptionTextBlockStyle}" />
+                                </Border>
+                                <Button x:Name="StarTask" Grid.Column="3" Tag="{x:Bind Task.Key}" Click="Favorite"
+                                        Background="Transparent" BorderThickness="0"
+                                        AutomationProperties.Name="{x:Bind FavoriteLabel}" ToolTipService.ToolTip="{x:Bind FavoriteLabel}">
+                                    <FontIcon Glyph="{x:Bind Star}" FontSize="17" />
+                                </Button>
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsRepeater.ItemTemplate>
+                </ItemsRepeater>
+            </ScrollViewer>
+        </Grid>
+    </Grid>
+</Window>

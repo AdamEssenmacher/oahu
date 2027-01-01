@@ -14,18 +14,17 @@ public sealed class ChildStackTests
             .Single(attribute => attribute.Key == "RepositoryRoot").Value!;
         var page = Normalized(File.ReadAllText(Path.Combine(root, "docs", "child-screens.md")));
         var compiled = Normalized(File.ReadAllText(
-            Path.Combine(root, "tests", "analyzers", "AdamE.Oahu.Generated.Tests", "ChildStackTests.cs")));
+            Path.Combine(root, "tests", "analyzers", "AdamE.Oahu.Generated.Tests", "Library.cs")));
         var blocks = PageBlocks.Of(page, "csharp");
 
-        // The host's call is not compiled here: OahuScreens belongs to the iOS and Android hosts, which this project
-        // does not build. It is the one block left out, so a second block that names OahuScreens fails the count.
+        // This project does not reference a platform host. Only the host call is left out, so a second
+        // block that names OahuScreens fails the count.
         var here = blocks.Where(block => !block.Contains("OahuScreens.", StringComparison.Ordinal)).ToList();
 
         Assert.Equal(blocks.Count - 1, here.Count);
 
-        // The example is the whole of this file after this class, and the page's block is compared with all of it: a
-        // block that had lost its first attribute, or its last type, would still be a part of the file.
-        var example = compiled[(compiled.IndexOf("\n}\n\n", StringComparison.Ordinal) + 4)..];
+        // Compare every declaration after the namespace, including the first contract attribute.
+        var example = compiled[(compiled.IndexOf("\n\n", StringComparison.Ordinal) + 2)..];
         Assert.Equal(example, Assert.Single(here));
     }
 
@@ -132,52 +131,4 @@ public sealed class ChildStackTests
     }
 
     private static string Normalized(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal);
-}
-
-[OahuContract]
-public interface IBookViewModel
-{
-    IOahuState<string> Title { get; }
-}
-
-public sealed class Book(string title) : IBookViewModel
-{
-    public IOahuState<string> Title { get; } = new StateSource<string>(title);
-}
-
-[OahuContract]
-public interface ILibraryViewModel
-{
-    IOahuState<OahuList<long>> Path { get; }
-
-    void Open(string title);
-    void PopTo(int count);
-}
-
-public sealed class Library(OahuScope scope, Func<string, OahuMount> mountBook) : ILibraryViewModel
-{
-    private readonly StateSource<OahuList<long>> _path = new([]);
-    private readonly List<OahuMount> _books = [];
-
-    public IOahuState<OahuList<long>> Path => _path;
-
-    public void Open(string title)
-    {
-        _books.Add(scope.Add(mountBook(title)));
-        Publish();
-    }
-
-    public void PopTo(int count)
-    {
-        if (count < 0 || count >= _books.Count)
-            return;
-
-        var popped = _books[count..];
-        _books.RemoveRange(count, popped.Count);
-        Publish();
-        for (var index = popped.Count - 1; index >= 0; index--)
-            popped[index].Dispose();
-    }
-
-    private void Publish() => _path.Set(_books.Select(book => book.Id).ToOahuList());
 }

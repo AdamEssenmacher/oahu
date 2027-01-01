@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <Import Project="../../../src/core/AdamE.Oahu/buildTransitive/AdamE.Oahu.props" />
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <OutputType>Exe</OutputType>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="xunit.v3" />
+        <ProjectReference Include="../../../src/core/AdamE.Oahu/AdamE.Oahu.csproj" />
+        <!-- Run the host with a manual queue on every OS. The Windows probe exercises the real dispatcher. -->
+        <Compile Include="../../../src/windows/AdamE.Oahu.WinUI/WinUIThreadHost.cs" Link="Host/WinUIThreadHost.cs" />
+        <Compile Include="../../../src/windows/AdamE.Oahu.WinUI/OahuObservations.cs" Link="Host/OahuObservations.cs" />
+        <Compile Include="../../../src/windows/AdamE.Oahu.WinUI/OahuHostOptions.cs" Link="Host/OahuHostOptions.cs" />
+        <Compile Include="../../../src/hosts/OahuExceptionDescription.cs" Link="Host/OahuExceptionDescription.cs" />
+        <ProjectReference Include="../../../src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj"
+                          OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+        <Compile Include="../../analyzers/AdamE.Oahu.Generated.Tests/Library.cs" Link="Library.cs" />
+        <Compile Include="../../../src/windows/AdamE.Oahu.WinUI/MountRegistry.cs" Link="Host/MountRegistry.cs" />
+        <Compile Include="../../../src/windows/AdamE.Oahu.WinUI/OahuScreenLease.cs" Link="Host/OahuScreenLease.cs" />
+    </ItemGroup>
+</Project>

@@ -1,10 +1,10 @@
 # Oahu reference app
 
-The native iOS, Android and experimental GNOME and KDE planners use one [shared C# application](Shared/Shared.csproj).
+The native iOS, Android and experimental GNOME, KDE and WinUI 3 planners use one [shared C# application](Shared/Shared.csproj).
 
 On iOS and Android, open **Projects** to create and schedule tasks and track the remaining work. In **Favorites**, open the same tasks with a separate navigation history. **Explore** has smaller examples you can try individually.
 
-[Try the native previews](#try-the-native-previews) · [Run on iOS](#run-the-example) · [Run on Android](#run-on-android) · [Run on GNOME](#run-on-gnome) · [Run on KDE](#run-on-kde) · [Test the planner without a mobile SDK](Guides/architecture.md#test-without-a-mobile-sdk)
+[Try the native previews](#try-the-native-previews) · [Run on iOS](#run-the-example) · [Run on Android](#run-on-android) · [Run on GNOME](#run-on-gnome) · [Run on KDE](#run-on-kde) · [Run on Windows](#run-on-windows) · [Test the planner without a mobile SDK](Guides/architecture.md#test-without-a-mobile-sdk)
 
 ## Start with the planner
 
@@ -82,6 +82,20 @@ Release publishes a Native AOT executable in `artifacts/qt/Planner/app`. Keep
 `OahuPlanner` and `liboahu-qt.so` together. The target machine needs compatible system
 Qt libraries including Qt Test, the Quick Controls and Kirigami QML modules, KDE's
 desktop style and a Qt platform plugin for the display.
+
+## Run on Windows
+
+On a signed-in Windows 11 desktop with the [WinUI and Native AOT tools](../../tests/windows/README.md#run-the-winui-conformance-app), run the following from the repository root.
+
+```powershell
+.\tests\windows\run-reference.ps1
+```
+
+The [runner](../../tests/windows/README.md#run-the-winui-reference-app) prints the output directory. Open `Debug\ReferenceApp.WinUI.exe` or `NativeAOT\ReferenceApp.WinUI.exe` there. Both open directly in **Studio → Agenda**. Try the steps above, then switch to **Home**, search for a task, star it and open it from **Favorites**. In the editor, change the title or minutes, select **Fail next save** and press **Save**. The draft stays open so you can choose **Retry**.
+
+The Windows sample focuses on the planner. The [window](WinUI/PlannerWindow.xaml) uses WinUI compiled bindings and passes each task key to its controls through `Tag`. Whichever list you use, the window resolves the same mounted task. The [editor](WinUI/TaskEditor.xaml.cs) listens to that task only while the dialog is open. The mobile apps also include scheduling controls, independent navigation histories and **Explore**.
+
+To follow a change through the Windows code, switch workspaces. [PlannerWindow](WinUI/PlannerWindow.xaml.cs) groups changes to selection, project and remaining time with `OahuObservations`. Search and section changes come from WinUI. Open a task and compare its title and minutes in [TaskEditor](WinUI/TaskEditor.xaml.cs). The title uses `OahuTextBox` for text and composition. The minutes still use an ordinary `NumberBox.ValueChanged` handler. See [how to adopt either helper](../../docs/getting-started-winui.md#adopt-a-helper-in-one-view) and the [measured refresh counts](../../tests/windows/README.md#compare-planner-refreshes).
 
 ## One action in two native screens
 

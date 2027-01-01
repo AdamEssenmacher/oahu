@@ -18,6 +18,14 @@ python3 tests/release/consumer.py iOS "$version" --feed "$FEED" --digest "$DIGES
 
 The script copies the files linked by each setup guide into an empty folder, writes the C# example from the guide, and restores into a fresh cache.
 
+## Windows preview
+
+The experimental WinUI host has a [separate package and desktop check](../tests/windows/README.md#qualify-a-windows-build).
+Keep it out of the five-package mobile candidate. Before a separate Windows preview, complete the iOS
+and Android release gates, check the [first-screen guide](getting-started-winui.md) from packed dependencies
+and retain native Arm64 and native x64 results from the same revision. The local Windows runners do
+not publish packages.
+
 ## Follow a setup guide with unpublished packages
 
 To try a revision that is not on NuGet.org, pack it from a checkout. Keep the version the setup guides name, `0.1.0-preview.1`, so that their commands need no change. Set `FEED` to the absolute path of an empty folder and run these commands from the repository root. The first three packages need only the .NET 11 SDK, and the [testing guide](getting-started-testing.md) needs no others. `cd -P .` moves to the checkout's physical path: packed through a symbolic link, such as `/tmp` on macOS, a package loses its dependency on `AdamE.Oahu` without a warning.

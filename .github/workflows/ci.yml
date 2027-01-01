@@ -1024,6 +1024,19 @@ jobs:
           OAHU_END_PROCESS_PROBE_NATIVE: ${{ github.workspace }}/artifacts/end-process-probe/AdamE.Oahu.EndProcessProbe${{ runner.os == 'Windows' && '.exe' || '' }}
         run: dotnet test ${{ steps.mac-tests.outputs.solution || 'Oahu.slnx' }} -c Release --no-build
 
+      - name: Run the WinUI host on a Windows App SDK dispatcher
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        run: dotnet run --project tests/windows/AdamE.Oahu.WinUI.DispatcherProbe -c Release
+
+      - name: Check the x64 WinUI dispatcher and build the packaged first screen
+        if: runner.os == 'Windows' && runner.arch == 'X64'
+        shell: powershell
+        timeout-minutes: 10
+        run: |
+          .\tests\windows\run-dispatcher.ps1 -Runtime win-x64
+          .\tests\windows\run-guide.ps1 -Runtime win-x64 -BuildOnly
+
       # It runs after the tests and whenever the build succeeded, so a failure here does not skip them, and a failed
       # Test step does not hide one here.
       - name: Check exporter registration after full trimming and NativeAOT

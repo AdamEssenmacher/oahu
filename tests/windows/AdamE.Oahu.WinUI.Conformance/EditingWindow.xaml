@@ -1,0 +1,57 @@
+<Window
+    x:Class="AdamE.Oahu.WinUI.Conformance.EditingWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:AdamE.Oahu.WinUI.Conformance">
+    <Grid Padding="24" RowSpacing="16" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <Grid>
+            <TextBlock Text="Text editing" Style="{ThemeResource TitleTextBlockStyle}" />
+            <ComboBox x:Name="Policy" HorizontalAlignment="Right" MinWidth="160"
+                      AutomationProperties.Name="Edit policy" SelectedIndex="0" SelectionChanged="ChangePolicy">
+                <ComboBoxItem Content="Accept" />
+                <ComboBoxItem Content="Uppercase" />
+                <ComboBoxItem Content="Refuse" />
+                <ComboBoxItem Content="Letters only" />
+            </ComboBox>
+        </Grid>
+        <TextBox x:Name="TitleBox" Grid.Row="1" Header="Title" PlaceholderText="Try typing a title"
+                 IsSpellCheckEnabled="False" IsTextPredictionEnabled="False" />
+        <Grid Grid.Row="2" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Button Content="Replace from model" Click="{x:Bind Model.ReplaceTitle}" />
+            <TextBlock x:Name="Status" Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+        </Grid>
+        <Grid Grid.Row="3">
+            <TextBlock Text="Drafts" Style="{ThemeResource SubtitleTextBlockStyle}" VerticalAlignment="Center" />
+            <Button Content="Move first to end" HorizontalAlignment="Right" Click="MoveFirst" />
+        </Grid>
+        <ScrollViewer x:Name="Scroll" Grid.Row="4" HorizontalScrollMode="Disabled">
+            <ItemsRepeater x:Name="Drafts" ItemsSource="{x:Bind Rows}" VerticalCacheLength="0"
+                           ElementPrepared="PrepareRow" ElementClearing="ClearRow">
+                <ItemsRepeater.ItemTemplate>
+                    <DataTemplate x:DataType="local:Draft">
+                        <Grid Padding="0,4,16,4" ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="76" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{x:Bind Key}" VerticalAlignment="Center" />
+                            <TextBox x:Name="DraftTitle" Grid.Column="1" AutomationProperties.Name="{x:Bind Key}"
+                                     IsSpellCheckEnabled="False" IsTextPredictionEnabled="False" />
+                        </Grid>
+                    </DataTemplate>
+                </ItemsRepeater.ItemTemplate>
+            </ItemsRepeater>
+        </ScrollViewer>
+    </Grid>
+</Window>

@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net11.0-windows10.0.26100.0</TargetFramework>
+        <OutputType>WinExe</OutputType>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+        <Nullable>enable</Nullable>
+        <UseWinUI>true</UseWinUI>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <RuntimeIdentifier>$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
+        <WindowsPackageType>None</WindowsPackageType>
+        <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+        <SelfContained>true</SelfContained>
+        <PublishAot Condition="'$(Configuration)' == 'Release'">true</PublishAot>
+        <CsWinRTAotOptimizerEnabled Condition="'$(PublishAot)' == 'true'">true</CsWinRTAotOptimizerEnabled>
+        <OahuVersion Condition="'$(OahuVersion)' == ''">0.0.0-local</OahuVersion>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="AdamE.Oahu.WinUI" Version="$(OahuVersion)" />
+        <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.0" />
+        <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.9457" />
+    </ItemGroup>
+
+    <!-- Windows App SDK 2.7 can omit the compiled XAML and resource index from an unpackaged publish. -->
+    <Target Name="PublishXamlResources" AfterTargets="ComputeFilesToPublish" Condition="'$(PublishAot)' == 'true'">
+        <ItemGroup>
+            <_XamlResource Include="$(TargetDir)App.xbf;$(TargetDir)MainWindow.xbf;$(TargetDir)FirstWinUI.pri" />
+            <ResolvedFileToPublish Include="@(_XamlResource)" Exclude="@(ResolvedFileToPublish)">
+                <RelativePath>%(_XamlResource.Filename)%(_XamlResource.Extension)</RelativePath>
+                <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+            </ResolvedFileToPublish>
+        </ItemGroup>
+    </Target>
+</Project>

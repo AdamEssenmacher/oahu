@@ -1,0 +1,28 @@
+<Window
+    x:Class="AdamE.Oahu.WinUI.Conformance.LibraryWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid Padding="28" RowSpacing="16" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <TextBlock Text="Library" Style="{ThemeResource TitleTextBlockStyle}" />
+        <StackPanel Grid.Row="1" Spacing="8" Orientation="Horizontal">
+            <Button Content="Emma" Click="OpenBook" />
+            <Button Content="Persuasion" Click="OpenBook" />
+            <Button Content="Sanditon" Click="OpenBook" />
+        </StackPanel>
+        <Border Grid.Row="2" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8">
+            <ContentControl x:Name="Page" HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Border>
+        <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8">
+            <Button x:Name="BackButton" Content="Back" Click="Back" IsEnabled="{x:Bind HasBooks}" />
+            <Button Content="Back to library" Click="ReturnToLibrary" IsEnabled="{x:Bind HasBooks}" />
+            <TextBlock Text="{x:Bind Depth}" VerticalAlignment="Center" Margin="8,0,0,0" />
+        </StackPanel>
+    </Grid>
+</Window>

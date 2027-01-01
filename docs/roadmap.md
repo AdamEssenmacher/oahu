@@ -278,6 +278,64 @@ landed on `kde`. Milestones 19–40 cover macOS, Blazor and Windows on their own
   Keep Qt 6.8 as the minimum series. The oldest [tested version](getting-started-qt.md#tested-configurations)
   is 6.8.2. The existing mobile release feed is unchanged.
 
+## Windows
+
+These milestones add a WinUI 3 host for .NET 11 desktop apps. As in Blazor, a screen reads the C# contract directly. It reads `Current` and `Items`, proposes edits with `Edit` and calls methods on the view model. No generated Windows model, exporter or wire format sits between them. The app owns its windows, XAML and navigation. Its shared view models need no Windows references or XAML change notifications.
+
+The work lands on the `windows` branch, which follows `main`. Until it merges, a checked box here means the work is merged to `windows`. Milestones 19–24 cover macOS and 25–29 cover Blazor on their respective branches.
+
+- [x] **30. WinUI loop host.** Start `AdamE.Oahu.WinUI` with `OahuScreens.Initialize` and options for failures, faults and tracing. Run the [loop](loop.md#for-hosts) on the UI thread with `DispatcherQueue`. Test ordered posts from that thread and from workers, deferred delivery, resumption on the UI thread after `await` and refusal of work at shutdown. An ordinary C# call that throws leaves the exception with its caller. A loop fault must end the process even if the dispatcher has stopped.
+
+  The [host](../src/windows/AdamE.Oahu.WinUI) builds in the solution. The [portable tests and Windows dispatcher probe](../tests/windows/README.md) exercise the loop without a window. The probe passed in Debug and Release on Windows 11 Arm64 in UTM. Milestone 31 adds a XAML window and checks the published app.
+
+- [x] **31. WinUI conformance app.** Show the [shared counter](../samples/ReferenceApp/Shared/Examples/Counter.cs) in an unpackaged app with a direct subscription. Run it on the interactive desktop of the Windows 11 Arm64 VM in UTM, in Debug and from a clean Native AOT publish. Check that the window loads its XAML resources. On the first click, `Count.Current` goes from 41 to 42 immediately and the observer updates the label after the handler returns. Closing the window stops observation. Exercise a fault in a separate process. Give the Windows test script a timeout and a recorded result so it can run in continuous integration as well as in UTM.
+
+  The [counter app](../tests/windows/AdamE.Oahu.WinUI.Conformance) passed the [Windows conformance checks](../tests/windows/README.md#run-the-winui-conformance-app) in Debug and from a clean Native AOT publish on Windows 11 Arm64 in UTM. In both builds, only the remaining window received the next count after the first closed. The separate fault process reported the expected exception and terminated.
+
+- [x] **32. Observing a view model.** Use the counter and a list to find what WinUI can do with ordinary bindings and where a helper saves repeated subscription code. Observe states and editables, apply keyed changes to a list without losing selection on a move, and handle each event once. Give a view a cancellation token for async calls. Unsubscribe before cleanup. Test replacing a model, unloading and reloading a control, and closing one of two windows on the same UI thread.
+
+  The [counter and history view](../tests/windows/AdamE.Oahu.WinUI.Conformance/CounterView.xaml) passed in Debug and from a clean Native AOT publish on Windows 11 Arm64 in UTM. [Compiled bindings](../tests/windows/README.md#what-ordinary-winui-bindings-cover) read the values and render the rows. The view owns the subscriptions, restores selection by key and cancels pending work after unsubscribing. Keep those decisions local until another screen shows which parts repeat.
+
+- [x] **33. Child screens.** Support `OahuScreens.Mount`, including the factory that receives an `OahuScope`. Resolve an ID by its contract and let the app choose the view. When a mount closes, new lookups must fail and the scope must live until the last outgoing view has unsubscribed. Check mismatched contracts, tracing, the list of open screens and cleanup on window close with the shared [stack of child screens](child-screens.md).
+
+  The [WinUI library](../tests/windows/AdamE.Oahu.WinUI.Conformance/LibraryWindow.xaml.cs) uses the same [stack](../tests/analyzers/AdamE.Oahu.Generated.Tests/Library.cs) as the documentation tests. The [two-window check](../tests/windows/README.md#child-screens) passed in Debug and from a Native AOT publish on Windows 11 Arm64 in UTM. Both popped IDs stopped resolving immediately. The last book view unsubscribed before its scope closed.
+
+- [x] **34. Text editing.** Type into a WinUI `TextBox` and a field in a recycled list row. Read `Current` when `Edit` returns, since a refused edit can leave the value unchanged and send no notification. Check accepted, transformed and refused input, caret and selection, input method composition and an external update. A correction must neither submit a second edit nor reach a different row after a move.
+
+  The [WinUI editor](../tests/windows/README.md#text-editing) passed in Debug and from a clean Native AOT publish on Windows 11 Arm64 in UTM. It uses the reference app's [editing model](../samples/ReferenceApp/Shared/Examples/Editing.cs) unchanged. The [check](../tests/windows/AdamE.Oahu.WinUI.Conformance/EditingCheck.cs) drives Windows Text Services through a composition and verifies that an edit stays with its draft when WinUI reuses a text box and the draft moves.
+
+- [x] **35. Windows reference app.** Add a WinUI frontend to the [reference app](../samples/ReferenceApp/README.md) using its existing contracts and shared project unchanged. On a fresh planner, complete **Check the proof** in Agenda. Verify that the row moves below the open tasks and the remaining work falls from 180 to 120 minutes. Wait for **Changes saved**, restart and check the total again. Open and close a mounted task editor and check that the view's subscriptions end.
+
+  The [WinUI planner](../samples/ReferenceApp/README.md#run-on-windows) passed the [two-process check](../tests/windows/README.md#run-the-winui-reference-app) in Debug and from a clean Native AOT publish on Windows 11 Arm64 in UTM. Both reopened at 120 minutes. The dialog used the existing task mount and stopped receiving edits after it closed. Ordinary WinUI bindings and events also covered search, favorites and retrying a failed draft save. The contracts and shared app are unchanged.
+
+- [x] **36. Package, guide and release checks.** Pack `AdamE.Oahu.WinUI`. Build a first-screen guide app from the packed packages outside the checkout. Run the Windows checks on both Arm64 and x64 in Debug and from a Native AOT publish with warnings as errors. Document the tested Windows, Windows App SDK and build tools versions, the host lifetime and diagnostics. Keep support experimental until both architectures pass and the guide and package are checked. Publish in a separate preview after the iOS and Android release gates.
+
+  The [first-screen guide](getting-started-winui.md) uses a local WinUI package with a transitive core dependency. The [Windows checks](../tests/windows/README.md#qualify-a-windows-build) cover the dispatcher, the standalone counter, conformance and the reference planner. Windows 11 Arm64 in UTM ran the Arm64 builds natively and the x64 builds under Windows emulation in Debug and Native AOT. The same suite [passed on native x64 Windows Server 2025](https://github.com/AdamEssenmacher/oahu/actions/runs/52333823463) in an interactive GitHub Actions session, including the UI Automation and text composition checks. The package remains experimental pending the [separate Windows preview](release.md#windows-preview).
+
+### Optional WinUI helpers
+
+Keep ordinary compiled bindings, direct C# calls and the existing contracts. Keep the first screen
+and conformance counter as examples that work without helpers. Run each change through the
+[Windows checks](../tests/windows/README.md#qualify-a-windows-build) in Debug and published Native AOT
+on both native Arm64 and native x64.
+
+- [x] **37. Observation and view lifetime.** Give one view attachment its own subscriptions with
+  [OahuObservations](../tests/windows/README.md#group-observations-for-a-view). Refresh once on
+  attachment and once after related changes in a host turn. Deliver each event separately. Check
+  disposal during delivery, replacement, setup failures and independent views. Use the helper in the
+  planner and task editor, and skip the row join when only the storage label changes.
+- [x] **38. Text editing.** Share [OahuTextBox](../tests/windows/README.md#text-editing)
+  between the conformance fields and the planner title. Attach a WinUI text box to an
+  `IOahuEditable<string>` and expose composition status so the dialog can decide when to enable Save.
+  Check refusal, transformation, selection, external changes during composition and recycled controls.
+- [x] **39. Keyed list presentation.** [Compare a direct adapter](../tests/windows/README.md#keyed-list-presentation)
+  with history, recycled draft editors and the planner. Keep the adapter in conformance tests.
+  Only history consumes one list directly. The planner owns its joins, order, filtering and refresh timing.
+- [x] **40. Reference app and guide review.** [Compare planner refreshes](../tests/windows/README.md#compare-planner-refreshes)
+  with the direct subscriptions from milestone 36. Check the row join through save and editor
+  cleanup in both directions. Keep the counter on ordinary bindings and show how to
+  [adopt a helper in one view](getting-started-winui.md#adopt-a-helper-in-one-view).
+
 ## Building and diagnosing an app's screens
 
 These need no new platform. Each starts in C# and covers iOS and Android together.
