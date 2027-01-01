@@ -74,7 +74,7 @@ The Kotlin package of the screens is the app's application ID as it is in Debug.
 - **Central package versions.** If the app uses a `Directory.Packages.props`, the references are written without a version and the missing versions are added to that file.
 - **An `OahuVersion` property.** If the app sets one, the package references use `$(OahuVersion)`. With central package versions the references have no version to write it in, and the versions added to `Directory.Packages.props` are written out.
 - **A native module you already have.** If the project declares an `OahuSwiftPackage` or an `OahuGradleModule`, the tool keeps it and writes no starter.
-- **A project for both platforms.** If the project has several target frameworks, the item group gets a condition that limits it to the platform you named. Run `init` once for each platform. With `--framework`, the tool reads that target framework alone and the condition names it. Use it when two frameworks are for the same platform, or when MSBuild cannot evaluate one of the others on your machine.
+- **A project for both platforms.** If the project has several target frameworks, the item group gets a condition that limits it to the platform you named. Run `init` once for each platform. If another of the project's frameworks is for the same platform, the condition names the one target framework instead, so that the other does not get the group. With `--framework`, the tool reads that target framework alone and the condition names it. Use it when two frameworks are for the same platform, or when MSBuild cannot evaluate one of the others on your machine.
 
 The tool does not restore or build, and it does not change your startup code or your NuGet sources.
 
@@ -88,7 +88,7 @@ The tool plans the whole change first. If anything below is in the way, it write
 
 - **A .NET version that is too old.** The Oahu packages are built for .NET 11, so an app that targets `net10.0-ios` cannot restore them. Move the app to .NET 11 or later first.
 - **A deployment target that is too old.** Oahu needs iOS 17.0 or Android 9 (API 28). The tool names the setting to change, `SupportedOSPlatformVersion`, and leaves the decision to you. A new `dotnet new ios` app starts at iOS 15.0 and a new `dotnet new android` app at API 24, so expect this on a stock app.
-- **Another Oahu version.** If the app's `OahuVersion`, a reference to any Oahu package or a central version of one names a version other than the tool's, use the tool of that version or move the app first. That includes `AdamE.Oahu` itself, which the platform package brings in.
+- **Another Oahu version.** If the app's `OahuVersion`, a reference to any Oahu package or a central version of one names a version other than the tool's, use the tool of that version or move the app first. A package referenced twice, or given two central versions, is checked for each. That includes `AdamE.Oahu` itself, which the platform package brings in.
 - **A file of yours where a starter file or one of its folders goes.** Declare your own native module in the project, as the message shows, and run `init` again.
 - **A Gradle module declared without its Kotlin package.** Add `Package` to the `OahuGradleModule` item.
 - **A project file it cannot edit safely.** The tool writes in front of the closing `</Project>` tag. A file that is not UTF-8, or that has no such tag or more than one, is left alone. Add the item group above by hand. A file that is read-only or a symbolic link is left alone too.

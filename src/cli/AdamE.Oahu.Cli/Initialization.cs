@@ -191,13 +191,16 @@ internal sealed partial class Initialization
             items.Add(_module);
         if (items.Count > 0)
         {
-            // In a project of several target frameworks the group must reach only what was read. With --framework
-            // that is the one framework, and the others were not read. Without it every framework was read and the
-            // platform has this one alone, which the group names by its platform so that a move to a later .NET
-            // keeps the group.
+            // In a project of several target frameworks the group must reach the one that was read and checked, and
+            // no other. It names the platform, so that a move to a later .NET keeps the group, only when that is the
+            // same thing: every framework was read, no other one is for the platform, whether an app's or a
+            // library's, and the framework's own name gives the platform, which is all the condition can read.
+            // Otherwise it names the framework.
+            var platformIsThisOne = _arguments["--framework"] is null && !_host.SharesPlatform &&
+                Regex.IsMatch(_host.Framework, $@"\Anet\d+\.\d+-{_host.Platform}[\d.]*\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
             Edit(_host.Project, items, !_host.MultiTargeted ? null
-                : _arguments["--framework"] is not null ? $"'$(TargetFramework)' == '{_host.Framework}'"
-                : $"$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == '{_host.Platform}'");
+                : platformIsThisOne ? $"$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == '{_host.Platform}'"
+                : $"'$(TargetFramework)' == '{_host.Framework}'");
         }
 
         if (_changes.Count == 0)
@@ -225,18 +228,19 @@ internal sealed partial class Initialization
             throw OtherVersion($"Its OahuVersion is {version}");
 
         // Every Oahu package is released at one version and the platform package brings in the core one, so a
-        // reference of the app's own to any of them at another version is a second Oahu version in the app.
-        foreach (var (id, asked) in _host.Packages.Where(package => IsOahu(package.Key)).OrderBy(package => package.Key, StringComparer.OrdinalIgnoreCase))
+        // reference of the app's own to any of them at another version is a second Oahu version in the app. A package
+        // referenced twice is checked for each reference, whichever of them a restore would take.
+        foreach (var package in _host.Packages.Where(package => IsOahu(package.Key)).OrderBy(package => package.Key, StringComparer.OrdinalIgnoreCase))
         {
             // With central versions, a reference whose version is not there yet gets it with the others.
-            if (!Same(asked, Program.Version) && !(_host.CentralVersions && asked.Length == 0))
-                throw OtherVersion($"It references {id} {(asked.Length > 0 ? asked : "with no version")}");
+            if (package.FirstOrDefault(asked => !Same(asked, Program.Version) && !(_host.CentralVersions && asked.Length == 0)) is { } other)
+                throw OtherVersion($"It references {package.Key} {(other.Length > 0 ? other : "with no version")}");
         }
 
-        foreach (var (id, pin) in _host.Pins.Where(central => _host.CentralVersions && IsOahu(central.Key)).OrderBy(central => central.Key, StringComparer.OrdinalIgnoreCase))
+        foreach (var central in _host.Pins.Where(central => _host.CentralVersions && IsOahu(central.Key)).OrderBy(central => central.Key, StringComparer.OrdinalIgnoreCase))
         {
-            if (!Same(pin, Program.Version))
-                throw OtherVersion($"Its central version of {id} is {pin}");
+            if (central.FirstOrDefault(pin => !Same(pin, Program.Version)) is { } pin)
+                throw OtherVersion($"Its central version of {central.Key} is {pin}");
         }
 
         var (floor, needed, value) = Ios ? (17, "iOS 17.0", "17.0") : (28, "Android 9 (API 28)", "28");
@@ -271,10 +275,12 @@ internal sealed partial class Initialization
     {
         if (path is null)
             return;
-        if (_host.References.FirstOrDefault(reference => reference.Path.Equals(path, StringComparison.OrdinalIgnoreCase)) is { } existing)
+        Reference[] existing = [.. _host.References.Where(reference => reference.Path.Equals(path, StringComparison.OrdinalIgnoreCase))];
+        if (existing.Length > 0)
         {
-            // A preview project runs at build time only: the app must not load its assembly.
-            if (existing.Preview != preview || existing.ReferencesAssembly == preview)
+            // A preview project runs at build time only: the app must not load its assembly. A project referenced
+            // twice has to be of the right kind in each reference.
+            if (existing.Any(reference => reference.Preview != preview || reference.ReferencesAssembly == preview))
             {
                 throw Conflict($"The app already references {path}, but not as {(preview ? "the preview project" : "an ordinary project")}. " +
                     (preview ? "Give the reference OahuPreview=\"true\" and ReferenceOutputAssembly=\"false\"" : "Remove OahuPreview and ReferenceOutputAssembly from the reference") + ", then run init again.");
@@ -295,8 +301,8 @@ internal sealed partial class Initialization
     // checked too.
     private void Package(string id, string version, bool oahu)
     {
-        var referenced = _host.Packages.TryGetValue(id, out var asked);
-        if (_host.CentralVersions && !_host.Pins.ContainsKey(id) && (!referenced || asked!.Length == 0))
+        var referenced = _host.Packages.Contains(id);
+        if (_host.CentralVersions && !_host.Pins.Contains(id) && (!referenced || _host.Packages[id].Any(asked => asked.Length == 0)))
             _pins.Add(new XElement("PackageVersion", new XAttribute("Include", id), new XAttribute("Version", version)));
         if (referenced)
             return;

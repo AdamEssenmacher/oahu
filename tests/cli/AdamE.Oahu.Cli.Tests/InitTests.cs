@@ -178,6 +178,71 @@ public sealed class InitTests
         Assert.Equal(before, app.Snapshot());
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_package_referenced_twice_is_refused_when_either_reference_is_of_another_version(bool otherFirst)
+    {
+        using var app = new Workspace();
+        var other = """<PackageReference Include="AdamE.Oahu.Build" Version="9.9.9" />""";
+        var tools = $"""<PackageReference Include="adame.oahu.build" Version="{V}" />""";
+        app.Ios(items: $"<ItemGroup>{(otherFirst ? other + tools : tools + other)}</ItemGroup>");
+        var before = app.Snapshot();
+
+        var run = app.Tool(1, Ios(app, "--dry-run"));
+
+        Assert.Equal([OahuVersion], run.Codes);
+        Assert.StartsWith("It references AdamE.Oahu.Build 9.9.9", run.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(before, app.Snapshot());
+    }
+
+    [Theory]
+    [InlineData(true, "")]
+    [InlineData(false, "")]
+    [InlineData(true, """<PackageReference Include="AdamE.Oahu.Build" />""")]
+    [InlineData(false, """<PackageReference Include="AdamE.Oahu.Build" />""")]
+    public void A_package_with_two_central_versions_is_refused_when_either_is_another_version(bool otherFirst, string reference)
+    {
+        using var app = new Workspace();
+        app.Ios(items: $"<ItemGroup>{reference}</ItemGroup>");
+        var other = """<PackageVersion Include="AdamE.Oahu.Build" Version="9.9.9" />""";
+        var tools = $"""<PackageVersion Include="AdamE.Oahu.Build" Version="{V}" />""";
+        app.Write("Directory.Packages.props", $"""
+            <Project>
+                <PropertyGroup>
+                    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+                </PropertyGroup>
+                <ItemGroup>
+                    {(otherFirst ? other + tools : tools + other)}
+                </ItemGroup>
+            </Project>
+            """);
+        var before = app.Snapshot();
+
+        var run = app.Tool(1, Ios(app, "--dry-run"));
+
+        Assert.Equal([OahuVersion], run.Codes);
+        Assert.StartsWith(reference.Length > 0 ? "It references AdamE.Oahu.Build 9.9.9" : "Its central version of AdamE.Oahu.Build is 9.9.9", run.Message);
+        Assert.Equal(before, app.Snapshot());
+    }
+
+    [Fact]
+    public void A_reference_with_no_version_does_not_take_a_central_version_the_app_does_not_use()
+    {
+        using var app = new Workspace();
+        app.Ios(items: $"""
+            <ItemGroup>
+                <PackageReference Include="AdamE.Oahu.Build" />
+                <PackageVersion Include="AdamE.Oahu.Build" Version="{V}" />
+            </ItemGroup>
+            """);
+
+        var run = app.Tool(1, Ios(app, "--dry-run"));
+
+        Assert.Equal([OahuVersion], run.Codes);
+        Assert.StartsWith("It references AdamE.Oahu.Build with no version", run.Message);
+    }
+
     [Fact]
     public void A_package_whose_name_only_begins_as_Oahus_do_is_the_apps_own_business()
     {
@@ -360,6 +425,25 @@ public sealed class InitTests
     {
         using var app = new Workspace();
         app.Ios(items: """<ItemGroup><ProjectReference Include="../Shop.Previews/Shop.Previews.csproj" /></ItemGroup>""");
+        app.Library("Shop.Previews");
+        var before = app.Snapshot();
+
+        var run = app.Tool(1, Ios(app));
+
+        Assert.Equal([Conflict], run.Codes);
+        Assert.Contains("not as the preview project", run.Message);
+        Assert.Equal(before, app.Snapshot());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_project_referenced_twice_is_refused_when_either_reference_is_of_the_wrong_kind(bool wrongFirst)
+    {
+        using var app = new Workspace();
+        var wrong = """<ProjectReference Include="../Shop.Previews/Shop.Previews.csproj" />""";
+        var right = """<ProjectReference Include="../Shop.Previews/Shop.Previews.csproj" OahuPreview="true" ReferenceOutputAssembly="false" />""";
+        app.Ios(items: $"<ItemGroup>{(wrongFirst ? wrong + right : right + wrong)}</ItemGroup>");
         app.Library("Shop.Previews");
         var before = app.Snapshot();
 
@@ -599,6 +683,61 @@ public sealed class InitTests
         Assert.Equal(["Screens"], app.Items(project, "net11.0-ios", "OahuSwiftPackage"));
         Assert.Empty(app.Items(project, "net10.0-ios", "OahuSwiftPackage"));
         Assert.Empty(app.Changes(app.Tool(0, [.. init, "--framework", "net11.0-ios"])));
+    }
+
+    [Fact]
+    public void An_app_beside_a_library_for_the_same_platform_gets_a_group_the_library_does_not_read()
+    {
+        using var app = new Workspace();
+        var project = app.Write("Shop/Shop.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFrameworks>net11.0-ios;net10.0-ios</TargetFrameworks>
+                <SupportedOSPlatformVersion>17.0</SupportedOSPlatformVersion>
+              </PropertyGroup>
+              <PropertyGroup Condition="'$(TargetFramework)' == 'net11.0-ios'">
+                <OutputType>Exe</OutputType>
+              </PropertyGroup>
+            </Project>
+            """);
+        string[] init = ["init", "--platform", "ios", "--project", project];
+
+        // The app is the only one, so no framework has to be named. The library's framework is one init would
+        // refuse, and the group must not reach it.
+        app.Tool(0, init);
+
+        Assert.Contains("""  <ItemGroup Condition="'$(TargetFramework)' == 'net11.0-ios'">""", File.ReadAllText(project));
+        Assert.Equal(["Screens"], app.Items(project, "net11.0-ios", "OahuSwiftPackage"));
+        Assert.Empty(app.Items(project, "net10.0-ios", "OahuSwiftPackage"));
+        Assert.DoesNotContain(app.Items(project, "net10.0-ios", "PackageReference"), id => id.StartsWith("AdamE."));
+        Assert.Empty(app.Changes(app.Tool(0, init)));
+    }
+
+    [Fact]
+    public void A_framework_whose_name_does_not_give_the_platform_is_named_itself()
+    {
+        using var app = new Workspace();
+        var project = app.Write("Shop/Shop.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFrameworks>net11.0;net10.0</TargetFrameworks>
+                <SupportedOSPlatformVersion>17.0</SupportedOSPlatformVersion>
+              </PropertyGroup>
+              <PropertyGroup Condition="'$(TargetFramework)' == 'net11.0'">
+                <TargetPlatformIdentifier>iOS</TargetPlatformIdentifier>
+                <OutputType>Exe</OutputType>
+              </PropertyGroup>
+            </Project>
+            """);
+        string[] init = ["init", "--platform", "ios", "--project", project];
+
+        app.Tool(0, init);
+
+        // A condition on the platform reads the framework's name, which here has none: it would reach nothing.
+        Assert.Contains("""  <ItemGroup Condition="'$(TargetFramework)' == 'net11.0'">""", File.ReadAllText(project));
+        Assert.Equal(["Screens"], app.Items(project, "net11.0", "OahuSwiftPackage"));
+        Assert.Empty(app.Items(project, "net10.0", "OahuSwiftPackage"));
+        Assert.Empty(app.Changes(app.Tool(0, init)));
     }
 
     [Fact]

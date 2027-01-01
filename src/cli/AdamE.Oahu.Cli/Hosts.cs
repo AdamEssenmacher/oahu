@@ -36,13 +36,22 @@ internal sealed record NativeModule(string Path, string? Package);
 /// <param name="CentralFile">The <c>Directory.Packages.props</c> MSBuild found for the app, or null when it found none.</param>
 /// <param name="References">The projects the app references.</param>
 /// <param name="Modules">The native modules the app declares.</param>
-/// <param name="Packages">Each package the app references itself, with the version it asks for, empty if it gives none.</param>
-/// <param name="Pins">Each package with a central version, with that version.</param>
+/// <param name="Packages">
+/// Each package the app references itself, with the version every reference to it asks for, empty for one that gives
+/// none. A project can reference a package more than once, and each reference is kept.
+/// </param>
+/// <param name="Pins">Each package with a central version, with every version the project gives it.</param>
 internal sealed record Host(string Project, string Framework, string? NetVersion, string Platform, bool MultiTargeted,
     bool Application, string? MinimumVersion, string? OahuVersion, string? ApplicationId, bool Generates, bool CentralVersions,
     string? CentralFile,
-    Reference[] References, NativeModule[] Modules, Dictionary<string, string> Packages, Dictionary<string, string> Pins)
+    Reference[] References, NativeModule[] Modules, ILookup<string, string> Packages, ILookup<string, string> Pins)
 {
+    /// <summary>
+    /// Whether another target framework of the project, an app's or a library's, is for the same platform. It is
+    /// known only when every target framework was read, which is when no one was named.
+    /// </summary>
+    public bool SharesPlatform { get; init; }
+
     /// <summary>The folder of the project file.</summary>
     public string Folder => Path.GetDirectoryName(Project)!;
 
@@ -84,11 +93,12 @@ internal static class Hosts
                 string[] own = frameworks.Length > 0 ? frameworks : [Property(outer, "TargetFramework") ?? ""];
                 if (chosen is not null && !projects.FromSolution && !own.Contains(chosen, StringComparer.OrdinalIgnoreCase))
                     throw new UsageException($"{file} has no target framework {chosen}. It has {string.Join(", ", own)}.");
-                Host?[] read = frameworks.Length == 0
+                Host?[] all = frameworks.Length == 0
                     ? [Read(file, outer, multiTargeted: false)]
                     : [.. frameworks.Where(framework => chosen is null || framework.Equals(chosen, StringComparison.OrdinalIgnoreCase))
                         .Select(framework => Read(file, Evaluate(file, framework, hint: chosen is null && frameworks.Length > 1), frameworks.Length > 1))];
-                hosts.AddRange(read.OfType<Host>().Where(Selected));
+                Host[] read = [.. all.OfType<Host>()];
+                hosts.AddRange(read.Select(host => host with { SharesPlatform = read.Count(other => other.Platform == host.Platform) > 1 }).Where(Selected));
             }
             catch (InvalidDataException e)
             {
@@ -151,18 +161,22 @@ internal static class Hosts
 
         static bool Is(string value, string expected) => value.Equals(expected, StringComparison.OrdinalIgnoreCase);
 
-        var pins = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var item in Items("PackageVersion"))
-            pins[Metadata(item, "Identity")] = Metadata(item, "Version");
+        // A project can give a package more than one reference or central version, and MSBuild keeps each. So does
+        // this: which of them a restore takes is not for init to guess.
+        var central = Is(Value("ManagePackageVersionsCentrally") ?? "", "true");
+        var pins = Items("PackageVersion").ToLookup(item => Metadata(item, "Identity"), item => Metadata(item, "Version"), StringComparer.OrdinalIgnoreCase);
 
-        // The version a reference asks for is its own, or with central versions its override or the central one.
-        var packages = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var item in Items("PackageReference").Where(item => !Is(Metadata(item, "IsImplicitlyDefined"), "true")))
-        {
-            var id = Metadata(item, "Identity");
-            var own = Metadata(item, "VersionOverride") is { Length: > 0 } over ? over : Metadata(item, "Version");
-            packages[id] = own.Length > 0 ? own : pins.GetValueOrDefault(id, "");
-        }
+        // The version a reference asks for is its own or its override. With central versions, one that gives neither
+        // asks for the central one, or for each of them when the package has several.
+        var packages = Items("PackageReference").Where(item => !Is(Metadata(item, "IsImplicitlyDefined"), "true"))
+            .SelectMany(item =>
+            {
+                var id = Metadata(item, "Identity");
+                var own = Metadata(item, "VersionOverride") is { Length: > 0 } over ? over : Metadata(item, "Version");
+                string[] asked = own.Length > 0 || !central || !pins.Contains(id) ? [own] : [.. pins[id]];
+                return asked.Select(version => (id, version));
+            })
+            .ToLookup(reference => reference.id, reference => reference.version, StringComparer.OrdinalIgnoreCase);
 
         var ios = platform == "ios";
         var output = Value("OutputType") ?? "";
@@ -172,7 +186,7 @@ internal static class Hosts
             Is(output, "Exe") || Is(output, "WinExe") || Is(Value("AndroidApplication") ?? "", "true"),
             Value("SupportedOSPlatformVersion"), Value("OahuVersion"), Value("ApplicationId"),
             !Is(Value(ios ? "OahuSwift" : "OahuKotlin") ?? "", "false"),
-            Is(Value("ManagePackageVersionsCentrally") ?? "", "true"), Value("DirectoryPackagesPropsPath"),
+            central, Value("DirectoryPackagesPropsPath"),
             [.. Items("ProjectReference").Select(item => new Reference(Metadata(item, "FullPath"), Is(Metadata(item, "OahuPreview"), "true"), !Is(Metadata(item, "ReferenceOutputAssembly"), "false")))],
             [.. Items(ios ? "OahuSwiftPackage" : "OahuGradleModule").Select(item => new NativeModule(Path.TrimEndingDirectorySeparator(Metadata(item, "FullPath")), ios ? null : Metadata(item, "Package")))],
             packages, pins);
