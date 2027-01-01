@@ -108,9 +108,23 @@ sync_sources() {
     sync_folder "$ios/Contracts" "$contracts"
 }
 
+# The app of a build that succeeded, until embedded has checked it. The next build fails while there is one, and so does
+# the end of the script, so that a check follows each build that succeeds, as the header says.
+unchecked=
+require_checked() {
+    [[ -z $unchecked ]] || fail "$unchecked was built, and what it embeds was not checked."
+}
+
+# Builds the first app, or the one that -p:AppBundleDir names.
 build() {
+    local argument
+    require_checked
     (cd "$copy" && dotnet build "$app" -c Release -r "$identifier" "-p:OahuSwiftRuntimeFolder=$runtime" \
-        "-p:OahuRepository=$repository/" -v:n "$@") > "$log" 2>&1
+        "-p:OahuRepository=$repository/" -v:n "$@") > "$log" 2>&1 || return
+    unchecked=$bundle
+    for argument; do
+        [[ $argument != -p:AppBundleDir=* ]] || unchecked=${argument#-p:AppBundleDir=}
+    done
 }
 
 # Checks what the app at $1, or the first app, embeds and links, and its signature.
@@ -136,6 +150,7 @@ embedded() {
         [[ $links == *"@rpath/$module.framework/Versions/A/$module "* ]] || fail "$holder does not link $module."
     done
     codesign --verify --deep --strict "$holder" >&2 || fail "codesign refuses $holder."
+    [[ $unchecked != "$holder" ]] || unchecked=
 }
 
 # Checks that the first app holds the package's resource bundle once, in the resource folder of the package's
@@ -270,11 +285,12 @@ log=$copy/logs/resource-removed-other.log
 other=$copy/other/SwiftPackageApp.app
 build "-p:AppBundleDir=$other" || fail 'The build to another app after a resource was removed failed.'
 skipped _OahuArchiveSwiftPackage || fail 'The build after the failed one archived the Swift package again.'
+embedded "$other"
 log=$copy/logs/resource-removed.log
 build || fail 'The build after a resource was removed failed.'
 skipped _OahuArchiveSwiftPackage || fail 'The build after the one to another app archived the Swift package again.'
+embedded
 for holder in "$other" "$bundle"; do
-    embedded "$holder"
     folder=$holder/Contents/Frameworks/Screens.framework/$in_framework
     [[ -f $folder/Assets.car && ! -e $folder/note.txt ]] ||
         fail "After note.txt was removed, $folder still holds it, or is not the package's bundle."
@@ -350,4 +366,5 @@ build || fail 'The last build failed.'
 [[ $(sdk_version) != 14.9 ]] || fail "The app's OahuRuntime is still the one step 5 changed."
 embedded
 resources "$note_text"
+require_checked
 echo "check-build.sh: every step passed. The app is $bundle."
