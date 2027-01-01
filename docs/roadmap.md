@@ -107,6 +107,87 @@ The work lands on the `macos` branch, which follows `main`. Until that branch me
 
 App extensions on macOS, notarization and Mac Catalyst are not part of these milestones.
 
+## GNOME on Linux
+
+The `gnome` branch follows `main` independently of `kde`. A check in this section means
+the work has landed on `gnome`. Milestones 19–47 cover macOS, Blazor, Windows and KDE
+on their own branches.
+
+The experimental `AdamE.Oahu.Gtk` host runs the [Oahu loop](loop.md#for-hosts) on GLib.
+Oahu generates typed GObject models in Vala. The [starter](getting-started-gtk.md)
+uses plain GTK 4. The GNOME planner adds libadwaita.
+The model runtime uses GLib, GObject and GIO. GTK text bindings are optional.
+
+- [x] **48. GLib event loop.** Run on the Linux main thread. Queue posts from the UI
+  thread and workers in order, resume C# on the UI thread after `await` and finish
+  accepted callbacks at shutdown. Exercise worker faults during and after the run,
+  startup failure and an exception inside a GLib callback. The
+  [headless tests](../tests/gtk/README.md) passed in Debug and Native AOT on Ubuntu
+  26.04 Arm64 and emulated x64 with GLib 2.88.0.
+- [x] **49. GTK counter.** Compare a native Vala counter with a generated GObject model
+  over the [shared C# counter](../samples/ReferenceApp/Shared/Examples/Counter.cs).
+  On Fedora GNOME, check 41 → 42 → 41, reject a stale provider and verify that closing
+  one window leaves the second connected. Check Debug and Native AOT.
+
+  The [counter tests](../tests/gtk/README.md#run-the-counter) passed in both builds
+  on Fedora 45 Arm64 under GNOME 51 on Wayland with GTK 4.24.2 and libadwaita 1.10.
+  The native and hosted windows used the same Vala controls and produced identical
+  captures at 41 and 42. The tests also covered all 27 integer wire vectors, a
+  failed open and retry, repeated disposal and exit with a window still open.
+
+- [x] **50. Contracts and conformance.** Pass the shared [wire vectors](../tests/conformance/wire-format)
+  and [sessions](../tests/conformance/sessions). Cover edits, events, awaited calls,
+  cancellation and nested values. Publish a valid keyed batch in one update and reject
+  invalid batches without changing rows or notifying observers.
+
+  The [GTK conformance checks](../tests/gtk/README.md#run-the-conformance-checks)
+  passed all 562 vectors and both recorded sessions on Fedora 45 Arm64. The live
+  exporter passed in Debug and Native AOT, including cancellation by the screen
+  and cancellation on close. The model exposes keyed rows as a `GListModel` and
+  commits each validated batch with one `GListStore.splice`.
+
+- [x] **51. Build and preview.** Run Vala generation, Meson and Ninja from `dotnet build`
+  and `dotnet publish`. Check incremental builds and open a native preview from a
+  [C# fixture](previews.md) without starting .NET.
+
+  On Fedora 45 Arm64, the [standalone GTK viewer](../tests/gtk/README.md#preview-alerts-on-gnome)
+  displayed the reference app's WeeklyAlerts fixture. The [build checks](../tests/gtk/build-preview.sh)
+  verified unchanged outputs on repeat builds and publishes, isolated edits,
+  regeneration after fixture, Vala and contract changes, and preview cleanup.
+
+- [x] **52. Child screens and editing.** Exercise mount lifetimes, navigation during a
+  callback, transformed and refused edits, selection, input method composition and
+  moving and recycling a row during editing.
+
+  The [editor checks](../tests/gtk/README.md#open-a-child-editor) passed in Debug and
+  Native AOT on Fedora 45 Arm64 under GNOME 51 on Wayland. A pop retired the mount
+  ID inside the callback and deferred teardown. GTK kept the selection direction
+  across a Unicode change and the focused editor across a move. The input method
+  committed on the moved row and a recycled entry edited only its new key.
+
+- [x] **53. GNOME reference app.** Run the [planner](../samples/ReferenceApp/README.md)
+  with the shared contracts and view models unchanged. Complete **Check the proof**,
+  verify 180 → 120 minutes across a restart, reopen it and verify 180 after another
+  restart. Cover editing, undo and recovery with a backup.
+
+  The [GTK planner](../tests/gtk/README.md#verify-the-gnome-planner) passed seven
+  launches each in Debug and Native AOT on Fedora 45 Arm64 under GNOME 51 on
+  Wayland. Agenda kept the 180 → 120 → 180 minute totals across restarts. The
+  checks also exercised search, reordering, favorites, draft discard and save,
+  delete and undo with a fresh mount, Inbox, task creation and switching workspaces.
+  Recovery preserved the original bytes in one backup and reopened the saved examples.
+
+- [x] **54. Package and guide.** Build a plain GTK starter from local packages outside
+  the checkout. Verify the libadwaita planner on GNOME, exercise native Arm64 and x64
+  runners and record the tested minimum versions before proposing a preview.
+
+  The [GTK starter](getting-started-gtk.md) restored the core, generator and host
+  from a local feed and ran 41 → 42 → 41 without libadwaita. The [native Ubuntu
+  jobs](https://github.com/AdamEssenmacher/oahu/actions/runs/52628016457) ran the starter and the packaged planner in
+  Debug and Native AOT on both architectures. The same checks passed on Fedora 45
+  Arm64 under GNOME 51 on Wayland. The [tested versions](getting-started-gtk.md#tested-versions)
+  start at GTK 4.14.5 and, for the planner, libadwaita 1.5.0.
+
 ## Building and diagnosing an app's screens
 
 These need no new platform. Each starts in C# and covers iOS and Android together.

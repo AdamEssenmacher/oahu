@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <IsAotCompatible>true</IsAotCompatible>
+        <GenerateDocumentationFile>true</GenerateDocumentationFile>
+        <IsPackable>true</IsPackable>
+        <PackageId>AdamE.Oahu.Gtk</PackageId>
+        <Description>Experimental Oahu host for GTK 4 on Linux. Includes the .NET host, MSBuild targets and Vala runtime sources for the application's system libraries.</Description>
+        <PackageTags>oahu;mvvm;dotnet;linux;gtk;vala;gnome</PackageTags>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="../../core/AdamE.Oahu/AdamE.Oahu.csproj" PrivateAssets="contentfiles" />
+        <Compile Include="../../hosts/OahuExceptionDescription.cs" Link="OahuExceptionDescription.cs" />
+        <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
+    </ItemGroup>
+    <!-- The consumer compiles these sources against the local GTK stack on each architecture. -->
+    <ItemGroup>
+        <None Update="buildTransitive/AdamE.Oahu.Gtk.targets" Pack="true" PackagePath="buildTransitive/AdamE.Oahu.Gtk.targets" />
+        <None Include="../OahuGtk/*.vala" Pack="true" PackagePath="OahuGtk/" />
+    </ItemGroup>
+</Project>

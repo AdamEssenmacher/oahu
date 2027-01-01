@@ -1,0 +1,79 @@
+name: GTK on Linux
+
+on:
+  push:
+    branches: [gnome, main]
+    paths-ignore: ['**.md']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gtk:
+    name: GTK 4 on ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: X64
+            machine: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: ARM64
+            machine: aarch64
+    runs-on: ${{ matrix.runner }}
+    # Start with a minimal image so the counter cannot rely on GNOME packages.
+    container: ubuntu:24.04
+    timeout-minutes: 30
+    env:
+      LANG: C.UTF-8
+      DEBIAN_FRONTEND: noninteractive
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+      GDK_BACKEND: x11
+      GSK_RENDERER: cairo
+      GTK_A11Y: none
+    steps:
+      - name: Check the native architecture and install plain GTK
+        run: |
+          test "$RUNNER_ARCH" = "${{ matrix.arch }}"
+          test "$(uname -m)" = "${{ matrix.machine }}"
+          apt-get update -qq
+          apt-get install -y --no-install-recommends ca-certificates curl git gzip tar python3 \
+            libicu74 libkrb5-3 libssl3t64 build-essential clang zlib1g-dev pkg-config \
+            meson ninja-build valac libgtk-4-dev libjson-glib-dev xvfb xauth dbus-x11 fonts-dejavu-core
+          if pkg-config --exists libadwaita-1; then exit 1; fi
+          pkg-config --modversion gtk4 glib-2.0
+          valac --version
+          meson --version
+          ninja --version
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Verify the packages and build a standalone GTK app without libadwaita
+        run: |
+          dotnet --info
+          bash tests/gtk/pack.sh
+          python3 tests/release/check_packages.py artifacts/gtk/feed --gtk
+          dbus-run-session -- xvfb-run -a bash tests/gtk/package.sh artifacts/gtk/feed 0.0.0-local
+      - name: Check the GLib loop, wire vectors and recorded sessions
+        run: |
+          bash tests/gtk/loop.sh Debug
+          bash tests/gtk/conformance.sh Debug
+      - name: Install libadwaita for the GNOME screens
+        run: |
+          apt-get install -y --no-install-recommends libadwaita-1-dev adwaita-icon-theme
+          pkg-config --modversion libadwaita-1
+      - name: Run the packaged planner across restarts in Debug and Native AOT
+        run: |
+          dbus-run-session -- xvfb-run -a bash tests/gtk/planner.sh Debug
+          dbus-run-session -- xvfb-run -a bash tests/gtk/planner.sh Release
+      - name: Check mounted editors, incremental builds and native previews
+        run: |
+          dbus-run-session -- xvfb-run -a bash tests/gtk/editing.sh Debug
+          dbus-run-session -- xvfb-run -a bash tests/gtk/build-preview.sh

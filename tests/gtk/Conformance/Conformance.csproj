@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <Import Project="../../../src/core/AdamE.Oahu/buildTransitive/AdamE.Oahu.props" />
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <OutputType>Exe</OutputType>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <PublishAot Condition="'$(Configuration)' == 'Release'">true</PublishAot>
+        <OahuGtkProject>.</OahuGtkProject>
+        <OahuGtkNamespace>OahuTest</OahuGtkNamespace>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="../../analyzers/AdamE.Oahu.Generated.Sessions/AdamE.Oahu.Generated.Sessions.csproj" />
+        <ProjectReference Include="../Conformance.Shared/Conformance.Shared.csproj" />
+    </ItemGroup>
+    <Import Project="../RepositoryApp.targets" />
+</Project>

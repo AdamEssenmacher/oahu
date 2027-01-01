@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <OutputType>Exe</OutputType>
+        <AssemblyName>OahuPlanner</AssemblyName>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <PublishAot Condition="'$(Configuration)' == 'Release'">true</PublishAot>
+        <OahuGtkEditing>true</OahuGtkEditing>
+        <OahuGtkProject>.</OahuGtkProject>
+        <OahuGtkNamespace>OahuPlanner</OahuGtkNamespace>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageReference Include="AdamE.Oahu.Gtk" Version="$(OahuVersion)" />
+        <PackageReference Include="AdamE.Oahu.Build" Version="$(OahuVersion)" PrivateAssets="all" />
+        <ProjectReference Include="../Contracts/Contracts.csproj" />
+        <ProjectReference Include="../Shared/Shared.csproj" />
+    </ItemGroup>
+</Project>

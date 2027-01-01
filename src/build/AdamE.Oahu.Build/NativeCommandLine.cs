@@ -5,7 +5,7 @@ namespace AdamE.Oahu.Build;
 
 /// <summary>
 /// The tool's command line, read into a <see cref="PipelineRequest"/>:
-/// <c>--assembly &lt;path&gt;... [--reference &lt;path&gt;...] [--previews &lt;capture.json&gt;...] [--swift-out &lt;dir&gt; --swift-module &lt;Name&gt;] [--kotlin-out &lt;dir&gt; --kotlin-package &lt;a.b.c&gt; [--kotlin-previews-out &lt;dir&gt;]] [--check] [@file.rsp]</c>.
+/// <c>--assembly &lt;path&gt;... [--reference &lt;path&gt;...] [--previews &lt;capture.json&gt;...] [--swift-out &lt;dir&gt; --swift-module &lt;Name&gt;] [--kotlin-out &lt;dir&gt; --kotlin-package &lt;a.b.c&gt; [--kotlin-previews-out &lt;dir&gt;]] [--vala-out &lt;dir&gt; --vala-namespace &lt;Name&gt;] [--check] [@file.rsp]</c>.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -15,7 +15,7 @@ namespace AdamE.Oahu.Build;
 /// assembly a project references, and is warned of none that registers nothing.
 /// <c>--check</c> takes no value. A value may not be empty, nor start with <c>--</c>, which is taken as a value left
 /// out. A language is asked for by its folder and its name together: <c>--swift-out</c> with <c>--swift-module</c>,
-/// <c>--kotlin-out</c> with <c>--kotlin-package</c>. At least one assembly or reference, and one language, are required.
+/// <c>--kotlin-out</c> with <c>--kotlin-package</c>, <c>--vala-out</c> with <c>--vala-namespace</c>. At least one assembly or reference, and one language, are required.
 /// <c>--previews</c> names a preview capture file, whose catalogs each language writes: Swift's in its folder, and
 /// Kotlin's in the folder <c>--kotlin-previews-out</c> names, which is given only with <c>--kotlin-out</c>, and must be
 /// when <c>--previews</c> is. Each mistake
@@ -50,13 +50,14 @@ internal static class NativeCommandLine
     /// <summary>The command line's form, as a message gives it.</summary>
     internal const string Usage =
         "AdamE.Oahu.Build --assembly <path>... [--reference <path>...] [--previews <capture.json>...] [--swift-out <dir> --swift-module <Name>] " +
-        "[--kotlin-out <dir> --kotlin-package <a.b.c> [--kotlin-previews-out <dir>]] [--check] [@file.rsp]";
+        "[--kotlin-out <dir> --kotlin-package <a.b.c> [--kotlin-previews-out <dir>]] [--vala-out <dir> --vala-namespace <Name>] [--check] [@file.rsp]";
 
     // Each language's folder option and name option, and the emitter option its name is.
     private static readonly (string Language, string Out, string Name, string Option)[] Languages =
     [
         ("kotlin", "--kotlin-out", "--kotlin-package", "package"),
         ("swift", "--swift-out", "--swift-module", "module"),
+        ("vala", "--vala-out", "--vala-namespace", "namespace"),
     ];
 
     /// <summary>The most response files read one inside another.</summary>

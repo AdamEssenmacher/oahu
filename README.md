@@ -4,6 +4,12 @@
 
 > **Status** Oahu is in preview, and its APIs can still change. The first preview, [0.1.0-preview.1](https://github.com/AdamEssenmacher/oahu/releases/tag/v0.1.0-preview.1), is on NuGet. The current targets are .NET 11, iOS 17+, and Android 9+ (API 28). [Follow the roadmap](https://github.com/AdamEssenmacher/oahu/blob/main/docs/roadmap.md).
 
+On the `gnome` branch, [build a plain GTK 4 counter from local NuGet packages](https://github.com/AdamEssenmacher/oahu/blob/gnome/docs/getting-started-gtk.md)
+or [run the libadwaita planner](https://github.com/AdamEssenmacher/oahu/blob/gnome/samples/ReferenceApp/README.md#run-on-gnome)
+on Linux x64 or Arm64. The experimental GTK host generates Vala models from
+the same C# contracts. You can also [preview the Alerts screen](https://github.com/AdamEssenmacher/oahu/blob/gnome/tests/gtk/README.md#preview-alerts-on-gnome)
+from a C# fixture.
+
 ## At a glance
 
 Keep your business rules, persistence, and view models in a shared .NET library. A view model implements a **contract**, a C# interface that says what a screen can observe, what it can edit, and which methods it can call.
@@ -249,7 +255,7 @@ These are early measurements from three runs of default Release builds on a Pixe
 
 Oahu’s fixed interface is independent of any one UI toolkit’s APIs. That gives me a starting point for new hosts and tools. Here are a few ideas I’d like to explore.
 
-- **GTK and KDE on Linux.** Write GTK or Qt Quick and Kirigami interfaces using their native languages and tools. Each platform would need a host, a model generator, and a wire codec, without requiring C# bindings for the entire UI toolkit.
+- **Linux desktops.** The `gnome` and `kde` branches explore GTK with libadwaita and Qt Quick with Kirigami respectively.
 - **AppKit on macOS.** Build Mac apps with native windows, menus, and controls alongside shared C# application logic, independent of Mac Catalyst.
 - **Views hosted in .NET MAUI.** Add SwiftUI and Compose screens to an existing MAUI app while keeping the rest of its UI in MAUI.
 - **Project templates and a CLI.** Create a project with contracts, native screens, and previews, and diagnose toolchain setup from the command line.

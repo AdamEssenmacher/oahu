@@ -4,6 +4,10 @@ A preview shows a native screen with a view model in a chosen state, without run
 
 The first part of this page says how to add and write previews. The [reference](#reference) at its end says how the capture and the build work. The reference app has previews to run first: [Try the native previews](../samples/ReferenceApp/README.md#try-the-native-previews).
 
+On the `gnome` branch, the [Alerts preview](../tests/gtk/README.md#preview-alerts-on-gnome)
+uses the same fixture in a standalone GTK 4 viewer. A Debug build generates a
+Vala catalog and compiles it with the native screen. The viewer can run without .NET.
+
 ## Add a preview
 
 1. **Reference a preview project from the app.** Keep the fixtures in a project of their own, a `net11.0` library that references `AdamE.Oahu.Testing` and the app's contracts. Reference it from the app's project, marked as its preview project:

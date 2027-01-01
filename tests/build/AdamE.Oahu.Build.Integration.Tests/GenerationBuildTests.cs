@@ -18,6 +18,18 @@ public sealed class GenerationBuildTests : IDisposable
         Directory.EnumerateFiles(_app.Swift, "*", SearchOption.AllDirectories).ToDictionary(path => path, File.GetLastWriteTimeUtc);
 
     [Fact]
+    public void A_Vala_namespace_uses_the_referenced_contract_and_preserves_unchanged_output()
+    {
+        using var app = new AppBuild(appItems: """<OahuNativeLanguage Include="vala" Folder="Gtk/Generated" Name="App.Counter" />""");
+        app.Build().Succeeded();
+        var model = Path.Combine(app.Root, "App", "Gtk", "Generated", "CounterViewModel.vala");
+        Assert.Contains("namespace App.Counter", File.ReadAllText(model), StringComparison.Ordinal);
+        var written = File.GetLastWriteTimeUtc(model);
+        app.Build().Succeeded();
+        Assert.Equal(written, File.GetLastWriteTimeUtc(model));
+    }
+
+    [Fact]
     public void A_cold_build_generates_each_contracts_files_and_a_target_ordered_after_OahuGenerateNative_finds_them()
     {
         _app.Build().Succeeded();
