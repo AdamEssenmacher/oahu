@@ -230,6 +230,25 @@ struct ReportedInputTests {
         #expect(after == ["k", "new"])
     }
 
+    // Two changes of the text storage and one report are one change, from what was there before the first.
+    @Test func changesOfAFieldReportedOnceAreOneBracket() throws {
+        let (window, first, _, _) = window()
+        #expect(window.makeFirstResponder(first))
+        let editor = try #require(window.firstResponder as? NSTextView)
+        let input = try #require(AppKitInput(editor))
+        var before: [String] = [], after: [String] = []
+        let stop = input.watchWrites(
+            before: { before.append(input.stateBeforeWrite.text) }, after: { after.append(input.text) })
+        defer { stop() }
+        for text in ["two", "three"] {
+            let whole = NSRange(location: 0, length: editor.string.utf16.count)
+            editor.textStorage?.replaceCharacters(in: whole, with: text)
+        }
+        editor.didChangeText()
+        #expect(before == ["one"])
+        #expect(after == ["three"])
+    }
+
     @Test func aWriteOfATextViewIsBracketedWithWhatWasThereBefore() throws {
         let (window, _, _, view) = window()
         #expect(window.makeFirstResponder(view))
