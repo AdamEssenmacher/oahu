@@ -149,7 +149,8 @@ let package = Package(
           repository's root, git's .git, Visual Studio's .vs, Rider's .idea, and the project's own bin and obj;
         - the generated folder, also when it is outside the package's folder;
         - every file of the runtime's two XCFrameworks, each slice's binary, headers and module interfaces;
-        - the OahuSwiftInput items, as a local package the app's package depends on;
+        - each OahuSwiftInput file, and the files of each OahuSwiftInput folder, as a local package the app's package
+          depends on, with the same exclusions as the app's package;
         - the Xcode in use, by its version.plist and its path;
         - this file and the scripts it runs;
         - and the settings the script is given, which settings.txt holds: the runtime identifier, so the platform
@@ -163,19 +164,32 @@ let package = Package(
     <Target Name="_OahuSwiftInputs" DependsOnTargets="_OahuSwiftSettings" Condition="'$(_OahuSwiftBuildHere)' == 'true'">
         <PropertyGroup>
             <_OahuXcode>$(DEVELOPER_DIR)</_OahuXcode>
+            <_OahuSwiftIntermediateFolder>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)'))</_OahuSwiftIntermediateFolder>
+            <_OahuSwiftOutputFolder>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseOutputPath)'))</_OahuSwiftOutputFolder>
         </PropertyGroup>
         <Exec Condition="'$(_OahuXcode)' == ''" Command="xcode-select -p" ConsoleToMSBuild="true" StandardOutputImportance="low" EchoOff="true">
             <Output TaskParameter="ConsoleOutput" PropertyName="_OahuXcode" />
         </Exec>
         <ItemGroup>
-            <_OahuSwiftInput Include="$(_OahuSwiftPackageFolder)**/*"
-                             Exclude="$(_OahuSwiftPackageFolder).build/**;$(_OahuSwiftPackageFolder).swiftpm/**;$(_OahuSwiftPackageFolder).oahu/**;$(_OahuSwiftPackageFolder)**/.DS_Store;$(_OahuSwiftPackageFolder).git/**;$(_OahuSwiftPackageFolder).vs/**;$(_OahuSwiftPackageFolder).idea/**;$(_OahuSwiftPackageFolder)**/xcuserdata/**;$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)'))**;$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseOutputPath)'))**" />
+            <!-- MSBuild checks file dates. Keep a path ending in a separator out of Inputs even when its
+                 directory link loses its target and Directory.Exists returns false. -->
+            <_OahuSwiftSourceFolder Include="$(_OahuSwiftPackageFolder)" />
+            <_OahuSwiftSourceFolder Include="$([MSBuild]::NormalizeDirectory('%(OahuSwiftInput.FullPath)'))"
+                                    Condition="HasTrailingSlash('%(OahuSwiftInput.Identity)') or $([System.IO.Directory]::Exists('%(OahuSwiftInput.FullPath)'))" />
+            <!-- Exclude output trees nested in this source root. A package inside obj or bin is its own root. -->
+            <_OahuSwiftSourceFolder>
+                <IntermediateFiles Condition="$(_OahuSwiftIntermediateFolder.StartsWith('%(_OahuSwiftSourceFolder.Identity)', System.StringComparison.OrdinalIgnoreCase))">$(_OahuSwiftIntermediateFolder)**</IntermediateFiles>
+                <OutputFiles Condition="$(_OahuSwiftOutputFolder.StartsWith('%(_OahuSwiftSourceFolder.Identity)', System.StringComparison.OrdinalIgnoreCase))">$(_OahuSwiftOutputFolder)**</OutputFiles>
+            </_OahuSwiftSourceFolder>
+            <_OahuSwiftInput Include="%(_OahuSwiftSourceFolder.Identity)**/*"
+                             Exclude="%(_OahuSwiftSourceFolder.Identity).build/**;%(_OahuSwiftSourceFolder.Identity).swiftpm/**;%(_OahuSwiftSourceFolder.Identity).oahu/**;%(_OahuSwiftSourceFolder.Identity)**/.DS_Store;%(_OahuSwiftSourceFolder.Identity).git/**;%(_OahuSwiftSourceFolder.Identity).vs/**;%(_OahuSwiftSourceFolder.Identity).idea/**;%(_OahuSwiftSourceFolder.Identity)**/xcuserdata/**;%(_OahuSwiftSourceFolder.IntermediateFiles);%(_OahuSwiftSourceFolder.OutputFiles)" />
             <_OahuSwiftInput Include="$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OahuSwiftGeneratedFolder)'))**/*" />
-            <_OahuSwiftInput Include="@(OahuSwiftInput)" />
+            <_OahuSwiftInput Include="@(OahuSwiftInput)"
+                             Condition="!HasTrailingSlash('%(OahuSwiftInput.Identity)') and !$([System.IO.Directory]::Exists('%(OahuSwiftInput.FullPath)'))" />
         </ItemGroup>
         <MakeDir Directories="$(_OahuSwiftWork)" />
         <!-- Read paths as data, including spaces and shell metacharacters. Only linked files need hashing. -->
-        <WriteLinesToFile File="$(_OahuSwiftWork)inputs.txt" Lines="@(_OahuSwiftInput->'%(FullPath)')"
+        <WriteLinesToFile File="$(_OahuSwiftWork)inputs.txt" Lines="@(_OahuSwiftSourceFolder);@(_OahuSwiftInput->'%(FullPath)')"
                           Overwrite="true" WriteOnlyWhenDifferent="true" />
         <Exec Command="/bin/bash &quot;$OAHU_LINKS&quot; inputs.txt"
               EnvironmentVariables="OAHU_LINKS=$([MSBuild]::Escape('$(MSBuildThisFileDirectory)oahu-swift-links.sh'))"
@@ -205,12 +219,18 @@ let package = Package(
         The archive and the XCFramework, when an input changed. The script writes xcodebuild's log beside them, and
         prints each Swift error with its file, line and column, which are the build's errors; then this target gives one
         error that names the log.
+
+        An input counts as archived when it is no newer than archived.stamp, which is dated just before the script
+        starts and put in place only once the script succeeds. The XCFramework's own Info.plist is written at the end,
+        so its date would also cover a file saved while xcodebuild ran, after the compiler had read it. The Info.plist
+        is an output as well, so that the archive runs when the XCFramework is missing.
     -->
     <Target Name="_OahuArchiveSwiftPackage"
             DependsOnTargets="_OahuSwiftRuntimeWrapper;_OahuSwiftInputs"
             Condition="'$(_OahuSwiftBuildHere)' == 'true'"
             Inputs="@(_OahuSwiftInput);$(_OahuSwiftWork)settings.txt"
-            Outputs="$(_OahuSwiftFramework)/Info.plist">
+            Outputs="$(_OahuSwiftWork)archived.stamp;$(_OahuSwiftFramework)/Info.plist">
+        <Touch Files="$(_OahuSwiftWork)archiving.stamp" AlwaysCreate="true" />
         <!-- Each argument is an environment variable, which the shell does not parse, as AdamE.Oahu.Build.targets says. -->
         <Exec Command="/bin/bash &quot;$OAHU_SCRIPT&quot; &quot;$OAHU_PACKAGE&quot; &quot;$OAHU_MODULE&quot; &quot;$OAHU_PLATFORM&quot; &quot;$OAHU_ARCH&quot; &quot;$OAHU_CONFIGURATION&quot; &quot;$OAHU_MINIMUM_OS&quot; &quot;$OAHU_WORK&quot; &quot;$OAHU_BUNDLE_ID&quot; &quot;$OAHU_SHORT_VERSION&quot; &quot;$OAHU_VERSION&quot;"
               EnvironmentVariables="OAHU_SCRIPT=$([MSBuild]::Escape('$(MSBuildThisFileDirectory)oahu-swift-build.sh'));OAHU_PACKAGE=$([MSBuild]::Escape('$(_OahuSwiftPackageFolder)'));OAHU_MODULE=$([MSBuild]::Escape('$(OahuSwiftModule)'));OAHU_PLATFORM=$([MSBuild]::Escape('$(_OahuSwiftPlatform)'));OAHU_ARCH=$([MSBuild]::Escape('$(_OahuSwiftArchitecture)'));OAHU_CONFIGURATION=$([MSBuild]::Escape('$(_OahuSwiftConfiguration)'));OAHU_MINIMUM_OS=$([MSBuild]::Escape('$(SupportedOSPlatformVersion)'));OAHU_WORK=$([MSBuild]::Escape('$(_OahuSwiftWork)'));OAHU_BUNDLE_ID=$([MSBuild]::Escape('$(_OahuSwiftBundleId)'));OAHU_SHORT_VERSION=$([MSBuild]::Escape('$(ApplicationDisplayVersion)'));OAHU_VERSION=$([MSBuild]::Escape('$(ApplicationVersion)'))"
@@ -220,6 +240,8 @@ let package = Package(
         </Exec>
         <Error Code="OAHU223" Condition="'$(_OahuSwiftExitCode)' != '0'"
                Text="xcodebuild could not build the Swift package $(_OahuSwiftPackageFolder) into $(OahuSwiftModule).xcframework. Its log is $(_OahuSwiftWork)xcodebuild.log." />
+        <!-- A move keeps the date. -->
+        <Move SourceFiles="$(_OahuSwiftWork)archiving.stamp" DestinationFiles="$(_OahuSwiftWork)archived.stamp" />
     </Target>
 
     <!--

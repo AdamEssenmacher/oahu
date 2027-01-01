@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-    <Import Project="../../../src/core/AdamE.Oahu/buildTransitive/AdamE.Oahu.props" />
+    <Import Project="../../../src/core/AdamE.Oahu/buildTransitive/AdamE.Oahu.props" Condition="'$(OahuConsumer)' != 'true'" />
 
     <!-- The contract model's vectors, built as an assembly of their own, as an app that has them all would be: the
          generator runs in this project's build and writes an exporter for each, which the tests of generated code
@@ -12,7 +12,11 @@
         <ImplicitUsings>enable</ImplicitUsings>
     </PropertyGroup>
 
-    <ItemGroup>
+    <!-- In the isolated consumer, NuGet alone must supply the generator and its build props. -->
+    <ItemGroup Condition="'$(OahuConsumer)' == 'true'">
+        <PackageReference Include="AdamE.Oahu" Version="*-*" />
+    </ItemGroup>
+    <ItemGroup Condition="'$(OahuConsumer)' != 'true'">
         <ProjectReference Include="../../../src/core/AdamE.Oahu/AdamE.Oahu.csproj" />
         <ProjectReference Include="../../../src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj"
                           OutputItemType="Analyzer" ReferenceOutputAssembly="false" />

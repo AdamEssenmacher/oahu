@@ -20,6 +20,8 @@ Try it with the app closed, then again from Explore. You should land on **Projec
 
 On iOS, choose **Share task link** and pick **ReferenceApp** in the row of apps. The sheet names an extension after its app. A sheet titled **Oahu note** opens over the task, in a process of its own. It shows the task’s link.
 
+> **Hosted simulator limitation.** On iOS 27.2, a [test could not find the note form’s link label](https://github.com/AdamEssenmacher/oahu/issues/1159) within 90 seconds of tapping **ReferenceApp** once. The label normally shows **Reading the link** while the URL loads.
+
 1. Enter `ab1c` in **Label**. The field and **Managed** should both read `ABC`. C# makes letters capitals and refuses the digit.
 2. Move the caret to the start and enter `xy`. The field should read `XYABC`, with the caret still after the Y.
 3. Tap **Done**. The task is still open. Nothing was saved, and the next note starts empty.
@@ -42,7 +44,7 @@ On iOS, choose **Share task link** and pick **ReferenceApp** in the row of apps.
 3. Keep editing, send the same link again, then choose **Discard**. Check that **Choose seedlings** opens and Back takes you to **Garden**.
 4. Try the same thing with the **Edit task** sheet. On a wide Android display or iPad, try choosing Home in the sidebar while renaming a Studio task.
 
-[The managed edit session](../Shared/Planner/TaskEditor.cs) decides whether the draft differs from saved values. [The inline editor](../iOS/Screens/Sources/Screens/TaskDetailViewModelScreen.swift) keeps the native Back button for an unchanged title. While the title is dirty or saving, a guarded Back button routes the request through the edit session. During that guard, use the button instead of the system edge swipe. [The sheet coordinator](../iOS/Screens/Sources/Screens/TaskEditorButton.swift) waits for dismissal to finish before applying an accepted route. Keep editing drops the proposed navigation. It never saves or discards the draft.
+[The managed edit session](../Shared/Planner/TaskEditor.cs) decides whether the draft differs from saved values. [The inline editor](../iOS/Screens/Sources/Screens/TaskDetailViewModelScreen.swift) keeps the native Back button for an unchanged title. While the title is dirty or saving, a guarded Back button routes the request through the edit session. During that guard, use the button instead of the system edge swipe. [The sheet coordinator](../iOS/Screens/Sources/Screens/TaskEditorButton.swift) waits for dismissal to finish before applying an accepted route. A newer request during the animation supersedes that route, so the old completion cannot undo the new selection. Keep editing drops the proposed navigation. It never saves or discards the draft.
 
 ## Defer a link during a save
 

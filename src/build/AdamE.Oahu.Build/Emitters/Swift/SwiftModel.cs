@@ -210,7 +210,7 @@ internal sealed class SwiftModel(ContractModel model)
                     {
                         W.Braced($"_connection.run({Number(EditOf(stream).Number)}) {{ (_writer: inout {Writer}) throws({WriteError}) in", () =>
                             W.Line($"try Self._writeStream{Number(stream.Number)}(&_writer, _value)"));
-                        W.Block($"if {storage} != _value", () => W.Line($"_registrar.withMutation(of: self, keyPath: \\.{name}) {{}}"));
+                        W.Block($"if {EditDiffers(stream.Type, storage)}", () => W.Line($"_registrar.withMutation(of: self, keyPath: \\.{name}) {{}}"));
                     });
                 });
                 break;
@@ -221,6 +221,31 @@ internal sealed class SwiftModel(ContractModel model)
             default:
                 throw new InvalidOperationException($"The stream {stream.Name} of {Name} is of no kind the Swift emitter knows.");
         }
+    }
+
+    // Swift String equality folds canonically equivalent spellings. A refused change of spelling still needs the
+    // corrective notification. Compare text by its exact UTF-8, preserving nil and list boundaries.
+    private string EditDiffers(ValueTypeModel type, string storage)
+    {
+        var item = type;
+        while (item.Kind == ValueKind.List)
+            item = item.Item!;
+        if (item.Kind != ValueKind.String)
+            return $"{storage} != _value";
+
+        if (!type.IsNullable && type.Kind == ValueKind.String)
+            return $"!{storage}.utf8.elementsEqual(_value.utf8)";
+        if (!type.IsNullable && type.Item is { Kind: ValueKind.String, IsNullable: false })
+            return $"!{storage}.elementsEqual(_value, by: {{ $0.utf8.elementsEqual($1.utf8) }})";
+
+        var key = W.Qualified(SwiftNames.RuntimeModule, "OahuKey");
+        string Project(ValueTypeModel value, string name) => value switch
+        {
+            { IsNullable: true } => $"{name}.map({{ {Project(value with { IsNullable = false }, "$0")} }})",
+            { Kind: ValueKind.List } => $"{name}.map({{ {Project(value.Item!, "$0")} }})",
+            _ => $"{key}({name})",
+        };
+        return $"{Project(type, storage)} != {Project(type, "_value")}";
     }
 
     private void Getter(string name, string storage) =>

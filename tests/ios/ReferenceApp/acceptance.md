@@ -1,6 +1,6 @@
 # Reference app acceptance checks
 
-Run the [packaged consumer check](../README.md#reference-app) from the repository root. For a release candidate, pass the candidate directory and version. Use the same three packages for every runtime. A passing device publish establishes native compilation and linking. It does not exercise physical hardware.
+Run the [packaged consumer check](../README.md#reference-app) from the repository root. For a release candidate, pass the candidate directory and version. Use the same four packages for every runtime. A passing device publish establishes native compilation and linking. It does not exercise physical hardware.
 
 ## Find an example
 
@@ -14,7 +14,7 @@ The guide filename identifies the example. Each guide links to compiled sources.
 | [tabs](../../../samples/ReferenceApp/Guides/tabs.md) | Projects → Field guide | `testTwoVisitsShareAFavoriteButKeepTheirOwnHistory` |
 | [editing](../../../samples/ReferenceApp/Guides/editing.md) | Explore → Text editing | `testTitleSettlementAndSave`, `testLargeTextEditing`, `testSelectiveRefusal`, `testUppercaseSearch`, `testSearchDeliveryClassification`, `testSearchDeliveryRecovery` |
 | [password](../../../samples/ReferenceApp/Guides/password.md) | Explore → Password form | `testPasswordConfirmation`, `testLargeTextPassword` |
-| [workspaces](../../../samples/ReferenceApp/Guides/workspaces.md) | Projects → Studio or sidebar, Explore → Workspace drawer | `testRenameAcrossSizeClasses`, `testWorkspaceSelection`, `testWorkspaceDrawer`, `testAdaptiveEditorAndSession` |
+| [workspaces](../../../samples/ReferenceApp/Guides/workspaces.md) | Projects → Studio or sidebar, Explore → Workspace drawer | `testRenameAcrossSizeClasses`, `testWorkspaceSelection`, `testProjectsTabSelectedAgain`, `testWorkspaceDrawer`, `testAdaptiveEditorAndSession` |
 | [schedule](../../../samples/ReferenceApp/Guides/schedule.md) | Task → Schedule | `testScheduleAcrossClockChange`, `testReminderSurvivesZoneChangeAndReopen` |
 | [sheets](../../../samples/ReferenceApp/Guides/sheets.md) | Task → Edit task or project → Filters | `testEditorDismissal`, `testNativeFilters` |
 | [controls](../../../samples/ReferenceApp/Guides/controls.md) | Explore → Dependent controls | `testDependentControls` |
@@ -24,6 +24,10 @@ The guide filename identifies the example. Each guide links to compiled sources.
 | [adapters](../../../samples/ReferenceApp/Guides/adapters.md) | Explore → Digest settings | `testExistingSettingsModel` |
 | [links](../../../samples/ReferenceApp/Guides/links.md) | Open a task URL | `testLinksDismissListSheets`, `testTaskLinksAndBack`, `testTaskLinkDuringSheetAndAfterDeletion`, `testShareExtension` |
 | [journey](../../../samples/ReferenceApp/Guides/journey.md) | Projects → Field guide → New task | `testPlannerJourney` |
+
+## Scope of 0.1.0-preview.1
+
+Native iOS drag reordering is experimental and outside the supported scope of this preview. The [preview notes](../../../docs/releases/0.1.0-preview.1.md#known-ios-limitations) describe the two drag failures and the share extension test timeout. Keep running `testMoveOpenTaskAndDeleteSelection` and `testShareExtension` in the full suite. Both must pass for qualification.
 
 ## Check on a simulator or device
 
@@ -35,6 +39,8 @@ Record the package hashes, OS, device, expected outcome and observation for each
 | Marked text | Compose a title with a Japanese keyboard. Verify the composition survives until commit and the managed value agrees afterward. |
 | AutoFill | Fill the password form using disposable test credentials. Verify the eligibility indicator and that leaving clears both fields. |
 | Drawer gestures | Drag the workspace drawer partway closed and release before a third of its width. Check it stays open and the selected workspace is unchanged. |
+| Task order | Use a persistent planner. Leave a favorite open in Favorites. In Projects, tap Edit on an unfiltered list of three tasks (A, B, C). Drag A to the end and check that the rows settle in B, C, A order. Drag C, now second, to the top and check for C, B, A. Tap Done and verify the open favorite. Wait for **Changes saved** in **Projects → Agenda** before quitting. Relaunch and verify C, B, A. |
+| Share extension | On the first share after launch, tap **ReferenceApp** once. Check that **Oahu note** appears and shows the selected task’s link. |
 | Interactive dismissal | Drag the sheet to another detent, then down with a dirty draft. Keep editing should preserve the title and duration. |
 | VoiceOver | Navigate the sheet, fail a save, then retry. Verify the error, draft and retry control are discoverable in order. |
 | Dynamic Type | At an accessibility size, change the Schedule stepper and check the end time and duration. Check scrolling and access to Save and Cancel. |

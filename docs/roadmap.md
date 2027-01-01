@@ -8,7 +8,7 @@ When considering new work, choose an interaction the change would affect and [co
 
 - Work lands in small pull requests. Each adds one discrete, named capability, with its tests and documentation, and `main` builds and passes its tests after every one.
 - A milestone below is a grouping of related pull requests, not a pull request. Its pull requests are planned when the milestone starts, and the order within a milestone may shift.
-- No package is published until the iOS release gate (milestone 13).
+- The first preview, [0.1.0-preview.1](https://github.com/AdamEssenmacher/oahu/releases/tag/v0.1.0-preview.1), was published on December 31, 2026, at the iOS and Android release gates (milestones 13 and 18).
 
 A checked box means the work is merged to `main`.
 
@@ -45,7 +45,7 @@ The core is the `AdamE.Oahu` package. Its milestones are the first seven [layers
 
 ## iOS
 
-These milestones add the Swift side and the iOS host. The first preview packages ship at the release gate, for iOS 17 and later. They are planned in small pull requests the same way.
+These milestones add the Swift side and the iOS host. The first preview packages shipped at the release gate, for iOS 17 and later. They are planned in small pull requests the same way.
 
 - [x] **8. Swift runtime.** The Swift reader and writer, passing the format's test vectors; the fixed interface; the connection; events and keyed lists; the preview port; the SwiftUI container; the mount registry, which issues each mount a positive `long` ID that it never issues again within the process, and the mount view, whose new placement of an ID that is not registered, never or no longer, draws nothing, while a placement that already resolved its ID keeps what it resolved, so an outgoing destination can finish its exit; text editing; the runtime and the SwiftUI library, each built as an XCFramework for device and simulator. A keyed-list conformance test sends a valid first operation and an invalid second operation. It checks that the screen sees no change and the port receives one fault report before Swift stops. The report identifies the second operation and gives the list size after checking the first, as [Batches](contracts.md#batches) requires. Adds Swift package tests to continuous integration, on the build machine first and on a simulator when the SwiftUI parts land.
 
@@ -66,13 +66,13 @@ These milestones add the Swift side and the iOS host. The first preview packages
 - [x] **Awaiting a method.** An `async` form of each `Task` method in the generated Swift model, beside the form that returns at once, with which a screen awaits one call: it returns when that call's `Task` has ended, or when the screen closes. It returns no value and does not throw. Cancelling the Swift task that awaits a call cancels the token of a method that takes one, and does not end the wait. A contract's signature says which methods return `Task`. [Awaiting a call](contracts.md#awaiting-a-call) describes it.
 - [x] **Scopes in the hosts.** Added to milestone 11 after it closed: a form of each iOS host method that shows a screen that takes a factory, which builds the view model with a scope through `OahuScopeOwner.Build`, and passes the owner as the screen's owned resource. The Android host of milestone 17 takes the same forms.
 - [x] **iOS app extensions.** An Oahu screen in an app extension whose principal class is a view controller. The reference app has a share extension, which the iOS job builds and a UI test runs on a simulator. [App extensions](app-extensions.md) says which kinds are tested and what the limits are. Widgets, keyboards and notification service extensions are not part of it.
-- [ ] **12A. iOS reference app and how-to guides.** Build [a clean consumer](ios-reference-app.md) from the three packed packages. Exercise the public APIs through native SwiftUI navigation, input, presentation and collections in a working app. Each example includes a guide and an acceptance check. Run the fully trimmed app on a simulator and publish it for a device with Native AOT in CI. The [reference app](../samples/ReferenceApp/README.md) is on `main`, with an example, a guide and an [acceptance case](../tests/ios/ReferenceApp/acceptance.md) for each row of the plan, and an Android app beside the iOS one. The box stays open until the plan's [handoff list](ios-reference-app.md#handoff-to-milestone-13) is complete and the first preview is published, as [the release procedure](release.md#configure-publication-and-recover-interruptions) says.
-- [ ] **13. iOS release gate.** Inspect the release packages, verify them with the 12A app, and check the guide to setting up an iOS app by hand against its first example. Run the release workflow and publish the first previews of `AdamE.Oahu`, `AdamE.Oahu.Build`, `AdamE.Oahu.Testing` and `AdamE.Oahu.iOS` together with milestone 18. Verify both reference apps on physical phones before publication.
+- [x] **12A. iOS reference app and how-to guides.** Build [a clean consumer](ios-reference-app.md) from the four packed packages. Exercise the public APIs through native SwiftUI navigation, input, presentation and collections in a working app. Each example includes a guide and an acceptance check. Run the fully trimmed app on a simulator and publish it for a device with Native AOT in CI. The [reference app](../samples/ReferenceApp/README.md) is on `main`, with an example, a guide and an [acceptance case](../tests/ios/ReferenceApp/acceptance.md) for each row of the plan, and an Android app beside the iOS one. The plan's [handoff list](ios-reference-app.md#handoff-to-milestone-13) is complete, and the first preview is published.
+- [x] **13. iOS release gate.** Inspect the release packages, verify them with the 12A app, and check the guide to setting up an iOS app by hand against its first example. Run the release workflow and publish the first previews of `AdamE.Oahu`, `AdamE.Oahu.Build`, `AdamE.Oahu.Testing` and `AdamE.Oahu.iOS` together with milestone 18. Verify both reference apps on physical phones before publication. The [phone record](releases/0.1.0-preview.1.json) of the first preview says what was checked on each phone and which steps were not run.
 - [ ] **14. iOS 16.** Support for apps that opt in to iOS 16, in a later preview: a second form of the generated model, and the runtime's fallbacks for it.
 
 ## Android
 
-The Kotlin runtime, the Kotlin emitter and the Android host build on the shared hosting and build work. The runtime's wire tests run on the JVM against the same vectors as C#. The Android release gate remains.
+The Kotlin runtime, the Kotlin emitter and the Android host build on the shared hosting and build work. The runtime's wire tests run on the JVM against the same vectors as C#.
 
 - [x] **15. Kotlin runtime.** The Kotlin reader and writer, passing the format's test vectors; the fixed interface over JNI; the connection; events and keyed lists; the preview port; the Compose container and mount, with a mount registry that issues each mount a positive `long` ID that it never issues again within the process, and a mount view. A new placement of an ID that is not registered, never or no longer, draws nothing; a placement that already resolved its ID keeps what it resolved, so an outgoing destination can finish its exit. Checks the same atomic rejection and fault report for an invalid keyed-list batch as the Swift runtime. Adds Gradle builds to continuous integration.
 
@@ -90,7 +90,7 @@ The Kotlin runtime, the Kotlin emitter and the Android host build on the shared 
 
 - [x] **17. Android host.** The binding, the port, screen lookup, and showing a container or a mount in a .NET Android app; the build targets for the app's Gradle module; the `AdamE.Oahu.Android` package. A small sample app, built from the packed packages and run on an emulator in continuous integration. The same job builds and runs the Android variant of the [registration probe](../tests/analyzers/RegistrationProbe), which checks that exporter lookup survives trimming.
 - [x] **Awaiting a method in Kotlin.** A `suspend` form `awaitX` of each `Task` method beside the form that returns at once; cancelling its coroutine cancels the token of a method that takes one, and does not end the wait. [Awaiting a call](contracts.md#awaiting-a-call) describes it.
-- [ ] **18. Android release gate.** The consumer and release checks of milestones 12A and 13 for Android, and the first preview package of `AdamE.Oahu.Android`.
+- [x] **18. Android release gate.** The consumer and release checks of milestones 12A and 13 for Android, and the first preview package of `AdamE.Oahu.Android`.
 
 ## macOS
 
@@ -129,5 +129,5 @@ These are expected to follow, with no commitment and no place in the order yet. 
 - An `oahu` command for setting up and diagnosing a project, and a project template
 - Hosts for other platforms
 - Larger sample applications
-- A fault that the app raises itself
+- A fault that the app raises with no source at hand
 - Exporter lookup by a `Type` rather than a type argument

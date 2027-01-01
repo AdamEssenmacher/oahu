@@ -103,7 +103,19 @@ final class ReferenceAppTests: XCTestCase {
     }
 
     @MainActor
-    private func audit(_ app: XCUIApplication) throws {
+    private func audit(_ app: XCUIApplication, after tapped: XCUIElement? = nil) throws {
+        // A tap can return while the next screen is still sliding in. The tree then also holds the screen that is
+        // leaving, and the Back button is a little under its full size, so an audit could report either. The button
+        // tapped goes with its screen, and two trees in a row that match show that nothing is moving.
+        if let tapped { XCTAssertTrue(tapped.waitForNonExistence(timeout: 10), "The earlier screen did not leave") }
+        let deadline = ContinuousClock.now + .seconds(10)
+        var previous = try app.snapshot().dictionaryRepresentation as NSDictionary
+        while true {
+            let current = try app.snapshot().dictionaryRepresentation as NSDictionary
+            if current == previous { break }
+            guard ContinuousClock.now < deadline else { return XCTFail("The screen did not stop changing") }
+            previous = current
+        }
         try app.performAccessibilityAudit(for: [.textClipped, .sufficientElementDescription, .hitRegion, .trait]) { issue in
             print("AX issue", issue.compactDescription, issue.element?.debugDescription ?? "")
             return false
@@ -116,10 +128,11 @@ final class ReferenceAppTests: XCTestCase {
         let app = largeTextApp()
         defer { app.terminate() }
         if !app.buttons["Password form"].exists { app.swipeUp() }
-        app.buttons["Password form"].tap()
+        let form = app.buttons["Password form"]
+        form.tap()
         XCTAssertTrue(app.secureTextFields["Password"].exists)
         XCTAssertTrue(app.secureTextFields["Confirm password"].exists)
-        try audit(app)
+        try audit(app, after: form)
         app.buttons["Show password"].tap()
         XCTAssertTrue(app.textFields["Password"].exists)
         XCTAssertTrue(app.secureTextFields["Confirm password"].exists)
@@ -134,8 +147,9 @@ final class ReferenceAppTests: XCTestCase {
         let app = largeTextApp()
         defer { app.terminate() }
         try audit(app)
-        app.buttons["Counter"].tap()
-        try audit(app)
+        let counter = app.buttons["Counter"]
+        counter.tap()
+        try audit(app, after: counter)
         let count = app.descendants(matching: .any)["counter.value"]
         XCTAssertEqual(count.label, "Count")
         XCTAssertEqual(count.value as? String, "41")
@@ -150,10 +164,11 @@ final class ReferenceAppTests: XCTestCase {
         continueAfterFailure = false
         let app = largeTextApp()
         defer { app.terminate() }
-        app.buttons["Text editing"].tap()
+        let editing = app.buttons["Text editing"]
+        editing.tap()
         let policy = app.buttons["Policy, Accept"]
         XCTAssertGreaterThanOrEqual(policy.frame.height, 44)
-        try audit(app)
+        try audit(app, after: editing)
         policy.tap()
         try audit(app)
         app.buttons["Uppercase"].tap()
@@ -336,8 +351,10 @@ final class ReferenceAppTests: XCTestCase {
         XCTAssertTrue(app.staticTexts[draft].exists)
         app.navigationBars["Task"].buttons.firstMatch.tap()
         XCTAssertTrue(app.navigationBars["Garden"].waitForExistence(timeout: 5))
-        device.orientation = .portrait
+        // On iOS 17.5, terminating during rotation can relaunch the app without
+        // the test's planner identifier. Rotate while the app is stopped.
         app.terminate()
+        device.orientation = .portrait
         app.launch()
         app.buttons["Projects"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Field guide"].waitForExistence(timeout: 5))
@@ -853,12 +870,13 @@ final class ReferenceAppTests: XCTestCase {
         // The sheet names an extension's cell after the app that holds it.
         let cell = app.cells["ReferenceApp"].firstMatch
         // The cell exists while the sheet still slides in, and a tap then does nothing. It is hittable once the sheet
-        // is in place.
-        XCTAssertTrue(cell.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        // is in place. The first share sheet a new simulator opens takes about ten times longer than the next ones,
+        // and on a slow machine the extension's own sheet can stay blank for more than 30 s while its process starts.
+        XCTAssertTrue(cell.wait(for: \.isHittable, toEqual: true, timeout: 60))
         cell.tap()
 
         let link = app.staticTexts["share.link"]
-        XCTAssertTrue(link.waitForExistence(timeout: 30))
+        XCTAssertTrue(link.waitForExistence(timeout: 90))
         XCTAssertTrue(link.wait(for: \.label, toEqual: "oahu-reference://task/studio-proof", timeout: 5))
 
         func shows(_ field: XCUIElement, _ text: String, line: UInt = #line) {
@@ -904,6 +922,34 @@ final class ReferenceAppTests: XCTestCase {
         app.buttons["Home"].tap()
         app.buttons["Projects"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Garden"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testProjectsTabSelectedAgain() {
+        continueAfterFailure = false
+        let app = sampleApp()
+        app.launch()
+        defer { app.terminate() }
+        // An iPad shows its tabs outside a tab bar.
+        let tab = app.buttons["Projects"].firstMatch
+        tab.tap()
+        XCTAssertTrue(app.buttons["Field guide"].waitForExistence(timeout: 5))
+        // Selecting the selected tab pops to the root, which in a compact split view is the sidebar.
+        tab.tap()
+        XCTAssertTrue(app.buttons["Field guide"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Field guide"].isHittable)
+        app.buttons["Field guide"].tap()
+        app.buttons["Check the proof"].tap()
+        XCTAssertTrue(app.buttons["Edit task"].waitForExistence(timeout: 5))
+        tab.tap()
+        // The task's Back button is also named Field guide, so look for a row only the root has.
+        // iOS 17 keeps the task open instead.
+        let agenda = app.buttons["Agenda"]
+        if agenda.waitForExistence(timeout: 5) {
+            XCTAssertTrue(agenda.isHittable)
+        } else {
+            XCTAssertTrue(app.buttons["Edit task"].isHittable)
+        }
     }
 
     @MainActor
@@ -991,7 +1037,14 @@ final class ReferenceAppTests: XCTestCase {
         // onMove. The hold at the target gives a slow app time to follow the drag first.
         handles.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             .press(forDuration: 0.5, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 2)
-        XCTAssertGreaterThan(proof.frame.minY, app.buttons["Update references"].frame.minY)
+        // The rows' frames are read one after the other, so while the list settles the first can be from before the
+        // move and the second from after it. Read both again until they agree on the new order.
+        let update = app.buttons["Update references"]
+        let deadline = ContinuousClock.now + .seconds(5)
+        while proof.frame.minY <= update.frame.minY, ContinuousClock.now < deadline {
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        XCTAssertGreaterThan(proof.frame.minY, update.frame.minY)
         app.buttons["Done"].tap()
 
         review.tap()
@@ -1244,6 +1297,18 @@ final class ReferenceAppTests: XCTestCase {
         defer { app.terminate() }
         app.open(proof)
         XCTAssertTrue(app.staticTexts["Check the proof"].waitForExistence(timeout: 10))
+        // Opening each URL can wait for animations. Check sequential links and Back here.
+        // CheckNavigation.swift holds the dismissal completion until after the second link.
+        app.buttons["Edit task"].tap()
+        XCTAssertTrue(app.steppers.firstMatch.waitForExistence(timeout: 5))
+        app.open(proof)
+        app.open(garden)
+        XCTAssertTrue(app.staticTexts["Choose seedlings"].waitForExistence(timeout: 5))
+        app.navigationBars["Task"].buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Garden"].waitForExistence(timeout: 5))
+
+        app.open(proof)
+        XCTAssertTrue(app.staticTexts["Check the proof"].waitForExistence(timeout: 5))
         app.buttons["Edit task"].tap()
         app.steppers.buttons["Increment"].tap()
         app.open(garden)

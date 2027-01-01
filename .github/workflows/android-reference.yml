@@ -8,6 +8,7 @@ on:
     paths:
       - 'samples/ReferenceApp/**'
       - 'tests/android/ReferenceApp/**'
+      - 'tests/consumer/strict-dotnet.sh'
       - 'tests/release/setup-android.sh'
       - '.github/workflows/android-reference.yml'
   push:
@@ -15,6 +16,7 @@ on:
     paths:
       - 'samples/ReferenceApp/**'
       - 'tests/android/ReferenceApp/**'
+      - 'tests/consumer/strict-dotnet.sh'
       - 'tests/release/setup-android.sh'
       - 'tests/ios/ReferenceApp/check_guides.py'
       - 'tests/ios/ReferenceApp/acceptance.md'

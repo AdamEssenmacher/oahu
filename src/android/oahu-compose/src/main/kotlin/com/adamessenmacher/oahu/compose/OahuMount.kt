@@ -154,7 +154,7 @@ private class Registration(
     val key: Any,
     registry: SaveableStateRegistry,
 ) : SaveableStateRegistry by registry, SavedStateRegistryOwner {
-    override val lifecycle: Lifecycle = LifecycleRegistry.createUnsafe(this)
+    override val lifecycle: Lifecycle = LifecycleRegistry(this)
     private val controller = SavedStateRegistryController.create(this)
     override val savedStateRegistry: SavedStateRegistry get() = controller.savedStateRegistry
 

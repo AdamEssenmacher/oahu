@@ -2,8 +2,10 @@
 //
 // oahu 4 contract Preview
 // stream 0 editable Title: string
+// stream 1 editable Subtitle: string?
 // member 0 edit Title: stream 0
-// member 1 method Rename(title: string)
+// member 1 edit Subtitle: stream 1
+// member 2 method Rename(title: string)
 
 import OahuRuntime
 import Observation
@@ -24,16 +26,36 @@ final class Preview: Observation.Observable {
             _connection.run(0) { (_writer: inout OahuRuntime.OahuWriter) throws(OahuRuntime.OahuWriteError) in
                 try Self._writeStream0(&_writer, _value)
             }
-            if __title != _value {
+            if !__title.utf8.elementsEqual(_value.utf8) {
                 _registrar.withMutation(of: self, keyPath: \.title) {}
+            }
+        }
+    }
+
+    /// The editable value `Subtitle`. Reading it gives the value the view model settled on. Setting it proposes a
+    /// value: the view model has settled before the setter returns. An edit made while another message is being applied,
+    /// such as from code that runs when a value changes, settles before the setter returns too, but the settled value is
+    /// applied after the current apply, like any message that arrives then: until that apply finishes, reading gives the
+    /// old settled value.
+    var subtitle: Swift.String? {
+        get {
+            _registrar.access(self, keyPath: \.subtitle)
+            return __subtitle
+        }
+        set(_value) {
+            _connection.run(1) { (_writer: inout OahuRuntime.OahuWriter) throws(OahuRuntime.OahuWriteError) in
+                try Self._writeStream1(&_writer, _value)
+            }
+            if __subtitle.map({ OahuRuntime.OahuKey($0) }) != _value.map({ OahuRuntime.OahuKey($0) }) {
+                _registrar.withMutation(of: self, keyPath: \.subtitle) {}
             }
         }
     }
 
     /// The method `Rename`.
     func rename(_ title: Swift.String) {
-        _connection.run(1) { (_writer: inout OahuRuntime.OahuWriter) throws(OahuRuntime.OahuWriteError) in
-            try Self._writeMember1(&_writer, title)
+        _connection.run(2) { (_writer: inout OahuRuntime.OahuWriter) throws(OahuRuntime.OahuWriteError) in
+            try Self._writeMember2(&_writer, title)
         }
     }
 
@@ -45,14 +67,21 @@ final class Preview: Observation.Observable {
     let _connection: OahuRuntime.OahuConnection
     private let _registrar = Observation.ObservationRegistrar()
     private var __title: Swift.String
+    private var __subtitle: Swift.String?
 
     init(connection: OahuRuntime.OahuConnection) {
         _connection = connection
         let _s0 = connection.openState(0, read: Self._readStream0)
+        let _s1 = connection.openState(1, read: Self._readStream1)
         __title = _s0.initial
+        __subtitle = _s1.initial
         _s0.onChange { [weak self] _value in
             guard let self else { return }
             self._registrar.withMutation(of: self, keyPath: \.title) { self.__title = _value }
+        }
+        _s1.onChange { [weak self] _value in
+            guard let self else { return }
+            self._registrar.withMutation(of: self, keyPath: \.subtitle) { self.__subtitle = _value }
         }
     }
 
@@ -64,11 +93,24 @@ final class Preview: Observation.Observable {
         try writer.writeString(value)
     }
 
-    nonisolated static func _readMember1(_ reader: inout OahuRuntime.OahuReader) throws(OahuRuntime.OahuFormatError) -> Swift.String {
+    nonisolated static func _readStream1(_ reader: inout OahuRuntime.OahuReader) throws(OahuRuntime.OahuFormatError) -> Swift.String? {
+        try reader.readPresence() ? try reader.readString() : nil
+    }
+
+    nonisolated static func _writeStream1(_ writer: inout OahuRuntime.OahuWriter, _ value: Swift.String?) throws(OahuRuntime.OahuWriteError) {
+        if let _0 = value {
+            writer.writePresence(true)
+            try writer.writeString(_0)
+        } else {
+            writer.writePresence(false)
+        }
+    }
+
+    nonisolated static func _readMember2(_ reader: inout OahuRuntime.OahuReader) throws(OahuRuntime.OahuFormatError) -> Swift.String {
         try reader.readString()
     }
 
-    nonisolated static func _writeMember1(_ writer: inout OahuRuntime.OahuWriter, _ value: Swift.String) throws(OahuRuntime.OahuWriteError) {
+    nonisolated static func _writeMember2(_ writer: inout OahuRuntime.OahuWriter, _ value: Swift.String) throws(OahuRuntime.OahuWriteError) {
         try writer.writeString(value)
     }
 
@@ -76,12 +118,15 @@ final class Preview: Observation.Observable {
     /// given. Until the closure says otherwise, an edit is accepted as proposed and a method does nothing.
     static func preview(
         title _p0: Swift.String,
+        subtitle _p1: Swift.String? = nil,
         _ _configure: (Preview) -> Swift.Void = { _ in }
     ) -> _OahuOuter_Preview {
         let _port = OahuRuntime.OahuPreviewPort()
         let _preview = Preview(_port)
         _preview.setTitle(_p0)
+        _preview.setSubtitle(_p1)
         _preview.onTitle { _preview, _value in _preview.setTitle(_value) }
+        _preview.onSubtitle { _preview, _value in _preview.setSubtitle(_value) }
         _configure(_preview)
         return _OahuOuter_Preview(connection: OahuRuntime.OahuConnection(previewPort: _port))
     }
@@ -102,13 +147,24 @@ final class Preview: Observation.Observable {
             }
         }
 
+        func setSubtitle(_ value: Swift.String?) {
+            _port?.setState(1) { (_writer: inout OahuRuntime.OahuWriter) throws(OahuRuntime.OahuWriteError) in
+                try _OahuOuter_Preview._writeStream1(&_writer, value)
+            }
+        }
+
         /// Answers an edit of `Title`. Without it, the edit is accepted as proposed.
         func onTitle(_ perform: @escaping @Swift.MainActor (Preview, Swift.String) -> Swift.Void) {
             _port?.on(0, read: _OahuOuter_Preview._readStream0) { _port, _value in perform(Preview(_port), _value) }
         }
 
+        /// Answers an edit of `Subtitle`. Without it, the edit is accepted as proposed.
+        func onSubtitle(_ perform: @escaping @Swift.MainActor (Preview, Swift.String?) -> Swift.Void) {
+            _port?.on(1, read: _OahuOuter_Preview._readStream1) { _port, _value in perform(Preview(_port), _value) }
+        }
+
         func onRename(_ perform: @escaping @Swift.MainActor (Preview, Swift.String) -> Swift.Void) {
-            _port?.on(1, read: _OahuOuter_Preview._readMember1) { _port, _value in perform(Preview(_port), _value) }
+            _port?.on(2, read: _OahuOuter_Preview._readMember2) { _port, _value in perform(Preview(_port), _value) }
         }
     }
 }

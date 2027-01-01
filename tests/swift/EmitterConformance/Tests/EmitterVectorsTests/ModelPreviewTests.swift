@@ -117,6 +117,17 @@ struct ModelPreviewTests {
         #expect(changes.count == 1)
     }
 
+    @Test func aListEditNormalizedToAnotherSpellingNotifiesAgainForTheCorrection() {
+        let model = Hostile.preview(connection: "c") { preview in
+            preview.onClass { preview, _ in preview.setClass(["\u{E9}"]) }
+        }
+        let changes = observe { [weak model] in _ = model?.class }
+        model.class = ["e\u{301}"]
+        #expect(model.class.first?.utf8.elementsEqual("\u{E9}".utf8) == true)
+        #expect(changes.count == 2)
+        model._close()
+    }
+
     // An edit the view model settles otherwise gives the settled value.
     @Test func anEditSettledOtherwiseGivesTheSettledValue() {
         let model = Hostile.preview(connection: "c") { preview in

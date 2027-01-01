@@ -1,7 +1,1 @@
 #nullable enable
-*REMOVED*static AdamE.Oahu.OahuState.FromNotification<T>(System.Func<T>! read, System.Func<System.Action!, System.IDisposable!>! listen) -> AdamE.Oahu.IOahuState<T>!
-static AdamE.Oahu.OahuState.FromNotification<T>(System.Func<T>! read, System.Func<System.Action!, System.Action<System.Exception!>!, System.IDisposable!>! listen) -> AdamE.Oahu.IOahuState<T>!
-AdamE.Oahu.EditableSource<T>.ReportFault(System.Exception! cause) -> void
-AdamE.Oahu.EventSource<T>.ReportFault(System.Exception! cause) -> void
-AdamE.Oahu.KeyedListSource<T>.ReportFault(System.Exception! cause) -> void
-AdamE.Oahu.StateSource<T>.ReportFault(System.Exception! cause) -> void

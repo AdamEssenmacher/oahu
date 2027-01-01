@@ -1,13 +1,13 @@
 # iOS simulator checks
 
 CI runs these checks in the `Run the iOS host smoke and the registration probe on a simulator` job. The job does not run on pull requests, so run these checks locally before you open one that changes the iOS host. It runs on `main` when one of these changed since its latest attempt: the iOS host, the source it shares with other hosts in `src/hosts`, the Swift runtime, the build tool and its targets in `src/build`, their tests, the reference app, the core, the probe or a project or vector it builds from, the SDK or build settings, the CI workflow, or the script in `tests/ci/` that decides this. It also runs when the workflow is started by hand. Otherwise its check reports that it was skipped. If only the reference app's UI tests fail, the failure stays visible on the original run. Retry it manually or change a watched input. Other failures and cancellations still trigger a retry on the next push. For each simulator job and matrix leg, CI keeps a running push and at most one pending replacement. The job installs the iOS workload, selects the Xcode whose version the workload recommends, and fails if the runner has none. Each app is built for `iossimulator-arm64` with full trimming and run with `run-probe.sh`, and its device build is compiled with NativeAOT, without signing or an IPA. A device build cannot run on the runner, so that step checks only that it compiles. A failed step for one app does not skip the other's.
-After building the registration probe and before starting the simulator, the job builds the Swift runtime and SwiftUI library as XCFrameworks with [build-xcframeworks.sh](../../src/swift/build-xcframeworks.sh), which checks them, and main keeps them as the `xcframeworks` artifact. It builds the [host smoke app](#host-smoke-app) against them, packs the `AdamE.Oahu.iOS` package with them, and `AdamE.Oahu` and `AdamE.Oahu.Build` beside it at its version, and checks the iOS package with [check_package.py](package/check_package.py), then builds and checks the [Swift package app](#swift-package-app) with them, and builds it last from those three packages, which is the build the simulator runs. The [reference app](#reference-app) uses the same three packages and runs its UI tests with XCUITest.
+After building the registration probe and before starting the simulator, the job builds the Swift runtime and SwiftUI library as XCFrameworks with [build-xcframeworks.sh](../../src/swift/build-xcframeworks.sh), which checks them, and main keeps them as the `xcframeworks` artifact. It builds the [host smoke app](#host-smoke-app) against them, packs the `AdamE.Oahu.iOS` package with them, and `AdamE.Oahu` and `AdamE.Oahu.Build` beside it at its version, and checks the iOS package with [check_package.py](package/check_package.py), then builds and checks the [Swift package app](#swift-package-app) with them, and builds it last from those three packages, which is the build the simulator runs. The [reference app](#reference-app) uses those three and `AdamE.Oahu.Testing`, which the job packs beside them at the same version, and runs its UI tests with XCUITest.
 
 To run them locally, use Apple silicon with the .NET 11 SDK, the iOS workload, the Xcode it recommends and that Xcode's iOS simulator runtime, and run the commands below from the repository root. The runner leaves your own simulators alone.
 
 ## Reference app
 
-[The reference app](../../samples/ReferenceApp/README.md) runs as a separate consumer. Run `bash tests/ios/ReferenceApp/check.sh` to build local packages or supply a flat directory of three candidate packages and their normalized version, for example `bash tests/ios/ReferenceApp/check.sh /tmp/candidates 1.2.0-preview.1`. The script uses an isolated copy and fresh package cache, compares the restored packages byte for byte, and checks the four embedded frameworks and the share extension on simulator and device. XCUITest launches the installed simulator app by bundle ID and taps the real controls. The device publish checks compilation only.
+[The reference app](../../samples/ReferenceApp/README.md) runs as a separate consumer. Run `bash tests/ios/ReferenceApp/check.sh` to build local packages or supply a flat directory of the four candidate packages (`AdamE.Oahu`, `AdamE.Oahu.Testing`, `AdamE.Oahu.Build` and `AdamE.Oahu.iOS`) and their normalized version, for example `bash tests/ios/ReferenceApp/check.sh /tmp/candidates 1.2.0-preview.1`. The script uses an isolated copy and fresh package cache, compares the restored packages byte for byte, and checks the four embedded frameworks and the share extension on simulator and device. XCUITest launches the installed simulator app by bundle ID and taps the real controls. The device publish checks compilation only.
 
 See the [reference app acceptance checks](ReferenceApp/acceptance.md) for the guide-to-test map, manual checks and candidate record.
 
@@ -63,7 +63,7 @@ The app adopts the scene life cycle, without which an app built with the iOS 27 
 ```sh
 smoke=tests/ios/AdamE.Oahu.iOS.Smoke
 app="$smoke/bin/Release/net11.0-ios/iossimulator-arm64/AdamE.Oahu.iOS.Smoke.app"
-dotnet build "$smoke" -c Release -r iossimulator-arm64
+bash tests/consumer/strict-dotnet.sh build "$smoke" -c Release -r iossimulator-arm64
 bash tests/ios/run-probe.sh "$app" com.adamessenmacher.oahu.iossmoke 'PASS iOS host smoke'
 bash tests/ios/run-probe.sh --ends-the-process "$app" com.adamessenmacher.oahu.iossmoke \
     'The iOS port was called after its host disposed it. The host owns the port until the native screen closes.' disposed-port
@@ -71,7 +71,7 @@ bash tests/ios/run-probe.sh --ends-the-process "$app" com.adamessenmacher.oahu.i
     'An Oahu fault ended the app: AdamE.Oahu.OahuFaultException: Stream 4 refused a message: Batch operation at position 1 failed with list size 2. Remove index 2 is out of range.' rejected-batch
 bash tests/ios/run-probe.sh --logs-its-stop "$app" com.adamessenmacher.oahu.iossmoke \
     'Fatal error: The screen handle is not an OahuScreen, so it has no SwiftUI content to mount.' swift-stop
-dotnet publish "$smoke" -c Release -r ios-arm64 -p:SmokeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
+bash tests/consumer/strict-dotnet.sh publish "$smoke" -c Release -r ios-arm64 -p:SmokeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
 ```
 
 ## Swift package app
@@ -115,13 +115,14 @@ bash tests/ios/package/test-pack-rules.sh
 
 ## Registration probe
 
-The [registration probe](../analyzers/RegistrationProbe) checks that exporter lookup survives the iOS linker. Its iOS variant is a fully trimmed Release app that runs the same check as the Linux and Android variants, prints `PASS registered ItemViewModel` or a line starting with `FAIL`, and exits without showing a window.
+The [registration probe](../analyzers/RegistrationProbe) checks that exporter lookup survives the iOS linker. CI builds it from the [local NuGet packages](../../CONTRIBUTING.md#packed-consumer-with-warnings-as-errors) with warnings as errors. Changes under `tests/consumer/` trigger this job on `main`. The fully trimmed simulator app prints `PASS registered ItemViewModel` or a line starting with `FAIL`, then exits without showing a window.
 
 To run the probe:
 
 ```sh
-probe=tests/analyzers/RegistrationProbe
-dotnet build "$probe" -c Release -p:ProbePlatform=-ios -r iossimulator-arm64
+work=$(mktemp -d)
+bash tests/consumer/check.sh iossimulator-arm64 "$work/sim"
+probe="$work/sim/tests/analyzers/RegistrationProbe"
 bash tests/ios/run-probe.sh "$probe/bin/Release/net11.0-ios/iossimulator-arm64/RegistrationProbe.app" \
     com.adamessenmacher.oahu.registrationprobe 'PASS registered ItemViewModel'
 ```
@@ -129,7 +130,7 @@ bash tests/ios/run-probe.sh "$probe/bin/Release/net11.0-ios/iossimulator-arm64/R
 To compile its NativeAOT device build as CI does:
 
 ```sh
-dotnet publish tests/analyzers/RegistrationProbe -c Release -p:ProbePlatform=-ios -r ios-arm64 -p:ProbeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
+bash tests/consumer/check.sh ios-arm64 "$(mktemp -d)/device"
 ```
 
 ## The runner

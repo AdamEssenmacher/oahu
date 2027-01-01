@@ -33,7 +33,7 @@ DatePicker("Daily reminder", selection: Binding(
 .environment(\.timeZone, .gmt)
 ```
 
-Try editing Start across midnight. The end follows the elapsed duration, while an existing due day stays fixed. Each task owns its values for the current scene. Relaunching the example restores the seed data.
+Try editing Start across midnight. The end follows the elapsed duration, while an existing due day stays fixed. A fresh installation starts with seed data. Once Agenda shows **Changes saved**, the task’s schedule survives a relaunch.
 
 ## Connect Material pickers to the task
 

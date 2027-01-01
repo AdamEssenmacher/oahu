@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -29,10 +30,13 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.lifecycle.Lifecycle
+import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.compose.LocalSavedStateRegistryOwner
 import com.adamessenmacher.oahu.compose.abi.OahuMounts
 import java.util.UUID
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -481,21 +485,28 @@ class MountSavedStateTest {
 
     @Test
     fun aMountsSavedStateOwnerIsInTheLifecycleStateAStateHoldersOwnerIsIn() {
+        lateinit var mountOwner: SavedStateRegistryOwner
+        lateinit var holderOwner: SavedStateRegistryOwner
         val screen = OahuComposeScreen(ui.activity, {}) {
-            BasicText("mount ${LocalSavedStateRegistryOwner.current.lifecycle.currentState}")
+            val owner = LocalSavedStateRegistryOwner.current
+            SideEffect { mountOwner = owner }
         }
         val id = ui.runOnIdle { OahuMounts.register(screen) }
         ui.setContent {
             Column {
                 rememberSaveableStateHolder().SaveableStateProvider("detail") {
-                    BasicText("holder ${LocalSavedStateRegistryOwner.current.lifecycle.currentState}")
+                    val owner = LocalSavedStateRegistryOwner.current
+                    SideEffect { holderOwner = owner }
                 }
                 OahuMount(id, "detail")
             }
         }
-        ui.onNodeWithText("holder INITIALIZED").assertExists()
-        ui.onNodeWithText("mount INITIALIZED").assertExists()
-        ui.runOnIdle { screen.close() }
+        ui.runOnIdle {
+            assertNotSame(holderOwner, mountOwner)
+            assertEquals(Lifecycle.State.INITIALIZED, holderOwner.lifecycle.currentState)
+            assertEquals(Lifecycle.State.INITIALIZED, mountOwner.lifecycle.currentState)
+            screen.close()
+        }
     }
 
     // Edit a counter, replace it in place with screens that keep no saveable state, recreate the

@@ -9,6 +9,14 @@ work=$(cd "$work" && pwd -P)
 echo "Reference app workspace: $work"
 cd "$repo"
 python3 "$here/check_guides.py"
+# XCUIApplication.open can wait for the animation to finish. Exercise overlapping requests
+# with the sample's navigation code and a completion we can deliver at a precise point.
+swiftc -emit-library -static -emit-module -module-name OahuRuntime \
+    -emit-module-path "$work/OahuRuntime.swiftmodule" -o "$work/libOahuRuntime.a" \
+    src/swift/OahuRuntime/Sources/OahuRuntime/OahuKey.swift
+swiftc -I "$work" -L "$work" -lOahuRuntime -o "$work/check-navigation" \
+    samples/ReferenceApp/iOS/Screens/Sources/Screens/ProjectNavigation.swift "$here/CheckNavigation.swift"
+"$work/check-navigation"
 version=${2:-0.0.0-local}
 if [[ $# == 0 ]]; then
     feed=$work/feed
@@ -50,8 +58,12 @@ bash "$repo/tests/ReferenceApp/check-previews.sh" ios "$work/app" "$version"
 
 cp "$repo/tests/ReferenceApp/ContractChecks.cs" .
 dotnet run --file ContractChecks.cs -c Debug "-p:OahuVersion=$version"
-dotnet build iOS -c Release -r iossimulator-arm64 "-p:OahuVersion=$version"
-dotnet publish iOS -c Release -r ios-arm64 "-p:OahuVersion=$version" -p:EnableCodeSigning=false -p:BuildIpa=false
+# Oahu's nested Xcode archives write Swift diagnostics to their own logs. Enforce the
+# policy in the compiler for both the app and the share extension.
+export XCODE_XCCONFIG_FILE="$work/consumer.xcconfig"
+echo 'SWIFT_TREAT_WARNINGS_AS_ERRORS = YES' > "$XCODE_XCCONFIG_FILE"
+bash "$repo/tests/consumer/strict-dotnet.sh" build iOS -c Release -r iossimulator-arm64 "-p:OahuVersion=$version"
+bash "$repo/tests/consumer/strict-dotnet.sh" publish iOS -c Release -r ios-arm64 "-p:OahuVersion=$version" -p:EnableCodeSigning=false -p:BuildIpa=false
 [[ -s iOS/obj/Release/net11.0-ios/ios-arm64/native/ReferenceApp.o ]] || {
     echo "Missing Native AOT output for ReferenceApp" >&2
     exit 1

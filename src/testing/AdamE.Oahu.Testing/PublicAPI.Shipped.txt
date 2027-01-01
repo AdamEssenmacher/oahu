@@ -40,3 +40,7 @@ AdamE.Oahu.Testing.OahuTestScreen<TContract>.Dispose() -> void
 AdamE.Oahu.Testing.OahuTestScreen<TContract>.IsClosed.get -> bool
 AdamE.Oahu.Testing.OahuTestScreen<TContract>.Model.get -> TContract!
 AdamE.Oahu.Testing.OahuTestScreen<TContract>.Received<T>(System.Func<TContract!, System.IObservable<T>!>! stream) -> System.Collections.Generic.IReadOnlyList<T>!
+AdamE.Oahu.Testing.OahuFixedValues<TContract>
+AdamE.Oahu.Testing.OahuFixedValues<TContract>.Rows<T>(System.Func<TContract!, AdamE.Oahu.IOahuKeyedList<T>!>! list, System.Collections.Generic.IEnumerable<T>! rows) -> AdamE.Oahu.Testing.OahuFixedValues<TContract!>!
+AdamE.Oahu.Testing.OahuFixedValues<TContract>.Set<T>(System.Func<TContract!, AdamE.Oahu.IOahuState<T>!>! stream, T value) -> AdamE.Oahu.Testing.OahuFixedValues<TContract!>!
+static AdamE.Oahu.Testing.OahuPreviews.Fixed<TContract>(System.Action<AdamE.Oahu.Testing.OahuFixedValues<TContract!>!>? values = null) -> TContract!

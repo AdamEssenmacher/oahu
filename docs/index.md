@@ -35,5 +35,6 @@ The counter isolates the connection between a native control and C# state. Build
 ## Project
 
 - [Roadmap](roadmap.md): the order in which Oahu is being built, and what is done.
+- [0.1.0-preview.1](https://github.com/AdamEssenmacher/oahu/releases/tag/v0.1.0-preview.1): the first preview, on NuGet as the five `AdamE.Oahu` packages. Its [notes](releases/0.1.0-preview.1.md) list what it supports and its known limitations.
 - [Qualify and publish a preview](release.md) covers the installation checks, phone checklist and promotion workflow.
 - [Milestone 12A plan](ios-reference-app.md) covers the iOS reference app, its acceptance tests and the how-to guides that ship with each example.

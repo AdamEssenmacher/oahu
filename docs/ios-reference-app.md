@@ -1,6 +1,6 @@
 # Milestone 12A plan for the iOS reference app
 
-> **Status:** this page is the plan as it was written, kept for the record. Each row of the table below has landed: the [reference app](../samples/ReferenceApp/README.md) has its example and guide, and the [acceptance record](../tests/ios/ReferenceApp/acceptance.md) names the tests that cover it. An Android app, which this plan does not describe, sits beside the iOS one. What remains is the [handoff list](#handoff-to-milestone-13) at the end.
+> **Status:** this page is the plan as it was written, kept for the record. Each row of the table below has landed: the [reference app](../samples/ReferenceApp/README.md) has its example and guide, and the [acceptance record](../tests/ios/ReferenceApp/acceptance.md) names the tests that cover it. An Android app, which this plan does not describe, sits beside the iOS one. The [handoff list](#handoff-to-milestone-13) at the end is complete, and the first preview is published.
 
 A developer looking up “How do I edit a task in a sheet?” should be able to run the example, find the SwiftUI view and C# model, and follow a swipe to dismiss all the way to the decision to keep or discard a draft. The same example must catch a regression if a package update silently discards the draft.
 
@@ -70,7 +70,7 @@ Give every example a stable identifier shared by the guide index, gallery destin
 
 ## Package and test procedure
 
-1. Build the runtime frameworks and pack `AdamE.Oahu`, `AdamE.Oahu.Build` and `AdamE.Oahu.iOS` at one candidate version. Let the runner also accept an already populated candidate feed so milestone 13 can test the exact artifacts it will publish.
+1. Build the runtime frameworks and pack `AdamE.Oahu`, `AdamE.Oahu.Testing`, `AdamE.Oahu.Build` and `AdamE.Oahu.iOS` at one candidate version. Let the runner also accept an already populated candidate feed so milestone 13 can test the exact artifacts it will publish.
 2. Copy only the sample sources to an empty directory outside the checkout. Restore with an empty NuGet cache and source mapping that resolves Oahu packages only from that feed. Verify versions and package hashes against the candidates. No repository imports, checked-in generated Swift, generator paths, runtime folder overrides or manual framework copies. The app can reference its own contracts project.
 3. Build for `iossimulator-arm64` in fully trimmed Release, verify the app's screens and both runtime frameworks are embedded and launch the installed bundle. Drive actual native controls with XCUITest. Compare the visible result with an independent managed outcome such as a saved summary, validation state or reopened record. Avoid sleeps and retries that retype lost input.
 4. Publish the same app for `ios-arm64` with Native AOT, signing and IPA creation disabled. Verify native compilation and linking, inspect the bundle and investigate trim or AOT diagnostics. Record this as a device build. A physical-device run is separate evidence.
@@ -82,9 +82,9 @@ Reuse the focused [text-editing tests](https://github.com/AdamEssenmacher/oahu/t
 
 See the [acceptance record](../tests/ios/ReferenceApp/acceptance.md) for the guide and test mapping, package identities and remaining manual checks.
 
-- [ ] A fresh consumer can follow the first guide from an empty package cache and run the interactive gallery without Oahu source dependencies.
-- [ ] All rows above have working examples, linked guides and passing acceptance checks. The integrated planner journey passes against the same packages as the counter.
-- [ ] Simulator results, manual observations, package identities and the Native AOT device publish are recorded for one candidate set. Failures affecting advertised scenarios are resolved or the claim and scope are explicitly revised.
-- [ ] The release workflow can rerun the consumer checks without rebuilding the packages. Milestone 13 owns final inspection, the standalone setup guide, distribution and preview publication.
+- [x] A fresh consumer can follow the first guide from an empty package cache and run the interactive gallery without Oahu source dependencies.
+- [x] All rows above have working examples, linked guides and passing acceptance checks. The integrated planner journey passes against the same packages as the counter.
+- [x] Simulator results, manual observations, package identities and the Native AOT device publish are recorded for one candidate set. Failures affecting advertised scenarios are resolved or the claim and scope are explicitly revised.
+- [x] The release workflow can rerun the consumer checks without rebuilding the packages. Milestone 13 owns final inspection, the standalone setup guide, distribution and preview publication.
 
 Additional native capabilities such as file import, photo selection, sharing and more elaborate animations can use the same example format. Track them separately from the first acceptance set. No new routing library or one-to-one wrapper for every SwiftUI control is required.

@@ -56,25 +56,7 @@ public sealed class ShellPathTests
             File.WriteAllText(Path.Combine(runtime, $"{module}.xcframework", "Info.plist"), "");
         }
 
-        var tools = Directory.CreateDirectory(Path.Combine(app.Root, "stand-ins")).FullName;
-        Tool(tools, "plutil", "exit 0");
-        Tool(tools, "xcodebuild", """
-            output= archive=
-            while (( $# )); do
-                case $1 in
-                    -archivePath) archive=$2; shift ;;
-                    -output) output=$2; shift ;;
-                esac
-                shift
-            done
-            if [[ -n $archive ]]; then
-                mkdir -p "$archive/Products/usr/local/lib/Screens.framework"
-                touch "$archive/Products/usr/local/lib/Screens.framework/Info.plist"
-            else
-                mkdir -p "$output" && touch "$output/Info.plist"
-            fi
-            """);
-        app.Variables["PATH"] = $"{tools}:{Environment.GetEnvironmentVariable("PATH")}";
+        SwiftBuildStub.Install(app);
         app.Build("-t:Restore").Succeeded();
 
         // The archive's condition is read before its dependencies run, so the settings run first, as in a build.
@@ -91,13 +73,5 @@ public sealed class ShellPathTests
 
         Assert.True(File.Exists(Path.Combine(app.Root, "App", "obj", "Debug", AppBuild.Framework, "iossimulator-arm64", "oahu", "swift", "Screens.xcframework", "Info.plist")));
         Assert.Empty(Markers(app));
-    }
-
-    private static void Tool(string folder, string name, string body)
-    {
-        var path = Path.Combine(folder, name);
-        File.WriteAllText(path, "#!/bin/bash\n" + body + "\n");
-        if (!OperatingSystem.IsWindows())
-            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
     }
 }
