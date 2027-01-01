@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status:** this page describes Oahu's design. The [roadmap](roadmap.md) records which parts of it are on `main` and which are still to come. No package is published yet, and a type's name may change before the first preview.
+> **Status:** this page describes Oahu's design. The [roadmap](roadmap.md) records which parts of it are on `main` and which are still to come.
 
 New to Oahu? [How Oahu fits together](concepts.md) gives the model on one short page.
 

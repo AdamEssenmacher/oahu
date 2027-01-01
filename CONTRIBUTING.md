@@ -1,6 +1,6 @@
 # Contributing to Oahu
 
-Oahu is under construction. It is being built in a planned sequence of small pull requests, and nothing is published yet.
+Oahu is under construction. It is being built in a planned sequence of small pull requests.
 
 - Bug reports and questions are welcome as [issues](https://github.com/AdamEssenmacher/oahu/issues).
 - For anything beyond a small fix (a typo, a broken link, a bug with an obvious fix), open an issue before you write code. The core is being assembled in a fixed order, so a feature pull request that was not discussed first will probably be closed, however good it is. Asking first saves you that work.
@@ -85,7 +85,7 @@ The [recorded sessions](tests/conformance/sessions) are written the same way, by
 OAHU_WRITE_SESSIONS=1 dotnet test --project tests/analyzers/AdamE.Oahu.Generated.Tests -c Release -- --filter-class AdamE.Oahu.Generated.Tests.Sessions.SessionTests
 ```
 
-To build the runtime and the SwiftUI library as XCFrameworks, as the iOS package will ship them, restricted to the API that app extensions may use, run on a Mac with the Xcode the iOS workload asks for and the .NET SDK, which gives the version:
+To build the runtime and the SwiftUI library as XCFrameworks, as the iOS package ships them, restricted to the API that app extensions may use, run on a Mac with the Xcode the iOS workload asks for and the .NET SDK, which gives the version:
 
 ```sh
 bash src/swift/build-xcframeworks.sh artifacts/xcframeworks
