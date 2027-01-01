@@ -36,6 +36,8 @@ internal sealed partial class Initialization
 
         if (_host.Modules is [var declared])
         {
+            if (string.IsNullOrWhiteSpace(declared.Package))
+                throw Conflict($"The app declares the Gradle module {declared.Path} with no Kotlin package, and the build needs one. Add Package=\"<kotlin.package>\" to the OahuGradleModule item, then run init again.");
             if (given is not null && given != declared.Package)
                 throw Conflict($"The app declares its Gradle module with the Kotlin package {declared.Package}. Leave --kotlin-package out, or move the module's Kotlin to {given} and change the declaration first.");
             if (!Enclosing(declared.Path).Any(folder => File.Exists(Path.Combine(folder, "settings.gradle.kts")) || File.Exists(Path.Combine(folder, "settings.gradle"))))
@@ -45,11 +47,14 @@ internal sealed partial class Initialization
             return;
         }
 
+        // An application ID with a suffix in Debug is no name for the screens' package.
         var package = given ?? _host.ApplicationId;
-        if (package is null || !IsKotlinPackage(package))
+        if (package is null || !IsKotlinPackage(package) || (given is null && package != _release.ApplicationId))
         {
             throw new UsageException("Name the Kotlin package of the screens with --kotlin-package: " +
-                (package is null ? "the app states no application ID to take it from." : $"the app's application ID, {package}, cannot be one."));
+                (package is null ? "the app states no application ID to take it from."
+                    : !IsKotlinPackage(package) ? $"the app's application ID, {package}, cannot be one."
+                    : $"the app's application ID is {package} in Debug and {_release.ApplicationId ?? "not stated"} in Release."));
         }
 
         var assembly = typeof(Initialization).Assembly;

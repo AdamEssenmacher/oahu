@@ -14,6 +14,7 @@ public sealed class InitTests
     private const string MinimumVersion = "OAHUCLI004";
     private const string OahuVersion = "OAHUCLI005";
     private const string Conflict = "OAHUCLI006";
+    private const string Framework = "OAHUCLI007";
 
     private static readonly string V = Workspace.Version;
 
@@ -159,6 +160,9 @@ public sealed class InitTests
     [InlineData("<OahuVersion>9.9.9</OahuVersion>", "", "Its OahuVersion is 9.9.9")]
     [InlineData("", """<ItemGroup><PackageReference Include="AdamE.Oahu.iOS" Version="9.9.9" /></ItemGroup>""", "It references AdamE.Oahu.iOS 9.9.9")]
     [InlineData("", """<ItemGroup><PackageReference Include="AdamE.Oahu.Build" Version="[9.9.9,)" /></ItemGroup>""", "It references AdamE.Oahu.Build [9.9.9,)")]
+    [InlineData("", """<ItemGroup><PackageReference Include="AdamE.Oahu" Version="9.9.9" /></ItemGroup>""", "It references AdamE.Oahu 9.9.9")]
+    [InlineData("", """<ItemGroup><PackageReference Include="adame.oahu.testing" Version="9.9.9" /></ItemGroup>""", "It references adame.oahu.testing 9.9.9")]
+    [InlineData("", """<ItemGroup Condition="'$(Configuration)' == 'Release'"><PackageReference Include="AdamE.Oahu.Build" Version="9.9.9" /></ItemGroup>""", "In the Release configuration: It references AdamE.Oahu.Build 9.9.9")]
     public void An_app_on_another_Oahu_version_than_the_tools_is_refused(string properties, string items, string found)
     {
         using var app = new Workspace();
@@ -171,6 +175,74 @@ public sealed class InitTests
         Assert.StartsWith(found, run.Message);
         Assert.Contains($"Oahu {V}", run.Message);
         Assert.Equal(before, app.Snapshot());
+    }
+
+    [Fact]
+    public void A_package_whose_name_only_begins_as_Oahus_do_is_the_apps_own_business()
+    {
+        using var app = new Workspace();
+        app.Ios(items: """<ItemGroup><PackageReference Include="AdamE.OahuExtras" Version="9.9.9" /></ItemGroup>""");
+
+        app.Tool(0, Ios(app, "--dry-run"));
+    }
+
+    [Theory]
+    [InlineData("""<ItemGroup Condition="'$(Configuration)' == 'Release'"><PackageReference Include="AdamE.Oahu.Build" Version="VERSION" /></ItemGroup>""", "reference to the package AdamE.Oahu.Build")]
+    [InlineData("""<ItemGroup Condition="'$(Configuration)' == 'Release'"><ProjectReference Include="../Shop.Contracts/Shop.Contracts.csproj" /></ItemGroup>""", "Shop.Contracts.csproj")]
+    [InlineData("""<ItemGroup Condition="'$(Configuration)' == 'Release'"><OahuSwiftPackage Include="Native" /></ItemGroup>""", "native module declaration")]
+    [InlineData("""<PropertyGroup Condition="'$(Configuration)' == 'Release'"><OahuVersion>VERSION</OahuVersion></PropertyGroup>""", "OahuVersion property")]
+    public void An_app_that_init_would_read_differently_in_Release_than_in_Debug_is_refused(string items, string what)
+    {
+        using var app = new Workspace();
+        app.Ios(items: items.Replace("VERSION", V));
+        app.Library("Shop.Contracts");
+        var before = app.Snapshot();
+
+        var run = app.Tool(1, Ios(app));
+
+        Assert.Equal([Conflict], run.Codes);
+        Assert.Contains(what, run.Message);
+        Assert.Contains("is not the same in Debug and Release", run.Message);
+        Assert.Equal(before, app.Snapshot());
+    }
+
+    [Fact]
+    public void An_app_below_the_minimum_in_Release_alone_is_refused()
+    {
+        using var app = new Workspace();
+        app.Ios("""<SupportedOSPlatformVersion Condition="'$(Configuration)' == 'Release'">16.0</SupportedOSPlatformVersion>""");
+        var before = app.Snapshot();
+
+        var run = app.Tool(1, Ios(app));
+
+        Assert.Equal([MinimumVersion], run.Codes);
+        Assert.StartsWith("In the Release configuration: Oahu needs iOS 17.0 or later", run.Message);
+        Assert.Equal(before, app.Snapshot());
+    }
+
+    [Fact]
+    public void An_app_for_a_NET_version_older_than_Oahus_packages_is_refused()
+    {
+        using var app = new Workspace();
+        app.Ios("<TargetFramework>net10.0</TargetFramework>");
+        var before = app.Snapshot();
+
+        foreach (var run in new[] { app.Tool(1, Ios(app, "--dry-run")), app.Tool(1, Ios(app)) })
+        {
+            Assert.Equal([Framework], run.Codes);
+            Assert.StartsWith($"Oahu {V} needs .NET 11 or later, and the app targets net10.0. Move the app to net11.0-ios or later", run.Message);
+        }
+
+        Assert.Equal(before, app.Snapshot());
+    }
+
+    [Fact]
+    public void An_app_whose_output_type_is_written_in_small_letters_is_an_app()
+    {
+        using var app = new Workspace();
+        app.Ios("<OutputType>exe</OutputType>");
+
+        app.Tool(0, Ios(app, "--dry-run"));
     }
 
     [Fact]
@@ -286,6 +358,21 @@ public sealed class InitTests
     }
 
     [Fact]
+    public void A_file_of_the_apps_own_where_a_starter_folder_goes_is_a_conflict_and_nothing_is_written()
+    {
+        using var app = new Workspace();
+        app.Ios();
+        app.Write("Shop.iOS/Screens/Sources", "the app's own\n");
+        var before = app.Snapshot();
+
+        var run = app.Tool(1, Ios(app));
+
+        Assert.Equal([Conflict], run.Codes);
+        Assert.StartsWith(app.At(Path.Combine("Shop.iOS", "Screens", "Sources")) + " is already there", run.Message);
+        Assert.Equal(before, app.Snapshot());
+    }
+
+    [Fact]
     public void A_project_reference_of_the_wrong_kind_is_refused()
     {
         using var app = new Workspace();
@@ -374,6 +461,7 @@ public sealed class InitTests
     [InlineData("<ApplicationId>com.example.shop</ApplicationId>", "a..b")]
     [InlineData("", null)]
     [InlineData("<ApplicationId>com.example.my-shop</ApplicationId>", null)]
+    [InlineData("""<ApplicationId>com.example.shop</ApplicationId><ApplicationId Condition="'$(Configuration)' == 'Debug'">com.example.shop.debug</ApplicationId>""", null)]
     public void A_Kotlin_package_that_cannot_be_one_is_a_usage_error(string properties, string? named)
     {
         using var app = new Workspace();
@@ -405,6 +493,25 @@ public sealed class InitTests
 
         Assert.Equal([Conflict], renamed.Codes);
         Assert.Contains("org.mine", renamed.Message);
+    }
+
+    [Fact]
+    public void A_declared_Gradle_module_with_no_Kotlin_package_is_refused()
+    {
+        using var app = new Workspace();
+        app.Android(items: """<ItemGroup><OahuGradleModule Include="Native/Screens" /></ItemGroup>""");
+        app.Write("Shop.Android/Native/settings.gradle.kts", "include(\":Screens\")\n");
+        app.Write("Shop.Android/Native/Screens/build.gradle.kts", "// the app's own\n");
+        var before = app.Snapshot();
+
+        foreach (var run in new[] { app.Tool(1, Android(app)), app.Tool(1, Android(app, "--kotlin-package", "org.mine")) })
+        {
+            Assert.Equal([Conflict], run.Codes);
+            Assert.Contains("with no Kotlin package", run.Message);
+            Assert.Contains("Package=\"<kotlin.package>\"", run.Message);
+        }
+
+        Assert.Equal(before, app.Snapshot());
     }
 
     [Fact]
@@ -446,8 +553,35 @@ public sealed class InitTests
         Assert.Contains("""  <ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">""", text);
         Assert.Contains("""  <ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">""", text);
         Assert.Equal(2, Count(text, "AdamE.Oahu.Build"));
+        Assert.Equal(["AdamE.Oahu.iOS", "AdamE.Oahu.Build"], app.Items(project, "net11.0-ios", "PackageReference").Where(id => id.StartsWith("AdamE.")));
+        Assert.Empty(app.Items(project, "net11.0-ios", "OahuGradleModule"));
         Assert.Empty(app.Changes(app.Tool(0, ios)));
         Assert.Empty(app.Changes(app.Tool(0, android)));
+    }
+
+    [Fact]
+    public void Of_two_frameworks_for_one_platform_the_group_reaches_only_the_one_chosen()
+    {
+        using var app = new Workspace();
+        var project = app.Write("Shop/Shop.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFrameworks>net11.0-ios;net10.0-ios</TargetFrameworks>
+                <OutputType>Exe</OutputType>
+                <SupportedOSPlatformVersion>17.0</SupportedOSPlatformVersion>
+              </PropertyGroup>
+            </Project>
+            """);
+        string[] init = ["init", "--platform", "ios", "--project", project];
+
+        Assert.Equal([Usage], app.Tool(2, init).Codes);
+        Assert.Equal([Framework], app.Tool(1, [.. init, "--framework", "net10.0-ios"]).Codes);
+        app.Tool(0, [.. init, "--framework", "net11.0-ios"]);
+
+        Assert.Contains("""  <ItemGroup Condition="'$(TargetFramework)' == 'net11.0-ios'">""", File.ReadAllText(project));
+        Assert.Equal(["Screens"], app.Items(project, "net11.0-ios", "OahuSwiftPackage"));
+        Assert.Empty(app.Items(project, "net10.0-ios", "OahuSwiftPackage"));
+        Assert.Empty(app.Changes(app.Tool(0, [.. init, "--framework", "net11.0-ios"])));
     }
 
     [Fact]

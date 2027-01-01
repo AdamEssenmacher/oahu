@@ -32,6 +32,9 @@ internal sealed class Report
     /// <summary>A file or a setting the app already has is in the way of what the tool would write.</summary>
     internal const string Conflict = "OAHUCLI006";
 
+    /// <summary>The app targets a .NET version older than the one the Oahu packages are built for.</summary>
+    internal const string Framework = "OAHUCLI007";
+
     private const string Guide = "https://github.com/AdamEssenmacher/oahu/blob/main/docs/cli.md#diagnostics";
 
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true };

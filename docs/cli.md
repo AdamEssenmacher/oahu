@@ -72,7 +72,8 @@ The Kotlin package of the screens is the app's application ID. Name another with
 - **Central package versions.** If the app uses a `Directory.Packages.props`, the references are written without a version and the missing versions are added to that file.
 - **An `OahuVersion` property.** If the app sets one, the package references use `$(OahuVersion)`.
 - **A native module you already have.** If the project declares an `OahuSwiftPackage` or an `OahuGradleModule`, the tool keeps it and writes no starter.
-- **A project for both platforms.** If the project has several target frameworks, the item group gets a condition that limits it to the platform you named. Run `init` once for each platform.
+- **A project for both platforms.** If the project has several target frameworks, the item group gets a condition that limits it to the platform you named. Run `init` once for each platform. If two of the frameworks are for the same platform, choose one with `--framework`, and the condition names that framework.
+- **Debug and Release.** The item group is read in every configuration, so the tool reads the project in both. The checks below apply to each, and what the tool reads to decide what to write has to be the same in both. The tool reads no other configuration.
 
 The tool does not restore or build, and it does not change your startup code or your NuGet sources.
 
@@ -80,10 +81,15 @@ The tool does not restore or build, and it does not change your startup code or 
 
 The tool plans the whole change first. If anything below is in the way, it writes no file and exits with code 1.
 
+- **A .NET version that is too old.** The Oahu packages are built for .NET 11, so an app that targets `net10.0-ios` cannot restore them. Move the app to .NET 11 or later first.
 - **A deployment target that is too old.** Oahu needs iOS 17.0 or Android 9 (API 28). The tool names the setting to change, `SupportedOSPlatformVersion`, and leaves the decision to you. A new `dotnet new ios` app starts at iOS 15.0 and a new `dotnet new android` app at API 24, so expect this on a stock app.
-- **Another Oahu version.** If the app's `OahuVersion`, a reference to an Oahu package or a central version names a version other than the tool's, use the tool of that version or move the app first.
-- **A file of yours where a starter file goes.** Declare your own native module in the project, as the message shows, and run `init` again.
+- **Another Oahu version.** If the app's `OahuVersion`, a reference to any Oahu package or a central version of one names a version other than the tool's, use the tool of that version or move the app first. That includes `AdamE.Oahu` itself, which the platform package brings in.
+- **A difference between Debug and Release.** If a package or project the tool would add is already referenced in one of the two only, or the native module or `OahuVersion` is set in one only, make the two the same or add the item group by hand.
+- **A file of yours where a starter file or one of its folders goes.** Declare your own native module in the project, as the message shows, and run `init` again.
+- **A Gradle module declared without its Kotlin package.** Add `Package` to the `OahuGradleModule` item.
 - **A project file it cannot edit safely.** The tool writes in front of the closing `</Project>` tag. A file that is not UTF-8, or that has no such tag or more than one, is left alone. Add the item group above by hand.
+
+A failure while the files are being written is different. If the disk fills or a folder cannot be written to, the tool exits with code 1 and `OAHUCLI001`, and the files it wrote before the failure stay. The project file is written last, so the project still builds as before. Fix the cause and run `init` again to finish.
 
 ## After init
 
@@ -100,16 +106,17 @@ Add `--json` to get one JSON document on standard output, also when the command 
 | Exit code | Meaning |
 | --- | --- |
 | 0 | The command succeeded, possibly with warnings. |
-| 1 | The command failed, and `init` wrote nothing. |
+| 1 | The command failed. `init` wrote nothing, unless the diagnostic is `OAHUCLI001`: a failure while writing leaves the files written before it. |
 | 2 | The command line is wrong, or it selects no app or more than one. |
 
 ## Diagnostics
 
 | ID | What it reports |
 | --- | --- |
-| OAHUCLI001 | The tool failed in a way no other ID covers, such as a file it could not write. |
+| OAHUCLI001 | The tool failed in a way no other ID covers, such as a file it could not write. Files written before the failure stay. |
 | OAHUCLI002 | MSBuild could not evaluate a project. The message holds MSBuild's own. A project that came from a solution gives a warning, and the others are still read. |
 | OAHUCLI003 | The command line is wrong, or it selects no app or more than one. |
 | OAHUCLI004 | The app supports an operating system version older than Oahu does. |
 | OAHUCLI005 | The app already uses another Oahu version than the tool's. |
 | OAHUCLI006 | A file or a setting the app already has is in the way of what `init` would write. |
+| OAHUCLI007 | The app targets a .NET version older than the one the Oahu packages are built for. |

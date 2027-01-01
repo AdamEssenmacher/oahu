@@ -90,11 +90,30 @@ internal sealed class Workspace : IDisposable
             change.GetProperty("change").GetString() + " " + Path.GetRelativePath(Root, change.GetProperty("path").GetString()!).Replace('\\', '/')),
     ];
 
+    /// <summary>The items of one type that MSBuild evaluates for a project under one target framework, in Debug.</summary>
+    public string[] Items(string project, string framework, string type)
+    {
+        var output = Start("msbuild", project, "-nologo", "-tl:off", "-p:TargetFramework=" + framework, "-getItem:" + type).Output;
+        using var json = JsonDocument.Parse(output);
+        return [.. json.RootElement.GetProperty("Items").GetProperty(type).EnumerateArray().Select(item => item.GetProperty("Identity").GetString()!)];
+    }
+
     /// <summary>Runs the tool in the folder with <c>--json</c>, and checks its exit code.</summary>
     public Run Tool(int exitCode, params string[] arguments) => ToolIn("", exitCode, arguments);
 
     /// <summary>Runs the tool in a folder of the folder with <c>--json</c>, and checks its exit code.</summary>
     public Run ToolIn(string folder, int exitCode, params string[] arguments)
+    {
+        var (code, output, error) = Start([Path.Combine(AppContext.BaseDirectory, "AdamE.Oahu.Cli.dll"), .. arguments, "--json"], folder);
+        Assert.True(exitCode == code, $"Exit code {code}, expected {exitCode}.\n{output}\n{error}");
+        using var json = JsonDocument.Parse(output);
+        return new(code, json.RootElement.Clone());
+    }
+
+    private (int ExitCode, string Output, string Error) Start(params string[] arguments) => Start(arguments, "");
+
+    // Runs dotnet in a folder of the folder, with workload resolution off.
+    private (int ExitCode, string Output, string Error) Start(string[] arguments, string folder)
     {
         var start = new ProcessStartInfo("dotnet")
         {
@@ -103,17 +122,13 @@ internal sealed class Workspace : IDisposable
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
-        start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "AdamE.Oahu.Cli.dll"));
         foreach (var argument in arguments)
             start.ArgumentList.Add(argument);
-        start.ArgumentList.Add("--json");
         start.Environment["MSBuildEnableWorkloadResolver"] = "false";
         using var process = Process.Start(start)!;
         var error = process.StandardError.ReadToEndAsync();
         var output = process.StandardOutput.ReadToEnd();
         process.WaitForExit();
-        Assert.True(exitCode == process.ExitCode, $"Exit code {process.ExitCode}, expected {exitCode}.\n{output}\n{error.Result}");
-        using var json = JsonDocument.Parse(output);
-        return new(process.ExitCode, json.RootElement.Clone());
+        return (process.ExitCode, output, error.Result);
     }
 }
