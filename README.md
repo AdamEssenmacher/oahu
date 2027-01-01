@@ -120,6 +120,10 @@ Replace `emulator-5554` with your emulator’s serial. The script builds the pac
 
 Open **Projects → Agenda** to schedule and complete tasks, or open **Explore** for smaller examples. For iOS, edit the app in `samples/ReferenceApp`. The Android script prints a workspace containing an editable copy under `app/`. The [reference app guide](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/README.md) covers rebuilding changes and running previews.
 
+### Terminal (experimental)
+
+On the `terminal` branch, [build your first terminal screen](https://github.com/AdamEssenmacher/oahu/blob/terminal/docs/getting-started-terminal.md) from local NuGet packages on Linux or macOS. Terminal.Gui draws the views, which call the C# contracts directly.
+
 ## Preview both platforms from one C# fixture
 
 Set up a screen’s state once in C#, then use it in the native previews for both platforms. This [preview fixture](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/Previews/AlertPreviews.cs) uses the reference app’s [real alerts view model](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/Shared/Examples/Controls.cs).
