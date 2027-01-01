@@ -20,7 +20,9 @@ namespace AdamE.Oahu;
 /// </para>
 /// <para>
 /// The selected row and the marked rows follow their keys: a row that moves stays selected, and a mark stays with
-/// its row. When the selected row is removed, the row that takes its index is selected.
+/// its row. When the selected row is removed, the row that takes its index is selected. The selection moves before
+/// the list view hears of the batch, so the list view's selection event gives the index of the row that is
+/// selected, in the new rows.
 /// </para>
 /// <para>
 /// Bind, read and dispose on the UI thread. Dispose the source when the view closes, before releasing the view's
@@ -224,23 +226,37 @@ public sealed class OahuListSource<T> : IListDataSource where T : IOahuKeyed
         _maxItemLength = -1;
         _marked?.IntersectWith(_keys);
 
-        if (!SuspendCollectionChangedEvent)
-            CollectionChanged?.Invoke(this, new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+        // The selection moves to its row before the list view hears of the change. Told first, the list view keeps
+        // the old index, brings it into the new rows, and raises its selection event for a row nobody selected.
+        if (shown)
+            Select(Followed(selectedIndex, selectedKey));
 
-        // The handlers above are the app's, and can close the view.
-        if (_disposed || !shown || !ReferenceEquals(_view.Source, this))
+        // The handlers of that event are the app's, and can close the view.
+        if (_disposed || SuspendCollectionChangedEvent)
             return;
+        CollectionChanged?.Invoke(this, new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
 
-        int? selection = null;
-        if (_rows.Count > 0 && selectedIndex is { } previous)
-        {
-            var followed = selectedKey is null
-                ? -1
-                : _rows.FindIndex(row => string.Equals(row.Key, selectedKey, StringComparison.Ordinal));
-            selection = followed >= 0 ? followed : Math.Clamp(previous, 0, _rows.Count - 1);
-        }
+        // So are the handlers of this one, and one of them is the list view's own.
+        if (shown && !_disposed)
+            Select(Followed(selectedIndex, selectedKey));
+    }
 
-        if (_view.SelectedItem != selection)
+    // Where the selection belongs in the rows as they are now: with the row that had it, or, when that row has gone,
+    // at the index it had, brought into the rows.
+    private int? Followed(int? selectedIndex, string? selectedKey)
+    {
+        if (_rows.Count == 0 || selectedIndex is not { } previous)
+            return null;
+
+        var followed = selectedKey is null
+            ? -1
+            : _rows.FindIndex(row => string.Equals(row.Key, selectedKey, StringComparison.Ordinal));
+        return followed >= 0 ? followed : Math.Clamp(previous, 0, _rows.Count - 1);
+    }
+
+    private void Select(int? selection)
+    {
+        if (ReferenceEquals(_view.Source, this) && _view.SelectedItem != selection)
             _view.SelectedItem = selection;
     }
 

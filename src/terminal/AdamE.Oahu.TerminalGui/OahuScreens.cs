@@ -25,9 +25,16 @@ public static class OahuScreens
     /// <remarks>
     /// <para>
     /// While the run lasts, the thread's <see cref="SynchronizationContext"/> is the host's, also inside a dialog
-    /// run with <c>app.Run</c>: the code after an <c>await</c> resumes on this thread, in a later iteration of
-    /// Terminal.Gui's main loop. Work posted from another thread runs in the next iteration. A callback that throws
-    /// there is a fault, which ends the process.
+    /// run with <c>app.Run</c>: the code after an <c>await</c> resumes on this thread, in a later pass of the host's
+    /// queue. Each iteration of Terminal.Gui's main loop starts with a pass, and goes on to another while the queue
+    /// holds work, for a few milliseconds. Work posted from another thread runs in the next iteration. A callback
+    /// that throws there is a fault, which ends the process.
+    /// </para>
+    /// <para>
+    /// Run a dialog from a view's own event, such as a button's, from the code after an <c>await</c>, from a
+    /// refresh or from an event's handler given to <see cref="OahuObservations"/>: the loop goes on delivering to
+    /// the dialog's views and to the views behind it. An observer the app subscribes itself runs inside the loop's
+    /// turn, and a dialog run there shows no change until it closes.
     /// </para>
     /// <para>
     /// When the session ends, the host disposes the runnable, closes the mounts that are still open, newest first,
