@@ -41,30 +41,84 @@ public sealed class ObservationTests
     });
 
     [Fact]
-    public void Events_are_individual_and_an_event_can_change_a_state_in_the_same_turn() => UiThread.Run(() =>
+    public void An_events_handler_runs_when_the_turn_has_returned_and_what_it_changes_is_delivered_in_the_next_pass() =>
+        UiThread.Run(() =>
+        {
+            using var host = new ManualHost();
+            var events = new EventSource<int>();
+            var value = new EditableSource<int>(0);
+            var log = new List<string>();
+            using var view = OahuObservations.Attach(() => log.Add($"refresh {value.Current}"), group =>
+            {
+                group.Observe(value);
+                group.Observe(events, n =>
+                {
+                    log.Add($"event {n}");
+                    value.Edit(value.Current + n);
+                });
+            });
+            value.Edit(1);
+            events.Publish(2);
+            events.Publish(2);
+
+            // The handlers run for each occurrence, before the turn's refresh, which shows what they left.
+            host.Pump();
+            Assert.Equal(["refresh 0", "event 2", "event 2", "refresh 5"], log);
+
+            // Their edits are a turn of their own.
+            host.Pump();
+            Assert.Equal(["refresh 0", "event 2", "event 2", "refresh 5", "refresh 5"], log);
+
+            events.Publish(0);
+            host.Pump();
+            Assert.Equal("event 0", log.Last());
+            Assert.Equal(6, log.Count);
+            Assert.Empty(host.Ended);
+        });
+
+    [Fact]
+    public void An_events_handler_runs_outside_the_loops_turn_so_a_session_it_begins_hears_the_loop() => UiThread.Run(() =>
     {
         using var host = new ManualHost();
-        var events = new EventSource<int>();
-        var value = new EditableSource<int>(0);
-        var log = new List<string>();
-        using var view = OahuObservations.Attach(() => log.Add($"refresh {value.Current}"), group =>
+        var events = new EventSource<string>();
+        var count = new StateSource<int>(0);
+        var behind = new List<int>();
+        var inDialog = new List<int>();
+        var handled = new List<string>();
+        using var view = OahuObservations.Attach(() => behind.Add(count.Current), group =>
         {
-            group.Observe(value);
-            group.Observe(events, n =>
+            group.Observe(count);
+            group.Observe(events, occurrence =>
             {
-                log.Add($"event {n}");
-                value.Edit(value.Current + n);
+                handled.Add(occurrence);
+                if (occurrence != "Oops")
+                    return;
+
+                // What a handler that shows a dialog does: the dialog's views observe, and its session iterates the
+                // main loop, which runs passes of the host's queue, until the dialog closes.
+                using var dialog = OahuObservations.Attach(() => inDialog.Add(count.Current), inner => inner.Observe(count));
+
+                // The session's first pass runs what waited behind this handler: the second occurrence's handler,
+                // and the refresh of the view behind the dialog.
+                host.Pump();
+                Assert.Equal(["Oops", "Again"], handled);
+                Assert.Equal([0, 1], behind);
+
+                count.Set(7);
+                Assert.Equal([1], inDialog);
+                host.Pump();
+                Assert.Equal([1, 7], inDialog);
+                Assert.Equal([0, 1, 7], behind);
             });
         });
-        value.Edit(1);
-        events.Publish(2);
-        events.Publish(2);
+        count.Set(1);
+        events.Publish("Oops");
+        events.Publish("Again");
         host.Pump();
-        Assert.Equal(["refresh 0", "event 2", "event 2", "refresh 5"], log);
-
-        events.Publish(0);
-        host.Pump();
-        Assert.Equal("event 0", log.Last());
+        Assert.Empty(host.Ended);
+        Assert.Equal([1, 7], inDialog);
+        Assert.Equal([0, 1, 7], behind);
+        Assert.Equal(["Oops", "Again"], handled);
     });
 
     [Fact]

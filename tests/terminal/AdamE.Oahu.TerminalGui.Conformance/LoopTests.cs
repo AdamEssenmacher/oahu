@@ -274,4 +274,132 @@ public sealed class LoopTests
                 Assert.Same(context, ui.OnUi(() => SynchronizationContext.Current));
             });
     }
+
+    [Fact]
+    public void A_dialog_run_from_an_events_handler_hears_the_loop_while_it_is_open()
+    {
+        StateSource<int>? count = null;
+        EventSource<string>? errors = null;
+        KeyedListSource<Row>? rows = null;
+        Label? main = null;
+        var steps = new List<string>();
+        Headless.Run(
+            ui =>
+            {
+                count = new StateSource<int>(0);
+                errors = new EventSource<string>();
+                rows = new KeyedListSource<Row>();
+                var window = new Window { Title = "Main" };
+                main = new Label { Y = 9, Width = Dim.Fill() };
+                window.Add(main);
+                var observations = OahuObservations.Attach(
+                    () => main.Text = $"Main: {count.Current}",
+                    observe =>
+                    {
+                        observe.Observe(count);
+
+                        // What an app does with an event that reports an error: it shows a dialog and waits for it.
+                        observe.Observe(errors, message =>
+                        {
+                            steps.Add($"opened for {message}");
+                            using var dialog = new Window { Title = message, Width = 30, Height = 8 };
+                            var shown = new Label { Width = Dim.Fill() };
+                            var list = new ListView { Y = 1, Width = Dim.Fill(), Height = 3 };
+                            using var source = OahuListSource<Row>.Bind(list, rows, row => row.Key);
+                            using var inner = OahuObservations.Attach(
+                                () => shown.Text = $"In dialog: {count.Current}",
+                                view => view.Observe(count));
+                            var close = new Button { Y = 4, Text = "_Close" };
+                            close.Accepting += (_, e) =>
+                            {
+                                e.Handled = true;
+                                ui.App.RequestStop(dialog);
+                            };
+                            dialog.Add(shown, list, close);
+                            ui.App.Run(dialog);
+                            steps.Add("closed");
+                        });
+                    });
+                window.Disposing += (_, _) => observations.Dispose();
+                return window;
+            },
+            ui =>
+            {
+                ui.WaitForScreen("Main: 0");
+
+                // One turn delivers the count and the event. The window behind the dialog shows the count, though
+                // its refresh was still to come when the handler ran the dialog.
+                ui.OnUi(() =>
+                {
+                    count!.Set(1);
+                    errors!.Publish("Oops");
+                });
+                Assert.Contains("Main: 1", ui.WaitForScreen("In dialog: 1"), StringComparison.Ordinal);
+                Assert.Equal(["opened for Oops"], ui.OnUi(steps.ToArray));
+
+                // The dialog's own views, and the window behind it, follow the view model while the dialog is open.
+                ui.OnUi(() =>
+                {
+                    count!.Set(7);
+                    rows!.Reconcile([new Row("Alpha"), new Row("Beta")]);
+                });
+                var screen = ui.WaitForScreen("In dialog: 7");
+                Assert.Contains("Alpha", screen, StringComparison.Ordinal);
+                Assert.Contains("Beta", screen, StringComparison.Ordinal);
+                Assert.Contains("Main: 7", screen, StringComparison.Ordinal);
+                Assert.Single(ui.OnUi(steps.ToArray));
+
+                // A second occurrence while the first dialog is open is handled then, by a dialog over it.
+                ui.OnUi(() => errors!.Publish("Again"));
+                ui.WaitFor(() => steps.Count == 2, "the second occurrence's handler");
+                Assert.Equal("opened for Again", ui.OnUi(() => steps[1]));
+                ui.Press(Key.C.WithAlt);
+                ui.WaitFor(() => steps.Count == 3, "the second dialog to close");
+                ui.Press(Key.C.WithAlt);
+                ui.WaitFor(() => steps.Count == 4, "the first dialog to close");
+                Assert.Equal(["closed", "closed"], ui.OnUi(() => steps.Skip(2).ToArray()));
+            });
+    }
+
+    [Fact]
+    public void Code_that_awaits_many_times_in_a_row_does_not_wait_an_iteration_for_each()
+    {
+        Headless.Run(
+            ui =>
+            {
+                var mount = OahuScreens.Mount<ICounterViewModel>(new Counter(Task.FromResult));
+                return new CounterWindow(mount.Id);
+            },
+            ui =>
+            {
+                ui.WaitForScreen("Count: 0");
+                var finished = new TaskCompletionSource<(int Iterations, int OffThread)>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+                ui.OnUi(() => _ = Chain());
+                Assert.True(finished.Task.Wait(Headless.Patience), "The awaits did not finish.");
+                var (iterations, offThread) = finished.Task.Result;
+                Assert.Equal(0, offThread);
+
+                // The first continuation waits for the next iteration, and each of the others is posted during a
+                // pass, which the same iteration follows with another. A few iterations allow for a slow machine: the
+                // iteration stops starting passes after some milliseconds.
+                Assert.InRange(iterations, 1, 10);
+
+                async Task Chain()
+                {
+                    var first = ui.Iteration;
+                    var elsewhere = 0;
+                    for (var i = 0; i < 20; i++)
+                    {
+                        await Task.Yield();
+                        if (Environment.CurrentManagedThreadId != ui.UiThread)
+                            elsewhere++;
+                    }
+
+                    finished.SetResult((ui.Iteration - first, elsewhere));
+                }
+            });
+    }
+
+    private sealed record Row(string Key) : IOahuKeyed;
 }
