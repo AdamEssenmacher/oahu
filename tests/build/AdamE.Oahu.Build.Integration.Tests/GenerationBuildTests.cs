@@ -124,6 +124,59 @@ public sealed class GenerationBuildTests : IDisposable
         Assert.Contains("error OAHU216: The OahuNativeLanguage swift needs a Folder and a Name.", run.Output, StringComparison.Ordinal);
     }
 
+    // A web app names typescript with the folder of its TypeScript sources and no Name: the build writes the model, the
+    // list of the screens and the folder's marker there, and a check of the folder passes. The runtime's module is
+    // @oahu/runtime unless the item says another.
+    [Fact]
+    public void A_typescript_language_with_a_folder_alone_generates_into_it()
+    {
+        using var app = new AppBuild(appItems: """<OahuNativeLanguage Include="typescript" Folder="web/src/generated" />""");
+
+        app.Build().Succeeded();
+
+        var folder = Path.Combine(app.Root, "App", "web", "src", "generated");
+        Assert.Equal(
+            [".gitattributes", ".oahu-generated", "CounterViewModel.ts", "oahu/screens.ts"],
+            Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).Select(path => Path.GetRelativePath(folder, path).Replace('\\', '/')).Order(StringComparer.Ordinal));
+        Assert.Contains("from \"@oahu/runtime\";", File.ReadAllText(Path.Combine(folder, "CounterViewModel.ts")), StringComparison.Ordinal);
+        var arguments = File.ReadAllLines(Path.Combine(Path.GetDirectoryName(app.AfterGeneration)!, "oahu-native.rsp"));
+        Assert.Equal(["--typescript-out \"web/src/generated\""], arguments.Where(line => line.StartsWith("--typescript", StringComparison.Ordinal)));
+        app.MSBuild("-t:OahuCheckNative").Succeeded();
+    }
+
+    // The item's Runtime is the module the files import the runtime from. A scoped module starts with an at sign, which
+    // the build gives the generator so that it names no response file.
+    [Fact]
+    public void A_typescript_language_s_runtime_is_the_module_its_files_import()
+    {
+        using var app = new AppBuild(appItems: """<OahuNativeLanguage Include="typescript" Folder="web/src/generated" Runtime="@example/oahu-runtime" />""");
+
+        app.Build().Succeeded();
+
+        var folder = Path.Combine(app.Root, "App", "web", "src", "generated");
+        Assert.Contains("from \"@example/oahu-runtime\";", File.ReadAllText(Path.Combine(folder, "CounterViewModel.ts")), StringComparison.Ordinal);
+        Assert.Contains("from \"@example/oahu-runtime\";", File.ReadAllText(Path.Combine(folder, "oahu", "screens.ts")), StringComparison.Ordinal);
+        var arguments = File.ReadAllLines(Path.Combine(Path.GetDirectoryName(app.AfterGeneration)!, "oahu-native.rsp"));
+        Assert.Equal(
+            ["--typescript-out \"web/src/generated\"", "--typescript-runtime=\"@example/oahu-runtime\""],
+            arguments.Where(line => line.StartsWith("--typescript", StringComparison.Ordinal)));
+    }
+
+    [Theory]
+    [InlineData("""<OahuNativeLanguage Include="typescript" />""", "error OAHU216: The OahuNativeLanguage typescript needs a Folder.")]
+    [InlineData(
+        """<OahuNativeLanguage Include="typescript" Folder="web/src/generated" Name="Screens" />""",
+        "error OAHU216: The OahuNativeLanguage typescript takes no Name, and has \"Screens\"")]
+    public void A_typescript_language_without_a_folder_or_with_a_name_is_an_error_that_says_so(string item, string error)
+    {
+        using var app = new AppBuild(appItems: item);
+
+        var run = app.MSBuild("-restore", "-t:_OahuNativeArguments");
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Contains(error, run.Output, StringComparison.Ordinal);
+    }
+
     // As the iOS SDK runs each runtime identifier's build of an app built for several: with _IsMultiRidBuild.
     [Fact]
     public void A_build_that_an_outer_build_runs_for_one_runtime_identifier_generates_nothing_and_compiles()

@@ -12,10 +12,11 @@ Each one is an error, except the four whose rows say **Warning**.
 | [`OAHU054`, `OAHU055`, `OAHU100`, `OAHU900`](#other-diagnostics-of-the-c-build) | The analyzer and the C# generator | A view model's method, a contract in the wrong project, exporter lookup, and a contract with no exporter |
 | [`OAHU200` to `OAHU214`](#the-native-code-generator-oahu200-to-oahu214) | The native code generator | The assemblies it reads and the folders it writes |
 | [`OAHU215` to `OAHU229`](#the-apps-build-oahu215-to-oahu229) | The build targets, and for `OAHU229` the native code generator | The app's project, the Swift package's build, the Gradle module's build, and preview captures |
-| [`OAHU230` to `OAHU234`](#generated-names-and-paths-oahu230-to-oahu234) | The emitter of either language | The names and the file paths of generated code |
+| [`OAHU230` to `OAHU234`](#generated-names-and-paths-oahu230-to-oahu234) | The emitter of any language | The names and the file paths of generated code |
 | [`OAHU260` to `OAHU266`](#previews-the-gradle-modules-src-and-app-extensions-oahu260-to-oahu266) | The build targets, `AdamE.Oahu.iOS`'s among them, and the preview runner | Preview fixtures and preview projects, the Gradle module's `src` folder, the Swift frameworks of an app and its app extensions, and an app's reference to an extension |
 | [`OAHU300` to `OAHU304`](#swift-names-oahu300-to-oahu304) | The Swift emitter | Names that Swift cannot take |
 | [`OAHU400` to `OAHU404`](#kotlin-names-and-limits-oahu400-to-oahu404) | The Kotlin emitter | Names and sizes that Kotlin or the JVM cannot take |
+| [`OAHU600`](#typescript-oahu600) | The TypeScript emitter, on the `react` branch | The module generated TypeScript imports the runtime from |
 
 A contract rule keeps its ID wherever it is found, so the native code generator can report an `OAHU0nn` too.
 
@@ -117,7 +118,7 @@ The build targets of `AdamE.Oahu.Build` report these, as [In an app's build](arc
 | ID | What it reports | Explained in |
 | --- | --- | --- |
 | `OAHU215` | The generator reported errors, which stops the build before the compiler, or stops `OahuCheckNative`; or it exited with no error of its own, as when the host cannot run it; or it, or the preview runner, is not where the targets look for it. | [In an app's build](architecture.md#in-an-apps-build) |
-| `OAHU216` | An `OahuNativeLanguage` item has no `Folder` or no `Name`, or the `kotlin` one has no `PreviewsFolder` though the app has preview captures; the app declares more than one `OahuSwiftPackage`, or one that is not a folder with a `Package.swift`; or it declares more than one `OahuGradleModule`, one without its `Package`, or one that is not a folder with a `build.gradle.kts` or a `build.gradle`. | [In an app's build](architecture.md#in-an-apps-build) |
+| `OAHU216` | An `OahuNativeLanguage` item has no `Folder` or no `Name`, the `typescript` one has no `Folder` or has a `Name`, which it does not take, or the `kotlin` one has no `PreviewsFolder` though the app has preview captures; the app declares more than one `OahuSwiftPackage`, or one that is not a folder with a `Package.swift`; or it declares more than one `OahuGradleModule`, one without its `Package`, or one that is not a folder with a `build.gradle.kts` or a `build.gradle`. | [In an app's build](architecture.md#in-an-apps-build) |
 | `OAHU217` | `OahuCheckNative` found generated files that a build would change. | [In an app's build](architecture.md#in-an-apps-build) |
 | `OAHU218` | The project declares a Swift package and has no runtime identifier to build it for: it has neither a `RuntimeIdentifier` nor `RuntimeIdentifiers`, or it is a library with `RuntimeIdentifiers`, which the SDK never builds one by one. An app's outer build for several identifiers is accepted. Declare the package in the app's project, or build for one identifier. | [In an app's build](architecture.md#in-an-apps-build) |
 | `OAHU219` | **Warning.** The build is not on macOS, so it builds no Swift. | [In an app's build](architecture.md#in-an-apps-build) |
@@ -177,3 +178,11 @@ Either language's emitter can report these as it plans its output. Each message 
 | `OAHU402` | A file the Kotlin emitter would write for a type or a model has, before its first dot, a name Windows reserves for a device, such as `AUX`. It is refused on every system. | [Names](contracts.md#names) |
 | `OAHU403` | A record's or a union case's data class would have a method of more than the 255 JVM parameter slots a method may have. | [Names](contracts.md#names) |
 | `OAHU404` | More of something than the Kotlin emitter generates, because its class would pass a JVM limit or come near it: a model of more than 500 streams and members, an enum of more than 2,800 entries, a union of more than 1,900 cases or of more than 500 fields in its cases, a record or a case whose data class has a method descriptor or signature of more than 65,535 bytes, or a preview catalog that is too large. | [Names](contracts.md#names), [Preview catalogs](architecture.md#preview-catalogs) |
+
+## TypeScript: `OAHU600`
+
+The TypeScript emitter is on the `react` branch. Its IDs are `OAHU600` to `OAHU649`.
+
+| ID | What is wrong | Rule |
+| --- | --- | --- |
+| `OAHU600` | The value of the option `runtime`, which `--typescript-runtime` or the item's `Runtime` gives, is no bare module: it is empty, longer than 200 characters, starts with `.` or `/` as a path does, or has a character other than an ASCII letter or digit, `@`, `/`, `.`, `_`, `~`, `#` or `-`. | [The native code generator](architecture.md#the-native-code-generator) |

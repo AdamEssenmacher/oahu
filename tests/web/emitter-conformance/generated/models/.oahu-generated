@@ -1,0 +1,7 @@
+oahu-generated 2
+tool AdamE.Oahu.Build
+language typescript
+file OahuScreen.ts
+file OahuScreenProvider.ts
+file Promise.ts
+file oahu/screens.ts

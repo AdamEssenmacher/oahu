@@ -255,9 +255,9 @@ public sealed class NativePipelineTests : IDisposable
     // The tool's own registry has both emitters: a run of both languages writes both folders. NativeToolKotlinTests and
     // NativeToolSwiftTests run each registered emitter through every step.
     [Fact]
-    public void The_tool_s_own_registry_has_both_emitters()
+    public void The_tool_s_own_registry_has_every_emitter()
     {
-        Assert.Equal(["kotlin", "swift"], NativeEmitters.All.Keys);
+        Assert.Equal(["kotlin", "swift", "typescript"], NativeEmitters.All.Keys);
         var swift = new LanguageRequest("swift", Swift, Options(("module", "App")));
         var kotlin = new LanguageRequest("kotlin", Kotlin, Options(("package", "app.screens")));
 

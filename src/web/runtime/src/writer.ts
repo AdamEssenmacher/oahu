@@ -169,6 +169,15 @@ export class OahuWriter {
     this.writeVarNumber(index);
   }
 
+  /**
+   * Refuses a value that is none of its type's, with `wrong-type`: an enum's string that is not one of its values, or
+   * a union's object whose `kind` is not one of its cases. A generated codec calls it where its switch finds no case.
+   */
+  refuseValue(): never {
+    this.begin();
+    this.refuse("wrong-type");
+  }
+
   /** A boolean. */
   writeBool(value: boolean): void {
     this.begin();

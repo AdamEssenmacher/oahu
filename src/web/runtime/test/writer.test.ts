@@ -276,6 +276,21 @@ test("null and undefined are both the absent value", () => {
   assert.equal(hex(write(0)), "0100");
 });
 
+test("a codec refuses a value that is none of its type's", () => {
+  refuses((writer) => {
+    writer.refuseValue();
+  }, "wrong-type");
+  refuses((writer) => {
+    writer.writeInt(1);
+    try {
+      writer.refuseValue();
+    } catch {
+      // The codec goes on as if the value had been written.
+    }
+    writer.writeInt(2);
+  }, "wrong-type");
+});
+
 test("catching a refusal cannot complete the message", () => {
   refuses((writer) => {
     try {

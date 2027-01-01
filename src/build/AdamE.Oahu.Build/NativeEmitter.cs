@@ -20,8 +20,11 @@ internal sealed record NativeLanguage(string Name, string Extension, int FirstRu
     /// <summary>Kotlin: <c>.kt</c> files, and IDs <c>OAHU400</c> to <c>OAHU449</c>.</summary>
     internal static readonly NativeLanguage Kotlin = new("kotlin", ".kt", 400, 449);
 
+    /// <summary>TypeScript: <c>.ts</c> files, and IDs <c>OAHU600</c> to <c>OAHU649</c>.</summary>
+    internal static readonly NativeLanguage TypeScript = new("typescript", ".ts", 600, 649);
+
     /// <summary>Every language, in ordinal order of its name.</summary>
-    internal static readonly IReadOnlyList<NativeLanguage> All = [Kotlin, Swift];
+    internal static readonly IReadOnlyList<NativeLanguage> All = [Kotlin, Swift, TypeScript];
 
     /// <summary>The language of the name.</summary>
     /// <exception cref="ArgumentException">A name that is no language's.</exception>
