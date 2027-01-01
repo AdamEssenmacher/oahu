@@ -1,6 +1,6 @@
 # macOS host checks
 
-CI runs these checks in the `Build and check the macOS host` job, on `main` and on a pull request that is not a draft, when one of its inputs changed: the macOS host, the source it shares with the iOS host in `src/hosts`, the core, the generator, the build targets in `src/build`, the Swift packages and the script that builds them with its test, this folder, the files of the iOS smoke app and of the iOS Swift package app that the ones here use, the SDK, the package sources and versions, the build settings or code style, the CI workflow, the script that selects Xcode and the registration probe's project, from which it reads the version, or the scripts in `tests/ci/`. It also runs when the workflow is started by hand. The job installs the macOS workload, selects the Xcode the workload recommends, builds and checks the [macOS XCFrameworks](../../CONTRIBUTING.md#swift-runtime), then builds the smoke app for Apple silicon and for Intel and verifies the signature of each. It runs the checks and the two launches that must end the process with each app, the Intel one under Rosetta. Before them it runs the [runner's test](#the-runner). Last it checks the build of the [Swift package app](#swift-package-app) and runs it, for Apple silicon and then for Intel, under Rosetta too.
+CI runs these checks in the `Build and check the macOS host` job, on `main` and on a pull request that is not a draft, when one of its inputs changed: the macOS host, the source it shares with the iOS host in `src/hosts`, the core, the generator, the build targets in `src/build`, the Swift packages and the script that builds them with its test, this folder, the files of the iOS smoke app and of the iOS Swift package app that the ones here use, the SDK, the package sources and versions, the build settings or code style, the CI workflow, the script that selects Xcode and the registration probe's project, from which it reads the version, or the scripts in `tests/ci/`. It also runs when the workflow is started by hand. The job installs the macOS workload, selects the Xcode the workload recommends, builds and checks the [macOS XCFrameworks](../../CONTRIBUTING.md#swift-runtime), then builds the smoke app for Apple silicon and for Intel and verifies the signature of each. It runs the checks and the two launches that must end the process with each app, the Intel one under Rosetta. Before them it runs the [runner's test](#the-runner). Last it checks the build of the [Swift package app](#swift-package-app) and runs it, for Apple silicon, then for Intel, under Rosetta too, and then for both in one universal app, which it runs as each.
 
 ## Host smoke app
 
@@ -37,11 +37,11 @@ bash tests/macos/run-smoke.sh --ends-the-process "$app" \
 
 ## Swift package app
 
-The [Swift package app](SwiftPackageApp) is the macOS counterpart of the [iOS one](../ios/README.md#swift-package-app): an AppKit app with its own Swift package, `App/Screens`, built by `AdamE.Oahu.Build`'s targets from this checkout, with the generator its build makes. It shows the package's screen in a window of its own. The screen calls the view model's `Appeared` as it appears, which prints `PASS the Swift package's screen appeared` and exits. Before that the screen loads three of the package's resources through `Bundle.module` and prints them: an image of an asset catalog, a localized string and a plain file. The app prints a line starting with `FAIL` and ends if one is missing. Like the smoke app, it has no Dock icon and never takes the focus.
+The [Swift package app](SwiftPackageApp) is the macOS counterpart of the [iOS one](../ios/README.md#swift-package-app): an AppKit app with its own Swift package, `App/Screens`, built by `AdamE.Oahu.Build`'s targets from this checkout, with the generator its build makes. It shows the package's screen in a window of its own. The screen calls the view model's `Appeared` as it appears, which prints `PASS the Swift package's screen appeared, Arm64`, or `X64` as the process's architecture is, and exits. Before that the screen loads three of the package's resources through `Bundle.module` and prints them: an image of an asset catalog, a localized string and a plain file. The app prints a line starting with `FAIL` and ends if one is missing. Like the smoke app, it has no Dock icon and never takes the focus.
 
 There is one copy of what does not differ from the iOS app. The contracts' library is that app's project, and the package's `Resources` is a symbolic link to that app's folder, so a clone without symbolic links cannot build this one. The app, its `Package.swift` and its screen are this platform's own.
 
-[check-build.sh](SwiftPackageApp/check-build.sh) builds the app for the one runtime identifier it is given, `osx-arm64` or `osx-x64`, and checks the Swift build's steps, each on the build before it:
+[check-build.sh](SwiftPackageApp/check-build.sh) builds the app and checks the Swift build's steps, each on the build before it. Its third argument says for what: one runtime identifier, `osx-arm64` or `osx-x64`, or `universal`, for both architectures in one app. For one runtime identifier the steps are:
 
 - a cold build;
 - an incremental build with only the C# changed, which skips the archive and leaves the app's copy of the framework;
@@ -52,24 +52,40 @@ There is one copy of what does not differ from the iOS app. The contracts' libra
 - a generation error, which runs no xcodebuild and leaves the framework;
 - a Swift error, which is the build's error at its file and line.
 
-After each build that succeeds, it checks the app's `Contents/Frameworks`: the package's framework and the runtime's two are versioned bundles with their links, each holds the app's architecture alone, and the app links all three. `codesign --verify --deep --strict` must accept the app. After the cold build, the build with only the C# changed, the build with a changed resource and the last one, it also checks the package's resource bundle: it must be in the app once, in `Versions/A/Resources` of the package's framework, with the compiled asset catalog, the localized string and the plain file.
+With `universal` the build names no runtime identifier, so the SDK's default for a Release build applies: it builds the app once for each architecture and merges the two apps. The steps are:
 
-It builds and edits a copy of the app in the folder it is given, which must not exist, so it writes nothing of the checkout but the build output of the projects the app references. Each step's log is in the copy's `logs` folder, and a failed step prints its log. It last builds the copy as it is checked in, which is the app to run. It is a separate copy of the iOS app's script, without that script's builds for two architectures at once and from the packed packages.
+- a cold build, in which the generator runs once and the Swift archive once for each architecture;
+- an incremental build with only the C# changed, in which neither architecture archives and the merged app keeps its copy of the package's framework;
+- a resource removed, which neither architecture's app nor the merged app then holds.
 
-With the frameworks built as [above](#host-smoke-app), for Intel use `osx-x64` in place of `osx-arm64`:
+After each build that succeeds, it checks the app's `Contents/Frameworks`: the package's framework and the runtime's two are versioned bundles with their links, each holds the app's architectures alone, both of them in the merged app, and the app links all three. `codesign --verify --deep --strict` must accept the app. After the cold build, the build with only the C# changed, the last one and, for one runtime identifier, the build with a changed resource, it also checks the package's resource bundle: it must be in the app once, in `Versions/A/Resources` of the package's framework, with its compiled asset catalog, its strings and its plain file. Among the strings are the two files Xcode compiles the package's string catalog to. For macOS Xcode writes them as UTF-16 text, and not as the binary property lists of an iOS build. With `universal` the app is the merged one. After the cold build, the build with only the C# changed and the last one, the script also checks the frameworks and the resource bundle of the two apps it is merged from, each for its own architecture. It does not check their signature, as the SDK signs only the merged app.
+
+It builds and edits a copy of the app in the folder it is given, which must not exist, so it writes nothing of the checkout but the build output of the projects the app references. Each step's log is in the copy's `logs` folder, and a failed step prints its log. It last builds the copy as it is checked in, which is the app to run. It is a separate copy of the iOS app's script, without that script's build from the packed packages. Give each run a folder of its own: after a build for each runtime identifier alone, the SDK cannot make a universal app in the same `bin` and `obj`, as [the architecture](../../docs/architecture.md#in-an-apps-build) says.
+
+With the frameworks built as [above](#host-smoke-app), for Intel use `osx-x64` in place of `osx-arm64`, and `X64` in place of `Arm64`:
 
 ```sh
 copy=$(mktemp -d)/swift-package-app
 bash tests/macos/SwiftPackageApp/check-build.sh "$xcframeworks" "$copy" osx-arm64
 bash tests/macos/run-smoke.sh "$copy/tests/macos/SwiftPackageApp/App/bin/Release/net11.0-macos/osx-arm64/SwiftPackageApp.app" \
-    "PASS the Swift package's screen appeared"
+    "PASS the Swift package's screen appeared, Arm64"
+```
+
+The universal app, as the Mac's own architecture and as Intel under Rosetta:
+
+```sh
+copy=$(mktemp -d)/swift-package-app
+app="$copy/tests/macos/SwiftPackageApp/App/bin/Release/net11.0-macos/SwiftPackageApp.app"
+bash tests/macos/SwiftPackageApp/check-build.sh "$xcframeworks" "$copy" universal
+bash tests/macos/run-smoke.sh "$app" "PASS the Swift package's screen appeared, Arm64"
+bash tests/macos/run-smoke.sh --architecture x86_64 "$app" "PASS the Swift package's screen appeared, X64"
 ```
 
 ## The runner
 
-`run-smoke.sh` takes the app bundle and the exact line that means success, and passes any further arguments to the app. It runs the bundle's executable itself, not through `open`, so it reads the app's own output and exit status. It passes `-ApplePersistenceIgnoreState YES`, because after a crash AppKit can ask whether to reopen the app's windows, and wait. It passes only if the app exits with 0, prints the line exactly once and prints no line starting with `FAIL`. With `--ends-the-process` first, a signal must have ended the app instead, as the abort of a fail-fast does. It kills an app that has not ended within 300 seconds, or the number that `SMOKE_TIMEOUT_SECONDS` gives, and fails. That must be a whole number from 1 to 999999; the runner refuses any other value before it runs the app, and an empty one is the default. Each run that ends the process leaves a crash report in `~/Library/Logs/DiagnosticReports`.
+`run-smoke.sh` takes the app bundle and the exact line that means success, and passes any further arguments to the app. It runs the bundle's executable itself, not through `open`, so it reads the app's own output and exit status. It passes `-ApplePersistenceIgnoreState YES`, because after a crash AppKit can ask whether to reopen the app's windows, and wait. It passes only if the app exits with 0, prints the line exactly once and prints no line starting with `FAIL`. With `--ends-the-process` first, a signal must have ended the app instead, as the abort of a fail-fast does. With `--architecture arm64` or `--architecture x86_64`, after that option and before the app, it runs the app as that architecture; a universal app runs as the Mac's own without it. It kills an app that has not ended within 300 seconds, or the number that `SMOKE_TIMEOUT_SECONDS` gives, and fails. That must be a whole number from 1 to 999999; the runner refuses any other value before it runs the app, and an empty one is the default. Each run that ends the process leaves a crash report in `~/Library/Logs/DiagnosticReports`.
 
-`test-run-smoke.sh` tests the runner with a stand-in app, a bundle whose executable is a shell script, so it builds nothing. It checks that the runner accepts and refuses each of these ends, kills an app that does not end, and refuses wrong arguments. Run it after changing the runner:
+`test-run-smoke.sh` tests the runner with a stand-in app, a bundle whose executable is a shell script, so it builds nothing. It checks that the runner accepts and refuses each of these ends, runs the app as the architecture it is given, kills an app that does not end, and refuses wrong arguments. On Apple silicon it needs Rosetta. Run it after changing the runner:
 
 ```sh
 bash tests/macos/test-run-smoke.sh

@@ -3,16 +3,26 @@ set -euo pipefail
 
 # Runs a Mac app that prints a result line and exits, and checks what it printed and how it ended.
 # It runs the app's executable itself, not through `open`, so the output and the exit status are the app's own. An app
-# built for x86_64 alone runs under Rosetta on Apple silicon.
+# built for x86_64 alone runs under Rosetta on Apple silicon. With --architecture, arm64 or x86_64, the app runs as that
+# one, by arch: so a universal app, which runs as the Mac's own otherwise, runs under Rosetta on Apple silicon.
 # The app passes if it exits with 0, prints PASS_LINE as a whole line exactly once, and prints no line starting with
 # FAIL. Arguments after the pass line are passed to the app.
 # With --ends-the-process, PASS_LINE is what the app prints as it ends the process on purpose, such as a fail-fast
 # message: a signal must then have ended the app, as an abort does, and an exit with any status fails.
-usage='Usage: run-smoke.sh [--ends-the-process] APP PASS_LINE [APP_ARGUMENT...]'
+usage='Usage: run-smoke.sh [--ends-the-process] [--architecture arm64|x86_64] APP PASS_LINE [APP_ARGUMENT...]'
 ends_the_process=
 if [[ ${1-} == --ends-the-process ]]; then
     ends_the_process=1
     shift
+fi
+launch=()
+if [[ ${1-} == --architecture ]]; then
+    if [[ ${2-} != arm64 && ${2-} != x86_64 ]]; then
+        echo "$usage" >&2
+        exit 2
+    fi
+    launch=(arch "-$2")
+    shift 2
 fi
 # An empty pass line, or one with a line break, which grep reads as several patterns, could match output in which
 # the app printed nothing.
@@ -58,7 +68,8 @@ bounded() {
 
 # After a run that crashed, as the ones with --ends-the-process do, AppKit can ask whether to reopen the app's windows
 # and wait for the answer; the argument turns that off.
-bounded "$timeout" "$app/Contents/MacOS/$executable" -ApplePersistenceIgnoreState YES "$@" > "$work/output.txt" 2>&1
+launch+=("$app/Contents/MacOS/$executable")
+bounded "$timeout" "${launch[@]}" -ApplePersistenceIgnoreState YES "$@" > "$work/output.txt" 2>&1
 cat "$work/output.txt"
 ended=$(< "$work/ended")
 

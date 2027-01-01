@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# Builds the macOS Swift package app for one architecture, as an app that references AdamE.Oahu.Build is built, and
-# checks the Swift build's steps, each on the build before it:
+# Builds the macOS Swift package app, as an app that references AdamE.Oahu.Build is built, and checks the Swift build's
+# steps, each on the build before it. For one architecture, with osx-arm64 or osx-x64:
 # 1. cold: the app embeds its Swift package's framework and the runtime's two, and links all three, and the package's
 #    resource bundle is in its framework, with the compiled asset catalog, the localized string and the plain file;
 # 2. incremental: only the app's C# changed, so the Swift archive is skipped, neither the framework nor the app's copy
@@ -17,31 +17,45 @@ set -Eeuo pipefail
 # 6. a renamed contract: the framework is built again, with the new provider class and without the old one;
 # 7. a generation error: the build fails with the generator's error, runs no xcodebuild and leaves the framework;
 # 8. a Swift compile error: the build fails with the error at its file and line;
-# and last builds the app as it is checked in, for the run.
+# For both architectures in one app, with universal, which names no runtime identifier to the build, so that the SDK's
+# own default for a Release build applies: a build of the app for each architecture, and a merge of the two apps:
+# 1. cold: the generator runs once and each architecture's Swift archive once, each of the two apps holds its own
+#    architecture, and the merged app both, in its executable and in each framework;
+# 2. incremental: only the app's C# changed, so neither architecture archives, and the merged app keeps its copy of the
+#    package's framework and holds the new C#;
+# 3. a resource removed: neither architecture's app nor the merged one holds it;
+# and either way last builds the app as it is checked in, for the run.
 # After each build that succeeds, the app's three frameworks are checked: each is a versioned bundle with its links and
-# holds the app's architecture alone, the app links all three, and codesign accepts the app and all it embeds. After
-# the cold build, the build with only the C# changed, the build with a changed resource and the last one, the package's
-# resource bundle is checked too: it is in the app once, in its framework's Versions/A/Resources, with the compiled
-# asset catalog, the localized string and the plain file.
+# holds the app's architectures alone, the app links all three, and codesign accepts the app and all it embeds. After
+# the cold build, the build with only the C# changed, the last one and, for one architecture, the build with a changed
+# resource, the package's resource bundle is checked too: it is in the app once, in its framework's
+# Versions/A/Resources, with the compiled asset catalog, the localized string and the plain file. With universal, the
+# app is the merged one. After the same three builds the two apps it is merged from are checked as well, their
+# frameworks for one architecture each and their resource bundle, but not a signature, as the SDK signs only the merged
+# app.
 #
-# It is a copy of tests/ios/SwiftPackageApp/check-build.sh, whose steps for both architectures at once and whose build
-# from the packed packages it does not have.
+# It is a copy of tests/ios/SwiftPackageApp/check-build.sh, whose build from the packed packages it does not have. The
+# universal steps are a run of their own, in a copy of their own: after a build for each identifier alone, the SDK
+# refuses to merge the apps left in the same folders, as each is signed.
 #
-# Usage: check-build.sh RUNTIME_FOLDER COPY_FOLDER RUNTIME_IDENTIFIER. RUNTIME_FOLDER is the output of
+# Usage: check-build.sh RUNTIME_FOLDER COPY_FOLDER BUILD. RUNTIME_FOLDER is the output of
 # build-xcframeworks.sh for macos. COPY_FOLDER must not exist: the script copies the app, what it takes from the iOS
 # app, the checkout's build settings and the runtime into it, and builds and edits only that copy, so it writes nothing
-# of the checkout but the build output of the checkout's projects the app references. RUNTIME_IDENTIFIER is osx-arm64
-# or osx-x64. The copy stays, with each step's log in its logs folder, and the app it last builds is
-# COPY_FOLDER/tests/macos/SwiftPackageApp/App/bin/Release/net11.0-macos/RUNTIME_IDENTIFIER/SwiftPackageApp.app.
-usage='Usage: check-build.sh RUNTIME_FOLDER COPY_FOLDER osx-arm64|osx-x64'
+# of the checkout but the build output of the checkout's projects the app references. BUILD is osx-arm64, osx-x64 or
+# universal. The copy stays, with each step's log in its logs folder, and the app it last builds is SwiftPackageApp.app
+# in COPY_FOLDER/tests/macos/SwiftPackageApp/App/bin/Release/net11.0-macos, in the folder osx-arm64 or osx-x64 there
+# for a build for one.
+usage='Usage: check-build.sh RUNTIME_FOLDER COPY_FOLDER osx-arm64|osx-x64|universal'
 if (( $# != 3 )) || [[ ! -d $1 ]]; then
     echo "$usage" >&2
     exit 2
 fi
 identifier=$3
+# The architectures of the app, in lipo's order.
 case $identifier in
-    osx-arm64) architecture=arm64 ;;
-    osx-x64) architecture=x86_64 ;;
+    osx-arm64) architectures=arm64 ;;
+    osx-x64) architectures=x86_64 ;;
+    universal) architectures='x86_64 arm64' ;;
     *)
         echo "$usage" >&2
         exit 2
@@ -66,10 +80,16 @@ runtime=$copy/runtime
 # contracts is the same in both.
 app=$copy/tests/macos/SwiftPackageApp/App
 contracts=$copy/tests/ios/SwiftPackageApp/Contracts
-work=$app/obj/Release/net11.0-macos/$identifier/oahu/swift
-framework=$work/Screens.xcframework
-slice=$framework/macos-$architecture/Screens.framework
-bundle=$app/bin/Release/net11.0-macos/$identifier/SwiftPackageApp.app
+intermediate=$app/obj/Release/net11.0-macos
+products=$app/bin/Release/net11.0-macos
+if [[ $identifier == universal ]]; then
+    bundle=$products/SwiftPackageApp.app
+else
+    work=$intermediate/$identifier/oahu/swift
+    framework=$work/Screens.xcframework
+    slice=$framework/macos-$architectures/Screens.framework
+    bundle=$products/$identifier/SwiftPackageApp.app
+fi
 screens=$app/Screens/Sources/Screens
 screen=$screens/CounterViewModelScreen.swift
 note=$screens/Resources/note.txt
@@ -115,24 +135,24 @@ require_checked() {
     [[ -z $unchecked ]] || fail "$unchecked was built, and what it embeds was not checked."
 }
 
+options=(-c Release "-p:OahuSwiftRuntimeFolder=$runtime" "-p:OahuRepository=$repository/" -v:n)
+[[ $identifier == universal ]] || options+=(-r "$identifier")
 # Builds the first app, or the one that -p:AppBundleDir names.
 build() {
     local argument
     require_checked
-    (cd "$copy" && dotnet build "$app" -c Release -r "$identifier" "-p:OahuSwiftRuntimeFolder=$runtime" \
-        "-p:OahuRepository=$repository/" -v:n "$@") > "$log" 2>&1 || return
+    (cd "$copy" && dotnet build "$app" "${options[@]}" "$@") > "$log" 2>&1 || return
     unchecked=$bundle
     for argument; do
         [[ $argument != -p:AppBundleDir=* ]] || unchecked=${argument#-p:AppBundleDir=}
     done
 }
 
-# Checks what the app at $1, or the first app, embeds and links, and its signature.
-embedded() {
-    local holder=${1:-$bundle} links archs module embedded_framework file
+# Checks what the app at $1 embeds and links, each for the architectures $2, as lipo lists them, and no other.
+frameworks() {
+    local holder=$1 expected=$2 links archs architecture module embedded_framework file
     archs=$(lipo -archs "$holder/Contents/MacOS/SwiftPackageApp")
-    [[ $archs == "$architecture" ]] || fail "$holder is for $archs, not $architecture."
-    links=$(otool -L "$holder/Contents/MacOS/SwiftPackageApp")
+    [[ $archs == "$expected" ]] || fail "$holder is for $archs, not $expected."
     for module in Screens OahuRuntime OahuSwiftUI; do
         embedded_framework=$holder/Contents/Frameworks/$module.framework
         [[ -f $embedded_framework/Versions/A/$module && ! -L $embedded_framework/Versions/A ]] ||
@@ -146,25 +166,39 @@ embedded() {
         file=$(find "$embedded_framework" -mindepth 1 -maxdepth 1 ! -name Versions ! -type l)
         [[ -z $file ]] || fail "$embedded_framework's root holds what is not a link: $file."
         archs=$(lipo -archs "$embedded_framework/Versions/A/$module")
-        [[ $archs == "$architecture" ]] || fail "$holder embeds $module.framework for $archs, not $architecture."
-        [[ $links == *"@rpath/$module.framework/Versions/A/$module "* ]] || fail "$holder does not link $module."
+        [[ $archs == "$expected" ]] || fail "$holder embeds $module.framework for $archs, not $expected."
+        for architecture in $expected; do
+            links=$(otool -arch "$architecture" -L "$holder/Contents/MacOS/SwiftPackageApp")
+            [[ $links == *"@rpath/$module.framework/Versions/A/$module "* ]] ||
+                fail "$holder does not link $module for $architecture."
+        done
     done
+}
+
+# As frameworks, for the app at $1, or the app the script builds, and checks its signature too.
+embedded() {
+    local holder=${1:-$bundle}
+    frameworks "$holder" "$architectures"
     codesign --verify --deep --strict "$holder" >&2 || fail "codesign refuses $holder."
     [[ $unchecked != "$holder" ]] || unchecked=
 }
 
-# Checks that the first app holds the package's resource bundle once, in the resource folder of the package's
-# framework, where Bundle.module finds it: the compiled asset catalog, the localized string, the plain file with the
-# text $1, and the bundle's Info.plist as XML.
+# Checks that the app at $2, or the app the script builds, holds the package's resource bundle once, in the resource
+# folder of the package's framework, where Bundle.module finds it: the compiled asset catalog, the localized string, the
+# two files Xcode compiles the string catalog to, the plain file with the text $1, and the bundle's Info.plist as XML.
 resources() {
-    local holder=$bundle/Contents/Frameworks/Screens.framework/Versions/A/Resources/Screens_Screens.bundle
-    local folder=$holder/Contents/Resources greeting found
-    found=$(find "$bundle" -name Screens_Screens.bundle)
+    local container=${2:-$bundle} holder folder greeting found
+    holder=$container/Contents/Frameworks/Screens.framework/Versions/A/Resources/Screens_Screens.bundle
+    folder=$holder/Contents/Resources
+    found=$(find "$container" -name Screens_Screens.bundle)
     [[ $found == "$holder" ]] || fail "The app holds the package bundle at '$found', not once at $holder."
     [[ -f $folder/Assets.car ]] || fail "The app's package bundle holds no compiled asset catalog."
     greeting=$(plutil -extract greeting raw -o - "$folder/en.lproj/Localizable.strings") ||
         fail "The app's package bundle holds no localized greeting."
     [[ $greeting == 'Hello from the package' ]] || fail "The app's package bundle's greeting is $greeting."
+    [[ $(plutil -extract alpha raw -o - "$folder/en.lproj/Catalog.strings") == Alpha &&
+        $(plutil -extract count.value.other raw -o - "$folder/en.lproj/Catalog.stringsdict") == '%lld items' ]] ||
+        fail "The app's package bundle does not hold the string catalog's Catalog.strings and Catalog.stringsdict."
     [[ -f $folder/note.txt && $(< "$folder/note.txt") == "$1" ]] || fail "The app's package bundle does not hold note.txt with $1."
     [[ $(head -c 5 "$holder/Contents/Info.plist") == '<?xml' ]] || fail "The app's package bundle's Info.plist is not XML."
 }
@@ -172,6 +206,15 @@ resources() {
 # The provider classes the framework's binary declares to the Objective-C runtime.
 providers() {
     nm "$slice/Screens" | grep -oE 'OBJC_CLASS_\$_OAHU[A-Za-z]+ScreenProvider' | sort -u
+}
+
+in_framework=Versions/A/Resources/Screens_Screens.bundle/Contents/Resources
+
+# Checks that the app at $1 holds the package's resource bundle without note.txt.
+note_removed() {
+    local folder=$1/Contents/Frameworks/Screens.framework/$in_framework
+    [[ -f $folder/Assets.car && ! -e $folder/note.txt ]] ||
+        fail "After note.txt was removed, $folder still holds it, or is not the package's bundle."
 }
 
 skipped() {
@@ -185,6 +228,81 @@ for file in global.json NuGet.config Directory.Build.props Directory.Packages.pr
 done
 sync_sources
 cp -R "$given/." "$runtime"
+
+# The steps of a universal build. Each architecture's app is not signed: the SDK signs the merged one alone.
+check_universal() {
+    local count each built_arm64 built_x64 copied assemblies changed
+    step '1. A cold universal build' cold
+    build || fail 'The cold build failed.'
+    count=$(grep -cE 'swift: [0-9]+ written, [0-9]+ deleted, [0-9]+ unchanged in ' "$log" || true)
+    [[ $count == 1 ]] || fail "The generator ran $count times, not once."
+    # The command that archives, as the build logs it each time it runs it.
+    count=$(grep -cF '/bin/bash "$OAHU_SCRIPT"' "$log" || true)
+    [[ $count == 2 ]] || fail "The build archived the Swift package $count times, not once for each architecture."
+    universal_apps "$note_text"
+    lipo -archs "$bundle/Contents/Frameworks/Screens.framework/Screens"
+    find "$bundle/Contents/Frameworks/Screens.framework/Versions/A/Resources/Screens_Screens.bundle" -type f | sed "s|^$bundle/||"
+
+    step '2. That build again, with only the C# changed' incremental
+    built_arm64=$(stat -f %m "$intermediate/osx-arm64/oahu/swift/Screens.xcframework/Info.plist")
+    built_x64=$(stat -f %m "$intermediate/osx-x64/oahu/swift/Screens.xcframework/Info.plist")
+    copied=$(stat -f %B "$bundle/Contents/Frameworks/Screens.framework")
+    assemblies=$(app_assemblies)
+    sleep 1
+    printf '\n' >> "$app/Main.cs"
+    build || fail 'The incremental build failed.'
+    count=$(grep -cF 'Skipping target "_OahuArchiveSwiftPackage" because all output files are up-to-date' "$log" || true)
+    [[ $count == 2 ]] || fail "The incremental build skipped the Swift archive in $count builds, not 2."
+    [[ $(stat -f %m "$intermediate/osx-arm64/oahu/swift/Screens.xcframework/Info.plist") == "$built_arm64" &&
+        $(stat -f %m "$intermediate/osx-x64/oahu/swift/Screens.xcframework/Info.plist") == "$built_x64" ]] ||
+        fail 'The incremental build rewrote a framework.'
+    skipped _OahuRemoveMergedSwiftFramework || fail "The incremental build removed the merged app's copy of the framework."
+    [[ $(stat -f %B "$bundle/Contents/Frameworks/Screens.framework") == "$copied" ]] ||
+        fail "The incremental build replaced the merged app's copy of the framework."
+    changed=$(app_assemblies)
+    for each in osx-arm64 osx-x64; do
+        [[ $(grep -F "$each" <<< "$changed") != $(grep -F "$each" <<< "$assemblies") ]] ||
+            fail "The incremental build left the merged app's assembly for $each."
+    done
+    universal_apps "$note_text"
+    sync_sources
+
+    step '3. A resource removed' resource-removed
+    rm "$note"
+    build || fail 'The build after a resource was removed failed.'
+    embedded
+    for each in "$products/osx-arm64/SwiftPackageApp.app" "$products/osx-x64/SwiftPackageApp.app" "$bundle"; do
+        note_removed "$each"
+    done
+    sync_sources
+
+    step 'The app as it is checked in' last
+    build || fail 'The last build failed.'
+    universal_apps "$note_text"
+}
+
+# Checks the merged app and the two it is merged from, with note.txt holding the text $1.
+universal_apps() {
+    local each
+    frameworks "$products/osx-arm64/SwiftPackageApp.app" arm64
+    frameworks "$products/osx-x64/SwiftPackageApp.app" x86_64
+    embedded
+    for each in "$products/osx-arm64/SwiftPackageApp.app" "$products/osx-x64/SwiftPackageApp.app" "$bundle"; do
+        resources "$1" "$each"
+    done
+}
+
+# The app's own assembly in the merged app, by its SHA-256: one for each architecture, as the two differ.
+app_assemblies() {
+    (cd "$bundle/Contents/MonoBundle/.xamarin" && shasum -a 256 osx-arm64/SwiftPackageApp.dll osx-x64/SwiftPackageApp.dll)
+}
+
+if [[ $identifier == universal ]]; then
+    check_universal
+    require_checked
+    echo "check-build.sh: every step passed. The app is $bundle."
+    exit
+fi
 
 step "1. A cold build for $identifier" cold
 build || fail 'The cold build failed.'
@@ -276,7 +394,6 @@ if build "-p:CustomAfterMicrosoftCommonTargets=$copy/fail-after-archive.targets"
     fail 'The build made to fail after the archive succeeded.'
 fi
 grep -qF 'A failure after the archive, before the SDK copies the frameworks.' "$log" || fail 'The build failed before the archive.'
-in_framework=Versions/A/Resources/Screens_Screens.bundle/Contents/Resources
 [[ -f $slice/$in_framework/Assets.car && ! -e $slice/$in_framework/note.txt ]] ||
     fail 'The failed build did not archive the package without note.txt.'
 [[ -f $bundle/Contents/Frameworks/Screens.framework/$in_framework/note.txt ]] ||
@@ -291,9 +408,7 @@ build || fail 'The build after a resource was removed failed.'
 skipped _OahuArchiveSwiftPackage || fail 'The build after the one to another app archived the Swift package again.'
 embedded
 for holder in "$other" "$bundle"; do
-    folder=$holder/Contents/Frameworks/Screens.framework/$in_framework
-    [[ -f $folder/Assets.car && ! -e $folder/note.txt ]] ||
-        fail "After note.txt was removed, $folder still holds it, or is not the package's bundle."
+    note_removed "$holder"
 done
 sync_sources
 

@@ -14,7 +14,9 @@ namespace SwiftPackageApp;
 [Register("AppDelegate")]
 public sealed class AppDelegate : NSApplicationDelegate
 {
-    internal const string PassLine = "PASS the Swift package's screen appeared";
+    /// <summary>The line of a run that passed. It names the architecture, as a universal app runs as either.</summary>
+    internal static readonly string PassLine =
+        $"PASS the Swift package's screen appeared, {RuntimeInformation.ProcessArchitecture}";
 
     private NSWindow? _window;
 
@@ -33,7 +35,7 @@ public sealed class AppDelegate : NSApplicationDelegate
         // AppKit can catch an exception that leaves this method, and the app would then run on without its screen.
         try
         {
-            Console.WriteLine($"Showing the Swift package's screen on macOS {Environment.OSVersion.Version}, {RuntimeInformation.ProcessArchitecture}.");
+            Console.WriteLine($"Showing the Swift package's screen on macOS {Environment.OSVersion.Version}.");
             OahuScreens.Initialize(new OahuHostOptions
             {
                 OnFailure = failure => Exit("FAIL " + failure.ContractName + "." + failure.MemberName + ": " + failure.Exception),
