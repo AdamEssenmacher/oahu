@@ -17,11 +17,11 @@ public sealed class ChildStackTests
             Path.Combine(root, "tests", "analyzers", "AdamE.Oahu.Generated.Tests", "Library.cs")));
         var blocks = PageBlocks.Of(page, "csharp");
 
-        // This project does not reference a platform host. Only the host call is left out, so a second
-        // block that names OahuScreens fails the count.
+        // This project does not reference a platform host. Only the hosts' calls are left out: the one for iOS and
+        // the one the GTK and Qt hosts share. A third block that names OahuScreens fails the count.
         var here = blocks.Where(block => !block.Contains("OahuScreens.", StringComparison.Ordinal)).ToList();
 
-        Assert.Equal(blocks.Count - 1, here.Count);
+        Assert.Equal(blocks.Count - 2, here.Count);
 
         // Compare every declaration after the namespace, including the first contract attribute.
         var example = compiled[(compiled.IndexOf("\n\n", StringComparison.Ordinal) + 2)..];

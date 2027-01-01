@@ -92,14 +92,9 @@ exercises this with a single child and also closes the parent with the editor op
 ## The Qt host
 
 With the experimental Qt host, also on Linux, open the parent on the Qt thread inside
-`OahuScreens.Run`. The parent owns the
+`OahuScreens.Run`, with the same call as the GTK host's. The parent owns the
 mounts through its scope. A child can take its own scope through the factory overload of
 `Mount`.
-
-```csharp
-OahuScreens.Open<ILibraryViewModel>(scope =>
-    new Library(scope, title => OahuScreens.Mount<IBookViewModel>(new Book(title))));
-```
 
 ## The screen in Qt Quick
 
