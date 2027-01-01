@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!--
+        A macOS app with its own Swift package, the counterpart of tests/ios/SwiftPackageApp. AdamE.Oahu.Build's targets
+        build it from this checkout: the build targets and AdamE.Oahu.macOS's are imported from it, the generator is the
+        one this build makes, and the macOS host and the contracts' library, which is the iOS app's, are project
+        references. OahuSwiftRuntimeFolder names the runtime's XCFrameworks for macOS, as build-xcframeworks.sh writes
+        them.
+        OahuRepository is the checkout, which check-build.sh gives when it builds a copy of the app outside it.
+    -->
+    <PropertyGroup>
+        <OahuRepository Condition="'$(OahuRepository)' == ''">$(MSBuildThisFileDirectory)../../../../</OahuRepository>
+    </PropertyGroup>
+
+    <Import Project="$(OahuRepository)src/build/AdamE.Oahu.Build/buildTransitive/AdamE.Oahu.Build.props" />
+
+    <PropertyGroup>
+        <TargetFramework>net11.0-macos</TargetFramework>
+        <OutputType>Exe</OutputType>
+        <SupportedOSPlatformVersion>14.0</SupportedOSPlatformVersion>
+        <ApplicationId>com.adamessenmacher.oahu.macosswiftpackageapp</ApplicationId>
+        <ApplicationVersion>3</ApplicationVersion>
+        <ApplicationDisplayVersion>1.2</ApplicationDisplayVersion>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <OahuNativeToolPath>$(OahuRepository)src/build/AdamE.Oahu.Build/bin/$(Configuration)/net11.0/AdamE.Oahu.Build.dll</OahuNativeToolPath>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <OahuSwiftPackage Include="Screens" />
+        <ProjectReference Include="../../../ios/SwiftPackageApp/Contracts/SwiftPackageApp.Contracts.csproj" />
+        <ProjectReference Include="$(OahuRepository)src/macos/AdamE.Oahu.macOS/AdamE.Oahu.macOS.csproj" />
+    </ItemGroup>
+
+    <Import Project="$(OahuRepository)src/build/AdamE.Oahu.Build/buildTransitive/AdamE.Oahu.Build.targets" />
+    <Import Project="$(OahuRepository)src/macos/AdamE.Oahu.macOS/buildTransitive/AdamE.Oahu.macOS.targets" />
+
+    <!-- The generator, built for the targets to run, as the package holds it built. -->
+    <Target Name="BuildNativeTool" BeforeTargets="_OahuNativeArguments" Condition="'$(DesignTimeBuild)' != 'true'">
+        <MSBuild Projects="$(OahuRepository)src/build/AdamE.Oahu.Build/AdamE.Oahu.Build.csproj" Targets="Restore"
+                 Properties="Configuration=$(Configuration);MSBuildRestoreSessionId=$([System.Guid]::NewGuid())"
+                 RemoveProperties="RuntimeIdentifier;SelfContained;TargetFramework" />
+        <MSBuild Projects="$(OahuRepository)src/build/AdamE.Oahu.Build/AdamE.Oahu.Build.csproj" Targets="Build"
+                 Properties="Configuration=$(Configuration)"
+                 RemoveProperties="RuntimeIdentifier;SelfContained;TargetFramework" />
+    </Target>
+
+</Project>
