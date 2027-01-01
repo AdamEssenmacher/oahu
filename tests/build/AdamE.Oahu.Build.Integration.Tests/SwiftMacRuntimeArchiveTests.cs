@@ -87,10 +87,12 @@ public sealed class SwiftMacRuntimeArchiveTests : IDisposable
         Assert.Equal(0, ditto.ExitCode);
     }
 
+    private string ArchivesProperty => $"-p:_OahuSwiftRuntimeArchives={Archives.Replace("%", "%25", StringComparison.Ordinal)}/";
+
     private string[] Arguments(string targets, params string[] more) =>
     [
         $"-t:{targets}", "-p:TargetPlatformIdentifier=macOS", "-p:RuntimeIdentifier=osx-arm64", "-p:SupportedOSPlatformVersion=14.0",
-        $"-p:_OahuSwiftRuntimeArchives={Archives.Replace("%", "%25", StringComparison.Ordinal)}/", "-clp:NoSummary", .. more,
+        ArchivesProperty, "-clp:NoSummary", .. more,
     ];
 
     // The settings of the Swift build alone, for the folder they give it.
@@ -250,6 +252,23 @@ public sealed class SwiftMacRuntimeArchiveTests : IDisposable
 
         AssertWhole(folder, "one");
         Assert.Equal([".extracting.running", key], Folders);
+    }
+
+    // Clean removes the extracted folders, and the next build extracts again. Clean runs without the platform, which it
+    // would need the macOS workload for, and which its target does not read.
+    [Fact]
+    public void Clean_removes_the_extracted_folders_and_the_next_build_extracts_again()
+    {
+        ArchivesAreExtracted();
+        Pack("one");
+        Settings().Succeeded();
+        var key = Assert.Single(Folders);
+
+        _app.MSBuild("-t:Clean", ArchivesProperty).Succeeded();
+        Assert.False(Directory.Exists(Extracted));
+
+        Settings().Succeeded();
+        AssertWhole(Path.Combine(Extracted, key), "one");
     }
 
     // Each of two builds has extracted both archives before either gives its folder the name: a stand-in for ditto waits
