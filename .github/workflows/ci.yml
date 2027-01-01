@@ -910,8 +910,8 @@ jobs:
       # checks. It builds and edits a copy of the app, and ends by building the copy as it is checked in, which then
       # runs, and names the architecture it runs as.
       # This copy's folder is given through a symbolic link to a folder one level deeper, as /tmp and the folder of
-      # mktemp -d are on a Mac, which is where tests/macos/README.md's commands put it. The Intel run's copy is
-      # straight under RUNNER_TEMP.
+      # mktemp -d are on a Mac, which is where tests/macos/README.md's commands put it. The copies of the
+      # Intel run and of the universal one are straight under RUNNER_TEMP.
       - name: Check the build of a macOS app's Swift package for Apple silicon
         id: swift-package-arm64
         if: ${{ !cancelled() && steps.xcframeworks.outcome == 'success' }}
