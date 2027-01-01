@@ -1,0 +1,87 @@
+<Project>
+    <!--
+        What the packs of the two Apple hosts share, AdamE.Oahu.iOS's and AdamE.Oahu.macOS's: one file, so that both
+        refuse the same XCFrameworks and ship the same Swift sources. Each project imports it, and its PackSwiftRuntime
+        depends on _OahuPackAppleRuntime and adds what is its own: the frameworks, as its package holds them, and its
+        buildTransitive files. The file is the repository's alone: no package holds it.
+
+        The two XCFrameworks are read from the folder OahuXCFrameworksFolder names, which
+        src/swift/build-xcframeworks.sh builds, stamped with the package's version. A pack without them, without a
+        slice's binary or Info.plist, or with frameworks of another version, is an error, so no package ships without
+        its runtime, with part of it, or with another one.
+
+        A project sets, before the target runs:
+        - _OahuPackSlices: the slices each XCFramework must have, by their folders;
+        - _OahuPackBinaryFolder and _OahuPackPlistFolder: where a framework holds its binary and its Info.plist,
+          Versions/A/ and Versions/A/Resources/ in a macOS framework, a versioned bundle, and its root, empty, in an
+          iOS one;
+        - _OahuPackPlatformArgument: what the messages' build command ends with, a space and the script's third
+          argument, or nothing for the script's default, iOS.
+    -->
+    <Target Name="_OahuPackAppleRuntime">
+        <PropertyGroup>
+            <_OahuPackFrameworks Condition="'$(OahuXCFrameworksFolder)' != ''">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OahuXCFrameworksFolder)'))</_OahuPackFrameworks>
+            <!-- A bundle version holds three numbers, as build-xcframeworks.sh writes it from the package version and
+                 as NuGet writes the package's: 1.2 is 1.2.0, and 1 is 1.0.0. -->
+            <_OahuPackNumericVersion>$([System.Text.RegularExpressions.Regex]::Replace('$(PackageVersion)', '[-+].*$', ''))</_OahuPackNumericVersion>
+            <_OahuPackBundleVersion>$(_OahuPackNumericVersion)</_OahuPackBundleVersion>
+            <_OahuPackBundleVersion Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(_OahuPackNumericVersion)', '^[0-9]+$'))">$(_OahuPackNumericVersion).0.0</_OahuPackBundleVersion>
+            <_OahuPackBundleVersion Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(_OahuPackNumericVersion)', '^[0-9]+[.][0-9]+$'))">$(_OahuPackNumericVersion).0</_OahuPackBundleVersion>
+            <_OahuPackBuildCommand>src/swift/build-xcframeworks.sh $(_OahuPackFrameworks) $(PackageVersion)$(_OahuPackPlatformArgument)</_OahuPackBuildCommand>
+        </PropertyGroup>
+        <!-- [.], not a backslash, which MSBuild on macOS and Linux would read as a path separator. A fourth number,
+             which NuGet keeps unless it is 0, has no place in a bundle version, and build-xcframeworks.sh refuses it
+             too. -->
+        <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(_OahuPackNumericVersion)', '^(0|[1-9][0-9]*)([.](0|[1-9][0-9]*)){0,2}$'))"
+               Text="The package version $(PackageVersion) has no numeric version for the XCFrameworks' bundles: one to three numbers, without leading zeros, with an optional prerelease label and build metadata." />
+        <Error Condition="'$(OahuXCFrameworksFolder)' == ''"
+               Text="OahuXCFrameworksFolder is not set, so the package would ship without the Swift runtime. Build the XCFrameworks with src/swift/build-xcframeworks.sh FOLDER $(PackageVersion)$(_OahuPackPlatformArgument), on a Mac, and pack with -p:OahuXCFrameworksFolder=FOLDER." />
+        <!-- Each framework's Info.plist, and each slice's binary and Info.plist, named one by one, so a partial copy
+             names what it lacks. -->
+        <ItemGroup>
+            <_OahuPackModule Include="OahuRuntime;OahuSwiftUI" />
+            <_OahuPackSlice Include="$(_OahuPackSlices)" />
+            <_OahuPackSliceOfModule Include="@(_OahuPackModule)" Slice="%(_OahuPackSlice.Identity)" />
+            <_OahuPackSlicePlist Include="@(_OahuPackSliceOfModule->'$(_OahuPackFrameworks)%(Identity).xcframework/%(Slice)/%(Identity).framework/$(_OahuPackPlistFolder)Info.plist')" />
+            <_OahuPackRequired Include="@(_OahuPackModule->'$(_OahuPackFrameworks)%(Identity).xcframework/Info.plist')" />
+            <_OahuPackRequired Include="@(_OahuPackSliceOfModule->'$(_OahuPackFrameworks)%(Identity).xcframework/%(Slice)/%(Identity).framework/$(_OahuPackBinaryFolder)%(Identity)')" />
+            <_OahuPackRequired Include="@(_OahuPackSlicePlist)" />
+            <_OahuPackMissing Include="@(_OahuPackRequired)" Condition="!Exists('%(FullPath)')" />
+        </ItemGroup>
+        <Error Condition="'$(_OahuPackFrameworks)' != '' and !Exists('$(_OahuPackFrameworks)')"
+               Text="The OahuXCFrameworksFolder $(_OahuPackFrameworks) does not exist. Build the XCFrameworks with $(_OahuPackBuildCommand)." />
+        <Error Condition="'@(_OahuPackMissing)' != ''"
+               Text="The OahuXCFrameworksFolder $(_OahuPackFrameworks) lacks @(_OahuPackMissing->'%(FullPath)', ', '). Build the XCFrameworks with $(_OahuPackBuildCommand)." />
+        <!-- Both versions of each slice's framework, from the XML Info.plist the script writes. -->
+        <XmlPeek XmlInputPath="%(_OahuPackSlicePlist.FullPath)" Query="/plist/dict/key[.='CFBundleShortVersionString' or .='CFBundleVersion']/following-sibling::*[1]/text()" ProhibitDtd="false">
+            <Output TaskParameter="Result" ItemName="_OahuPackFrameworkVersion" />
+        </XmlPeek>
+        <!-- Each Info.plist has two. -->
+        <PropertyGroup>
+            <_OahuPackPlistCount>@(_OahuPackSlicePlist->Count())</_OahuPackPlistCount>
+            <_OahuPackVersionCount>$([MSBuild]::Multiply($(_OahuPackPlistCount), 2))</_OahuPackVersionCount>
+        </PropertyGroup>
+        <ItemGroup>
+            <_OahuPackOtherVersion Include="@(_OahuPackFrameworkVersion)" Exclude="$(_OahuPackBundleVersion)" />
+        </ItemGroup>
+        <Error Condition="'@(_OahuPackFrameworkVersion->Count())' != '$(_OahuPackVersionCount)' or '@(_OahuPackOtherVersion)' != ''"
+               Text="The XCFrameworks in $(_OahuPackFrameworks) have the bundle versions @(_OahuPackFrameworkVersion->Distinct()), and this package's version $(PackageVersion) needs $(_OahuPackBundleVersion) in both CFBundleShortVersionString and CFBundleVersion of each framework. Build them with $(_OahuPackBuildCommand)." />
+        <ItemGroup>
+            <!--
+                Each Swift package's manifest and sources, siblings as in the checkout, so the SwiftUI package still
+                finds the runtime's by its relative path; the paths here are the project's, which both hosts have at
+                one depth. The tests stay out, as they read files of the checkout, and a manifest declares its test
+                target only when its Tests folder is there. So does what git and the tools leave in a package's folder,
+                such as .build and .swiftpm.
+            -->
+            <_OahuPackRuntimeSource Include="../../swift/OahuRuntime/**" Exclude="../../swift/OahuRuntime/Tests/**;../../swift/OahuRuntime/.*/**;../../swift/OahuRuntime/**/.*/**;../../swift/OahuRuntime/**/.*" />
+            <_OahuPackSwiftUISource Include="../../swift/OahuSwiftUI/**" Exclude="../../swift/OahuSwiftUI/Tests/**;../../swift/OahuSwiftUI/.*/**;../../swift/OahuSwiftUI/**/.*/**;../../swift/OahuSwiftUI/**/.*" />
+            <!-- A folder as each package path: NuGet adds the file's path below the wildcard, and would read a path
+                 that ends in a file with no extension as a folder too. -->
+            <TfmSpecificPackageFile Include="@(_OahuPackRuntimeSource)" PackagePath="swift/OahuRuntime/" />
+            <TfmSpecificPackageFile Include="@(_OahuPackSwiftUISource)" PackagePath="swift/OahuSwiftUI/" />
+            <!-- What each host's own targets file imports from beside itself. -->
+            <TfmSpecificPackageFile Include="$(MSBuildThisFileDirectory)AdamE.Oahu.Apple.targets" PackagePath="buildTransitive/AdamE.Oahu.Apple.targets" />
+        </ItemGroup>
+    </Target>
+</Project>
