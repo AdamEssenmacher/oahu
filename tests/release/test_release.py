@@ -146,6 +146,31 @@ class CandidateTests(unittest.TestCase):
         with patch("promote.subprocess.check_output", side_effect=[SHA, SHA + "\n"]):
             promote.check_main()
 
+    def test_job_list_is_read_in_small_pages_and_retried(self):
+        pages = '[{"jobs": [{"id": 1}, {"id": 2}]}, {"jobs": [{"id": 3}]}]'
+        failure = promote.subprocess.CalledProcessError(1, "gh")
+        with patch("promote.subprocess.check_output", side_effect=[failure, failure, pages]) as request, \
+                patch("promote.time.sleep") as sleep:
+            self.assertEqual([{"id": 1}, {"id": 2}, {"id": 3}], promote.list_jobs("repos/o/r/actions/runs/1"))
+        self.assertEqual(3, request.call_count)
+        self.assertEqual(2, sleep.call_count)
+        self.assertEqual("repos/o/r/actions/runs/1/jobs?filter=all&per_page=20", request.call_args.args[0][-1])
+        with patch("promote.subprocess.check_output", side_effect=[failure] * 3) as request, \
+                patch("promote.time.sleep"):
+            with self.assertRaises(promote.subprocess.CalledProcessError):
+                promote.list_jobs("repos/o/r/actions/runs/1")
+        self.assertEqual(3, request.call_count)
+
+    def test_main_differs_by_the_evidence_and_at_most_this_script(self):
+        evidence = f"docs/releases/{VERSION}.json"
+        promote.check_changed([evidence], evidence)
+        promote.check_changed([evidence, "tests/release/promote.py"], evidence)
+        for changed in ([""], ["tests/release/promote.py"], [evidence, "tests/release/candidate.py"],
+                        [evidence, "tests/release/promote.py", "src/Oahu/Oahu.csproj"],
+                        [f"docs/releases/{VERSION}.md"]):
+            with self.subTest(changed=changed), self.assertRaisesRegex(ValueError, "limited to this evidence"):
+                promote.check_changed(changed, evidence)
+
     def test_exact_and_annotated_tags(self):
         ref = f"refs/tags/v{VERSION}"
         commit = dict(type="commit", sha=SHA)
