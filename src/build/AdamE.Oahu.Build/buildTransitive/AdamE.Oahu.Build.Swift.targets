@@ -92,8 +92,12 @@
 
         An XCFramework of the runtime for another platform is OAHU220 here, and not a failure inside xcodebuild: each has
         its platforms in its Info.plist, SupportedPlatform in each of its AvailableLibraries, which xcodebuild itself
-        reads to find a slice and always writes as XML. The folder of a slice has a name of xcodebuild's choosing, so it
-        is not read. A slice for the simulator has the platform ios too, as a device's has.
+        reads to find a slice and writes as XML. The folder of a slice has a name of xcodebuild's choosing, so it is not
+        read. A slice for the simulator has the platform ios too, as a device's has.
+
+        The check reads XML alone, a file whose first character after any white space is a left angle bracket. xcodebuild
+        reads the binary format of a property list too, as plutil -convert binary1 leaves one, so a file that is not XML
+        is not checked, whatever its platform, and is left to xcodebuild.
     -->
     <Target Name="_OahuSwiftSettings"
             DependsOnTargets="_OahuSwiftPlatformSettings;_OahuSwiftCheckRuntimeIdentifier;_OahuAddSwiftLanguage"
@@ -106,9 +110,10 @@
         <Error Code="OAHU220" Condition="'$(_OahuSwiftRuntime)' != '' and (!Exists('$(_OahuSwiftRuntime)OahuRuntime.xcframework/Info.plist') or !Exists('$(_OahuSwiftRuntime)OahuSwiftUI.xcframework/Info.plist'))"
                Text="The OahuSwiftRuntimeFolder $(_OahuSwiftRuntime) does not hold both OahuRuntime.xcframework and OahuSwiftUI.xcframework." />
         <PropertyGroup>
-            <_OahuSwiftSlicePattern>&lt;key&gt;SupportedPlatform&lt;/key&gt;\s*&lt;string&gt;$(_OahuSwiftPlatformName.ToLowerInvariant())&lt;/string&gt;</_OahuSwiftSlicePattern>
+            <!-- XML with no slice for the platform: the angle bracket it starts with, and no such slice anywhere after it. -->
+            <_OahuSwiftNoSlicePattern>\A\s*&lt;(?![\s\S]*&lt;key&gt;SupportedPlatform&lt;/key&gt;\s*&lt;string&gt;$(_OahuSwiftPlatformName.ToLowerInvariant())&lt;/string&gt;)</_OahuSwiftNoSlicePattern>
         </PropertyGroup>
-        <Error Code="OAHU220" Condition="'$(_OahuSwiftRuntime)' != '' and (!$([System.Text.RegularExpressions.Regex]::IsMatch($([System.IO.File]::ReadAllText('$(_OahuSwiftRuntime)OahuRuntime.xcframework/Info.plist')), '$(_OahuSwiftSlicePattern)')) or !$([System.Text.RegularExpressions.Regex]::IsMatch($([System.IO.File]::ReadAllText('$(_OahuSwiftRuntime)OahuSwiftUI.xcframework/Info.plist')), '$(_OahuSwiftSlicePattern)')))"
+        <Error Code="OAHU220" Condition="'$(_OahuSwiftRuntime)' != '' and ($([System.Text.RegularExpressions.Regex]::IsMatch($([System.IO.File]::ReadAllText('$(_OahuSwiftRuntime)OahuRuntime.xcframework/Info.plist')), '$(_OahuSwiftNoSlicePattern)')) or $([System.Text.RegularExpressions.Regex]::IsMatch($([System.IO.File]::ReadAllText('$(_OahuSwiftRuntime)OahuSwiftUI.xcframework/Info.plist')), '$(_OahuSwiftNoSlicePattern)')))"
                Text="The OahuSwiftRuntimeFolder $(_OahuSwiftRuntime) does not hold OahuRuntime.xcframework and OahuSwiftUI.xcframework for $(_OahuSwiftPlatformName): one of them, or both, is for another platform. Set it to the folder that holds the two for $(_OahuSwiftPlatformName)." />
         <Error Code="OAHU221" Condition="'$(SupportedOSPlatformVersion)' == '' or $([MSBuild]::VersionLessThan('$(SupportedOSPlatformVersion)', '$(_OahuSwiftMinimumVersion).0'))"
                Text="The app supports $(_OahuSwiftPlatformName) $(SupportedOSPlatformVersion), and the Oahu runtime needs $(_OahuSwiftPlatformName) $(_OahuSwiftMinimumVersion) or later. Set SupportedOSPlatformVersion to $(_OahuSwiftMinimumVersion).0 or later." />
