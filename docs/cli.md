@@ -63,7 +63,7 @@ It also has `Xamarin.AndroidX.Activity.Compose` and `Xamarin.AndroidX.Compose.Ma
 
 The tool writes a Gradle build of its own in `Shop.Android/OahuAndroid`, apart from any Gradle files the app has: the wrapper, the settings, a version catalog and a module named `Screens`. They are the [reference app](../samples/ReferenceApp/README.md)'s, which CI builds. Commit the folder.
 
-The Kotlin package of the screens is the app's application ID. Name another with `--kotlin-package org.example.screens`. Choose it on the first run: changing it later means moving the module's Kotlin yourself.
+The Kotlin package of the screens is the app's application ID as it is in Debug. Name another with `--kotlin-package org.example.screens`, which you will want if the ID has a suffix in Debug. Choose it on the first run: changing it later means moving the module's Kotlin yourself.
 
 ## What init reads
 
@@ -73,9 +73,10 @@ The Kotlin package of the screens is the app's application ID. Name another with
 - **An `OahuVersion` property.** If the app sets one, the package references use `$(OahuVersion)`.
 - **A native module you already have.** If the project declares an `OahuSwiftPackage` or an `OahuGradleModule`, the tool keeps it and writes no starter.
 - **A project for both platforms.** If the project has several target frameworks, the item group gets a condition that limits it to the platform you named. Run `init` once for each platform. If two of the frameworks are for the same platform, choose one with `--framework`, and the condition names that framework.
-- **Debug and Release.** The item group is read in every configuration, so the tool reads the project in both. The checks below apply to each, and what the tool reads to decide what to write has to be the same in both. The tool reads no other configuration.
 
 The tool does not restore or build, and it does not change your startup code or your NuGet sources.
+
+**The tool reads the project once**, as MSBuild evaluates it in Debug for the one target framework, which is how `dotnet add package` reads a project. It does not see what your project keeps under a condition that this evaluation does not meet: a reference for Release alone, a central version for another target framework, or a target framework that changes with the configuration. If your project has Oahu settings of that kind, bring them in line yourself after `init`. Restore reports a package that is then referenced or versioned twice.
 
 ## What init refuses
 
@@ -84,7 +85,6 @@ The tool plans the whole change first. If anything below is in the way, it write
 - **A .NET version that is too old.** The Oahu packages are built for .NET 11, so an app that targets `net10.0-ios` cannot restore them. Move the app to .NET 11 or later first.
 - **A deployment target that is too old.** Oahu needs iOS 17.0 or Android 9 (API 28). The tool names the setting to change, `SupportedOSPlatformVersion`, and leaves the decision to you. A new `dotnet new ios` app starts at iOS 15.0 and a new `dotnet new android` app at API 24, so expect this on a stock app.
 - **Another Oahu version.** If the app's `OahuVersion`, a reference to any Oahu package or a central version of one names a version other than the tool's, use the tool of that version or move the app first. That includes `AdamE.Oahu` itself, which the platform package brings in.
-- **A difference between Debug and Release.** If a package or project the tool would add is already referenced in one of the two only, or the native module or `OahuVersion` is set in one only, make the two the same or add the item group by hand.
 - **A file of yours where a starter file or one of its folders goes.** Declare your own native module in the project, as the message shows, and run `init` again.
 - **A Gradle module declared without its Kotlin package.** Add `Package` to the `OahuGradleModule` item.
 - **A project file it cannot edit safely.** The tool writes in front of the closing `</Project>` tag. A file that is not UTF-8, or that has no such tag or more than one, is left alone. Add the item group above by hand.

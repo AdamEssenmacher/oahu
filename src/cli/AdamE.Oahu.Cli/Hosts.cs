@@ -15,11 +15,14 @@ internal sealed record Reference(string Path, bool Preview, bool ReferencesAssem
 internal sealed record NativeModule(string Path, string? Package);
 
 /// <summary>
-/// One iOS or Android project under one target framework, as MSBuild evaluates it in one configuration: what
-/// <c>init</c> reads before it plans a change. Nothing is restored or built to make one.
+/// One iOS or Android project under one target framework, as MSBuild evaluates it in Debug: what <c>init</c> reads
+/// before it plans a change. Nothing is restored or built to make one.
 /// </summary>
+/// <remarks>
+/// This one evaluation is all that is read, as with <c>dotnet add package</c>. An item or a property that the project
+/// keeps under a condition this evaluation does not meet, such as one for Release, is not seen.
+/// </remarks>
 /// <param name="Project">The project file's absolute path.</param>
-/// <param name="Configuration">The configuration evaluated, <c>Debug</c> or <c>Release</c>.</param>
 /// <param name="Framework">The target framework evaluated.</param>
 /// <param name="NetVersion">The .NET version of the target framework, such as <c>v11.0</c>.</param>
 /// <param name="Platform"><c>ios</c> or <c>android</c>.</param>
@@ -36,9 +39,9 @@ internal sealed record NativeModule(string Path, string? Package);
 /// <param name="Modules">The native modules the app declares.</param>
 /// <param name="Packages">Each package the app references itself, with the version it asks for, empty if it gives none.</param>
 /// <param name="Pins">Each package with a central version, with that version.</param>
-internal sealed record Host(string Project, string Configuration, string Framework, string? NetVersion, string Platform,
-    bool MultiTargeted, bool PlatformShared, bool Application, string? MinimumVersion, string? OahuVersion, string? ApplicationId,
-    bool Generates, bool CentralVersions, string? CentralFile,
+internal sealed record Host(string Project, string Framework, string? NetVersion, string Platform, bool MultiTargeted,
+    bool PlatformShared, bool Application, string? MinimumVersion, string? OahuVersion, string? ApplicationId, bool Generates,
+    bool CentralVersions, string? CentralFile,
     Reference[] References, NativeModule[] Modules, Dictionary<string, string> Packages, Dictionary<string, string> Pins)
 {
     /// <summary>The folder of the project file.</summary>
@@ -51,8 +54,6 @@ internal sealed record Host(string Project, string Configuration, string Framewo
 /// <summary>Reads iOS and Android projects through MSBuild's evaluation.</summary>
 internal static class Hosts
 {
-    private const string Debug = "Debug";
-
     private const string Properties = "TargetFramework,TargetFrameworks,TargetFrameworkVersion,TargetPlatformIdentifier,OutputType,AndroidApplication," +
         "SupportedOSPlatformVersion,OahuVersion,ApplicationId,OahuSwift,OahuKotlin,ManagePackageVersionsCentrally,DirectoryPackagesPropsPath";
 
@@ -60,9 +61,8 @@ internal static class Hosts
 
     /// <summary>
     /// The iOS and Android projects the command line selects, one for each target framework that <c>--platform</c>
-    /// and <c>--framework</c> leave, as they are in Debug. A project MSBuild cannot evaluate is an error when it was
-    /// named itself, and a warning when it came from a solution, which can hold projects this machine has no workload
-    /// for.
+    /// and <c>--framework</c> leave. A project MSBuild cannot evaluate is an error when it was named itself, and a
+    /// warning when it came from a solution, which can hold projects this machine has no workload for.
     /// </summary>
     public static List<Host> Select(Arguments arguments, Report report)
     {
@@ -72,11 +72,11 @@ internal static class Hosts
         {
             try
             {
-                var outer = Evaluate(file, null, Debug);
+                var outer = Evaluate(file, null);
                 var frameworks = Property(outer, "TargetFrameworks")?.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
                 Host?[] read = frameworks.Length == 0
-                    ? [Read(file, outer, Debug, multiTargeted: false)]
-                    : [.. frameworks.Select(framework => Read(file, Evaluate(file, framework, Debug), Debug, frameworks.Length > 1))];
+                    ? [Read(file, outer, multiTargeted: false)]
+                    : [.. frameworks.Select(framework => Read(file, Evaluate(file, framework), frameworks.Length > 1))];
                 var found = read.OfType<Host>().ToList();
                 hosts.AddRange(found
                     .Select(host => host with { PlatformShared = found.Count(other => other.Platform == host.Platform) > 1 })
@@ -97,22 +97,12 @@ internal static class Hosts
             (arguments["--framework"] is not { } framework || framework.Equals(host.Framework, StringComparison.OrdinalIgnoreCase));
     }
 
-    /// <summary>
-    /// The same project under the same target framework as MSBuild evaluates it in another configuration. An item
-    /// with a condition on the configuration is in one of the two only.
-    /// </summary>
-    /// <exception cref="InvalidDataException">MSBuild cannot evaluate the project in that configuration.</exception>
-    public static Host In(Host host, string configuration) =>
-        Read(host.Project, Evaluate(host.Project, host.Framework, configuration), configuration, host.MultiTargeted) is { } other && other.Platform == host.Platform
-            ? other with { PlatformShared = host.PlatformShared }
-            : throw new InvalidDataException($"MSBuild does not evaluate the project for the same platform in {configuration} as in {host.Configuration}.");
-
     // One evaluation: the properties and items above as MSBuild's JSON, for the project's only target framework, for
     // the one named, or, with none named, for the outer project of several.
-    private static JsonElement Evaluate(string project, string? framework, string configuration)
+    private static JsonElement Evaluate(string project, string? framework)
     {
-        List<string> arguments = ["msbuild", project, "-nologo", "-tl:off", "-p:Configuration=" + configuration, "-getProperty:" + Properties, "-getItem:" + Items];
-        if (framework is { Length: > 0 })
+        List<string> arguments = ["msbuild", project, "-nologo", "-tl:off", "-p:Configuration=Debug", "-getProperty:" + Properties, "-getItem:" + Items];
+        if (framework is not null)
             arguments.Add("-p:TargetFramework=" + framework);
         var result = Tools.Run(Path.GetDirectoryName(project)!, 120, "dotnet", [.. arguments]);
         var start = result.Output.IndexOf('{');
@@ -133,7 +123,7 @@ internal static class Hosts
     private static string? Property(JsonElement evaluation, string name) =>
         evaluation.GetProperty("Properties").GetProperty(name).GetString() is { Length: > 0 } value ? value : null;
 
-    private static Host? Read(string project, JsonElement evaluation, string configuration, bool multiTargeted)
+    private static Host? Read(string project, JsonElement evaluation, bool multiTargeted)
     {
         var platform = Property(evaluation, "TargetPlatformIdentifier")?.ToLowerInvariant();
         if (platform is not ("ios" or "android"))
@@ -159,7 +149,7 @@ internal static class Hosts
 
         var ios = platform == "ios";
         var output = Value("OutputType") ?? "";
-        return new(project, configuration, Value("TargetFramework") ?? "", Value("TargetFrameworkVersion"), platform, multiTargeted, PlatformShared: false,
+        return new(project, Value("TargetFramework") ?? "", Value("TargetFrameworkVersion"), platform, multiTargeted, PlatformShared: false,
             // MSBuild compares the output type without regard to letter case. The Android SDK can report Library for an
             // app, which it marks with AndroidApplication.
             Is(output, "Exe") || Is(output, "WinExe") || Is(Value("AndroidApplication") ?? "", "true"),

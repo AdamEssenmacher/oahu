@@ -47,14 +47,11 @@ internal sealed partial class Initialization
             return;
         }
 
-        // An application ID with a suffix in Debug is no name for the screens' package.
         var package = given ?? _host.ApplicationId;
-        if (package is null || !IsKotlinPackage(package) || (given is null && package != _release.ApplicationId))
+        if (package is null || !IsKotlinPackage(package))
         {
             throw new UsageException("Name the Kotlin package of the screens with --kotlin-package: " +
-                (package is null ? "the app states no application ID to take it from."
-                    : !IsKotlinPackage(package) ? $"the app's application ID, {package}, cannot be one."
-                    : $"the app's application ID is {package} in Debug and {_release.ApplicationId ?? "not stated"} in Release."));
+                (package is null ? "the app states no application ID to take it from." : $"the app's application ID, {package}, cannot be one."));
         }
 
         var assembly = typeof(Initialization).Assembly;

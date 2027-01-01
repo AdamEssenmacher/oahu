@@ -162,7 +162,6 @@ public sealed class InitTests
     [InlineData("", """<ItemGroup><PackageReference Include="AdamE.Oahu.Build" Version="[9.9.9,)" /></ItemGroup>""", "It references AdamE.Oahu.Build [9.9.9,)")]
     [InlineData("", """<ItemGroup><PackageReference Include="AdamE.Oahu" Version="9.9.9" /></ItemGroup>""", "It references AdamE.Oahu 9.9.9")]
     [InlineData("", """<ItemGroup><PackageReference Include="adame.oahu.testing" Version="9.9.9" /></ItemGroup>""", "It references adame.oahu.testing 9.9.9")]
-    [InlineData("", """<ItemGroup Condition="'$(Configuration)' == 'Release'"><PackageReference Include="AdamE.Oahu.Build" Version="9.9.9" /></ItemGroup>""", "In the Release configuration: It references AdamE.Oahu.Build 9.9.9")]
     public void An_app_on_another_Oahu_version_than_the_tools_is_refused(string properties, string items, string found)
     {
         using var app = new Workspace();
@@ -186,38 +185,17 @@ public sealed class InitTests
         app.Tool(0, Ios(app, "--dry-run"));
     }
 
-    [Theory]
-    [InlineData("""<ItemGroup Condition="'$(Configuration)' == 'Release'"><PackageReference Include="AdamE.Oahu.Build" Version="VERSION" /></ItemGroup>""", "reference to the package AdamE.Oahu.Build")]
-    [InlineData("""<ItemGroup Condition="'$(Configuration)' == 'Release'"><ProjectReference Include="../Shop.Contracts/Shop.Contracts.csproj" /></ItemGroup>""", "Shop.Contracts.csproj")]
-    [InlineData("""<ItemGroup Condition="'$(Configuration)' == 'Release'"><OahuSwiftPackage Include="Native" /></ItemGroup>""", "native module declaration")]
-    [InlineData("""<PropertyGroup Condition="'$(Configuration)' == 'Release'"><OahuVersion>VERSION</OahuVersion></PropertyGroup>""", "OahuVersion property")]
-    public void An_app_that_init_would_read_differently_in_Release_than_in_Debug_is_refused(string items, string what)
-    {
-        using var app = new Workspace();
-        app.Ios(items: items.Replace("VERSION", V));
-        app.Library("Shop.Contracts");
-        var before = app.Snapshot();
-
-        var run = app.Tool(1, Ios(app));
-
-        Assert.Equal([Conflict], run.Codes);
-        Assert.Contains(what, run.Message);
-        Assert.Contains("is not the same in Debug and Release", run.Message);
-        Assert.Equal(before, app.Snapshot());
-    }
-
     [Fact]
-    public void An_app_below_the_minimum_in_Release_alone_is_refused()
+    public void The_app_is_read_as_it_is_in_Debug_and_what_it_keeps_for_Release_alone_is_not()
     {
         using var app = new Workspace();
-        app.Ios("""<SupportedOSPlatformVersion Condition="'$(Configuration)' == 'Release'">16.0</SupportedOSPlatformVersion>""");
-        var before = app.Snapshot();
+        var project = app.Ios(
+            """<SupportedOSPlatformVersion Condition="'$(Configuration)' == 'Release'">16.0</SupportedOSPlatformVersion>""",
+            """<ItemGroup Condition="'$(Configuration)' == 'Release'"><PackageReference Include="AdamE.Oahu.Build" Version="9.9.9" /></ItemGroup>""");
 
-        var run = app.Tool(1, Ios(app));
+        app.Tool(0, Ios(app));
 
-        Assert.Equal([MinimumVersion], run.Codes);
-        Assert.StartsWith("In the Release configuration: Oahu needs iOS 17.0 or later", run.Message);
-        Assert.Equal(before, app.Snapshot());
+        Assert.Equal(2, Count(File.ReadAllText(project), "AdamE.Oahu.Build"));
     }
 
     [Fact]
@@ -461,7 +439,6 @@ public sealed class InitTests
     [InlineData("<ApplicationId>com.example.shop</ApplicationId>", "a..b")]
     [InlineData("", null)]
     [InlineData("<ApplicationId>com.example.my-shop</ApplicationId>", null)]
-    [InlineData("""<ApplicationId>com.example.shop</ApplicationId><ApplicationId Condition="'$(Configuration)' == 'Debug'">com.example.shop.debug</ApplicationId>""", null)]
     public void A_Kotlin_package_that_cannot_be_one_is_a_usage_error(string properties, string? named)
     {
         using var app = new Workspace();
