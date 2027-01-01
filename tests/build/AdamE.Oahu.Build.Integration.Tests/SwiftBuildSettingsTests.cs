@@ -10,9 +10,8 @@ namespace AdamE.Oahu.Build.Integration.Tests;
 public sealed class SwiftBuildSettingsTests : IDisposable
 {
     private readonly AppBuild _app = new(appItems: """
-        <OahuSwiftPackage Include="Screens" />
         <OahuSwiftInput Include="Extra" Condition="Exists('Extra')" />
-        """);
+        """, appProperties: "<OahuSwiftPackage>Screens</OahuSwiftPackage>");
 
     public SwiftBuildSettingsTests()
     {

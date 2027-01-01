@@ -8,7 +8,7 @@ namespace AdamE.Oahu.Build.Integration.Tests;
 /// </summary>
 public sealed class SwiftLanguageTests : IDisposable
 {
-    private readonly AppBuild _app = new(appItems: """<OahuSwiftPackage Include="Screens" Condition="'$(NoPackage)' != 'true'" />""");
+    private readonly AppBuild _app = new(appItems: "", appProperties: """<OahuSwiftPackage Condition="'$(NoPackage)' != 'true'">Screens</OahuSwiftPackage>""");
 
     public SwiftLanguageTests()
     {

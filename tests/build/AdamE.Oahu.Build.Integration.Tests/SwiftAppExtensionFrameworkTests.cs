@@ -17,8 +17,7 @@ public sealed class SwiftAppExtensionFrameworkTests : IDisposable
     private readonly AppBuild _app = new(appItems: """
         <OahuNativeLanguage Include="swift" Folder="Swift/Generated" Name="Screens" />
         <PackageReference Include="AdamE.Oahu.iOS" PrivateAssets="$(IosPrivateAssets)" Condition="'$(IosReference)' == 'true'" />
-        <OahuSwiftPackage Include="Screens" Condition="'$(SwiftPackage)' == 'true'" />
-        """);
+        """, appProperties: """<OahuSwiftPackage Condition="'$(SwiftPackage)' == 'true'">Screens</OahuSwiftPackage>""");
 
     public void Dispose() => _app.Dispose();
 

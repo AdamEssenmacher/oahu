@@ -13,8 +13,7 @@ public sealed class AppExtensionReferenceTests : IDisposable
     private readonly AppBuild _app = new(appItems: """
         <ProjectReference Include="../Share/Share.csproj" IsAppExtension="true" ExcludeAssets="$(ShareExcludes)" ReferenceOutputAssembly="$(ShareReferenced)" Condition="'$(Extension)' == 'true'" />
         <ProjectReference Include="../Widget/Widget.csproj" IsAppExtension="true" ExcludeAssets="$(WidgetExcludes)" Condition="'$(Widget)' == 'true'" />
-        <OahuSwiftPackage Include="Screens" Condition="'$(SwiftPackage)' == 'true'" />
-        """);
+        """, appProperties: """<OahuSwiftPackage Condition="'$(SwiftPackage)' == 'true'">Screens</OahuSwiftPackage>""");
 
     public AppExtensionReferenceTests() => _app.Build("-t:Restore").Succeeded();
 

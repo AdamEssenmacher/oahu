@@ -11,7 +11,7 @@ namespace AdamE.Oahu.Build.Integration.Tests;
 /// </summary>
 public sealed class ShellPathTests
 {
-    private const string Awkward = "oahu-shell $name `echo t` $(touch marker) %TEMP% 100% & ^!-";
+    internal const string Awkward = "oahu-shell $name `echo t` $(touch marker) %TEMP% 100% & ^!-";
 
     // Any file named marker under the folder: a command in a path that ran.
     private static string[] Markers(AppBuild app) =>
@@ -46,7 +46,7 @@ public sealed class ShellPathTests
     {
         Assert.SkipUnless(OperatingSystem.IsMacOS(), "The Swift build runs on macOS.");
 
-        using var app = new AppBuild(folder: Awkward, appItems: """<OahuSwiftPackage Include="Screens" />""");
+        using var app = new AppBuild(folder: Awkward, appItems: "", appProperties: "<OahuSwiftPackage>Screens</OahuSwiftPackage>");
         var package = Directory.CreateDirectory(Path.Combine(app.Root, "App", "Screens")).FullName;
         File.WriteAllText(Path.Combine(package, "Package.swift"), "// swift-tools-version: 5.9\n");
         var runtime = Path.Combine(app.Root, "runtime " + Awkward);

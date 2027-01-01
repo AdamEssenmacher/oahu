@@ -28,8 +28,8 @@ public sealed class ContractInGeneratingProjectTests : IDisposable
     public void Dispose() => _app.Dispose();
 
     // A project with the contract, AdamE.Oahu and its analyzer, and AdamE.Oahu.Build's targets, as one that references
-    // the packages has them, with these frameworks and items.
-    private string Project(string frameworks, string items, bool core = true)
+    // the packages has them, with these frameworks, items and properties.
+    private string Project(string frameworks, string items, bool core = true, string properties = "")
     {
         var folder = Path.Combine(_app.Root, "Host");
         Directory.CreateDirectory(folder);
@@ -45,6 +45,7 @@ public sealed class ContractInGeneratingProjectTests : IDisposable
               <Import Project="{AppBuild.Escaped(AppBuild.Beside("BuildTargets", "AdamE.Oahu.Build.props"))}" />
               <PropertyGroup>
                 {frameworks}
+                {properties}
                 <Nullable>enable</Nullable>
                 <OahuNativeToolPath>{AppBuild.Escaped(AppBuild.Beside("AdamE.Oahu.Build.dll"))}</OahuNativeToolPath>
               </PropertyGroup>
@@ -85,30 +86,31 @@ public sealed class ContractInGeneratingProjectTests : IDisposable
         Assert.DoesNotContain("OAHU055", run.Output, StringComparison.Ordinal);
     }
 
-    private const string SwiftPackage = """<OahuSwiftPackage Include="Screens" />""";
+    private const string SwiftPackage = "<OahuSwiftPackage>Screens</OahuSwiftPackage>";
 
     private const string GradleModule = """<OahuGradleModule Include="Screens" Package="com.example.screens" />""";
 
-    // The app's own items, the Swift package and the Gradle module, each in its own platform's build alone, unless the
-    // language is turned off, as the targets that add the languages say. The target is run alone, with the platform given,
-    // so no platform's build is needed. The project is in the app's folder, whose Directory.Build.props, which AppBuild
-    // writes, lets an Android build of it run with no Android workload installed, as in CI's build job.
+    // The app's own declarations, the Swift package's property and the Gradle module's item, each in its own platform's
+    // build alone, unless the language is turned off, as the targets that add the languages say. The target is run alone,
+    // with the platform given, so no platform's build is needed. The project is in the app's folder, whose
+    // Directory.Build.props, which AppBuild writes, lets an Android build of it run with no Android workload installed,
+    // as in CI's build job.
     [Theory]
-    [InlineData(SwiftPackage, "ios", "", "true")]
-    [InlineData(GradleModule, "android", "", "true")]
-    [InlineData(SwiftPackage, "android", "", "false")]
-    [InlineData(GradleModule, "ios", "", "false")]
-    [InlineData(SwiftPackage, "", "", "false")]
-    [InlineData(GradleModule, "", "", "false")]
-    [InlineData(SwiftPackage, "ios", "-p:OahuSwift=false", "false")]
-    [InlineData(GradleModule, "android", "-p:OahuKotlin=false", "false")]
+    [InlineData(SwiftPackage, "", "ios", "", "true")]
+    [InlineData("", GradleModule, "android", "", "true")]
+    [InlineData(SwiftPackage, "", "android", "", "false")]
+    [InlineData("", GradleModule, "ios", "", "false")]
+    [InlineData(SwiftPackage, "", "", "", "false")]
+    [InlineData("", GradleModule, "", "", "false")]
+    [InlineData(SwiftPackage, "", "ios", "-p:OahuSwift=false", "false")]
+    [InlineData("", GradleModule, "android", "-p:OahuKotlin=false", "false")]
     // A module with no Package adds no language, and its build fails on that before it compiles.
-    [InlineData("""<OahuGradleModule Include="Screens" />""", "android", "", "false")]
-    [InlineData("", "ios", "", "false")]
-    [InlineData("", "android", "", "false")]
-    public void A_platforms_own_item_says_that_its_build_generates(string item, string platform, string setting, string generates)
+    [InlineData("", """<OahuGradleModule Include="Screens" />""", "android", "", "false")]
+    [InlineData("", "", "ios", "", "false")]
+    [InlineData("", "", "android", "", "false")]
+    public void A_platforms_own_declaration_says_that_its_build_generates(string property, string item, string platform, string setting, string generates)
     {
-        var project = Project($"<TargetFramework>{AppBuild.Framework}</TargetFramework>", item);
+        var project = Project($"<TargetFramework>{AppBuild.Framework}</TargetFramework>", item, properties: property);
         string[] arguments = ["msbuild", project, "-t:_OahuGeneratesNative", "-getProperty:OahuGeneratesNative"];
         if (platform != "")
             arguments = [.. arguments, $"-p:TargetPlatformIdentifier={platform}"];
