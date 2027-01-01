@@ -80,11 +80,15 @@ public sealed class SwiftMacRuntimeArchiveTests : IDisposable
         }
     }
 
-    private static void Ditto(params string[] arguments)
+    private static void Ditto(params string[] arguments) => Run("/usr/bin/ditto", arguments);
+
+    private static void Chmod(string mode, string path) => Run("/bin/chmod", mode, path);
+
+    private static void Run(string tool, params string[] arguments)
     {
-        using var ditto = Process.Start("/usr/bin/ditto", arguments);
-        ditto.WaitForExit();
-        Assert.Equal(0, ditto.ExitCode);
+        using var run = Process.Start(tool, arguments);
+        run.WaitForExit();
+        Assert.Equal(0, run.ExitCode);
     }
 
     private string ArchivesProperty => $"-p:_OahuSwiftRuntimeArchives={Archives.Replace("%", "%25", StringComparison.Ordinal)}/";
@@ -266,6 +270,27 @@ public sealed class SwiftMacRuntimeArchiveTests : IDisposable
 
         _app.MSBuild("-t:Clean", ArchivesProperty).Succeeded();
         Assert.False(Directory.Exists(Extracted));
+
+        Settings().Succeeded();
+        AssertWhole(Path.Combine(Extracted, key), "one");
+    }
+
+    // As a Clean that is ended midway leaves it, here by a folder it cannot delete from: a warning, and a folder that the
+    // next build does not take for a whole one.
+    [Fact]
+    public void A_folder_that_Clean_could_not_delete_whole_is_extracted_again()
+    {
+        ArchivesAreExtracted();
+        Pack("one");
+        Settings().Succeeded();
+        var key = Assert.Single(Folders);
+        var kept = Path.Combine(Extracted, key, "OahuRuntime.xcframework");
+        Chmod("u-w", kept);
+
+        var clean = _app.MSBuild("-t:Clean", ArchivesProperty).Succeeded();
+        Assert.Contains("warning MSB3231: ", clean.Output, StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(kept, "Info.plist")));
+        Chmod("u+w", kept);
 
         Settings().Succeeded();
         AssertWhole(Path.Combine(Extracted, key), "one");
