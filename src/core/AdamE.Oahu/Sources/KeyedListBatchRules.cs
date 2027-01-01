@@ -8,11 +8,12 @@ namespace AdamE.Oahu;
 // The rules an operation of a keyed list's batch keeps where it applies, as IOahuKeyedList<T> and ListOp<T> give them,
 // and the rule a row key keeps, as IOahuKeyed gives it.
 //
-// This file is compiled into two assemblies: the core, AdamE.Oahu, where KeyedListSource<T> checks each batch it is
-// given and OahuWriter checks each row key it writes, and the testing package, AdamE.Oahu.Testing, which links it, for
-// the conformance check of a keyed list that is not Oahu's own. So both apply the same rules, with the same words,
-// without either one seeing the other's internals and without any of it becoming public. The type is internal in each
-// assembly, and the file uses nothing but public core types and the framework.
+// This file is compiled into three assemblies: the core, AdamE.Oahu, where KeyedListSource<T> checks each batch it is
+// given and OahuWriter checks each row key it writes, the testing package, AdamE.Oahu.Testing, which links it, for
+// the conformance check of a keyed list that is not Oahu's own, and the Terminal.Gui host, AdamE.Oahu.TerminalGui,
+// which links it to check a batch before it changes the rows a list view shows. So all apply the same rules, with the
+// same words, without one seeing another's internals and without any of it becoming public. The type is internal in
+// each assembly, and the file uses nothing but public core types and the framework.
 internal static class KeyedListBatchRules
 {
     // The most chars of a refused key that its message shows before the reported char, and the most it shows after.
