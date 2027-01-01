@@ -16,7 +16,7 @@ The guide filename identifies the example. Each guide links to compiled sources.
 | [password](../../../samples/ReferenceApp/Guides/password.md) | Explore → Password form | `testPasswordConfirmation`, `testLargeTextPassword` |
 | [workspaces](../../../samples/ReferenceApp/Guides/workspaces.md) | Projects → Studio or sidebar, Explore → Workspace drawer | `testRenameAcrossSizeClasses`, `testWorkspaceSelection`, `testProjectsTabSelectedAgain`, `testWorkspaceDrawer`, `testAdaptiveEditorAndSession` |
 | [schedule](../../../samples/ReferenceApp/Guides/schedule.md) | Task → Schedule | `testScheduleAcrossClockChange`, `testReminderSurvivesZoneChangeAndReopen` |
-| [sheets](../../../samples/ReferenceApp/Guides/sheets.md) | Task → Edit task or project → Filters | `testEditorDismissal`, `testNativeFilters` |
+| [sheets](../../../samples/ReferenceApp/Guides/sheets.md) | Task → Edit task or project → Filters | `testEditorDismissal`, `testNativeFilters`, `testProjectsTabSelectedAgainDuringRename` |
 | [controls](../../../samples/ReferenceApp/Guides/controls.md) | Explore → Dependent controls | `testDependentControls` |
 | [collections](../../../samples/ReferenceApp/Guides/collections.md) | Projects → Field guide | `testFilteredDeletionAcrossTabs`, `testMoveOpenTaskAndDeleteSelection`, `testSearchAndSwipeDelete`, `testNewTaskDraftAndShare` |
 | [cancellation](../../../samples/ReferenceApp/Guides/cancellation.md) | Explore → View cancellation | `testRemovingPreviewCancelsOnlyItsInvocation` |

@@ -58,6 +58,21 @@ final class ProjectNavigation {
         }
     }
 
+    // SwiftUI sets the Projects path for a push, for Back and when the selected tab is tapped again.
+    // Nothing can refuse that last pop. When it leaves an unsaved title, put the editor back, then ask.
+    func systemSetPath(_ proposed: [ProjectRoute]) {
+        let current = path
+        path = proposed
+        guard proposed.count < current.count, let editor = inlineEditor, editor.visit == .projects,
+              editor.model.hasChanges || editor.model.phase == .saving else { return }
+        // Keeping the old path here instead left the bar with a second Back button and no title.
+        Task { @MainActor [weak self] in
+            guard let self, inlineEditor?.model === editor.model, path == proposed else { return }
+            path = current
+            request { [weak self] in self?.path = proposed }
+        }
+    }
+
     func keepEditing() {
         pending = nil
     }

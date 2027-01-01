@@ -953,6 +953,43 @@ final class ReferenceAppTests: XCTestCase {
     }
 
     @MainActor
+    func testProjectsTabSelectedAgainDuringRename() throws {
+        continueAfterFailure = false
+        let app = sampleApp()
+        app.launch()
+        defer { app.terminate() }
+        let tab = app.buttons["Projects"].firstMatch
+        tab.tap()
+        app.buttons["Field guide"].tap()
+        app.buttons["Check the proof"].tap()
+        app.buttons["Rename in place"].tap()
+        let title = app.textFields["Title"]
+        title.tap()
+        // Return hides the keyboard, which covers the tab bar on an iPhone.
+        title.typeText(" revised\n")
+        // Selecting the selected tab pops to the root. An unsaved title stays on screen and asks first.
+        tab.tap()
+        let keep = app.alerts.buttons["Keep editing"]
+        guard keep.waitForExistence(timeout: 5) else {
+            // iOS 17 and 18 keep the task open and ask nothing.
+            XCTAssertTrue(try XCTUnwrap(title.value as? String).contains("revised"))
+            return
+        }
+        keep.tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertTrue(try XCTUnwrap(title.value as? String).contains("revised"))
+        tab.tap()
+        app.alerts.buttons["Discard"].tap()
+        let agenda = app.buttons["Agenda"]
+        XCTAssertTrue(agenda.waitForExistence(timeout: 5))
+        XCTAssertTrue(agenda.isHittable)
+        // The discarded draft no longer guards the next tab.
+        app.buttons["Explore"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Counter"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+    }
+
+    @MainActor
     func testNativeFilters() {
         continueAfterFailure = false
         let app = sampleApp()
