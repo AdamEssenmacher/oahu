@@ -6,8 +6,14 @@
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <IsAotCompatible>true</IsAotCompatible>
         <GenerateDocumentationFile>true</GenerateDocumentationFile>
-        <!-- The package, with the Swift runtime, comes with the packaging milestone. -->
-        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+
+    <PropertyGroup>
+        <IsPackable>true</IsPackable>
+        <PackageId>AdamE.Oahu.macOS</PackageId>
+        <Description>Oahu for .NET (One App, Host-native UIs): the macOS host, with the Swift runtime and the SwiftUI library it calls as XCFrameworks for Apple silicon and Intel, each in a zip archive that an app's build extracts, and the Swift sources of both packages.</Description>
+        <PackageTags>$(PackageTags);macos</PackageTags>
+        <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackSwiftRuntime</TargetsForTfmSpecificContentInPackage>
     </PropertyGroup>
 
     <ItemGroup>
@@ -17,4 +23,56 @@
         <InternalsVisibleTo Include="AdamE.Oahu.macOS.Smoke" />
         <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
     </ItemGroup>
+
+    <!--
+        The Swift runtime as the package ships it, read at pack time. What it shares with the iOS host's pack, the
+        checks of the XCFrameworks and the Swift sources among them, is in PackSwiftRuntime.targets. The package holds:
+        - xcframeworks/: OahuRuntime.xcframework.zip and OahuSwiftUI.xcframework.zip, each an archive of the XCFramework
+          from the folder OahuXCFrameworksFolder names, which src/swift/build-xcframeworks.sh builds, stamped with this
+          package's version, as build-xcframeworks.sh FOLDER $(PackageVersion) macos stamps them. An archive, and not
+          the folder as in the iOS package: a macOS framework is a versioned bundle, whose root holds links, and NuGet
+          packs a link as a copy of what it names, which codesign refuses;
+        - swift/OahuRuntime and swift/OahuSwiftUI: each package's manifest and sources;
+        - buildTransitive/AdamE.Oahu.macOS.props, which names the folder of the archives;
+        - buildTransitive/AdamE.Oahu.macOS.targets and the script oahu-extract-runtime.sh, which extract the archives in
+          an app's build and set OahuSwiftRuntimeFolder to the folder they are in;
+        - buildTransitive/AdamE.Oahu.Apple.targets, which that targets file imports: the part shared with the iOS host.
+    -->
+    <PropertyGroup>
+        <_OahuPackSlices>macos-arm64_x86_64</_OahuPackSlices>
+        <_OahuPackBinaryFolder>Versions/A/</_OahuPackBinaryFolder>
+        <_OahuPackPlistFolder>Versions/A/Resources/</_OahuPackPlistFolder>
+        <_OahuPackPlatformArgument> macos</_OahuPackPlatformArgument>
+    </PropertyGroup>
+    <Import Project="../../hosts/apple/PackSwiftRuntime.targets" />
+
+    <!-- Before the checks of the XCFrameworks, which only a Mac can build. A test of the error sets _OahuPackHere. -->
+    <Target Name="_OahuPackOnMac">
+        <PropertyGroup>
+            <_OahuPackHere Condition="'$(_OahuPackHere)' == '' and $([MSBuild]::IsOSPlatform('OSX'))">true</_OahuPackHere>
+        </PropertyGroup>
+        <Error Condition="'$(_OahuPackHere)' != 'true'"
+               Text="AdamE.Oahu.macOS can only be packed on a Mac: its package holds the Swift runtime's macOS frameworks in zip archives that keep their symbolic links, which the pack makes with macOS's ditto." />
+    </Target>
+    <!--
+        The archives are made anew by each pack, whatever is in the folder. ditto, where zip would need to be told to keep
+        links, and with none of a file's resource fork, extended attributes and ACLs, which it would add as files named
+        ._NAME. Each path is an environment variable, which the shell does not parse.
+    -->
+    <Target Name="PackSwiftRuntime" DependsOnTargets="_OahuPackOnMac;_OahuPackAppleRuntime">
+        <PropertyGroup>
+            <_OahuPackArchives>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'xcframeworks'))</_OahuPackArchives>
+        </PropertyGroup>
+        <RemoveDir Directories="$(_OahuPackArchives)" />
+        <MakeDir Directories="$(_OahuPackArchives)" />
+        <Exec Command="ditto -c -k --norsrc --noextattr --noacl --keepParent &quot;$OAHU_FRAMEWORKS$OAHU_MODULE.xcframework&quot; &quot;$OAHU_ARCHIVES$OAHU_MODULE.xcframework.zip&quot;"
+              EnvironmentVariables="OAHU_FRAMEWORKS=$([MSBuild]::Escape('$(_OahuPackFrameworks)'));OAHU_ARCHIVES=$([MSBuild]::Escape('$(_OahuPackArchives)'));OAHU_MODULE=%(_OahuPackModule.Identity)"
+              EchoOff="true" />
+        <ItemGroup>
+            <TfmSpecificPackageFile Include="@(_OahuPackModule->'$(_OahuPackArchives)%(Identity).xcframework.zip')" PackagePath="xcframeworks/" />
+            <TfmSpecificPackageFile Include="buildTransitive/AdamE.Oahu.macOS.props" PackagePath="buildTransitive/AdamE.Oahu.macOS.props" />
+            <TfmSpecificPackageFile Include="buildTransitive/AdamE.Oahu.macOS.targets" PackagePath="buildTransitive/AdamE.Oahu.macOS.targets" />
+            <TfmSpecificPackageFile Include="buildTransitive/oahu-extract-runtime.sh" PackagePath="buildTransitive/oahu-extract-runtime.sh" />
+        </ItemGroup>
+    </Target>
 </Project>
