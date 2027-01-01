@@ -1011,10 +1011,25 @@ final class ReferenceAppTests: XCTestCase {
         XCTAssertEqual(slider.value as? String, "50 percent")
     }
 
+    // iOS starts its drag service at the first drag. When that start outlasts the drag, the row drops back or
+    // SwiftUI reports another move. A press on a handle starts the service in a launch that is then thrown away: the
+    // tasks are in memory, so quitting the app undoes whatever a lost press did to the list. A service that stalls
+    // again during the next drag still loses it.
+    @MainActor
+    private func startDragService(in app: XCUIApplication) {
+        app.launch()
+        app.tabBars.buttons["Projects"].tap()
+        app.buttons["Field guide"].tap()
+        app.buttons["Edit"].tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Reorder")).firstMatch.press(forDuration: 1)
+        app.terminate()
+    }
+
     @MainActor
     func testMoveOpenTaskAndDeleteSelection() {
         continueAfterFailure = false
         let app = sampleApp()
+        startDragService(in: app)
         app.launch()
         defer { app.terminate() }
         app.tabBars.buttons["Projects"].tap()
@@ -1032,6 +1047,9 @@ final class ReferenceAppTests: XCTestCase {
         // Older iOS versions label every handle "Reorder". Newer ones append the task title.
         let handles = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Reorder"))
         XCTAssertEqual(handles.count, 3)
+        // The move below is judged by the proof ending under this row, so it has to start above it.
+        let update = app.buttons["Update references"]
+        XCTAssertLessThan(proof.frame.minY, update.frame.minY)
         let target = handles.element(boundBy: 2).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
         // If the app stalls until the finger has lifted, the row drops back where it was and SwiftUI never calls
         // onMove. The hold at the target gives a slow app time to follow the drag first.
@@ -1039,7 +1057,6 @@ final class ReferenceAppTests: XCTestCase {
             .press(forDuration: 0.5, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 2)
         // The rows' frames are read one after the other, so while the list settles the first can be from before the
         // move and the second from after it. Read both again until they agree on the new order.
-        let update = app.buttons["Update references"]
         let deadline = ContinuousClock.now + .seconds(5)
         while proof.frame.minY <= update.frame.minY, ContinuousClock.now < deadline {
             Thread.sleep(forTimeInterval: 0.1)
