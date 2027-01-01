@@ -1011,10 +1011,12 @@ final class ReferenceAppTests: XCTestCase {
         XCTAssertEqual(slider.value as? String, "50 percent")
     }
 
-    // iOS starts its drag service at the first drag. When that start outlasts the drag, the row drops back or
-    // SwiftUI reports another move. A press on a handle starts the service in a launch that is then thrown away: the
-    // tasks are in memory, so quitting the app undoes whatever a lost press did to the list. A service that stalls
-    // again during the next drag still loses it.
+    // A simulator starts its drag service, druid, at the first drag. Holding druid stopped for 3 s or more during a
+    // drag made the row drop back with no onMove, or made SwiftUI report another move. Whether that is what fails on
+    // hosted simulators is not known. This press starts druid in a launch that is then thrown away: sampleApp keeps
+    // its tasks in memory, so quitting undoes whatever a lost press did to the list. Nothing waits for druid. The
+    // next launch and the steps before the drag are all the time it gets, and a druid that is still stalled then
+    // loses that drag too. After this, no test makes a first drag while druid starts.
     @MainActor
     private func startDragService(in app: XCUIApplication) {
         app.launch()
@@ -1047,9 +1049,10 @@ final class ReferenceAppTests: XCTestCase {
         // Older iOS versions label every handle "Reorder". Newer ones append the task title.
         let handles = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Reorder"))
         XCTAssertEqual(handles.count, 3)
-        // The move below is judged by the proof ending under this row, so it has to start above it.
+        // The move below is judged by where the proof ends, so the rows have to start in the example's order.
         let update = app.buttons["Update references"]
-        XCTAssertLessThan(proof.frame.minY, update.frame.minY)
+        XCTAssertLessThan(proof.frame.minY, review.frame.minY)
+        XCTAssertLessThan(review.frame.minY, update.frame.minY)
         let target = handles.element(boundBy: 2).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
         // If the app stalls until the finger has lifted, the row drops back where it was and SwiftUI never calls
         // onMove. The hold at the target gives a slow app time to follow the drag first.
