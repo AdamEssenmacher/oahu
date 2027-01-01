@@ -85,7 +85,7 @@ The [recorded sessions](tests/conformance/sessions) are written the same way, by
 OAHU_WRITE_SESSIONS=1 dotnet test --project tests/analyzers/AdamE.Oahu.Generated.Tests -c Release -- --filter-class AdamE.Oahu.Generated.Tests.Sessions.SessionTests
 ```
 
-To build the runtime and the SwiftUI library as XCFrameworks, as the iOS package will ship them, restricted to the API that app extensions may use, run on a Mac with the Xcode the iOS workload asks for and the .NET SDK, which gives the version:
+To build the runtime and the SwiftUI library as XCFrameworks, as the iOS package ships them, restricted to the API that app extensions may use, run on a Mac with the Xcode the iOS workload asks for and the .NET SDK, which gives the version:
 
 ```sh
 bash src/swift/build-xcframeworks.sh artifacts/xcframeworks

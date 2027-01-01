@@ -18,9 +18,9 @@ python3 tests/release/consumer.py iOS "$version" --feed "$FEED" --digest "$DIGES
 
 The script copies the files linked by each setup guide into an empty folder, writes the C# example from the guide, and restores into a fresh cache.
 
-## Follow a setup guide before publication
+## Follow a setup guide with unpublished packages
 
-Until the packages are on NuGet.org, pack them from a checkout. Set `FEED` to the absolute path of an empty folder and run these commands from the repository root. The first three packages need only the .NET 11 SDK, and the [testing guide](getting-started-testing.md) needs no others. `cd -P .` moves to the checkout's physical path: packed through a symbolic link, such as `/tmp` on macOS, a package loses its dependency on `AdamE.Oahu` without a warning.
+To try a revision that is not on NuGet.org, pack it from a checkout. Keep the version the setup guides name, `0.1.0-preview.1`, so that their commands need no change. Set `FEED` to the absolute path of an empty folder and run these commands from the repository root. The first three packages need only the .NET 11 SDK, and the [testing guide](getting-started-testing.md) needs no others. `cd -P .` moves to the checkout's physical path: packed through a symbolic link, such as `/tmp` on macOS, a package loses its dependency on `AdamE.Oahu` without a warning.
 
 ```sh
 cd -P .
@@ -44,7 +44,7 @@ cd -P .
 dotnet pack src/android/AdamE.Oahu.Android -c Release -o "$FEED" -p:Version=0.1.0-preview.1
 ```
 
-Put this `NuGet.config` next to the new project or solution, with your folder's path in place of the candidate's. Set `NUGET_PACKAGES` to a new empty directory, so that an earlier pack of the same version in the package cache cannot be restored in place of this one.
+Put this `NuGet.config` next to the new project or solution, with your folder's path in place of the candidate's. Set `NUGET_PACKAGES` to a new empty directory, so that the published package or an earlier pack, which have the same version, cannot be restored from the package cache in place of this one.
 
 ```xml
 <configuration>

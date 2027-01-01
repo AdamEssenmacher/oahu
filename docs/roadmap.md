@@ -45,7 +45,7 @@ The core is the `AdamE.Oahu` package. Its milestones are the first seven [layers
 
 ## iOS
 
-These milestones add the Swift side and the iOS host. The first preview packages ship at the release gate, for iOS 17 and later. They are planned in small pull requests the same way.
+These milestones add the Swift side and the iOS host. The first preview packages shipped at the release gate, for iOS 17 and later. They are planned in small pull requests the same way.
 
 - [x] **8. Swift runtime.** The Swift reader and writer, passing the format's test vectors; the fixed interface; the connection; events and keyed lists; the preview port; the SwiftUI container; the mount registry, which issues each mount a positive `long` ID that it never issues again within the process, and the mount view, whose new placement of an ID that is not registered, never or no longer, draws nothing, while a placement that already resolved its ID keeps what it resolved, so an outgoing destination can finish its exit; text editing; the runtime and the SwiftUI library, each built as an XCFramework for device and simulator. A keyed-list conformance test sends a valid first operation and an invalid second operation. It checks that the screen sees no change and the port receives one fault report before Swift stops. The report identifies the second operation and gives the list size after checking the first, as [Batches](contracts.md#batches) requires. Adds Swift package tests to continuous integration, on the build machine first and on a simulator when the SwiftUI parts land.
 
@@ -72,7 +72,7 @@ These milestones add the Swift side and the iOS host. The first preview packages
 
 ## Android
 
-The Kotlin runtime, the Kotlin emitter and the Android host build on the shared hosting and build work. The runtime's wire tests run on the JVM against the same vectors as C#. The Android release gate remains.
+The Kotlin runtime, the Kotlin emitter and the Android host build on the shared hosting and build work. The runtime's wire tests run on the JVM against the same vectors as C#.
 
 - [x] **15. Kotlin runtime.** The Kotlin reader and writer, passing the format's test vectors; the fixed interface over JNI; the connection; events and keyed lists; the preview port; the Compose container and mount, with a mount registry that issues each mount a positive `long` ID that it never issues again within the process, and a mount view. A new placement of an ID that is not registered, never or no longer, draws nothing; a placement that already resolved its ID keeps what it resolved, so an outgoing destination can finish its exit. Checks the same atomic rejection and fault report for an invalid keyed-list batch as the Swift runtime. Adds Gradle builds to continuous integration.
 
