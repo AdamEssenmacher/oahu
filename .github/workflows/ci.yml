@@ -821,7 +821,8 @@ jobs:
     env:
       SMOKE: tests/macos/AdamE.Oahu.macOS.Smoke
       APPS: tests/macos/AdamE.Oahu.macOS.Smoke/bin/Release/net11.0-macos
-      # The folder of the Swift package app's builds, one for each runtime identifier, in the copy its check is given.
+      # The folder of the Swift package app's builds, a universal one and one for each runtime identifier, in the copy its
+      # check is given.
       SWIFT_PACKAGE_APP: tests/macos/SwiftPackageApp/App/bin/Release/net11.0-macos
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -905,8 +906,9 @@ jobs:
           bash tests/macos/run-smoke.sh --ends-the-process "$APPS/osx-x64/AdamE.Oahu.macOS.Smoke.app" 'An Oahu fault ended the app: AdamE.Oahu.OahuFaultException: Stream 4 refused a message: Batch operation at position 1 failed with list size 2. Remove index 2 is out of range.' rejected-batch
 
       # An app with its own Swift package, built by AdamE.Oahu.Build's targets with the XCFrameworks above as its
-      # runtime, for one architecture at a time. tests/macos/README.md says what the script checks. It builds and edits
-      # a copy of the app, and ends by building the copy as it is checked in, which then runs.
+      # runtime, for one architecture at a time and then for both in one app. tests/macos/README.md says what the script
+      # checks. It builds and edits a copy of the app, and ends by building the copy as it is checked in, which then
+      # runs, and names the architecture it runs as.
       - name: Check the build of a macOS app's Swift package for Apple silicon
         id: swift-package-arm64
         if: ${{ !cancelled() && steps.xcframeworks.outcome == 'success' }}
@@ -926,6 +928,20 @@ jobs:
       - name: Run the Intel macOS Swift package app under Rosetta
         if: ${{ !cancelled() && steps.swift-package-x64.outcome == 'success' && steps.rosetta.outcome == 'success' }}
         run: bash tests/macos/run-smoke.sh "$RUNNER_TEMP/swift-package-app-x64/$SWIFT_PACKAGE_APP/osx-x64/SwiftPackageApp.app" "PASS the Swift package's screen appeared, X64"
+
+      # No runtime identifier: the SDK's default for a Release build, one app that holds both architectures.
+      - name: Check the universal build of a macOS app's Swift package
+        id: swift-package-universal
+        if: ${{ !cancelled() && steps.xcframeworks.outcome == 'success' }}
+        run: bash tests/macos/SwiftPackageApp/check-build.sh "$RUNNER_TEMP/xcframeworks" "$RUNNER_TEMP/swift-package-app-universal" universal
+
+      - name: Run the universal macOS Swift package app
+        if: ${{ !cancelled() && steps.swift-package-universal.outcome == 'success' }}
+        run: bash tests/macos/run-smoke.sh "$RUNNER_TEMP/swift-package-app-universal/$SWIFT_PACKAGE_APP/SwiftPackageApp.app" "PASS the Swift package's screen appeared, Arm64"
+
+      - name: Run the universal macOS Swift package app as Intel under Rosetta
+        if: ${{ !cancelled() && steps.swift-package-universal.outcome == 'success' && steps.rosetta.outcome == 'success' }}
+        run: bash tests/macos/run-smoke.sh --architecture x86_64 "$RUNNER_TEMP/swift-package-app-universal/$SWIFT_PACKAGE_APP/SwiftPackageApp.app" "PASS the Swift package's screen appeared, X64"
 
   build:
     name: Build and test (${{ matrix.name }})
