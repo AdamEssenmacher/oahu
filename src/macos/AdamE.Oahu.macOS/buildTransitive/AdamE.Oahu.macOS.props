@@ -1,0 +1,11 @@
+<Project>
+    <!--
+        The folder of the Oahu runtime's two archives, OahuRuntime.xcframework.zip and OahuSwiftUI.xcframework.zip, in
+        this package. AdamE.Oahu.macOS.targets extracts them, and sets OahuSwiftRuntimeFolder to the folder they are then
+        in, unless the app set it. It is not set here, as the iOS package's props set it: the folder's name follows from
+        the archives' contents, and it is in the app's intermediate folder, which is not known here.
+    -->
+    <PropertyGroup>
+        <_OahuSwiftRuntimeArchives>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', 'xcframeworks'))</_OahuSwiftRuntimeArchives>
+    </PropertyGroup>
+</Project>

@@ -1,0 +1,327 @@
+using System.Diagnostics;
+using System.Text.RegularExpressions;
+using Xunit;
+
+namespace AdamE.Oahu.Build.Integration.Tests;
+
+/// <summary>
+/// The Oahu runtime's XCFrameworks for a macOS app, which AdamE.Oahu.macOS's targets extract from the package's archives
+/// into <c>oahu/runtime/&lt;key&gt;</c> in the app's intermediate folder. The archives are real ones, which ditto makes of
+/// small stand-in frameworks with a framework's links. The Swift build runs up to its archive, with a stand-in for
+/// xcodebuild that counts the archives it is asked for; no Xcode and no macOS workload runs. The app's folder has a name
+/// that is shell syntax, as <see cref="ShellPathTests"/>'s has, and so have all the paths in it.
+/// </summary>
+public sealed class SwiftMacRuntimeArchiveTests : IDisposable
+{
+    private static readonly string[] Modules = ["OahuRuntime", "OahuSwiftUI"];
+
+    private readonly AppBuild _app = new(
+        appItems: """<OahuSwiftPackage Include="Screens" />""", folder: "oahu-archives $name `echo t` %TEMP% 100% & ^!-", macHost: true);
+
+    public SwiftMacRuntimeArchiveTests()
+    {
+        var package = Directory.CreateDirectory(Path.Combine(_app.Root, "App", "Screens")).FullName;
+        File.WriteAllText(Path.Combine(package, "Package.swift"), "// swift-tools-version: 5.9\n");
+        Directory.CreateDirectory(StandIns);
+        _app.Variables["PATH"] = $"{StandIns}{Path.PathSeparator}{Environment.GetEnvironmentVariable("PATH")}";
+    }
+
+    public void Dispose() => _app.Dispose();
+
+    private string StandIns => Path.Combine(_app.Root, "stand-ins");
+
+    // The package's folder of archives.
+    private string Archives => Path.Combine(_app.Root, "package", "xcframeworks");
+
+    private string Extracted => Path.Combine(_app.Root, "App", "obj", "oahu", "runtime");
+
+    private string Archived => Path.Combine(_app.Root, "archived");
+
+    private string Archive(string module) => Path.Combine(Archives, $"{module}.xcframework.zip");
+
+    // What the build's settings and archive read: the folders of the runtime, by name, the temporary ones among them.
+    private string[] Folders => Directory.Exists(Extracted)
+        ? [.. Directory.EnumerateFileSystemEntries(Extracted).Select(Path.GetFileName).Order(StringComparer.Ordinal)!]
+        : [];
+
+    private static void ArchivesAreExtracted() =>
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "The runtime is extracted on macOS.");
+
+    // Both of the package's archives, of stand-in frameworks whose binaries hold the contents, and dated as given.
+    private void Pack(string contents, DateTime? date = null)
+    {
+        Directory.CreateDirectory(Archives);
+        var folder = Directory.CreateTempSubdirectory("oahu-archives-");
+        try
+        {
+            foreach (var module in Modules)
+            {
+                AppBuild.WriteXCFramework(folder.FullName, module, "macos");
+                var framework = Path.Combine(folder.FullName, $"{module}.xcframework", "slice", $"{module}.framework");
+                Directory.CreateDirectory(Path.Combine(framework, "Versions", "A"));
+                File.WriteAllText(Path.Combine(framework, "Versions", "A", module), contents);
+                Directory.CreateSymbolicLink(Path.Combine(framework, "Versions", "Current"), "A");
+                File.CreateSymbolicLink(Path.Combine(framework, module), $"Versions/Current/{module}");
+                if (date is { } at)
+                {
+                    foreach (var entry in folder.EnumerateFileSystemInfos("*", SearchOption.AllDirectories))
+                        entry.LastWriteTimeUtc = at;
+                }
+
+                Ditto("-c", "-k", "--norsrc", "--noextattr", "--noacl", "--keepParent",
+                    Path.Combine(folder.FullName, $"{module}.xcframework"), Archive(module));
+                if (date is { } zipped)
+                    File.SetLastWriteTimeUtc(Archive(module), zipped);
+            }
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    private static void Ditto(params string[] arguments)
+    {
+        using var ditto = Process.Start("/usr/bin/ditto", arguments);
+        ditto.WaitForExit();
+        Assert.Equal(0, ditto.ExitCode);
+    }
+
+    private string[] Arguments(string targets, params string[] more) =>
+    [
+        $"-t:{targets}", "-p:TargetPlatformIdentifier=macOS", "-p:RuntimeIdentifier=osx-arm64", "-p:SupportedOSPlatformVersion=14.0",
+        $"-p:_OahuSwiftRuntimeArchives={Archives.Replace("%", "%25", StringComparison.Ordinal)}/", "-clp:NoSummary", .. more,
+    ];
+
+    // The settings of the Swift build alone, for the folder they give it.
+    private BuildRun Settings(params string[] more) => _app.MSBuild(Arguments("_OahuSwiftSettings", more));
+
+    // The Swift build up to its archive. The archive's condition is read before its dependencies run, so the settings run
+    // first, as in a build.
+    private void Build()
+    {
+        ShellPathTests.Tool(StandIns, "plutil", "exit 0");
+        ShellPathTests.Tool(StandIns, "xcodebuild", """
+            output= archive=
+            while (( $# )); do
+                case $1 in
+                    -archivePath) archive=$2; shift ;;
+                    -output) output=$2; shift ;;
+                esac
+                shift
+            done
+            if [[ -n $archive ]]; then
+                echo archived >> "$(dirname "$0")/../archived"
+                mkdir -p "$archive/Products/usr/local/lib/Screens.framework/Versions/A/Resources"
+                touch "$archive/Products/usr/local/lib/Screens.framework/Versions/A/Resources/Info.plist"
+            else
+                mkdir -p "$output" && touch "$output/Info.plist"
+            fi
+            """);
+        if (!File.Exists(Path.Combine(_app.Root, "App", "obj", "project.assets.json")))
+            _app.Build("-t:Restore").Succeeded();
+        _app.MSBuild(Arguments("_OahuSwiftSettings;_OahuArchiveSwiftPackage")).Succeeded();
+    }
+
+    private int SwiftArchives => File.Exists(Archived) ? File.ReadAllLines(Archived).Length : 0;
+
+    // The binary that the links of the runtime's wrapper package lead to, which the app's Swift package is built with.
+    private string LinkedBinary(string module) => File.ReadAllText(Path.Combine(
+        _app.Root, "App", "Screens", ".oahu", "OahuRuntime", $"{module}.xcframework", "slice", $"{module}.framework", module));
+
+    // The folder holds both frameworks whole, with their links, and nothing else.
+    private void AssertWhole(string folder, string contents)
+    {
+        Assert.Equal(
+            ["OahuRuntime.xcframework", "OahuSwiftUI.xcframework", "complete"],
+            Directory.EnumerateFileSystemEntries(folder).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        foreach (var module in Modules)
+        {
+            var framework = Path.Combine(folder, $"{module}.xcframework", "slice", $"{module}.framework");
+            Assert.Equal("A", new DirectoryInfo(Path.Combine(framework, "Versions", "Current")).LinkTarget);
+            Assert.Equal($"Versions/Current/{module}", new FileInfo(Path.Combine(framework, module)).LinkTarget);
+            Assert.Equal(contents, File.ReadAllText(Path.Combine(framework, module)));
+        }
+    }
+
+    // The first build extracts both frameworks and builds the Swift package with them; the next one leaves the folder as
+    // it is, and archives nothing. No command in a path runs.
+    [Fact]
+    public void The_first_build_extracts_the_archives_and_the_next_does_nothing()
+    {
+        ArchivesAreExtracted();
+        Pack("one");
+
+        Build();
+
+        var folder = Assert.Single(Folders);
+        Assert.Matches("^[0-9a-f]{64}$", folder);
+        AssertWhole(Path.Combine(Extracted, folder), "one");
+        Assert.All(Modules, module => Assert.Equal(
+            Path.Combine(Extracted, folder, $"{module}.xcframework"),
+            new DirectoryInfo(Path.Combine(_app.Root, "App", "Screens", ".oahu", "OahuRuntime", $"{module}.xcframework")).LinkTarget));
+        Assert.Equal(1, SwiftArchives);
+
+        var mine = Path.Combine(Extracted, folder, "mine");
+        File.WriteAllText(mine, "");
+        foreach (var module in Modules)
+            File.SetLastWriteTimeUtc(Archive(module), DateTime.UtcNow.AddHours(1));
+        Build();
+
+        Assert.Equal([folder], Folders);
+        Assert.True(File.Exists(mine), "The same archives, with a newer date, were extracted again.");
+        // The file added above is not of the frameworks.
+        Assert.Equal(1, SwiftArchives);
+        Assert.Empty(Directory.EnumerateFiles(_app.Root, "marker*", SearchOption.AllDirectories));
+    }
+
+    // As after a change to a package whose files are older, or to one packed again at its version: the Swift package is
+    // built again with the new frameworks. The folder of the earlier ones goes when it is more than an hour old.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Other_archives_of_an_older_date_are_extracted_and_the_Swift_package_archives_again(bool anHourAgo)
+    {
+        ArchivesAreExtracted();
+        Pack("one");
+        Build();
+        var first = Assert.Single(Folders);
+        if (anHourAgo)
+            Directory.SetLastWriteTimeUtc(Path.Combine(Extracted, first), DateTime.UtcNow.AddMinutes(-90));
+
+        Pack("two", DateTime.UtcNow.AddYears(-1));
+        Build();
+
+        var second = Assert.Single(Folders, folder => folder != first);
+        Assert.Equal(anHourAgo ? [second] : new[] { first, second }.Order(StringComparer.Ordinal), Folders);
+        AssertWhole(Path.Combine(Extracted, second), "two");
+        Assert.All(Modules, module => Assert.Equal("two", LinkedBinary(module)));
+        Assert.Equal(2, SwiftArchives);
+    }
+
+    // Each archive counts for the key, as one alone can change.
+    [Fact]
+    public void One_changed_archive_is_another_folder()
+    {
+        ArchivesAreExtracted();
+        Pack("one");
+        Settings().Succeeded();
+        var swiftUI = File.ReadAllBytes(Archive("OahuSwiftUI"));
+        Pack("two");
+        File.WriteAllBytes(Archive("OahuSwiftUI"), swiftUI);
+
+        Settings().Succeeded();
+
+        Assert.Equal(2, Folders.Length);
+    }
+
+    // An app's own folder is used as it is, and the archives are not even read: there are none.
+    [Fact]
+    public void A_runtime_folder_the_app_set_extracts_nothing()
+    {
+        var own = Path.Combine(_app.Root, "own");
+        foreach (var module in Modules)
+            AppBuild.WriteXCFramework(own, module, "macos");
+
+        var run = Settings($"-p:OahuSwiftRuntimeFolder={own.Replace("%", "%25", StringComparison.Ordinal)}", "-getProperty:_OahuSwiftRuntime").Succeeded();
+
+        Assert.Contains(own + Path.DirectorySeparatorChar, run.Output, StringComparison.Ordinal);
+        Assert.Empty(Folders);
+    }
+
+    // What a build that was killed left, and a folder with the right name that is not whole, as a cleaning tool can leave
+    // one: the build extracts again. A temporary folder that may be another build's own stays until it is an hour old.
+    [Fact]
+    public void A_folder_that_is_not_complete_is_extracted_again_and_old_temporary_folders_go()
+    {
+        ArchivesAreExtracted();
+        Pack("one");
+        Settings().Succeeded();
+        var key = Assert.Single(Folders);
+        var folder = Path.Combine(Extracted, key);
+        File.Delete(Path.Combine(folder, "complete"));
+        Directory.Delete(Path.Combine(folder, "OahuSwiftUI.xcframework", "slice"), recursive: true);
+        File.WriteAllText(Path.Combine(folder, "left over"), "");
+        foreach (var name in new[] { ".extracting.killed", ".extracting.running" })
+            Directory.CreateDirectory(Path.Combine(Extracted, name, key));
+        Directory.SetLastWriteTimeUtc(Path.Combine(Extracted, ".extracting.killed"), DateTime.UtcNow.AddMinutes(-90));
+
+        Settings().Succeeded();
+
+        AssertWhole(folder, "one");
+        Assert.Equal([".extracting.running", key], Folders);
+    }
+
+    // Each of two builds has extracted both archives before either gives its folder the name: a stand-in for ditto waits
+    // for the other's. One of them makes the folder, and the other uses it.
+    [Fact]
+    public async Task Two_builds_at_once_end_with_one_complete_folder()
+    {
+        ArchivesAreExtracted();
+        Pack("one");
+        ShellPathTests.Tool(StandIns, "ditto", """
+            /usr/bin/ditto "$@" || exit
+            if [[ $* == *OahuSwiftUI* ]]; then
+                here=$(dirname "$0")
+                touch "$here/extracted.$$"
+                for (( i = 0; i < 1200; i++ )); do
+                    files=("$here"/extracted.*)
+                    (( ${#files[@]} == 2 )) && exit 0
+                    sleep 0.1
+                done
+                echo 'The other build extracted nothing.'
+                exit 1
+            fi
+            """);
+
+        var runs = await Task.WhenAll(
+            Enumerable.Range(0, 2).Select(_ => Task.Run(() => Settings("-getProperty:OahuSwiftRuntimeFolder"), TestContext.Current.CancellationToken)));
+
+        var key = Assert.Single(Folders);
+        AssertWhole(Path.Combine(Extracted, key), "one");
+        Assert.Equal(2, Directory.EnumerateFiles(StandIns, "extracted.*").Count());
+        foreach (var run in runs)
+            Assert.Contains(Path.Combine(Extracted, key) + "/", run.Succeeded().Output, StringComparison.Ordinal);
+    }
+
+    // An archive that is cut short, one of something else, and one that is missing: an error that names the archive, and no
+    // folder that a later build could take for the runtime.
+    [Theory]
+    [InlineData("cut", "error OAHU268: ", "ditto could not extract ")]
+    [InlineData("other", "error OAHU268: ", "holds no OahuSwiftUI.xcframework/Info.plist")]
+    [InlineData("missing", "error MSB3954: ", "")]
+    public void An_archive_that_cannot_be_extracted_is_an_error_that_names_it(string damage, string error, string message)
+    {
+        ArchivesAreExtracted();
+        Pack("one");
+        var archive = Archive("OahuSwiftUI");
+        if (damage == "cut")
+            File.WriteAllBytes(archive, File.ReadAllBytes(archive)[..200]);
+        else if (damage == "other")
+            File.Copy(Archive("OahuRuntime"), archive, overwrite: true);
+        else
+            File.Delete(archive);
+
+        var run = Settings();
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Single(Regex.Matches(run.Output, "error [A-Z]+[0-9]+: "));
+        Assert.Contains(error, run.Output, StringComparison.Ordinal);
+        Assert.Contains(message, run.Output, StringComparison.Ordinal);
+        Assert.Contains(archive, run.Output, StringComparison.Ordinal);
+        Assert.Empty(Folders);
+    }
+
+    // Only macOS has ditto, and a folder extracted elsewhere would be taken for one with its links.
+    [Fact]
+    public void A_build_that_is_not_on_macOS_extracts_nothing_and_is_OAHU220()
+    {
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), "A build on macOS extracts the archives.");
+
+        var run = Settings();
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Contains("error OAHU220: OahuSwiftRuntimeFolder is not set", run.Output, StringComparison.Ordinal);
+        Assert.Empty(Folders);
+    }
+}

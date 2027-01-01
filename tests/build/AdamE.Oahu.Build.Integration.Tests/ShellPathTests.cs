@@ -90,7 +90,8 @@ public sealed class ShellPathTests
         Assert.Empty(Markers(app));
     }
 
-    private static void Tool(string folder, string name, string body)
+    // A stand-in for a tool, which a folder put first on the path holds.
+    internal static void Tool(string folder, string name, string body)
     {
         var path = Path.Combine(folder, name);
         File.WriteAllText(path, "#!/bin/bash\n" + body + "\n");
