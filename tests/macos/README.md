@@ -52,7 +52,7 @@ There is one copy of what does not differ from the iOS app. The contracts' libra
 - a generation error, which runs no xcodebuild and leaves the framework;
 - a Swift error, which is the build's error at its file and line.
 
-After each build that succeeds, it checks the app's `Contents/Frameworks`: the package's framework and the runtime's two are versioned bundles with their links, each holds the app's architecture alone, and the app links all three. `codesign --verify --deep --strict` must accept the app. Where the step concerns resources, the package's resource bundle must be in the app once, in `Versions/A/Resources` of the package's framework.
+After each build that succeeds, it checks the app's `Contents/Frameworks`: the package's framework and the runtime's two are versioned bundles with their links, each holds the app's architecture alone, and the app links all three. `codesign --verify --deep --strict` must accept the app. After the cold build, the build with only the C# changed, the build with a changed resource and the last one, it also checks the package's resource bundle: it must be in the app once, in `Versions/A/Resources` of the package's framework, with the compiled asset catalog, the localized string and the plain file.
 
 It builds and edits a copy of the app in the folder it is given, which must not exist, so it writes nothing of the checkout but the build output of the projects the app references. Each step's log is in the copy's `logs` folder, and a failed step prints its log. It last builds the copy as it is checked in, which is the app to run. It is a separate copy of the iOS app's script, without that script's builds for two architectures at once and from the packed packages.
 

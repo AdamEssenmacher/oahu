@@ -18,9 +18,11 @@ set -Eeuo pipefail
 # 7. a generation error: the build fails with the generator's error, runs no xcodebuild and leaves the framework;
 # 8. a Swift compile error: the build fails with the error at its file and line;
 # and last builds the app as it is checked in, for the run.
-# After each build that succeeds, the app's three frameworks are checked: each is a versioned bundle with its links, and
-# holds the app's architecture alone, the package's resource bundle is in the app once, in its framework's
-# Versions/A/Resources, and codesign accepts the app and all it embeds.
+# After each build that succeeds, the app's three frameworks are checked: each is a versioned bundle with its links and
+# holds the app's architecture alone, the app links all three, and codesign accepts the app and all it embeds. After
+# the cold build, the build with only the C# changed, the build with a changed resource and the last one, the package's
+# resource bundle is checked too: it is in the app once, in its framework's Versions/A/Resources, with the compiled
+# asset catalog, the localized string and the plain file.
 #
 # It is a copy of tests/ios/SwiftPackageApp/check-build.sh, whose steps for both architectures at once and whose build
 # from the packed packages it does not have.
@@ -317,6 +319,7 @@ sync_sources
 step '7. A generation error' generation
 log=$copy/logs/generation-before.log
 build || fail 'The build after undoing the rename failed.'
+embedded
 log=$copy/logs/generation.log
 built=$(stat -f %m "$framework/Info.plist")
 rm -f "$work/xcodebuild.log"
