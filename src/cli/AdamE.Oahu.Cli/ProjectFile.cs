@@ -1,0 +1,57 @@
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Xml;
+using System.Xml.Linq;
+
+namespace AdamE.Oahu.Cli;
+
+/// <summary>Adds items to an MSBuild file's text without touching the rest of it.</summary>
+internal static class ProjectFile
+{
+    private const string Close = "</Project>";
+
+    /// <summary>
+    /// Returns the text with one new item group, holding the items, in front of the closing <c>Project</c> tag. Every
+    /// other character stays as it is: a byte order mark, the line endings, the comments and the layout. The new lines
+    /// take the file's own line ending and the indentation of its first indented element.
+    /// </summary>
+    /// <param name="path">The file's path, for a message.</param>
+    /// <param name="text">The file's text.</param>
+    /// <param name="items">The items to add, each written on one line.</param>
+    /// <param name="condition">The item group's condition, or null for none.</param>
+    /// <exception cref="InvalidDataException">
+    /// The text is not an MSBuild file's, or has no single closing <c>Project</c> tag to write in front of.
+    /// </exception>
+    public static string Add(string path, string text, IEnumerable<XElement> items, string? condition)
+    {
+        XElement root;
+        try
+        {
+            root = XElement.Parse(text.TrimStart('\uFEFF'));
+        }
+        catch (XmlException e)
+        {
+            throw new InvalidDataException($"{path} is not well-formed XML: {e.Message}");
+        }
+
+        // A comment or a string that holds the tag's text would make the place to write ambiguous, and a project
+        // written as one empty element has no closing tag at all.
+        var end = text.LastIndexOf(Close, StringComparison.Ordinal);
+        if (root.Name.LocalName != "Project" || end < 0 || end != text.IndexOf(Close, StringComparison.Ordinal))
+            throw new InvalidDataException($"{path} has no single closing </Project> tag for init to write in front of. Add the settings by hand, as docs/cli.md lists them.");
+
+        var newline = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        var indented = Regex.Match(text, @"\n([ \t]+)<");
+        var indent = indented.Success ? indented.Groups[1].Value : "  ";
+
+        // The closing tag keeps its own line when it has one, with whatever indentation it has.
+        var line = text.LastIndexOf('\n', end) + 1;
+        var ownLine = string.IsNullOrWhiteSpace(text[line..end]);
+        var block = new StringBuilder(ownLine ? "" : newline);
+        block.Append(indent).Append(condition is null ? "<ItemGroup>" : $"<ItemGroup Condition=\"{condition}\">").Append(newline);
+        foreach (var item in items)
+            block.Append(indent).Append(indent).Append(item.ToString(SaveOptions.DisableFormatting)).Append(newline);
+        block.Append(indent).Append("</ItemGroup>").Append(newline);
+        return text.Insert(ownLine ? line : end, block.ToString());
+    }
+}

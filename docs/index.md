@@ -12,6 +12,8 @@ In the [reference app](../samples/ReferenceApp/README.md), complete a task in **
 
 The counter isolates the connection between a native control and C# state. Build it on [iOS](getting-started-ios.md) or [Android](getting-started-android.md), then [test it without a device](getting-started-testing.md). For editing, validation and cancellation, [pick an example in Explore](../samples/ReferenceApp/README.md#explore-one-technique).
 
+To add Oahu to an app you already have, [set it up from the command line](cli.md).
+
 ## Understand how it fits together
 
 [How Oahu fits together](concepts.md) explains the six pieces of a screen, how a change travels between them and the words the reference pages use. Read it before the reference.

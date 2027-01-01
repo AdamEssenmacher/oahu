@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <OutputType>Exe</OutputType>
+        <ImplicitUsings>enable</ImplicitUsings>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="xunit.v3" />
+    </ItemGroup>
+
+    <!--
+        The tests run the tool as a program, from beside the test assembly, in throwaway folders, and call the part
+        that edits a project file's text directly.
+    -->
+    <ItemGroup>
+        <ProjectReference Include="../../../src/cli/AdamE.Oahu.Cli/AdamE.Oahu.Cli.csproj" />
+    </ItemGroup>
+
+</Project>

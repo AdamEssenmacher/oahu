@@ -6,6 +6,9 @@
     <Project Path="src/build/AdamE.Oahu.Build/AdamE.Oahu.Build.csproj" />
     <Project Path="src/build/AdamE.Oahu.Build.PreviewRunner/AdamE.Oahu.Build.PreviewRunner.csproj" />
   </Folder>
+  <Folder Name="/src/cli/">
+    <Project Path="src/cli/AdamE.Oahu.Cli/AdamE.Oahu.Cli.csproj" />
+  </Folder>
   <Folder Name="/src/core/">
     <Project Path="src/core/AdamE.Oahu/AdamE.Oahu.csproj" />
   </Folder>
@@ -23,6 +26,9 @@
   <Folder Name="/tests/build/">
     <Project Path="tests/build/AdamE.Oahu.Build.Integration.Tests/AdamE.Oahu.Build.Integration.Tests.csproj" />
     <Project Path="tests/build/AdamE.Oahu.Build.Tests/AdamE.Oahu.Build.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tests/cli/">
+    <Project Path="tests/cli/AdamE.Oahu.Cli.Tests/AdamE.Oahu.Cli.Tests.csproj" />
   </Folder>
   <Folder Name="/tests/core/">
     <Project Path="tests/core/AdamE.Oahu.AdapterSeam.Tests/AdamE.Oahu.AdapterSeam.Tests.csproj" />
