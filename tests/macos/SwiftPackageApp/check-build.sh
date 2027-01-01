@@ -296,6 +296,7 @@ app_assemblies() {
 
 if [[ $identifier == universal ]]; then
     check_universal
+    require_checked
     echo "check-build.sh: every step passed. The app is $bundle."
     exit
 fi
