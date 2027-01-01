@@ -1,6 +1,6 @@
 # macOS host checks
 
-CI runs these checks in the `Build and check the macOS host` job, on `main` and on a pull request that is not a draft, when one of its inputs changed: the macOS host, the source it shares with the iOS host in `src/hosts`, the core, the generator, the Swift packages and the script that builds them with its test, this folder, the files of the iOS smoke app that this one uses, the SDK, the package sources and versions, the build settings or code style, the CI workflow, the script that selects Xcode and the registration probe's project, from which it reads the version, or the scripts in `tests/ci/`. It also runs when the workflow is started by hand. The job installs the macOS workload, selects the Xcode the workload recommends, builds and checks the [macOS XCFrameworks](../../CONTRIBUTING.md#swift-runtime), then builds the smoke app for Apple silicon and for Intel and verifies the signature of each. It runs the checks and the two launches that must end the process with each app, the Intel one under Rosetta. Before them it runs the [runner's test](#the-runner).
+CI runs these checks in the `Build and check the macOS host` job, on `main` and on a pull request that is not a draft, when one of its inputs changed: the macOS host, the source it shares with the iOS host in `src/hosts`, the core, the generator, the build targets in `src/build`, the Swift packages and the script that builds them with its test, this folder, the files of the iOS smoke app and of the iOS Swift package app that the ones here use, the SDK, the package sources and versions, the build settings or code style, the CI workflow, the script that selects Xcode and the registration probe's project, from which it reads the version, or the scripts in `tests/ci/`. It also runs when the workflow is started by hand. The job installs the macOS workload, selects the Xcode the workload recommends, builds and checks the [macOS XCFrameworks](../../CONTRIBUTING.md#swift-runtime), then builds the smoke app for Apple silicon and for Intel and verifies the signature of each. It runs the checks and the two launches that must end the process with each app, the Intel one under Rosetta. Before them it runs the [runner's test](#the-runner). Last it checks the build of the [Swift package app](#swift-package-app) and runs it, for Apple silicon and then for Intel, under Rosetta too.
 
 ## Host smoke app
 
@@ -33,6 +33,36 @@ bash tests/macos/run-smoke.sh --ends-the-process "$app" \
     'The macOS port was called after its host disposed it. The host owns the port until the native screen closes.' disposed-port
 bash tests/macos/run-smoke.sh --ends-the-process "$app" \
     'An Oahu fault ended the app: AdamE.Oahu.OahuFaultException: Stream 4 refused a message: Batch operation at position 1 failed with list size 2. Remove index 2 is out of range.' rejected-batch
+```
+
+## Swift package app
+
+The [Swift package app](SwiftPackageApp) is the macOS counterpart of the [iOS one](../ios/README.md#swift-package-app): an AppKit app with its own Swift package, `App/Screens`, built by `AdamE.Oahu.Build`'s targets from this checkout, with the generator its build makes. It shows the package's screen in a window of its own. The screen calls the view model's `Appeared` as it appears, which prints `PASS the Swift package's screen appeared` and exits. Before that the screen loads three of the package's resources through `Bundle.module` and prints them: an image of an asset catalog, a localized string and a plain file. The app prints a line starting with `FAIL` and ends if one is missing. Like the smoke app, it has no Dock icon and never takes the focus.
+
+There is one copy of what does not differ from the iOS app. The contracts' library is that app's project, and the package's `Resources` is a symbolic link to that app's folder, so a clone without symbolic links cannot build this one. The app, its `Package.swift` and its screen are this platform's own.
+
+[check-build.sh](SwiftPackageApp/check-build.sh) builds the app for the one runtime identifier it is given, `osx-arm64` or `osx-x64`, and checks the Swift build's steps, each on the build before it:
+
+- a cold build;
+- an incremental build with only the C# changed, which skips the archive and leaves the app's copy of the framework;
+- a linked Swift file added, edited behind its link, left unchanged and removed;
+- a resource changed, which the app then holds, and one removed, which it no longer holds, also after a build that failed between the archive and the copy;
+- a runtime framework's slice changed in place, with the binary behind the framework's links replaced by one of the same date, which archives again and puts the new binary in the app;
+- a renamed contract, whose framework has the new provider class and not the old;
+- a generation error, which runs no xcodebuild and leaves the framework;
+- a Swift error, which is the build's error at its file and line.
+
+After each build that succeeds, it checks the app's `Contents/Frameworks`: the package's framework and the runtime's two are versioned bundles with their links, each holds the app's architecture alone, and the app links all three. `codesign --verify --deep --strict` must accept the app. After the cold build, the build with only the C# changed, the build with a changed resource and the last one, it also checks the package's resource bundle: it must be in the app once, in `Versions/A/Resources` of the package's framework, with the compiled asset catalog, the localized string and the plain file.
+
+It builds and edits a copy of the app in the folder it is given, which must not exist, so it writes nothing of the checkout but the build output of the projects the app references. Each step's log is in the copy's `logs` folder, and a failed step prints its log. It last builds the copy as it is checked in, which is the app to run. It is a separate copy of the iOS app's script, without that script's builds for two architectures at once and from the packed packages.
+
+With the frameworks built as [above](#host-smoke-app), for Intel use `osx-x64` in place of `osx-arm64`:
+
+```sh
+copy=$(mktemp -d)/swift-package-app
+bash tests/macos/SwiftPackageApp/check-build.sh "$xcframeworks" "$copy" osx-arm64
+bash tests/macos/run-smoke.sh "$copy/tests/macos/SwiftPackageApp/App/bin/Release/net11.0-macos/osx-arm64/SwiftPackageApp.app" \
+    "PASS the Swift package's screen appeared"
 ```
 
 ## The runner

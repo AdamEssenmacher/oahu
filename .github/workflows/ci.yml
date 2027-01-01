@@ -756,9 +756,10 @@ jobs:
 
       # The two Swift packages and the script that builds them, in src/swift/, and that script's test; the host, the
       # source it shares with other hosts, the core, whose project the frameworks' version is read from, and the
-      # generator; the smoke app, and the checks and Swift fixture it takes from the iOS smoke app's folder; what
-      # selects the Xcode and the project it reads the Xcode's version from; the SDK, the package sources, the settings,
-      # package versions and code style every project takes, this workflow and the script that decides on main.
+      # generator; the build targets; the smoke app, and the checks and Swift fixture it takes from the iOS smoke app's
+      # folder; the Swift package app, and the contracts and resources it takes from the iOS one's; what selects the
+      # Xcode and the project it reads the Xcode's version from; the SDK, the package sources, the settings, package
+      # versions and code style every project takes, this workflow and the script that decides on main.
       - name: Compare the changed paths with the macOS job's inputs
         id: paths
         env:
@@ -773,7 +774,9 @@ jobs:
             src/hosts/
             src/core/
             src/analyzers/
+            src/build/
             tests/macos/
+            tests/macos/SwiftPackageApp/
             tests/ios/AdamE.Oahu.iOS.Smoke/Fixture.cs
             tests/ios/AdamE.Oahu.iOS.Smoke/PortChecks.cs
             tests/ios/AdamE.Oahu.iOS.Smoke/HostLoopChecks.cs
@@ -781,6 +784,8 @@ jobs:
             tests/ios/AdamE.Oahu.iOS.Smoke/MountChecks.cs
             tests/ios/AdamE.Oahu.iOS.Smoke/Fixture/SmokeFixture.swift
             tests/ios/AdamE.Oahu.iOS.Smoke/Fixture/SmokeScreens.swift
+            tests/ios/SwiftPackageApp/Contracts/
+            tests/ios/SwiftPackageApp/App/Screens/Sources/Screens/Resources/
             tests/swift/test-build-xcframeworks.sh
             tests/ios/select-xcode.sh
             tests/analyzers/RegistrationProbe/RegistrationProbe.csproj
@@ -812,10 +817,12 @@ jobs:
     if: needs.macos-changes.outputs.run == 'true'
     # The image that has the Xcode the macOS workload requires, as the iOS job's.
     runs-on: xcode-27
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       SMOKE: tests/macos/AdamE.Oahu.macOS.Smoke
       APPS: tests/macos/AdamE.Oahu.macOS.Smoke/bin/Release/net11.0-macos
+      # The folder of the Swift package app's builds, one for each runtime identifier, in the copy its check is given.
+      SWIFT_PACKAGE_APP: tests/macos/SwiftPackageApp/App/bin/Release/net11.0-macos
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -895,6 +902,35 @@ jobs:
         if: ${{ !cancelled() && steps.rosetta.outcome == 'success' }}
         run: |
           bash tests/macos/run-smoke.sh --ends-the-process "$APPS/osx-x64/AdamE.Oahu.macOS.Smoke.app" 'An Oahu fault ended the app: AdamE.Oahu.OahuFaultException: Stream 4 refused a message: Batch operation at position 1 failed with list size 2. Remove index 2 is out of range.' rejected-batch
+
+      # An app with its own Swift package, built by AdamE.Oahu.Build's targets with the XCFrameworks above as its
+      # runtime, for one architecture at a time. tests/macos/README.md says what the script checks. It builds and edits
+      # a copy of the app, and ends by building the copy as it is checked in, which then runs.
+      # This copy's folder is given through a symbolic link to a folder one level deeper, as /tmp and the folder of
+      # mktemp -d are on a Mac, which is where tests/macos/README.md's commands put it. The Intel run's copy is
+      # straight under RUNNER_TEMP.
+      - name: Check the build of a macOS app's Swift package for Apple silicon
+        id: swift-package-arm64
+        if: ${{ !cancelled() && steps.xcframeworks.outcome == 'success' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/deeper/copies"
+          ln -s deeper/copies "$RUNNER_TEMP/linked"
+          bash tests/macos/SwiftPackageApp/check-build.sh "$RUNNER_TEMP/xcframeworks" "$RUNNER_TEMP/linked/swift-package-app-arm64" osx-arm64
+
+      # The screen of the app's Swift package appears, from the framework the build made, loads the package's resources
+      # and calls its view model.
+      - name: Run the macOS Swift package app
+        if: ${{ !cancelled() && steps.swift-package-arm64.outcome == 'success' }}
+        run: bash tests/macos/run-smoke.sh "$RUNNER_TEMP/linked/swift-package-app-arm64/$SWIFT_PACKAGE_APP/osx-arm64/SwiftPackageApp.app" "PASS the Swift package's screen appeared"
+
+      - name: Check the build of a macOS app's Swift package for Intel
+        id: swift-package-x64
+        if: ${{ !cancelled() && steps.xcframeworks.outcome == 'success' }}
+        run: bash tests/macos/SwiftPackageApp/check-build.sh "$RUNNER_TEMP/xcframeworks" "$RUNNER_TEMP/swift-package-app-x64" osx-x64
+
+      - name: Run the Intel macOS Swift package app under Rosetta
+        if: ${{ !cancelled() && steps.swift-package-x64.outcome == 'success' && steps.rosetta.outcome == 'success' }}
+        run: bash tests/macos/run-smoke.sh "$RUNNER_TEMP/swift-package-app-x64/$SWIFT_PACKAGE_APP/osx-x64/SwiftPackageApp.app" "PASS the Swift package's screen appeared"
 
   build:
     name: Build and test (${{ matrix.name }})
