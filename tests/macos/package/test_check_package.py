@@ -11,6 +11,7 @@ import io
 import os
 import plistlib
 import stat
+import struct
 import tempfile
 import unittest
 import warnings
@@ -30,6 +31,19 @@ class Link(str):
 def read(path):
     with open(os.path.join(REPOSITORY, path), "rb") as file:
         return file.read()
+
+
+# As the system's mach/machine.h numbers them: the processor's type and subtype.
+PROCESSORS = {"arm64": (0x0100000C, 0), "x86_64": (0x01000007, 3), "arm64e": (0x0100000C, 2)}
+
+
+def universal(*architectures, size=8):
+    """A Mach-O universal binary's header for the architectures, and after it a stand-in of that size for each."""
+    end = 8 + 20 * len(architectures)
+    header = struct.pack(">II", 0xCAFEBABE, len(architectures))
+    for index, architecture in enumerate(architectures):
+        header += struct.pack(">IIIII", *PROCESSORS[architecture], end + index * size, size, 0)
+    return header + b"x" * (size * len(architectures))
 
 
 def framework_entries(module):
@@ -52,7 +66,7 @@ def framework_entries(module):
         f"{framework}/Versions": None,
         f"{framework}/Versions/Current": Link("A"),
         contents: None,
-        f"{contents}/{module}": b"binary",
+        f"{contents}/{module}": universal("x86_64", "arm64"),
         f"{contents}/Resources": None,
         f"{contents}/Resources/Info.plist": plistlib.dumps({
             "CFBundleIdentifier": f"AdamE.Oahu.{module}", "CFBundleShortVersionString": "1.2.3",
@@ -170,7 +184,8 @@ class CheckPackage(unittest.TestCase):
         content = io.BytesIO(archive(framework_entries("OahuRuntime")))
         with zipfile.ZipFile(content, "a") as file, warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            file.writestr(f"OahuRuntime.xcframework/{SLICE}/OahuRuntime.framework/Versions/A/OahuRuntime", b"other")
+            file.writestr(f"OahuRuntime.xcframework/{SLICE}/OahuRuntime.framework/Versions/A/OahuRuntime",
+                          universal("arm64", "x86_64"))
         files = package_files()
         files["xcframeworks/OahuRuntime.xcframework.zip"] = content.getvalue()
         self.refused(files, "xcframeworks/OahuRuntime.xcframework.zip: it holds one path more than once.")
@@ -220,6 +235,62 @@ class CheckPackage(unittest.TestCase):
                 self.refused_archive(lambda entries, p=f"{self.framework}/{path}": entries.update({p: b""}),
                                      f"{self.framework} holds more than its links and Versions/A: "
                                      f"['{self.framework}/{path}']")
+
+    def test_a_path_that_an_extraction_could_resolve_to_another_is_refused(self):
+        slice_folder = f"OahuSwiftUI.xcframework/{SLICE}"
+        for path in (f"{slice_folder}/../../../evil", f"{self.framework}/Versions/A/../../Extra/file",
+                     f"{self.framework}/Versions/A/./file", f"{self.framework}/Versions/A//file",
+                     f"{self.framework}/Versions/A/Resources/..", "../evil", "./evil", "/evil", "//evil"):
+            with self.subTest(path):
+                self.refused_archive(lambda entries, p=path: entries.update({p: b""}),
+                                     f"it holds paths with an empty part, '.' or '..': ['{path}']")
+        # A folder's entry ends in one slash.
+        for path in (f"{self.framework}/Versions/A/", f"{self.framework}/Versions/A/..", ""):
+            with self.subTest(folder=path):
+                self.refused_archive(lambda entries, p=path: entries.update({p: None}),
+                                     f"it holds paths with an empty part, '.' or '..': ['{path}/']")
+
+    def test_a_path_with_two_dots_in_the_runtimes_archive_is_refused(self):
+        files = package_files()
+        files["xcframeworks/OahuRuntime.xcframework.zip"] = archive(
+            {**framework_entries("OahuRuntime"), "OahuRuntime.xcframework/../evil": b""})
+        self.refused(files, "xcframeworks/OahuRuntime.xcframework.zip: it holds paths with an empty part, ")
+
+    def test_an_entry_beside_the_framework_and_its_debug_symbols_is_refused(self):
+        slice_folder = f"OahuSwiftUI.xcframework/{SLICE}"
+        for path, value, name in (("Other.framework/Versions/A/Other", b"", "Other.framework"), ("file", b"", "file"),
+                                  ("Extra", None, "Extra"), ("dSYMs2/file", b"", "dSYMs2"), ("None/file", b"", "None"),
+                                  ("OahuSwiftUI.framework.more/file", b"", "OahuSwiftUI.framework.more")):
+            with self.subTest(path):
+                self.refused_archive(lambda entries, p=f"{slice_folder}/{path}", v=value: entries.update({p: v}),
+                                     f"{slice_folder} holds more than OahuSwiftUI.framework and its debug symbols: "
+                                     f"['{name}']")
+
+    def test_debug_symbols_in_a_folder_that_the_Info_plist_does_not_name_are_refused(self):
+        path = "OahuSwiftUI.xcframework/Info.plist"
+        for name in ("Symbols", None):
+            with self.subTest(name):
+                def renamed(entries, value=name):
+                    (library,) = plistlib.loads(entries[path])["AvailableLibraries"]
+                    del library["DebugSymbolsPath"]
+                    if value:
+                        library["DebugSymbolsPath"] = value
+                    entries[path] = plistlib.dumps({"AvailableLibraries": [library]})
+                self.refused_archive(renamed, f"OahuSwiftUI.xcframework/{SLICE} holds more than ",
+                                     "no dSYM for OahuSwiftUI.")
+
+    def test_a_binary_that_is_not_universal_for_both_architectures_is_refused(self):
+        path = f"{self.framework}/Versions/A/OahuSwiftUI"
+        both = universal("x86_64", "arm64")
+        for name, binary in (("empty", b""), ("text", b"no Mach-O binary, but longer than a header is"),
+                             ("one architecture", universal("arm64")), ("one of them twice", universal("arm64", "arm64")),
+                             ("arm64e", universal("x86_64", "arm64e")), ("one more", universal("x86_64", "arm64", "arm64e")),
+                             ("cut in the magic", both[:3]), ("cut in the header", both[:40]),
+                             ("header alone", both[:48]), ("cut in the last slice", both[:-1]),
+                             ("empty slices", universal("x86_64", "arm64", size=0))):
+            with self.subTest(name):
+                self.refused_archive(lambda entries, b=binary: entries.update({path: b}),
+                                     f"{path} is not a universal binary of arm64 and x86_64.")
 
     def test_an_archive_without_entries_for_folders_is_accepted(self):
         files = package_files()

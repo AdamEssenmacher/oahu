@@ -19,6 +19,7 @@ import plistlib
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -35,6 +36,9 @@ SHARED_TARGETS = "buildTransitive/AdamE.Oahu.Apple.targets"
 # Each XCFramework's one library: identifier, architectures and platform. A variant would be Mac Catalyst's.
 SLICE = "macos-arm64_x86_64"
 ARCHITECTURES = ("arm64", "x86_64")
+# The architectures as a universal binary's header names them: the processor's type and subtype in the system's
+# mach/machine.h. Another subtype of the same type is another architecture, as arm64e is.
+PROCESSORS = {(0x0100000C, 0), (0x01000007, 3)}
 SLICES = {SLICE: (ARCHITECTURES, "macos", None)}
 MINIMUM_SYSTEM_VERSION = "14.0"
 # What NuGet itself writes into every package.
@@ -54,6 +58,25 @@ def is_link(info):
     return info.create_system == 3 and stat.S_ISLNK(info.external_attr >> 16)
 
 
+def has_odd_part(info):
+    """Whether a part of an entry's path is empty, as an absolute path's first is, or is "." or "..". An extraction
+    could put such an entry elsewhere than where its path seems to lead. One slash at the end is a folder's."""
+    return any(part in ("", ".", "..") for part in info.filename.removesuffix("/").split("/"))
+
+
+def is_universal(binary):
+    """Whether a file is a Mach-O universal binary of ARCHITECTURES and no other, by its header, which also gives the
+    place of each architecture's part: each must be in the file and not empty. What is in a part is not read."""
+    if len(binary) < 8 or struct.unpack_from(">II", binary) != (0xCAFEBABE, len(PROCESSORS)):
+        return False
+    end = 8 + 20 * len(PROCESSORS)
+    if len(binary) < end:
+        return False
+    parts = list(struct.iter_unpack(">IIIII", binary[8:end]))
+    return ({(kind, subtype) for kind, subtype, *_ in parts} == PROCESSORS
+            and all(size > 0 and end <= offset and offset + size <= len(binary) for _, _, offset, size, _ in parts))
+
+
 def check_archive(content, name, module, bundle_version):
     """The zip archive of a module's XCFramework, whose bytes are given: its errors, each naming the archive."""
     try:
@@ -66,6 +89,10 @@ def check_archive(content, name, module, bundle_version):
 
 
 def check_framework(archive, module, bundle_version):
+    # First, as every rule below takes a path for the place where the entry is extracted.
+    odd = sorted(info.filename for info in archive.infolist() if has_odd_part(info))
+    if odd:
+        return [f"it holds paths with an empty part, '.' or '..': {odd[:5]}"]
     errors = []
     root = f"{module}.xcframework"
     entries = {entry_path(info): info for info in archive.infolist()}
@@ -95,8 +122,15 @@ def check_framework(archive, module, bundle_version):
     others = sorted({path.split("/")[1] for path in entries if "/" in path} - {"Info.plist", SLICE})
     if others:
         errors.append(f"{root} holds more than its Info.plist and its slice: {others}")
+    # By the part of each entry's path, since an archive need not hold an entry for a file's folder.
+    slice_folder = f"{root}/{SLICE}"
+    symbols_folder = libraries[0].get("DebugSymbolsPath")
+    others = sorted({path.split("/")[2] for path in entries if path.startswith(f"{slice_folder}/")}
+                    - {f"{module}.framework", symbols_folder})
+    if others:
+        errors.append(f"{slice_folder} holds more than {module}.framework and its debug symbols: {others[:5]}")
 
-    framework = f"{root}/{SLICE}/{module}.framework"
+    framework = f"{slice_folder}/{module}.framework"
     if libraries[0].get("LibraryPath") != f"{module}.framework":
         errors.append(f"{root} names the framework {libraries[0].get('LibraryPath')!r}.")
     # A versioned bundle: its files are in Versions/A, and its root holds links to them. codesign refuses one whose root
@@ -128,6 +162,8 @@ def check_framework(archive, module, bundle_version):
 
     if f"{contents}/{module}" not in files:
         errors.append(f"missing {contents}/{module}.")
+    elif not is_universal(archive.read(f"{contents}/{module}")):
+        errors.append(f"{contents}/{module} is not a universal binary of {' and '.join(ARCHITECTURES)}.")
     plist_path = f"{contents}/Resources/Info.plist"
     if plist_path not in files:
         errors.append(f"missing {plist_path}.")
@@ -146,7 +182,7 @@ def check_framework(archive, module, bundle_version):
             errors.append(f"missing {interface}.")
     if any(path.endswith(".swiftmodule") for path in files):
         errors.append(f"{framework} holds a binary module.")
-    symbols = f"{root}/{SLICE}/{libraries[0].get('DebugSymbolsPath')}/{module}.framework.dSYM/"
+    symbols = f"{slice_folder}/{symbols_folder}/{module}.framework.dSYM/"
     if f"{symbols}Contents/Resources/DWARF/{module}" not in files:
         errors.append(f"no dSYM for {module}.")
     return errors
