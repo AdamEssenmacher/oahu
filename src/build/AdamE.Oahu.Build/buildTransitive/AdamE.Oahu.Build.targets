@@ -9,9 +9,9 @@
         before the compiler runs. A target that needs the generated files, as one that builds them, orders itself after
         OahuGenerateNative by that name, which stays as it is.
 
-        An iOS build adds swift itself when the project declares its Swift package, the folder of its Package.swift:
+        An iOS build adds swift itself when the project names its Swift package, the folder of its Package.swift:
 
-            <OahuSwiftPackage Include="Screens" />
+            <OahuSwiftPackage>Screens</OahuSwiftPackage>
 
         The module is the folder's name unless OahuSwiftModule names it, and the files go to
         <package>/Sources/<module>/Generated unless OahuSwiftGeneratedFolder says where. OahuSwift set to false leaves
@@ -80,7 +80,7 @@
     -->
     <Target Name="_OahuCheckAppExtensionReferences"
             BeforeTargets="_SeparateAppExtensionReferences;AssignProjectConfiguration"
-            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(IsAppExtension)' != 'true' and '$(OahuSwift)' != 'false' and '@(OahuSwiftPackage)' != '' and '$(DesignTimeBuild)' != 'true'">
+            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(IsAppExtension)' != 'true' and '$(OahuSwift)' != 'false' and '$(OahuSwiftPackage)' != '' and '$(DesignTimeBuild)' != 'true'">
         <ItemGroup>
             <_OahuLeakingExtensionReference Include="@(ProjectReference)" Condition="'%(ProjectReference.IsAppExtension)' == 'true'" />
             <_OahuLeakingExtensionReference Remove="@(_OahuLeakingExtensionReference)"
@@ -134,15 +134,90 @@
     </ItemGroup>
 
     <!--
+        The project's Swift package is a property, the folder of its Package.swift, and that folder is the package's, not
+        the app's: it is added to DefaultItemExcludes, as the SDK adds bin and obj, so that the SDKs' default items have
+        no file of it. It is so in every target framework's build and with OahuSwift false, as the folder is the package's
+        there too. It is a property, and not an item, as a property cannot be made from an item while the project is read.
+        - Only a folder inside the project's folder is excluded. A package outside it has no file among the default items;
+          one that holds the project's folder would take the app's files with it; and one that is the project's folder is
+          an error below.
+        - The pattern is relative to the project's folder, as the SDK's default items are, so that nothing in the path
+          above it is read as a pattern.
+        - The value is trimmed, as an item's is, so that it may stand on a line of its own.
+        - The pattern is also added in the composed and the decomposed Unicode form where they differ from the one
+          written: macOS finds a folder stored in the one by the other, and a wildcard gives the stored form.
+        AdamE.Oahu.Build.props lists the files again as None.
+    -->
+    <PropertyGroup>
+        <_OahuSwiftPackageAsRead>$(OahuSwiftPackage)</_OahuSwiftPackageAsRead>
+    </PropertyGroup>
+    <PropertyGroup Condition="'$(OahuSwiftPackage)' != ''">
+        <_OahuSwiftItemsProject>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)'))</_OahuSwiftItemsProject>
+        <_OahuSwiftItemsPackage>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OahuSwiftPackage.Trim())'))</_OahuSwiftItemsPackage>
+        <_OahuSwiftItemsPlace>outside</_OahuSwiftItemsPlace>
+        <_OahuSwiftItemsPlace Condition="$(_OahuSwiftItemsPackage.StartsWith('$(_OahuSwiftItemsProject)', System.StringComparison.OrdinalIgnoreCase))">inside</_OahuSwiftItemsPlace>
+        <_OahuSwiftItemsPlace Condition="$(_OahuSwiftItemsProject.StartsWith('$(_OahuSwiftItemsPackage)', System.StringComparison.OrdinalIgnoreCase))">holds</_OahuSwiftItemsPlace>
+        <_OahuSwiftItemsPlace Condition="'$(_OahuSwiftItemsPackage)' == '$(_OahuSwiftItemsProject)'">project</_OahuSwiftItemsPlace>
+        <_OahuSwiftItemsGlob Condition="'$(_OahuSwiftItemsPlace)' == 'inside'">$([MSBuild]::MakeRelative('$(_OahuSwiftItemsProject)', '$(_OahuSwiftItemsPackage)'))**</_OahuSwiftItemsGlob>
+    </PropertyGroup>
+    <PropertyGroup Condition="'$(_OahuSwiftItemsGlob)' != ''">
+        <_OahuSwiftItemsGlobC>$(_OahuSwiftItemsGlob.Normalize(System.Text.NormalizationForm.FormC))</_OahuSwiftItemsGlobC>
+        <_OahuSwiftItemsGlobD>$(_OahuSwiftItemsGlob.Normalize(System.Text.NormalizationForm.FormD))</_OahuSwiftItemsGlobD>
+        <_OahuSwiftItemsGlobs>$(_OahuSwiftItemsGlob)</_OahuSwiftItemsGlobs>
+        <_OahuSwiftItemsGlobs Condition="'$(_OahuSwiftItemsGlobC)' != '$(_OahuSwiftItemsGlob)'">$(_OahuSwiftItemsGlobs);$(_OahuSwiftItemsGlobC)</_OahuSwiftItemsGlobs>
+        <_OahuSwiftItemsGlobs Condition="'$(_OahuSwiftItemsGlobD)' != '$(_OahuSwiftItemsGlob)'">$(_OahuSwiftItemsGlobs);$(_OahuSwiftItemsGlobD)</_OahuSwiftItemsGlobs>
+        <DefaultItemExcludes>$(DefaultItemExcludes);$(_OahuSwiftItemsGlobs)</DefaultItemExcludes>
+    </PropertyGroup>
+
+    <!--
+        The declaration and the exclusion above, checked in every target framework's build: a property that is wrong or
+        set too late does nothing, and would leave the package's files among the app's own with no message.
+    -->
+    <Target Name="_OahuCheckSwiftPackageDeclaration" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'">
+        <PropertyGroup Condition="'@(OahuSwiftPackage)' != ''">
+            <_OahuSwiftItemsCleanOnce>As a property, the folder is also kept out of the app's own files. Then run dotnet clean once, or delete the project's bin and obj folders: an earlier build compiled the package's asset catalog into the app's own, and the SDK keeps that copy until its output folders are emptied.</_OahuSwiftItemsCleanOnce>
+        </PropertyGroup>
+        <Error Code="OAHU216" Condition="'@(OahuSwiftPackage->Count())' == '1'"
+               Text="$(MSBuildProjectName) declares its Swift package as an item, @(OahuSwiftPackage). It is a property: write &lt;OahuSwiftPackage&gt;@(OahuSwiftPackage)&lt;/OahuSwiftPackage&gt; in a PropertyGroup and remove the item. $(_OahuSwiftItemsCleanOnce)" />
+        <Error Code="OAHU216" Condition="'@(OahuSwiftPackage)' != ''"
+               Text="$(MSBuildProjectName) declares more than one Swift package, as the items @(OahuSwiftPackage, ', '). An app has one, and it is a property: write &lt;OahuSwiftPackage&gt;, with the folder of the one package, in a PropertyGroup and remove the items. $(_OahuSwiftItemsCleanOnce)" />
+        <Error Code="OAHU216" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(OahuSwiftPackage)', '[;*?]'))"
+               Text="OahuSwiftPackage, $(OahuSwiftPackage), does not name one folder: an app has one Swift package, and its folder's name has no semicolon and no wildcard." />
+        <Error Code="OAHU216" Condition="'$(_OahuSwiftItemsPlace)' == 'project'"
+               Text="The OahuSwiftPackage $(OahuSwiftPackage) is the project's own folder, so its files cannot be told from the app's. Give the package a folder of its own, in the project's folder or outside it." />
+        <Error Code="OAHU269" Condition="'$(OahuSwiftPackage)' != '$(_OahuSwiftPackageAsRead)'"
+               Text="OahuSwiftPackage was '$(_OahuSwiftPackageAsRead)' when Oahu's build files were read and is '$(OahuSwiftPackage)' now, so the package's folder was not kept out of the app's own files. Set it in the project file, above any import of Oahu's targets, or in a Directory.Build.props, and not in a Directory.Build.targets or a target." />
+        <!-- Whole entries are compared, as in the .props: NotScreens/** is not Screens/**. -->
+        <Error Code="OAHU269" Condition="'$(_OahuSwiftItemsGlob)' != '' and !$([System.Text.RegularExpressions.Regex]::Replace(';$(DefaultItemExcludes);', '[&#x20;&#x9;&#xD;&#xA;]*;[&#x20;&#x9;&#xD;&#xA;]*', ';;').Contains(';$(_OahuSwiftItemsGlob);'))"
+               Text="DefaultItemExcludes no longer holds '$(_OahuSwiftItemsGlob)', which keeps the Swift package's folder out of the app's own files: it was replaced after Oahu's build files were read. Add to the property and do not replace it." />
+        <!--
+            A default item of the Apple SDKs' kinds that still lies in the package's folder is from a glob that does not
+            read DefaultItemExcludes, as a MAUI single project's. An item the author wrote has no IsDefaultItem. This
+            runs in every build, so the test is one search in one string of paths: a condition on each item's path took
+            a second for 3,000 items, and a wildcard here would read the package's folder from disk. The items are named
+            once the test fails. Both sides are in one Unicode form.
+        -->
+        <PropertyGroup Condition="'$(_OahuSwiftItemsGlob)' != ''">
+            <_OahuSwiftItemsDefaultPaths>;@(ImageAsset->WithMetadataValue('IsDefaultItem', 'true')->'%(FullPath)');@(InterfaceDefinition->WithMetadataValue('IsDefaultItem', 'true')->'%(FullPath)');@(SceneKitAsset->WithMetadataValue('IsDefaultItem', 'true')->'%(FullPath)');@(AtlasTexture->WithMetadataValue('IsDefaultItem', 'true')->'%(FullPath)');@(CoreMLModel->WithMetadataValue('IsDefaultItem', 'true')->'%(FullPath)');@(Metal->WithMetadataValue('IsDefaultItem', 'true')->'%(FullPath)');@(BundleResource->WithMetadataValue('IsDefaultItem', 'true')->'%(FullPath)')</_OahuSwiftItemsDefaultPaths>
+            <_OahuSwiftItemsLeftAt>$(_OahuSwiftItemsDefaultPaths.Normalize().IndexOf(';$(_OahuSwiftItemsPackage.Normalize())', System.StringComparison.OrdinalIgnoreCase))</_OahuSwiftItemsLeftAt>
+        </PropertyGroup>
+        <ItemGroup Condition="'$(_OahuSwiftItemsLeftAt)' != '' and '$(_OahuSwiftItemsLeftAt)' != '-1'">
+            <_OahuSwiftItemsDefault Include="@(ImageAsset->WithMetadataValue('IsDefaultItem', 'true'));@(InterfaceDefinition->WithMetadataValue('IsDefaultItem', 'true'));@(SceneKitAsset->WithMetadataValue('IsDefaultItem', 'true'));@(AtlasTexture->WithMetadataValue('IsDefaultItem', 'true'));@(CoreMLModel->WithMetadataValue('IsDefaultItem', 'true'));@(Metal->WithMetadataValue('IsDefaultItem', 'true'));@(BundleResource->WithMetadataValue('IsDefaultItem', 'true'))" />
+            <_OahuSwiftItemsLeft Include="@(_OahuSwiftItemsDefault)"
+                                 Condition="$([System.String]::new('%(_OahuSwiftItemsDefault.FullPath)').Normalize().StartsWith('$(_OahuSwiftItemsPackage.Normalize())', System.StringComparison.OrdinalIgnoreCase))" />
+        </ItemGroup>
+        <Error Code="OAHU269" Condition="'$(_OahuSwiftItemsLeftAt)' != '' and '$(_OahuSwiftItemsLeftAt)' != '-1'"
+               Text="These files of the Swift package's folder $(OahuSwiftPackage.Trim()) are still the app's own: @(_OahuSwiftItemsLeft->'%(Identity)', ', '). The globs that took them do not read DefaultItemExcludes. Move the package out of the folder those globs cover: in a MAUI single project, out of its Platforms folder." />
+    </Target>
+
+    <!--
         The iOS build's Swift language, from the project's Swift package: its module, folder and item, with no error, so
-        that another framework's build can ask for the folder. A project that declares more than one package has none,
-        and its iOS build fails on that in _OahuAddSwiftLanguage.
+        that another framework's build can ask for the folder.
     -->
     <Target Name="_OahuSwiftLanguage"
-            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and '@(OahuSwiftPackage->Count())' == '1'">
+            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and '$(OahuSwiftPackage)' != ''">
         <PropertyGroup>
-            <_OahuSwiftPackage>@(OahuSwiftPackage)</_OahuSwiftPackage>
-            <_OahuSwiftPackageFolder>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(_OahuSwiftPackage)'))</_OahuSwiftPackageFolder>
+            <_OahuSwiftPackageFolder>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OahuSwiftPackage.Trim())'))</_OahuSwiftPackageFolder>
             <OahuSwiftModule Condition="'$(OahuSwiftModule)' == ''">$([System.IO.Path]::GetFileName($([System.IO.Path]::TrimEndingDirectorySeparator('$(_OahuSwiftPackageFolder)'))))</OahuSwiftModule>
             <OahuSwiftGeneratedFolder Condition="'$(OahuSwiftGeneratedFolder)' == ''">$(_OahuSwiftPackageFolder)Sources/$(OahuSwiftModule)/Generated</OahuSwiftGeneratedFolder>
         </PropertyGroup>
@@ -184,13 +259,11 @@
                Text="The OahuGradleModule @(OahuGradleModule) is not a Gradle module: there is no build.gradle.kts or build.gradle in $(_OahuGradleModuleFolder)." />
     </Target>
 
-    <!-- The iOS build's Swift language, checked: one package, which is a Swift package. Only the iOS build runs this. -->
+    <!-- The iOS build's Swift language, checked: its folder is a Swift package. Only the iOS build runs this. -->
     <Target Name="_OahuAddSwiftLanguage" DependsOnTargets="_OahuSwiftLanguage"
-            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and '@(OahuSwiftPackage)' != ''">
-        <Error Code="OAHU216" Condition="'@(OahuSwiftPackage->Count())' != '1'"
-               Text="The project declares more than one OahuSwiftPackage, @(OahuSwiftPackage->'%(Identity)', ', '), and an app has one Swift package." />
+            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and '$(OahuSwiftPackage)' != ''">
         <Error Code="OAHU216" Condition="!Exists('$(_OahuSwiftPackageFolder)Package.swift')"
-               Text="The OahuSwiftPackage @(OahuSwiftPackage) is not a Swift package: there is no Package.swift in $(_OahuSwiftPackageFolder)." />
+               Text="The OahuSwiftPackage $(OahuSwiftPackage.Trim()) is not a Swift package: there is no Package.swift in $(_OahuSwiftPackageFolder)." />
     </Target>
 
     <!--

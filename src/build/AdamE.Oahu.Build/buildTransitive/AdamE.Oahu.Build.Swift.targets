@@ -51,15 +51,15 @@
     -->
     <Target Name="_OahuSwiftCheckRuntimeIdentifier"
             BeforeTargets="PrepareForBuild"
-            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and '@(OahuSwiftPackage)' != '' and '$(DesignTimeBuild)' != 'true'">
+            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and '$(OahuSwiftPackage)' != '' and '$(DesignTimeBuild)' != 'true'">
         <Error Code="OAHU218" Condition="'$(RuntimeIdentifier)' == '' and !('$(RuntimeIdentifiers)' != '' and '$(_CanOutputAppBundle)' == 'true')"
-               Text="$(MSBuildProjectName) is not built for one runtime identifier, so Oahu cannot build its Swift package @(OahuSwiftPackage). Declare the package in the app's project, or build with one, as with dotnet build -r iossimulator-arm64." />
+               Text="$(MSBuildProjectName) is not built for one runtime identifier, so Oahu cannot build its Swift package $(OahuSwiftPackage.Trim()). Declare the package in the app's project, or build with one, as with dotnet build -r iossimulator-arm64." />
     </Target>
 
     <!-- The settings of the Swift build, each checked, before anything is written. -->
     <Target Name="_OahuSwiftSettings"
             DependsOnTargets="_OahuSwiftCheckRuntimeIdentifier;_OahuAddSwiftLanguage"
-            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and '@(OahuSwiftPackage)' != ''">
+            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and '$(OahuSwiftPackage)' != ''">
         <PropertyGroup>
             <_OahuSwiftRuntime Condition="'$(OahuSwiftRuntimeFolder)' != ''">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OahuSwiftRuntimeFolder)'))</_OahuSwiftRuntime>
         </PropertyGroup>
@@ -249,7 +249,7 @@ let package = Package(
     <Target Name="_OahuRemoveMergedSwiftFramework"
             BeforeTargets="_CreateMergedAppBundle"
             DependsOnTargets="_OahuSwiftLanguage"
-            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and '@(OahuSwiftPackage)' != '' and $([MSBuild]::IsOSPlatform('OSX'))"
+            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and '$(OahuSwiftPackage)' != '' and $([MSBuild]::IsOSPlatform('OSX'))"
             Inputs="@(_AssemblyPublishDirectories->'%(Identity)/Frameworks/$(OahuSwiftModule).framework/Info.plist')"
             Outputs="$(DeviceSpecificIntermediateOutputPath)$(_AppBundleName).mergestamp">
         <RemoveDir Directories="$(_AppBundlePath)/Frameworks/$(OahuSwiftModule).framework" />
@@ -271,7 +271,7 @@ let package = Package(
     <Target Name="OahuBuildSwiftPackage"
             AfterTargets="Compile"
             DependsOnTargets="_OahuSwiftCheckRuntimeIdentifier;OahuGenerateNative;_OahuSwiftSettings;_OahuArchiveSwiftPackage"
-            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and '@(OahuSwiftPackage)' != '' and '$(DesignTimeBuild)' != 'true'">
+            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and '$(OahuSwiftPackage)' != '' and '$(DesignTimeBuild)' != 'true'">
         <Error Code="OAHU224" Condition="'$(_OahuNativeReferencesExpanded)' == 'true'"
                Text="OahuBuildSwiftPackage ran after the SDK read the app's native references, so the app would not embed the Swift package. Order no target that depends on it after _ExpandNativeReferences." />
         <!--
