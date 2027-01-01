@@ -123,8 +123,9 @@ internal static class Program
             }
             else
             {
+                // A word that is no command is still what was asked for, and the report says so.
+                name = args[0];
                 var command = Find(args[0]);
-                name = command.Name;
                 if (args.Any(a => a is "--help" or "-h"))
                 {
                     Show(report, command.Help());

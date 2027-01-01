@@ -27,6 +27,9 @@ internal sealed class Workspace : IDisposable
     /// <summary>The tool's own version, as it reports it.</summary>
     public static readonly string Version = Program.Version;
 
+    /// <summary>Environment variables for the tool's process, beside the one that turns workload resolution off.</summary>
+    public Dictionary<string, string> Environment { get; } = [];
+
     /// <summary>The folder. A test names the app to the tool by a path in it, so the tool's paths start with it too.</summary>
     public string Root { get; } = Directory.CreateTempSubdirectory("oahu cli ").FullName;
 
@@ -98,6 +101,20 @@ internal sealed class Workspace : IDisposable
         return [.. json.RootElement.GetProperty("Items").GetProperty(type).EnumerateArray().Select(item => item.GetProperty("Identity").GetString()!)];
     }
 
+    /// <summary>The arguments of <c>init</c> for the iOS app named Shop.iOS.</summary>
+    public string[] InitIos(params string[] more) => ["init", "--platform", "ios", "--project", At("Shop.iOS"), .. more];
+
+    /// <summary>The arguments of <c>init</c> for the Android app named Shop.Android.</summary>
+    public string[] InitAndroid(params string[] more) => ["init", "--platform", "android", "--project", At("Shop.Android"), .. more];
+
+    /// <summary>Runs the tool in the folder as a person does, without <c>--json</c>, and returns what it printed.</summary>
+    public (string Output, string Error) Text(int exitCode, params string[] arguments)
+    {
+        var (code, output, error) = Start([Path.Combine(AppContext.BaseDirectory, "AdamE.Oahu.Cli.dll"), .. arguments], "");
+        Assert.True(exitCode == code, $"Exit code {code}, expected {exitCode}.\n{output}\n{error}");
+        return (output, error);
+    }
+
     /// <summary>Runs the tool in the folder with <c>--json</c>, and checks its exit code.</summary>
     public Run Tool(int exitCode, params string[] arguments) => ToolIn("", exitCode, arguments);
 
@@ -125,6 +142,8 @@ internal sealed class Workspace : IDisposable
         foreach (var argument in arguments)
             start.ArgumentList.Add(argument);
         start.Environment["MSBuildEnableWorkloadResolver"] = "false";
+        foreach (var (name, value) in Environment)
+            start.Environment[name] = value;
         using var process = Process.Start(start)!;
         var error = process.StandardError.ReadToEndAsync();
         var output = process.StandardOutput.ReadToEnd();

@@ -75,10 +75,15 @@ internal static class Hosts
         {
             try
             {
+                if (!File.Exists(file))
+                    throw new InvalidDataException("The solution lists this project file, and it does not exist.");
                 var outer = Evaluate(file, null);
                 string[] frameworks = [.. (Property(outer, "TargetFrameworks") ?? "")
                     .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase)];
                 var chosen = arguments["--framework"];
+                string[] own = frameworks.Length > 0 ? frameworks : [Property(outer, "TargetFramework") ?? ""];
+                if (chosen is not null && !projects.FromSolution && !own.Contains(chosen, StringComparer.OrdinalIgnoreCase))
+                    throw new UsageException($"{file} has no target framework {chosen}. It has {string.Join(", ", own)}.");
                 Host?[] read = frameworks.Length == 0
                     ? [Read(file, outer, multiTargeted: false)]
                     : [.. frameworks.Where(framework => chosen is null || framework.Equals(chosen, StringComparison.OrdinalIgnoreCase))

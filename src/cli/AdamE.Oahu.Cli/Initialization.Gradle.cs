@@ -17,6 +17,16 @@ internal sealed partial class Initialization
 
     // Words a segment of a Kotlin package cannot be: Kotlin's hard keywords and Java's, since the module's R class and
     // its namespace are Java names too.
+    private const string OahuPackage = "com.adamessenmacher.oahu";
+
+    // The names Windows reserves for devices, in any letter case, as the build lists them.
+    private static readonly HashSet<string> Devices = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "AUX", "CON", "NUL", "PRN",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    };
+
     private static readonly HashSet<string> Reserved =
     [
         .. ("abstract as assert boolean break byte case catch char class const continue default do double else enum extends " +
@@ -31,8 +41,8 @@ internal sealed partial class Initialization
     private void GradleModule()
     {
         var given = _arguments["--kotlin-package"];
-        if (given is not null && !IsKotlinPackage(given))
-            throw new UsageException($"--kotlin-package takes a dotted name such as com.example.shop, with no Kotlin or Java keyword in it, and '{given}' is not one.");
+        if (given is not null && PackageProblem(given) is { } problem)
+            throw new UsageException($"--kotlin-package takes a Kotlin package of the app's own, such as com.example.shop, and '{given}' cannot be one: {problem}.");
 
         if (_host.Modules is [var declared])
         {
@@ -48,10 +58,10 @@ internal sealed partial class Initialization
         }
 
         var package = given ?? _host.ApplicationId;
-        if (package is null || !IsKotlinPackage(package))
+        if (package is null || PackageProblem(package) is not null)
         {
             throw new UsageException("Name the Kotlin package of the screens with --kotlin-package: " +
-                (package is null ? "the app states no application ID to take it from." : $"the app's application ID, {package}, cannot be one."));
+                (package is null ? "the app states no application ID to take it from." : $"the app's application ID, {package}, cannot be one: {PackageProblem(package)}."));
         }
 
         var assembly = typeof(Initialization).Assembly;
@@ -73,8 +83,27 @@ internal sealed partial class Initialization
         _module = new XElement("OahuGradleModule", new XAttribute("Include", GradleModuleFolder), new XAttribute("Package", package));
     }
 
-    private static bool IsKotlinPackage(string name) =>
-        Regex.IsMatch(name, @"\A[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+\z") && !name.Split('.').Any(Reserved.Contains);
+    // Why a name cannot be the screens' Kotlin package, or null when it can. The build refuses a package too, in
+    // KotlinNames.PackageProblem of AdamE.Oahu.Build, and everything that refuses is refused here, before a file is
+    // written with the name in it. This rule asks for more in two ways: two names at least, as an Android namespace
+    // has, and no Java keyword, as the namespace is a Java package too.
+    internal static string? PackageProblem(string name)
+    {
+        var names = name.Split('.');
+        if (!Regex.IsMatch(name, @"\A[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+\z", RegexOptions.CultureInvariant))
+            return "a package is two names or more set apart by dots, each an ASCII letter or an underscore and then ASCII letters, digits and underscores";
+        if (names.FirstOrDefault(Reserved.Contains) is { } keyword)
+            return $"{keyword} is a Kotlin or Java keyword";
+        if (names.Any(part => part.All(c => c == '_')))
+            return "a name made only of underscores is not one in Kotlin";
+        if (names[0] is "kotlin" or "kotlinx" or "java" or "android" or "androidx")
+            return $"the package {names[0]} and the packages inside it are not an app's";
+        if (name.Equals(OahuPackage, StringComparison.OrdinalIgnoreCase) || name.StartsWith(OahuPackage + ".", StringComparison.OrdinalIgnoreCase))
+            return $"the package {OahuPackage} and the packages inside it are Oahu's own";
+        if (names.FirstOrDefault(part => Devices.Contains(part)) is { } device)
+            return $"{device} is a folder of the generated files, and Windows reserves that name for a device";
+        return null;
+    }
 
     private static IEnumerable<string> Enclosing(string folder)
     {
@@ -89,7 +118,8 @@ internal sealed partial class Initialization
         return XDocument.Load(stream).Descendants("PackageReference").Single(reference => (string?)reference.Attribute("Include") == id).Attribute("Version")!.Value;
     }
 
-    // The module's build script as an app made from a template starts with it.
+    // The module's build script. It is the tool's own, modelled on the reference app's module, and names entries of
+    // the reference app's version catalog, which is written beside it: a test checks that each one is there.
     private static string ModuleScript(string package) => $$"""
         plugins {
             alias(libs.plugins.android.library)

@@ -7,7 +7,7 @@ internal sealed partial class Initialization
 {
     private const string SwiftDeclaration = "<OahuSwiftPackage Include=\"<folder>\" />";
 
-    // The package manifest an app made from a template starts with. The build writes the runtime's package into
+    // The package manifest, the tool's own, modelled on the reference app's. The build writes the runtime's package into
     // .oahu/OahuRuntime beside it, and the generated Swift into Sources/Screens/Generated.
     private const string SwiftManifest = """
         // swift-tools-version:5.9

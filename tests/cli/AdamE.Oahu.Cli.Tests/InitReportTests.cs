@@ -1,0 +1,206 @@
+using Xunit;
+
+namespace AdamE.Oahu.Cli.Tests;
+
+/// <summary>
+/// What <c>oahu init</c> tells its reader: the text a person sees, the next steps, the warnings of a solution, and the
+/// messages of the refusals that name what to do.
+/// </summary>
+public sealed class InitReportTests
+{
+    private const string Evaluation = "OAHUCLI002";
+    private const string Usage = "OAHUCLI003";
+    private const string Conflict = "OAHUCLI006";
+
+    private static readonly string V = Workspace.Version;
+
+    private static string[] Steps(Run run) => [.. run.Init.GetProperty("nextSteps").EnumerateArray().Select(step => step.GetString()!)];
+
+    [Fact]
+    public void A_person_sees_the_plan_the_changes_and_the_next_steps_as_text()
+    {
+        using var app = new Workspace();
+        var project = app.Ios();
+        var manifest = app.At(Path.Combine("Shop.iOS", "Screens", "Package.swift"));
+
+        var (planned, plannedErrors) = app.Text(0, app.InitIos("--dry-run"));
+
+        Assert.StartsWith($"{project} (net11.0), Oahu {V}", planned);
+        Assert.Contains("Dry run. These files would change, and none was written:", planned);
+        Assert.Contains($"  create  {manifest}", planned);
+        Assert.Contains($"  update  {project}", planned);
+        Assert.Contains("Next:", planned);
+        Assert.Contains("  Reference the project that holds your contracts: run init again with --contracts <project>.", planned);
+        Assert.Equal("", plannedErrors);
+        Assert.False(File.Exists(manifest));
+
+        var (made, _) = app.Text(0, app.InitIos());
+
+        Assert.Contains("Changed:", made);
+        Assert.Contains($"  create  {manifest}", made);
+        Assert.DoesNotContain("Dry run", made);
+
+        var (again, _) = app.Text(0, app.InitIos());
+
+        Assert.Contains("Oahu is already set up. Nothing to change.", again);
+        Assert.DoesNotContain("Next:", again);
+    }
+
+    [Fact]
+    public void A_refusal_is_one_line_on_standard_error_with_the_project_the_ID_and_the_message()
+    {
+        using var app = new Workspace();
+        var project = app.App("Shop.iOS/Shop.iOS.csproj", "iOS", "16.0");
+
+        var (output, error) = app.Text(1, app.InitIos());
+
+        Assert.Equal("", output);
+        Assert.StartsWith($"{project}: error OAHUCLI004: Oahu needs iOS 17.0 or later", error);
+        Assert.Single(error.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    [Fact]
+    public void The_next_steps_ask_for_the_contracts_project_only_when_none_is_referenced()
+    {
+        using var app = new Workspace();
+        app.Ios();
+        app.Android();
+
+        var without = Steps(app.Tool(0, app.InitIos()));
+
+        Assert.Equal(3, without.Length);
+        Assert.StartsWith("Reference the project that holds your contracts", without[0]);
+        Assert.StartsWith("Write a SwiftUI view for each contract", without[1]);
+        Assert.EndsWith("docs/cli.md#after-init", without[2]);
+
+        app.Library("Shop.Contracts");
+        var with = Steps(app.Tool(0, app.InitAndroid()));
+
+        Assert.Equal(2, with.Length);
+        Assert.StartsWith("Write a composable for each contract", with[0]);
+        Assert.Empty(Steps(app.Tool(0, app.InitAndroid())));
+    }
+
+    [Fact]
+    public void A_solutions_project_that_cannot_be_read_is_a_warning_and_the_app_is_still_set_up()
+    {
+        using var app = new Workspace();
+        app.Ios();
+        app.Write("Broken/Broken.csproj", """<Project Sdk="Microsoft.NET.Sdk"><Import Project="Missing.targets" /></Project>""");
+        app.Write("Shop.slnx", """
+            <Solution>
+              <Project Path="Broken/Broken.csproj" />
+              <Project Path="Gone/Gone.csproj" />
+              <Project Path="Shop.iOS/Shop.iOS.csproj" />
+            </Solution>
+            """);
+
+        var run = app.Tool(0, "init", "--platform", "ios");
+
+        Assert.Equal("warning", run.Json.GetProperty("outcome").GetString());
+        Assert.Equal([Evaluation, Evaluation], run.Codes);
+        var diagnostics = run.Json.GetProperty("diagnostics").EnumerateArray().ToArray();
+        Assert.All(diagnostics, diagnostic => Assert.Equal("warning", diagnostic.GetProperty("severity").GetString()));
+        Assert.Contains("Missing.targets", diagnostics[0].GetProperty("message").GetString());
+        Assert.Equal("The solution lists this project file, and it does not exist.", diagnostics[1].GetProperty("message").GetString());
+        Assert.EndsWith("Gone.csproj", diagnostics[1].GetProperty("path").GetString());
+        Assert.Contains("AdamE.Oahu.iOS", app.Read("Shop.iOS/Shop.iOS.csproj"));
+    }
+
+    [Fact]
+    public void A_project_named_for_one_role_is_not_also_taken_for_another_by_its_name()
+    {
+        using var app = new Workspace();
+        var project = app.Ios();
+        app.Library("Shop.Shared");
+
+        app.Tool(0, app.InitIos("--contracts", app.At("Shop.Shared")));
+
+        var text = File.ReadAllText(project);
+        Assert.Contains("""<ProjectReference Include="../Shop.Shared/Shop.Shared.csproj" />""", text);
+        Assert.Single(text.Split("Shop.Shared.csproj")[1..]);
+        Assert.Empty(app.Changes(app.Tool(0, app.InitIos("--contracts", app.At("Shop.Shared")))));
+    }
+
+    [Fact]
+    public void A_reference_with_no_central_version_yet_gets_the_version_and_is_not_repeated()
+    {
+        using var app = new Workspace();
+        var project = app.Ios(items: """<ItemGroup><PackageReference Include="AdamE.Oahu.Build" PrivateAssets="all" /></ItemGroup>""");
+        var central = app.Write("Directory.Packages.props", """
+            <Project>
+                <PropertyGroup>
+                    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+                </PropertyGroup>
+            </Project>
+            """);
+
+        app.Tool(0, app.InitIos());
+
+        var versions = File.ReadAllText(central);
+        Assert.Contains($"""<PackageVersion Include="AdamE.Oahu.iOS" Version="{V}" />""", versions);
+        Assert.Contains($"""<PackageVersion Include="AdamE.Oahu.Build" Version="{V}" />""", versions);
+        Assert.Single(File.ReadAllText(project).Split("AdamE.Oahu.Build")[1..]);
+        Assert.Empty(app.Changes(app.Tool(0, app.InitIos())));
+    }
+
+    [Theory]
+    [InlineData("<OahuSwift>false</OahuSwift>", "", "The app turns native code generation off with OahuSwift.")]
+    [InlineData("", """<ItemGroup><OahuSwiftPackage Include="One" /><OahuSwiftPackage Include="Two" /></ItemGroup>""", "The app declares 2 native modules")]
+    [InlineData("<ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>", "", "init found no Directory.Packages.props above it to add to.")]
+    public void A_setting_of_the_apps_that_is_in_the_way_is_a_conflict(string properties, string items, string message)
+    {
+        using var app = new Workspace();
+        app.Ios(properties, items);
+        var before = app.Snapshot();
+
+        var run = app.Tool(1, app.InitIos());
+
+        Assert.Equal([Conflict], run.Codes);
+        Assert.Contains(message, run.Message);
+        Assert.Equal(before, app.Snapshot());
+    }
+
+    [Fact]
+    public void A_declared_Gradle_module_with_no_build_script_is_refused()
+    {
+        using var app = new Workspace();
+        app.Android(items: """<ItemGroup><OahuGradleModule Include="Native/Screens" Package="org.mine" /></ItemGroup>""");
+        app.Write("Shop.Android/Native/settings.gradle.kts", "include(\":Screens\")\n");
+        app.Write("Shop.Android/Native/Screens/Screens.kt", "package org.mine\n");
+        var before = app.Snapshot();
+
+        var run = app.Tool(1, app.InitAndroid());
+
+        Assert.Equal([Conflict], run.Codes);
+        Assert.EndsWith("that folder has no build.gradle.kts or build.gradle.", run.Message);
+        Assert.Equal(before, app.Snapshot());
+    }
+
+    [Fact]
+    public void An_Android_app_that_reports_a_library_as_its_output_is_still_an_app()
+    {
+        using var app = new Workspace();
+        app.Android("<ApplicationId>com.example.shop</ApplicationId><OutputType>Library</OutputType><AndroidApplication>true</AndroidApplication>");
+
+        app.Tool(0, app.InitAndroid("--dry-run"));
+    }
+
+    [Fact]
+    public void A_role_option_that_names_no_single_project_says_which_option()
+    {
+        using var app = new Workspace();
+        app.Ios();
+        app.Library("Lib;One");
+        Directory.CreateDirectory(app.At("Empty"));
+        var before = app.Snapshot();
+
+        Assert.Equal($"--contracts takes one project or solution, and the folder {app.At("Empty")} has none.", app.Tool(2, app.InitIos("--contracts", app.At("Empty"))).Message);
+        Assert.Equal($"--shared names {app.At("Missing")}, and no project or solution is there.", app.Tool(2, app.InitIos("--shared", app.At("Missing"))).Message);
+        var syntax = app.Tool(2, app.InitIos("--previews", app.At("Lib;One")));
+
+        Assert.Equal([Usage], syntax.Codes);
+        Assert.Contains("holds a character MSBuild reads as its own syntax", syntax.Message);
+        Assert.Equal(before, app.Snapshot());
+    }
+}

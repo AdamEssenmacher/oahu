@@ -23,7 +23,7 @@ internal sealed record FileChange(string Path, byte[] Content, bool Executable)
 /// </summary>
 /// <remarks>
 /// <para>
-/// It writes what an app made from a template has: the references to the Oahu packages and to the app's contracts,
+/// It writes what an app set up by hand from the guides has: the references to the Oahu packages and to the app's contracts,
 /// shared code and preview fixtures, as one item group at the end of the project file, and a starter native module
 /// for the screens when the app declares none. Everything it writes belongs to the app from then on. It keeps no
 /// record of its own: what is already set up is read from the project, so a second run adds only what is missing.
@@ -40,9 +40,10 @@ internal sealed record FileChange(string Path, byte[] Content, bool Executable)
 /// </para>
 /// <para>
 /// The whole change is planned before any file is written, and an app that cannot be set up as it stands has nothing
-/// written. A failure while writing, such as a full disk, leaves the files written before it. The starter files are
-/// written before the project file, so such a run leaves a project that still evaluates as before, and running it
-/// again finishes the job.
+/// written. A failure while writing, such as a full disk, leaves the files written before it, and the report lists
+/// them. The starter files are written before the project file, so such a run leaves the project file as it was, and
+/// running it again finishes the job. On Android the project is not quite as it was until then: the Android SDK
+/// takes the starter's Gradle wrapper, a .jar in the project's folder, for a library of the app.
 /// </para>
 /// </remarks>
 internal sealed partial class Initialization
@@ -60,6 +61,7 @@ internal sealed partial class Initialization
     private readonly List<FileChange> _changes = [];
     private readonly List<string> _next = [];
     private XElement? _module;
+    private int _written;
 
     private Initialization(Host host, Arguments arguments)
     {
@@ -89,23 +91,48 @@ internal sealed partial class Initialization
         {
             setup.Plan();
         }
-        catch (Exception e) when (e is SetupException or InvalidDataException or DecoderFallbackException)
+        catch (Exception e) when (e is SetupException or InvalidDataException)
         {
-            var message = e is DecoderFallbackException ? "A file init would change is not UTF-8 text. " + e.Message : e.Message;
-            report.Error((e as SetupException)?.Code ?? Report.Conflict, message, setup._host.Project, setup._host.Framework);
+            report.Error((e as SetupException)?.Code ?? Report.Conflict, e.Message, setup._host.Project, setup._host.Framework);
             return;
         }
 
         var dryRun = arguments.Has("--dry-run");
-        if (!dryRun)
-            setup.Write();
-        report.Data["init"] = new
+        object Data(IEnumerable<FileChange> changes, IEnumerable<string> next) => new
         {
             dryRun,
             version = Program.Version,
-            changes = setup._changes.Select(change => new { change.Path, change.Change }),
-            nextSteps = setup._next,
+            changes = changes.Select(change => new { change.Path, change.Change }).ToArray(),
+            nextSteps = next.ToArray(),
         };
+        if (!dryRun)
+        {
+            try
+            {
+                setup.Write();
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // The report names the file and lists what was written, so that a reader, or a script, can tell this
+                // run from one that wrote nothing.
+                var failed = setup._changes[setup._written].Path;
+                report.Data["init"] = Data(setup._changes.Take(setup._written), []);
+                report.Error(Report.Failed,
+                    $"{failed} could not be written. {e.Message} " +
+                    (setup._written == 0 ? "No file was written." : $"The files written before it stay ({setup._written}).") +
+                    " Fix the cause, then run init again to finish.",
+                    failed, setup._host.Framework);
+                if (setup._written > 0)
+                {
+                    report.Lines.Add("Written before the failure:");
+                    report.Lines.AddRange(setup._changes.Take(setup._written).Select(change => $"  {change.Change}  {change.Path}"));
+                }
+
+                return;
+            }
+        }
+
+        report.Data["init"] = Data(setup._changes, setup._next);
         report.Lines.Add($"{setup._host.Project} ({setup._host.Framework}), Oahu {Program.Version}");
         if (setup._changes.Count == 0)
         {
@@ -126,12 +153,16 @@ internal sealed partial class Initialization
         if (_host.Modules.Length > 1)
             throw Conflict($"The app declares {_host.Modules.Length} native modules, and init sets up an app with one.");
 
-        var contracts = Sibling("Contracts");
-        var shared = Sibling("Shared");
-        var previews = Sibling("Previews");
-        var chosen = new[] { contracts, shared, previews }.OfType<string>().ToArray();
-        if (chosen.Distinct(StringComparer.OrdinalIgnoreCase).Count() != chosen.Length)
+        // A project that an option names has that role alone: the naming convention does not give it another too.
+        string[] roles = ["Contracts", "Shared", "Previews"];
+        var named = roles.Where(role => _arguments["--" + role.ToLowerInvariant()] is not null).ToDictionary(role => role, role => Sibling(role)!);
+        if (named.Values.Distinct(StringComparer.OrdinalIgnoreCase).Count() != named.Count)
             throw new UsageException("--contracts, --shared and --previews name three different projects.");
+        string? Role(string role) => named.TryGetValue(role, out var given) ? given
+            : Sibling(role) is { } found && !named.Values.Contains(found, StringComparer.OrdinalIgnoreCase) ? found : null;
+        var contracts = Role("Contracts");
+        var shared = Role("Shared");
+        var previews = Role("Previews");
         Reference(contracts, preview: false);
         Reference(shared, preview: false);
         Reference(previews, preview: true);
@@ -197,7 +228,8 @@ internal sealed partial class Initialization
         // reference of the app's own to any of them at another version is a second Oahu version in the app.
         foreach (var (id, asked) in _host.Packages.Where(package => IsOahu(package.Key)).OrderBy(package => package.Key, StringComparer.OrdinalIgnoreCase))
         {
-            if (!Same(asked, Program.Version))
+            // With central versions, a reference whose version is not there yet gets it with the others.
+            if (!Same(asked, Program.Version) && !(_host.CentralVersions && asked.Length == 0))
                 throw OtherVersion($"It references {id} {(asked.Length > 0 ? asked : "with no version")}");
         }
 
@@ -221,11 +253,11 @@ internal sealed partial class Initialization
     {
         var option = "--" + role.ToLowerInvariant();
         var given = _arguments[option];
-        var stem = Regex.Replace(_host.Name, @"\.(ios|android)\z", "", RegexOptions.IgnoreCase);
+        var stem = Regex.Replace(_host.Name, @"\.(ios|android)\z", "", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         var path = given is null ? Path.GetFullPath($"../{stem}.{role}/{stem}.{role}.csproj", _host.Folder) : Path.GetFullPath(given);
         if (given is null && !File.Exists(path))
             return null;
-        var found = Projects.Find(path);
+        var found = Projects.Find(path, option);
         if (found.FromSolution)
             throw new UsageException($"{option} takes a project, and {path} is a solution.");
         if (found.Files[0].Equals(_host.Project, StringComparison.OrdinalIgnoreCase))
@@ -263,14 +295,15 @@ internal sealed partial class Initialization
     // checked too.
     private void Package(string id, string version, bool oahu)
     {
-        if (_host.Packages.ContainsKey(id))
+        var referenced = _host.Packages.TryGetValue(id, out var asked);
+        if (_host.CentralVersions && !_host.Pins.ContainsKey(id) && (!referenced || asked!.Length == 0))
+            _pins.Add(new XElement("PackageVersion", new XAttribute("Include", id), new XAttribute("Version", version)));
+        if (referenced)
             return;
 
         var reference = new XElement("PackageReference", new XAttribute("Include", id));
         if (!_host.CentralVersions)
             reference.Add(new XAttribute("Version", oahu && _host.OahuVersion is not null ? "$(OahuVersion)" : version));
-        else if (!_host.Pins.ContainsKey(id))
-            _pins.Add(new XElement("PackageVersion", new XAttribute("Include", id), new XAttribute("Version", version)));
         if (id == "AdamE.Oahu.Build")
             reference.Add(new XAttribute("PrivateAssets", "all"));
         _packages.Add(reference);
@@ -298,7 +331,22 @@ internal sealed partial class Initialization
     {
         if (new FileInfo(path).LinkTarget is not null)
             throw Conflict($"{path} is a symbolic link, and init writes to ordinary files only.");
-        _changes.Add(new(path, Utf8.GetBytes(ProjectFile.Add(path, Utf8.GetString(File.ReadAllBytes(path)), items, condition)), Executable: false));
+
+        // The write replaces the file, which a file's own read-only mark stops on Windows alone. It is refused here,
+        // before anything is written, so that every system answers the same.
+        if (File.GetAttributes(path).HasFlag(FileAttributes.ReadOnly))
+            throw Conflict($"{path} is read-only, and init does not write over a read-only file. Make it writable, then run init again.");
+        string text;
+        try
+        {
+            text = Utf8.GetString(File.ReadAllBytes(path));
+        }
+        catch (DecoderFallbackException)
+        {
+            throw Conflict($"{path} is not UTF-8 text, and init edits UTF-8 files only. Save it as UTF-8, or add the settings by hand.");
+        }
+
+        _changes.Add(new(path, Utf8.GetBytes(ProjectFile.Add(path, text, items, condition)), Executable: false));
     }
 
     // Writes the planned files in order, each through a temporary file beside it, so a file is either the old one or
@@ -321,6 +369,7 @@ internal sealed partial class Initialization
                 }
 
                 File.Move(temporary, change.Path, overwrite: true);
+                _written++;
             }
             finally
             {

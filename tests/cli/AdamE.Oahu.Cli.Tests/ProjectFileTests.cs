@@ -30,6 +30,17 @@ public sealed class ProjectFileTests
     }
 
     [Fact]
+    public void The_line_ending_is_the_one_in_front_of_the_closing_tag()
+    {
+        var pasted = "<Project>\n  <!-- pasted from another machine -->\r\n  <PropertyGroup />\n</Project>\n";
+        var windows = "<Project>\r\n  <PropertyGroup />\r\n</Project>";
+
+        Assert.DoesNotContain("\r", Add(pasted).Replace("-->\r\n", ""));
+        Assert.EndsWith("  </ItemGroup>\r\n</Project>", Add(windows));
+        Assert.DoesNotContain("\n", Add(windows).Replace("\r\n", ""));
+    }
+
+    [Fact]
     public void A_byte_order_mark_a_comment_and_a_missing_last_line_ending_are_kept()
     {
         var text = "\uFEFF<Project>\n  <!-- the app's own -->\n  <PropertyGroup />\n</Project>";

@@ -13,7 +13,7 @@ internal static class ProjectFile
     /// <summary>
     /// Returns the text with one new item group, holding the items, in front of the closing <c>Project</c> tag. Every
     /// other character stays as it is: a byte order mark, the line endings, the comments and the layout. The new lines
-    /// take the file's own line ending and the indentation of its first indented element.
+    /// take the line ending in front of the closing tag and the indentation of the file's first indented element.
     /// </summary>
     /// <param name="path">The file's path, for a message.</param>
     /// <param name="text">The file's text.</param>
@@ -40,12 +40,14 @@ internal static class ProjectFile
         if (root.Name.LocalName != "Project" || end < 0 || end != text.IndexOf(Close, StringComparison.Ordinal))
             throw new InvalidDataException($"{path} has no single closing </Project> tag for init to write in front of. Add the settings by hand, as docs/cli.md lists them.");
 
-        var newline = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        // The line ending is the one in front of the closing tag, where the group goes: a file can hold a stray line
+        // of the other kind.
+        var line = text.LastIndexOf('\n', end) + 1;
+        var newline = line > 1 && text[line - 2] == '\r' ? "\r\n" : "\n";
         var indented = Regex.Match(text, @"\n([ \t]+)<");
         var indent = indented.Success ? indented.Groups[1].Value : "  ";
 
         // The closing tag keeps its own line when it has one, with whatever indentation it has.
-        var line = text.LastIndexOf('\n', end) + 1;
         var ownLine = string.IsNullOrWhiteSpace(text[line..end]);
         var block = new StringBuilder(ownLine ? "" : newline);
         block.Append(indent).Append(condition is null ? "<ItemGroup>" : $"<ItemGroup Condition=\"{condition}\">").Append(newline);

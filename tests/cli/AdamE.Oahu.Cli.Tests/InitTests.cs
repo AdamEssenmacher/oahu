@@ -67,6 +67,8 @@ public sealed class InitTests
                 """),
             File.ReadAllText(project));
         Assert.Contains("OahuSwiftUI", app.Read("Shop.iOS/Screens/Package.swift"));
+        Assert.Equal(".build/\n.swiftpm/\n.oahu/\nSources/Screens/Generated/\n", app.Read("Shop.iOS/Screens/.gitignore"));
+        Assert.Contains("For each contract", app.Read("Shop.iOS/Screens/Sources/Screens/Screens.swift"));
     }
 
     [Fact]
@@ -192,6 +194,9 @@ public sealed class InitTests
         var project = app.Ios(
             """<SupportedOSPlatformVersion Condition="'$(Configuration)' == 'Release'">16.0</SupportedOSPlatformVersion>""",
             """<ItemGroup Condition="'$(Configuration)' == 'Release'"><PackageReference Include="AdamE.Oahu.Build" Version="9.9.9" /></ItemGroup>""");
+
+        // An environment that sets the configuration, as some build machines do, does not change what is read.
+        app.Environment["Configuration"] = "Release";
 
         app.Tool(0, Ios(app));
 
@@ -412,6 +417,26 @@ public sealed class InitTests
         Assert.Contains("namespace = \"com.example.shop\"", app.Read("Shop.Android/OahuAndroid/Screens/build.gradle.kts"));
         Assert.StartsWith("package com.example.shop\n", app.Read("Shop.Android/OahuAndroid/Screens/src/main/kotlin/Screens.kt"));
         Assert.Equal("// the app's own build\n", app.Read("Shop.Android/settings.gradle"));
+        var ignored = app.Read("Shop.Android/OahuAndroid/.gitignore").Split('\n');
+        Assert.Contains("Screens/src/main/kotlin/generated/", ignored);
+        Assert.Contains("Screens/src/debug/kotlin/generated/", ignored);
+        Assert.Contains("oahu.local.properties", ignored);
+
+        // The module's script is the tool's own text, and the catalog beside it is the reference app's: every entry
+        // the script names has to be in it.
+        var entries = new HashSet<string>();
+        var section = "";
+        foreach (var line in app.Read("Shop.Android/OahuAndroid/gradle/libs.versions.toml").Split('\n'))
+        {
+            if (line.StartsWith('['))
+                section = line.Trim() == "[plugins]" ? "plugins." : line.Trim() == "[libraries]" ? "" : "-";
+            else if (section != "-" && Regex.Match(line, @"^([A-Za-z0-9_-]+)\s*=") is { Success: true } entry)
+                entries.Add(section + Regex.Replace(entry.Groups[1].Value, "[-_]", "."));
+        }
+
+        var used = Regex.Matches(app.Read("Shop.Android/OahuAndroid/Screens/build.gradle.kts"), @"\blibs\.([A-Za-z0-9.]+)").Select(match => match.Groups[1].Value).ToArray();
+        Assert.True(used.Length >= 9, "The module's script names the catalog's entries.");
+        Assert.All(used, name => Assert.Contains(name, entries));
         var text = File.ReadAllText(project);
         Assert.Contains($"""<PackageReference Include="AdamE.Oahu.Android" Version="{V}" />""", text);
         Assert.Matches("""<PackageReference Include="Xamarin\.AndroidX\.Activity\.Compose" Version="\d+(\.\d+)+" />""", text);
@@ -437,8 +462,14 @@ public sealed class InitTests
     [InlineData("<ApplicationId>com.example.shop</ApplicationId>", "demo.class")]
     [InlineData("<ApplicationId>com.example.shop</ApplicationId>", "a.3x")]
     [InlineData("<ApplicationId>com.example.shop</ApplicationId>", "a..b")]
+    [InlineData("<ApplicationId>com.example.shop</ApplicationId>", "kotlin.screens")]
+    [InlineData("<ApplicationId>com.example.shop</ApplicationId>", "androidx.shop")]
+    [InlineData("<ApplicationId>com.example.shop</ApplicationId>", "Com.AdamEssenmacher.Oahu.shop")]
+    [InlineData("<ApplicationId>com.example.shop</ApplicationId>", "com.example.__")]
+    [InlineData("<ApplicationId>com.example.shop</ApplicationId>", "com.example.Aux")]
     [InlineData("", null)]
     [InlineData("<ApplicationId>com.example.my-shop</ApplicationId>", null)]
+    [InlineData("<ApplicationId>android.shop</ApplicationId>", null)]
     public void A_Kotlin_package_that_cannot_be_one_is_a_usage_error(string properties, string? named)
     {
         using var app = new Workspace();
@@ -451,6 +482,14 @@ public sealed class InitTests
         Assert.Contains("--kotlin-package", run.Message);
         Assert.Equal(before, app.Snapshot());
     }
+
+    [Theory]
+    [InlineData("com.example.shop")]
+    [InlineData("org.Example_1._shop")]
+    [InlineData("com.auxiliary.com10")]
+    [InlineData("kotlinish.javas")]
+    [InlineData("com.adamessenmacher.oahuapp")]
+    public void A_package_of_the_apps_own_is_taken(string package) => Assert.Null(Initialization.PackageProblem(package));
 
     [Fact]
     public void A_Gradle_module_the_app_declares_is_kept_and_gets_no_starter_and_no_bindings()
@@ -552,6 +591,7 @@ public sealed class InitTests
         string[] init = ["init", "--platform", "ios", "--project", project];
 
         Assert.Equal([Usage], app.Tool(2, init).Codes);
+        Assert.Equal($"{project} has no target framework net12.0-ios. It has net11.0-ios, net10.0-ios.", app.Tool(2, [.. init, "--framework", "net12.0-ios"]).Message);
         Assert.Equal([Framework], app.Tool(1, [.. init, "--framework", "net10.0-ios"]).Codes);
         app.Tool(0, [.. init, "--framework", "net11.0-ios"]);
 
@@ -699,6 +739,8 @@ public sealed class InitTests
         Assert.Equal(V, app.Tool(0, "--version").Json.GetProperty("data").GetProperty("version").GetString());
         Assert.Contains("init", app.Tool(0, "--help").Json.GetProperty("data").GetProperty("help").GetString());
         Assert.Contains("--dry-run", app.Tool(0, "init", "--help").Json.GetProperty("data").GetProperty("help").GetString());
-        Assert.Equal([Usage], app.Tool(2, "frobnicate").Codes);
+        var unknown = app.Tool(2, "frobnicate");
+        Assert.Equal([Usage], unknown.Codes);
+        Assert.Equal("frobnicate", unknown.Json.GetProperty("command").GetString());
     }
 }
