@@ -49,7 +49,10 @@ done
 here=$(cd "$(dirname "$0")" && pwd)
 repository=$(cd "$here/../../.." && pwd)
 mkdir -p "$2/logs"
-copy=$(cd "$2" && pwd)
+# The copy's physical path, with every link followed. Given through a link, as /tmp and mktemp's folder are on a Mac,
+# the restore has the app at its path as written and the projects it references at their real paths, and leaves the
+# references out, so the app builds without AdamE.Oahu.iOS's targets.
+copy=$(cd "$2" && pwd -P)
 app=$copy/AppExtensionApp/App
 share=$copy/AppExtensionApp/Share
 bundle=$app/bin/Debug/net11.0-ios/iossimulator-arm64/AppExtensionApp.app

@@ -688,10 +688,10 @@ jobs:
       # frameworks, and removes its copy of the extension's package's framework before each copy, so a resource removed
       # from the package goes from the app. An extension's private reference to the package is OAHU265, and an app's
       # package of the extension's module OAHU264. A reference to the extension that leaves the extension's references
-      # the app's is OAHU266. It is only built.
+      # the app's is OAHU266. It is only built. Its copy's folder too is given through the link the step above makes.
       - name: Check the build of an app with an app extension
         if: ${{ !cancelled() && steps.ios-pack.outcome == 'success' }}
-        run: bash tests/ios/AppExtensionApp/check-build.sh "$RUNNER_TEMP/ios-package" "$RUNNER_TEMP/app-extension-app"
+        run: bash tests/ios/AppExtensionApp/check-build.sh "$RUNNER_TEMP/ios-package" "$RUNNER_TEMP/linked/app-extension-app"
 
       # Keep the trimmed simulator build and device publish ahead of simulator boot too.
       - name: Publish the packaged consumer
