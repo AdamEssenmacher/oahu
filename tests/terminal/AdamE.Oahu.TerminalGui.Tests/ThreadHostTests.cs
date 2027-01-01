@@ -5,7 +5,7 @@ namespace AdamE.Oahu.TerminalGui.Tests;
 
 /// <summary>
 /// The host's dispatcher, context and sinks, with the passes of its queue run by hand where Terminal.Gui's main loop
-/// would run one in each iteration.
+/// would run them at the start of each iteration.
 /// </summary>
 public sealed class ThreadHostTests
 {
@@ -63,6 +63,52 @@ public sealed class ThreadHostTests
         Assert.Equal(["first", "worker's", "posted by first"], steps);
         host.Pump();
         Assert.Equal(3, steps.Count);
+    });
+
+    [Fact]
+    public void An_iteration_goes_on_to_another_pass_while_the_queue_holds_work_and_its_time_lasts() => UiThread.Run(() =>
+    {
+        using var host = new ManualHost();
+        var dispatcher = host.Host;
+        var ran = 0;
+        dispatcher.TryPost(Chain);
+
+        // With no time for a second pass, an iteration is one pass.
+        dispatcher.Iterate(TimeSpan.Zero);
+        Assert.Equal(1, ran);
+
+        // With time, it runs what each pass queued, as the code after each of several awaits in a row is queued.
+        dispatcher.Iterate(TimeSpan.FromMinutes(5));
+        Assert.Equal(20, ran);
+        dispatcher.Iterate(TimeSpan.FromMinutes(5));
+        Assert.Equal(20, ran);
+
+        // Work that never stops posting does not keep the iteration: it ends when its time is spent.
+        var endless = 0;
+        dispatcher.TryPost(Endless);
+        dispatcher.Iterate(TimeSpan.FromMilliseconds(20));
+        var first = endless;
+        Assert.True(first >= 1);
+        dispatcher.Iterate(TimeSpan.Zero);
+        Assert.Equal(first + 1, endless);
+        Assert.Empty(host.Ended);
+
+        void Chain()
+        {
+            var mine = ++ran;
+            if (mine == 20)
+                return;
+
+            // Inside any pass of an iteration, a post only queues.
+            Assert.True(dispatcher.TryPost(Chain));
+            Assert.Equal(mine, ran);
+        }
+
+        void Endless()
+        {
+            endless++;
+            dispatcher.TryPost(Endless);
+        }
     });
 
     [Fact]

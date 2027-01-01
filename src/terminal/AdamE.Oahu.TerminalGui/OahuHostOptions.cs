@@ -22,8 +22,10 @@ public sealed class OahuHostOptions
     /// <remarks>
     /// This can be a worker thread. Do not wait for the UI thread or throw. The process ends when the handler
     /// returns or throws. The host has left the alternate screen and stopped mouse reports by then, so what the
-    /// handler writes stays on the terminal. The terminal's input mode is not restored: Terminal.Gui restores it
-    /// only when the application is disposed, which a fault does not wait for.
+    /// handler writes stays on the terminal. For a fault on a worker the host first stops the UI thread at the
+    /// start of its next iteration, and waits up to two seconds for that, so the app draws nothing over it. The UI
+    /// thread does not run again. The terminal's input mode is not restored: Terminal.Gui restores it only when the
+    /// application is disposed, which a fault does not wait for.
     /// </remarks>
     public Action<Exception>? OnFault { get; init; }
 

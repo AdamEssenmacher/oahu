@@ -8,16 +8,30 @@ using Terminal.Gui.Views;
 // wrote and how it ended. It uses the host's public API only, as an app does.
 //
 // The app runs without a terminal: the ansi driver draws to memory when DisableRealDriverIO is set. With a second
-// argument, "terminal", it uses the terminal it was started in, to see by hand what a fault leaves of it.
+// argument, "terminal", it uses the terminal it was started in: tests/terminal/drive.py starts it so in a
+// pseudo-terminal and reads what a fault leaves of the terminal.
 //
 // A fault scenario should never return. If the fault does not end the process, the app says so and exits with 0.
 var scenario = args.Length >= 1 ? args[0] : "";
 if (args.Length < 2 || args[1] != "terminal")
     Environment.SetEnvironmentVariable("DisableRealDriverIO", "1");
 
-var options = scenario == "a fault handler"
-    ? new OahuHostOptions { OnFault = cause => Console.Out.WriteLine("REPORTED " + cause.GetType().Name) }
-    : null;
+var options = scenario switch
+{
+    "a fault handler" => new OahuHostOptions { OnFault = cause => Console.Out.WriteLine("REPORTED " + cause.GetType().Name) },
+
+    // A handler that takes its time, as one that writes a crash report does, while the app was drawing.
+    "a slow fault handler" => new OahuHostOptions
+    {
+        OnFault = cause =>
+        {
+            Console.Out.WriteLine("REPORTING " + cause.GetType().Name);
+            Thread.Sleep(700);
+            Console.Out.WriteLine("REPORTED");
+        },
+    },
+    _ => null,
+};
 
 using (var app = Application.Create())
 {
@@ -40,8 +54,9 @@ internal sealed class Probe : Window
     internal Probe(IApplication app, string scenario)
     {
         Title = "Fault probe";
-        var list = new ListView { Width = Dim.Fill(), Height = Dim.Fill() };
-        Add(list);
+        var list = new ListView { Y = 1, Width = Dim.Fill(), Height = Dim.Fill() };
+        var ticks = new Label { Width = Dim.Fill(), Text = "Tick 0" };
+        Add(ticks, list);
         _source = OahuListSource<Row>.Bind(list, _rows, row => row.Key);
         _observation = _count.Subscribe(new Observer(value =>
         {
@@ -50,6 +65,20 @@ internal sealed class Probe : Window
             if (value == 2)
                 _rows.Send([new ListOp<Row>.Insert(0, new Row("A")), new ListOp<Row>.Insert(1, new Row("A"))]);
         }));
+
+        // An app that draws in every iteration of the main loop, as one with a clock or a progress bar does. A
+        // worker faults when it has drawn ten times, and it would go on drawing while the handler takes its time.
+        if (scenario == "a slow fault handler")
+        {
+            var tick = 0;
+            app.AddTimeout(TimeSpan.FromMilliseconds(20), () =>
+            {
+                ticks.Text = $"Tick {++tick}";
+                if (tick == 10)
+                    new Thread(() => _count.Set(3)).Start();
+                return true;
+            });
+        }
 
         // The app is running and has drawn before the scenario starts.
         app.AddTimeout(TimeSpan.FromMilliseconds(100), () =>
@@ -67,6 +96,8 @@ internal sealed class Probe : Window
                     break;
                 case "a worker thread":
                     new Thread(() => _count.Set(3)).Start();
+                    break;
+                case "a slow fault handler":
                     break;
                 default:
                     app.RequestStop();

@@ -149,6 +149,46 @@ public sealed class ListSourceTests
     });
 
     [Fact]
+    public void A_batch_raises_the_selection_event_once_for_the_row_that_stays_selected() => UiThread.Run(() =>
+    {
+        using var host = new ManualHost();
+        var rows = new KeyedListSource<Row>();
+        using var view = new ListView();
+        using var source = OahuListSource<Row>.Bind(view, rows, row => row.Text);
+        rows.Reconcile(Rows("A", "B", "C", "D", "E"));
+        host.Pump();
+        view.SelectedItem = 2;
+
+        // What an app does with the event: it reads the row at the index it is given.
+        var selected = new List<string>();
+        view.ValueChanged += (_, e) => selected.Add(e.NewValue is { } index ? source.Rows[index].Key : "none");
+
+        // C moves to the top of a shorter list, whose last index is below the one C had.
+        rows.Reconcile(Rows("C", "A"));
+        host.Pump();
+        Assert.Equal(0, view.SelectedItem);
+        Assert.Equal(["C"], selected);
+
+        // The selected row keeps its index: no event.
+        rows.Reconcile(Rows("C", "A", "B"));
+        host.Pump();
+        Assert.Equal(["C"], selected);
+
+        // The selected row goes and the row that takes its index is selected. The index is the same, so the list
+        // view raises no event.
+        rows.Reconcile(Rows("A", "B"));
+        host.Pump();
+        Assert.Equal(0, view.SelectedItem);
+        Assert.Equal(["C"], selected);
+
+        rows.Reconcile([]);
+        host.Pump();
+        Assert.Null(view.SelectedItem);
+        Assert.Equal("none", selected.Last());
+        Assert.Empty(host.Ended);
+    });
+
+    [Fact]
     public void A_rows_text_is_read_once_when_the_row_arrives_and_shown_printable() => UiThread.Run(() =>
     {
         using var host = new ManualHost();

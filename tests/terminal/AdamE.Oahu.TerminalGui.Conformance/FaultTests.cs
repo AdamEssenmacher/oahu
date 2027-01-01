@@ -58,6 +58,15 @@ public sealed class FaultTests
         AssertEnded(exitCode, error, "An Oahu fault ended the app: ProbeException.");
     }
 
+    [Fact]
+    public void A_slow_fault_handler_on_a_worker_finishes_before_the_process_ends()
+    {
+        // The UI thread stops at its next iteration and stays there. The handler does not wait for it.
+        var (exitCode, output, error) = RunProbe("a slow fault handler");
+        Assert.Equal(["REPORTING OahuFaultException", "REPORTED"], output);
+        AssertEnded(exitCode, error, "An Oahu fault ended the app: " + OffThread);
+    }
+
     // Starts the probe for the scenario, with no terminal, and waits for it to end.
     private static (int ExitCode, string[] Output, string Error) RunProbe(string scenario)
     {

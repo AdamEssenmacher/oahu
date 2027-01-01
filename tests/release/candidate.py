@@ -95,7 +95,7 @@ def verify(feed, expected):
 
 def create(feed, version, commit, tools):
     entries = files(feed, version, commit)
-    subprocess.run([sys.executable, ROOT / "tests/release/check_packages.py", feed], check=True)
+    subprocess.run([sys.executable, ROOT / "tests/release/check_packages.py", feed, "--release"], check=True)
     for platform in ("ios", "android"):
         name, = [n for n in IDS if n.lower().endswith("." + platform)]
         subprocess.run([sys.executable, ROOT / "tests" / platform / "package/check_package.py",
