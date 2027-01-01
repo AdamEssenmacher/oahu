@@ -268,10 +268,14 @@
         folder that does not exist, or that the shell cannot enter, compares by its path as written, and so does every
         folder on Windows, which has no such command and where no build links a runtime into a package. The folder is an
         environment variable, which the shell does not parse, as _OahuNativeArguments says.
+
+        The command prints the folder with a slash after it, as the package's folder has one: Exec leaves out the white
+        space at the end of a line it reads, and a folder's name may end in a space, so without the slash that folder
+        would be read as its neighbour without the space. PWD is the folder that pwd -P prints, as cd -P sets it.
     -->
     <Target Name="_OahuFrameworkFolders" DependsOnTargets="_OahuNativeFolders" Returns="@(_OahuNativeFolder)">
         <Exec Condition="'$(_OahuSwiftWrapper)' != '' and '$(OS)' != 'Windows_NT' and Exists('$(_OahuSwiftPackageFolder)')"
-              Command="cd -P &quot;$OAHU_PACKAGE&quot; 2&gt;/dev/null &amp;&amp; pwd -P"
+              Command="cd -P &quot;$OAHU_PACKAGE&quot; 2&gt;/dev/null &amp;&amp; printf '%s/\n' &quot;$PWD&quot;"
               EnvironmentVariables="OAHU_PACKAGE=$([MSBuild]::Escape('$(_OahuSwiftPackageFolder)'))"
               IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true" EchoOff="true"
               StdOutEncoding="utf-8" ConsoleToMSBuild="true" StandardOutputImportance="low">

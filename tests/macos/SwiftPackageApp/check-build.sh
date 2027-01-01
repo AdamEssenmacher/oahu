@@ -25,9 +25,14 @@ set -Eeuo pipefail
 #    package's framework and holds the new C#;
 # 3. a resource removed: neither architecture's app nor the merged one holds it;
 # and either way last builds the app as it is checked in, for the run.
-# After each build that succeeds, the app's three frameworks are checked: each is a versioned bundle with its links, and
-# holds the app's architectures alone, the package's resource bundle is in the app once, in its framework's
-# Versions/A/Resources, and codesign accepts the app and all it embeds.
+# After each build that succeeds, the app's three frameworks are checked: each is a versioned bundle with its links and
+# holds the app's architectures alone, the app links all three, and codesign accepts the app and all it embeds. After
+# the cold build, the build with only the C# changed, the last one and, for one architecture, the build with a changed
+# resource, the package's resource bundle is checked too: it is in the app once, in its framework's
+# Versions/A/Resources, with the compiled asset catalog, the localized string and the plain file. With universal, the
+# app is the merged one. After the same three builds the two apps it is merged from are checked as well, their
+# frameworks for one architecture each and their resource bundle, but not a signature, as the SDK signs only the merged
+# app.
 #
 # It is a copy of tests/ios/SwiftPackageApp/check-build.sh, whose build from the packed packages it does not have. The
 # universal steps are a run of their own, in a copy of their own: after a build for each identifier alone, the SDK
@@ -65,7 +70,11 @@ repository=$(cd "$here/../../.." && pwd)
 ios=$repository/tests/ios/SwiftPackageApp
 given=$(cd "$1" && pwd)
 mkdir -p "$2/logs"
-copy=$(cd "$2" && pwd)
+# The copy's physical path, with every link followed. The restore writes each of the checkout's projects as a path
+# relative to the app's folder as the build was given it, and the system reads that path's .. from the real folder.
+# Given through a link to a folder at another depth, as /tmp and mktemp's folder are on a Mac, the build does not
+# find the checkout's projects, MSB3202.
+copy=$(cd "$2" && pwd -P)
 runtime=$copy/runtime
 # The app and the iOS app's contracts are in the copy where they are in the checkout, so the app's reference to the
 # contracts is the same in both.
@@ -119,10 +128,24 @@ sync_sources() {
     sync_folder "$ios/Contracts" "$contracts"
 }
 
+# The app of a build that succeeded, until embedded has checked it. The next build fails while there is one, and so does
+# the end of the script, so that a check follows each build that succeeds, as the header says.
+unchecked=
+require_checked() {
+    [[ -z $unchecked ]] || fail "$unchecked was built, and what it embeds was not checked."
+}
+
 options=(-c Release "-p:OahuSwiftRuntimeFolder=$runtime" "-p:OahuRepository=$repository/" -v:n)
 [[ $identifier == universal ]] || options+=(-r "$identifier")
+# Builds the first app, or the one that -p:AppBundleDir names.
 build() {
-    (cd "$copy" && dotnet build "$app" "${options[@]}" "$@") > "$log" 2>&1
+    local argument
+    require_checked
+    (cd "$copy" && dotnet build "$app" "${options[@]}" "$@") > "$log" 2>&1 || return
+    unchecked=$bundle
+    for argument; do
+        [[ $argument != -p:AppBundleDir=* ]] || unchecked=${argument#-p:AppBundleDir=}
+    done
 }
 
 # Checks what the app at $1 embeds and links, each for the architectures $2, as lipo lists them, and no other.
@@ -157,6 +180,7 @@ embedded() {
     local holder=${1:-$bundle}
     frameworks "$holder" "$architectures"
     codesign --verify --deep --strict "$holder" >&2 || fail "codesign refuses $holder."
+    [[ $unchecked != "$holder" ]] || unchecked=
 }
 
 # Checks that the app at $2, or the app the script builds, holds the package's resource bundle once, in the resource
@@ -275,6 +299,7 @@ app_assemblies() {
 
 if [[ $identifier == universal ]]; then
     check_universal
+    require_checked
     echo "check-build.sh: every step passed. The app is $bundle."
     exit
 fi
@@ -377,11 +402,12 @@ log=$copy/logs/resource-removed-other.log
 other=$copy/other/SwiftPackageApp.app
 build "-p:AppBundleDir=$other" || fail 'The build to another app after a resource was removed failed.'
 skipped _OahuArchiveSwiftPackage || fail 'The build after the failed one archived the Swift package again.'
+embedded "$other"
 log=$copy/logs/resource-removed.log
 build || fail 'The build after a resource was removed failed.'
 skipped _OahuArchiveSwiftPackage || fail 'The build after the one to another app archived the Swift package again.'
+embedded
 for holder in "$other" "$bundle"; do
-    embedded "$holder"
     note_removed "$holder"
 done
 sync_sources
@@ -424,6 +450,7 @@ sync_sources
 step '7. A generation error' generation
 log=$copy/logs/generation-before.log
 build || fail 'The build after undoing the rename failed.'
+embedded
 log=$copy/logs/generation.log
 built=$(stat -f %m "$framework/Info.plist")
 rm -f "$work/xcodebuild.log"
@@ -454,4 +481,5 @@ build || fail 'The last build failed.'
 [[ $(sdk_version) != 14.9 ]] || fail "The app's OahuRuntime is still the one step 5 changed."
 embedded
 resources "$note_text"
+require_checked
 echo "check-build.sh: every step passed. The app is $bundle."
