@@ -228,16 +228,16 @@
 
         It asks the project's build for each framework in TargetFrameworks, as an MSBuild task call on the project itself,
         for the folders that build generates into. The call reuses a build of that framework that ran, or evaluates it and
-        runs _OahuNativeFolders alone, which builds nothing. Folders compare as full paths in lower case: a case-insensitive
-        file system, as macOS's and Windows' are by default, has one folder for two spellings that differ in case.
+        runs _OahuFrameworkFolders alone, which builds nothing. Folders compare as full paths in lower case: a
+        case-insensitive file system, as macOS's and Windows' are by default, has one folder for two spellings that differ
+        in case. A Swift package's folder compares as the one its path leads to, every symbolic link on it followed.
     -->
 
     <!--
         The folders this build generates into, with its framework: each language's Folder and its PreviewsFolder, each a
         full path in lower case, and the folder relative to the project's folder with forward slashes, as an error names
-        it. The folder of the Swift package's links to the runtime is one more, last, so that a generated folder two
-        builds share is the error they give; its Package is the package's folder. Another framework's build runs it in this
-        framework's evaluation, so it and what it depends on report nothing and build nothing: a target that adds an
+        it. Another framework's build runs it in this framework's evaluation, as a dependency of _OahuFrameworkFolders, so
+        it and what it depends on report nothing and build nothing: a target that adds an
         OahuNativeLanguage item inside a target, as _OahuSwiftLanguage and _OahuKotlinLanguage do, must be among its
         dependencies, or the check does not see that language, and its checks stay in the build's own path, as
         _OahuAddSwiftLanguage's and _OahuAddKotlinLanguage's do.
@@ -254,14 +254,41 @@
                                Folder="$([System.IO.Path]::TrimEndingDirectorySeparator($([MSBuild]::MakeRelative('$(MSBuildProjectDirectory)', $([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '%(OahuNativeLanguage.PreviewsFolder)'))))).Replace('\', '/'))"
                                Language="%(OahuNativeLanguage.Identity) previews"
                                TargetFramework="$(TargetFramework)" />
-            <_OahuNativeFolder Include="$(_OahuSwiftWrapper.ToLowerInvariant())"
+        </ItemGroup>
+    </Target>
+
+    <!--
+        Those folders, and one more, last, so that a generated folder two builds share is the error they give: the folder
+        of the Swift package's links to the runtime, whose Package is the package's folder. The check alone asks for it,
+        so only a project with several target frameworks runs the command.
+
+        The command gives the package's folder with every symbolic link on its path followed, wherever on the path it is
+        and whatever it leads through, so that two paths to one package are one folder. MSBuild's property functions have
+        none that does: GetFullPath follows no link, and ResolveLinkTarget only one that is the path's last part. A
+        folder that does not exist, or that the shell cannot enter, compares by its path as written, and so does every
+        folder on Windows, which has no such command and where no build links a runtime into a package. The folder is an
+        environment variable, which the shell does not parse, as _OahuNativeArguments says.
+    -->
+    <Target Name="_OahuFrameworkFolders" DependsOnTargets="_OahuNativeFolders" Returns="@(_OahuNativeFolder)">
+        <Exec Condition="'$(_OahuSwiftWrapper)' != '' and '$(OS)' != 'Windows_NT' and Exists('$(_OahuSwiftPackageFolder)')"
+              Command="cd -P &quot;$OAHU_PACKAGE&quot; 2&gt;/dev/null &amp;&amp; pwd -P"
+              EnvironmentVariables="OAHU_PACKAGE=$([MSBuild]::Escape('$(_OahuSwiftPackageFolder)'))"
+              IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true" EchoOff="true"
+              StdOutEncoding="utf-8" ConsoleToMSBuild="true" StandardOutputImportance="low">
+            <Output TaskParameter="ConsoleOutput" PropertyName="_OahuSwiftPackageTarget" />
+        </Exec>
+        <PropertyGroup Condition="'$(_OahuSwiftWrapper)' != ''">
+            <_OahuSwiftPackageTarget Condition="'$(_OahuSwiftPackageTarget)' == ''">$(_OahuSwiftPackageFolder)</_OahuSwiftPackageTarget>
+        </PropertyGroup>
+        <ItemGroup>
+            <_OahuNativeFolder Include="$([MSBuild]::NormalizeDirectory('$(_OahuSwiftPackageTarget)', '.oahu', 'OahuRuntime').ToLowerInvariant())"
                                Condition="'$(_OahuSwiftWrapper)' != ''"
                                Package="$([System.IO.Path]::TrimEndingDirectorySeparator($([MSBuild]::MakeRelative('$(MSBuildProjectDirectory)', '$(_OahuSwiftPackageFolder)'))).Replace('\', '/'))"
                                TargetFramework="$(TargetFramework)" />
         </ItemGroup>
     </Target>
 
-    <Target Name="_OahuCheckFrameworkFolders" DependsOnTargets="_OahuNativeFolders"
+    <Target Name="_OahuCheckFrameworkFolders" DependsOnTargets="_OahuFrameworkFolders"
             Condition="'$(TargetFramework)' != '' and '$(TargetFrameworks)' != ''">
         <ItemGroup>
             <_OahuFramework Include="$(TargetFrameworks)" />
@@ -272,10 +299,10 @@
         <!-- In TargetFrameworks' order, this framework's own among them, so each build's error lists them alike. -->
         <!--
             A framework whose build does not import these targets, as NuGet imports them where the package is
-            referenced alone, has no _OahuNativeFolders, and gives no folder.
+            referenced alone, has no _OahuFrameworkFolders, and gives no folder.
         -->
         <MSBuild Condition="'@(_OahuNativeFolder)' != '' and $(_OahuFrameworkCount) &gt; 1"
-                 Projects="$(MSBuildProjectFullPath)" Targets="_OahuNativeFolders" SkipNonexistentTargets="true"
+                 Projects="$(MSBuildProjectFullPath)" Targets="_OahuFrameworkFolders" SkipNonexistentTargets="true"
                  Properties="TargetFramework=%(_OahuFramework.Identity)">
             <Output TaskParameter="TargetOutputs" ItemName="_OahuFrameworkFolder" />
         </MSBuild>
@@ -288,11 +315,18 @@
             <_OahuFolderClash Include="@(_OahuFrameworkFolder)" />
             <_OahuFolderClash Remove="@(_OahuUnsharedFolder)" />
         </ItemGroup>
+        <!-- Each error is one for a folder: its condition reads Package over the folder's items, and not one value at a time. -->
+        <PropertyGroup>
+            <_OahuSharedPackageAdvice>which can run at the same time, and each links its own Oahu runtime into the package. Give each framework a Swift package in a folder of its own, with each OahuSwiftPackage conditioned on its framework, as with Condition=&quot;'%24(TargetFramework)' == 'net11.0-ios'&quot;.</_OahuSharedPackageAdvice>
+        </PropertyGroup>
         <Error Code="OAHU225" Condition="'%(_OahuFolderClash.Identity)' != '' and '%(_OahuFolderClash.Package)' == ''"
                Text="$(MSBuildProjectName) generates @(_OahuFolderClash->'%(Language)'->Distinct(), ' and ') into @(_OahuFolderClash->'%(Folder)'->Distinct(), ' and ') in its builds for @(_OahuFolderClash->'%(TargetFramework)'->Distinct(), ' and '), which can run at the same time. Condition the item on the one framework whose build generates it, as with Condition=&quot;'%24(TargetFramework)' == 'net11.0-ios'&quot;."
                File="$(MSBuildProjectFullPath)" />
-        <Error Code="OAHU225" Condition="'%(_OahuFolderClash.Identity)' != '' and '%(_OahuFolderClash.Package)' != ''"
-               Text="$(MSBuildProjectName) builds the Swift package @(_OahuFolderClash->'%(Package)'->Distinct(), ' and ') in its builds for @(_OahuFolderClash->'%(TargetFramework)'->Distinct(), ' and '), which can run at the same time, and each links its own Oahu runtime into the package. Give each framework a Swift package in a folder of its own, with each OahuSwiftPackage conditioned on its framework, as with Condition=&quot;'%24(TargetFramework)' == 'net11.0-ios'&quot;."
+        <Error Code="OAHU225" Condition="'%(_OahuFolderClash.Identity)' != '' and '@(_OahuFolderClash->'%(Package)'->Distinct()->Count())' == '1' and '@(_OahuFolderClash->'%(Package)'->Distinct())' != ''"
+               Text="$(MSBuildProjectName) builds the Swift package @(_OahuFolderClash->'%(Package)'->Distinct(), ' and ') in its builds for @(_OahuFolderClash->'%(TargetFramework)'->Distinct(), ' and '), $(_OahuSharedPackageAdvice)"
+               File="$(MSBuildProjectFullPath)" />
+        <Error Code="OAHU225" Condition="'%(_OahuFolderClash.Identity)' != '' and '@(_OahuFolderClash->'%(Package)'->Distinct()->Count())' &gt; '1'"
+               Text="$(MSBuildProjectName) builds the Swift packages @(_OahuFolderClash->'%(Package)'->Distinct(), ' and '), one folder through a symbolic link, in its builds for @(_OahuFolderClash->'%(TargetFramework)'->Distinct(), ' and '), $(_OahuSharedPackageAdvice)"
                File="$(MSBuildProjectFullPath)" />
     </Target>
 
