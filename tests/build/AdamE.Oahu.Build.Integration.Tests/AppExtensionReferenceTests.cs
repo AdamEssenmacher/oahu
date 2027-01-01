@@ -69,6 +69,22 @@ public sealed class AppExtensionReferenceTests : IDisposable
     [InlineData("native; all")]
     public void A_reference_that_excludes_both_is_no_error(string excludes) => Check(excludes).Succeeded();
 
+    // The SDK's name for the platform is macOS for net11.0-macos. Oahu supports no app extension on macOS, but the
+    // extension's contracts reach the app there as in an iOS app.
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("compile", true)]
+    [InlineData("compile;runtime", false)]
+    public void A_macOS_app_is_checked_as_an_iOS_app_is(string excludes, bool refused)
+    {
+        var run = Check(excludes, "-p:TargetPlatformIdentifier=macOS");
+
+        if (refused)
+            Refused(run);
+        else
+            run.Succeeded();
+    }
+
     // NuGet leaves a reference with ReferenceOutputAssembly false out of the app's restore, so nothing leaks from it. It
     // is checked as any other all the same, so that there is one rule and one line to write, as the documentation says.
     [Theory]
@@ -93,7 +109,7 @@ public sealed class AppExtensionReferenceTests : IDisposable
     [InlineData("-p:TargetPlatformIdentifier=")]
     [InlineData("-p:IsAppExtension=true")]
     [InlineData("-p:DesignTimeBuild=true")]
-    public void Only_an_iOS_app_that_builds_a_Swift_package_and_embeds_an_extension_is_checked(string property) =>
+    public void Only_an_iOS_or_macOS_app_that_builds_a_Swift_package_and_embeds_an_extension_is_checked(string property) =>
         Check("", property).Succeeded();
 
     [Fact]

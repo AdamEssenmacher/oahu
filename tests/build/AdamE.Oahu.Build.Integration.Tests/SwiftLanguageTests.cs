@@ -3,8 +3,8 @@ using Xunit;
 namespace AdamE.Oahu.Build.Integration.Tests;
 
 /// <summary>
-/// The Swift language an iOS build adds for the app's Swift package, read without building: a build for iOS needs its
-/// workload, so the target that adds it runs alone, with the platform given.
+/// The Swift language an iOS or macOS build adds for the app's Swift package, read without building: a build for either
+/// needs its workload, so the target that adds it runs alone, with the platform given.
 /// </summary>
 public sealed class SwiftLanguageTests : IDisposable
 {
@@ -31,12 +31,15 @@ public sealed class SwiftLanguageTests : IDisposable
         ];
     }
 
-    [Fact]
-    public void An_iOS_build_generates_Swift_into_the_package_in_a_module_of_the_package_folders_name()
+    // The .NET SDK's name for the platform is macOS for net11.0-macos; the targets' conditions ignore letter case.
+    [Theory]
+    [InlineData("ios")]
+    [InlineData("macOS")]
+    public void An_iOS_or_macOS_build_generates_Swift_into_the_package_in_a_module_of_the_package_folders_name(string platform)
     {
         var package = Path.Combine(_app.Root, "App", "Screens") + Path.DirectorySeparatorChar;
 
-        Assert.Equal([$"swift {package}Sources/Screens/Generated Screens"], Languages("-p:TargetPlatformIdentifier=ios"));
+        Assert.Equal([$"swift {package}Sources/Screens/Generated Screens"], Languages($"-p:TargetPlatformIdentifier={platform}"));
     }
 
     [Fact]
@@ -51,7 +54,9 @@ public sealed class SwiftLanguageTests : IDisposable
     [InlineData("-p:TargetPlatformIdentifier=android")]
     [InlineData("-p:TargetPlatformIdentifier=ios", "-p:OahuSwift=false")]
     [InlineData("-p:TargetPlatformIdentifier=ios", "-p:NoPackage=true")]
-    public void Swift_is_added_only_for_iOS_with_a_package_and_not_turned_off(params string[] properties) =>
+    [InlineData("-p:TargetPlatformIdentifier=macOS", "-p:OahuSwift=false")]
+    [InlineData("-p:TargetPlatformIdentifier=macOS", "-p:NoPackage=true")]
+    public void Swift_is_added_only_for_iOS_or_macOS_with_a_package_and_not_turned_off(params string[] properties) =>
         Assert.Empty(Languages(properties));
 
     [Theory]
@@ -66,12 +71,14 @@ public sealed class SwiftLanguageTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(_app.Root, "App", "Screens", "Sources")));
     }
 
-    [Fact]
-    public void A_package_folder_without_a_manifest_is_an_error()
+    [Theory]
+    [InlineData("ios")]
+    [InlineData("macOS")]
+    public void A_package_folder_without_a_manifest_is_an_error(string platform)
     {
         File.Delete(Path.Combine(_app.Root, "App", "Screens", "Package.swift"));
 
-        var run = _app.MSBuild("-t:_OahuAddSwiftLanguage", "-p:TargetPlatformIdentifier=ios");
+        var run = _app.MSBuild("-t:_OahuAddSwiftLanguage", $"-p:TargetPlatformIdentifier={platform}");
 
         Assert.NotEqual(0, run.ExitCode);
         Assert.Contains("error OAHU216: The OahuSwiftPackage Screens is not a Swift package", run.Output, StringComparison.Ordinal);

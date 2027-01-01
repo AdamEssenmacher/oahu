@@ -227,6 +227,206 @@ public sealed class MultiTargetingBuildTests
         Assert.Equal([$"swift {folder}Swift{Path.DirectorySeparatorChar}Sources/Swift/Generated"], Languages(Earlier));
     }
 
+    // One Swift package in the builds of an iOS and a macOS framework: both generate into it, so each refuses, until the
+    // item is conditioned on one of them, as the message says. The two frameworks stand in for them, as above.
+    [Fact]
+    public void One_Swift_package_of_an_iOS_and_a_macOS_build_is_refused_until_one_has_it()
+    {
+        using var app = new AppBuild(targetFrameworks: Both, appItems: $"""
+            <OahuSwiftPackage Include="Screens" Condition="'$(OnlyOne)' != 'true' or '$(TargetFramework)' == '{Earlier}'" />
+            """);
+        File.WriteAllText(Path.Combine(app.Root, "App", "Directory.Build.targets"), $"""
+            <Project>
+              <PropertyGroup Condition="'$(TargetFramework)' == '{AppBuild.Framework}'"><TargetPlatformIdentifier>macOS</TargetPlatformIdentifier></PropertyGroup>
+              <PropertyGroup Condition="'$(TargetFramework)' == '{Earlier}'"><TargetPlatformIdentifier>ios</TargetPlatformIdentifier></PropertyGroup>
+            </Project>
+            """);
+
+        foreach (var framework in new[] { AppBuild.Framework, Earlier })
+        {
+            BuildRun Check(params string[] properties) =>
+                app.MSBuild(["-t:_OahuCheckFrameworkFolders", $"-p:TargetFramework={framework}", "-clp:NoSummary", .. properties]);
+
+            var run = Check();
+            Assert.NotEqual(0, run.ExitCode);
+            Assert.Equal(1, Errors(run));
+            Assert.Contains(
+                $"error OAHU225: App generates swift into Screens/Sources/Screens/Generated in its builds for {AppBuild.Framework} and {Earlier},",
+                run.Output, StringComparison.Ordinal);
+            Check("-p:OnlyOne=true").Succeeded();
+        }
+    }
+
+    // The same package with a module for each framework, so that the generated folders differ: each build still links its
+    // own platform's runtime into the package, so each refuses, until each framework has a package of its own, as the
+    // message says. One of them writes the folder in another letter case, which is one folder all the same, named once.
+    [Fact]
+    public void One_Swift_package_is_refused_also_when_each_framework_has_a_module_of_its_own_in_it()
+    {
+        using var app = new AppBuild(targetFrameworks: Both, appItems: $"""
+            <OahuSwiftPackage Include="Screens" Condition="'$(TargetFramework)' == '{AppBuild.Framework}'" />
+            <OahuSwiftPackage Include="./screens/" Condition="'$(TargetFramework)' == '{Earlier}' and '$(OwnPackage)' != 'true'" />
+            <OahuSwiftPackage Include="Phone" Condition="'$(TargetFramework)' == '{Earlier}' and '$(OwnPackage)' == 'true'" />
+            """);
+        File.WriteAllText(Path.Combine(app.Root, "App", "Directory.Build.targets"), $"""
+            <Project>
+              <PropertyGroup Condition="'$(TargetFramework)' == '{AppBuild.Framework}'">
+                <TargetPlatformIdentifier>macOS</TargetPlatformIdentifier>
+                <OahuSwiftModule>MacScreens</OahuSwiftModule>
+              </PropertyGroup>
+              <PropertyGroup Condition="'$(TargetFramework)' == '{Earlier}'">
+                <TargetPlatformIdentifier>ios</TargetPlatformIdentifier>
+                <OahuSwiftModule>PhoneScreens</OahuSwiftModule>
+              </PropertyGroup>
+            </Project>
+            """);
+
+        foreach (var framework in new[] { AppBuild.Framework, Earlier })
+        {
+            BuildRun Check(params string[] properties) =>
+                app.MSBuild(["-t:_OahuCheckFrameworkFolders", $"-p:TargetFramework={framework}", "-clp:NoSummary", .. properties]);
+
+            var run = Check();
+            Assert.NotEqual(0, run.ExitCode);
+            Assert.Equal(1, Errors(run));
+            Assert.Contains(
+                $"error OAHU225: App builds the Swift package Screens in its builds for {AppBuild.Framework} and {Earlier}, which can run at the same time, and each links its own Oahu runtime into the package. Give each framework a Swift package in a folder of its own, with each OahuSwiftPackage conditioned on its framework, as with Condition=\"'$(TargetFramework)' == 'net11.0-ios'\".",
+                run.Output, StringComparison.Ordinal);
+            Check("-p:OwnPackage=true").Succeeded();
+        }
+    }
+
+    // The same package once more, with the iOS build's path to it through a symbolic link: the package's own folder, a
+    // folder above it, or a link to a path that has a link on it itself. It is one folder all the same, so each build
+    // refuses, and says that the two paths are one; a link to another package, or to nothing yet, is a folder of its own.
+    [Theory]
+    [InlineData("Alias")]
+    [InlineData("Link/Screens")]
+    [InlineData("Chain")]
+    public void One_Swift_package_is_refused_also_through_a_symbolic_link(string linked)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "The check follows links on macOS and Linux.");
+        using var app = new AppBuild(targetFrameworks: Both, appItems: $"""
+            <OahuSwiftPackage Include="Swift/Screens" Condition="'$(TargetFramework)' == '{AppBuild.Framework}'" />
+            <OahuSwiftPackage Include="$(PhonePackage)" Condition="'$(TargetFramework)' == '{Earlier}'" />
+            """);
+        var folder = Path.Combine(app.Root, "App");
+        foreach (var package in new[] { "Screens", "Phone" })
+        {
+            Directory.CreateDirectory(Path.Combine(folder, "Swift", package));
+            File.WriteAllText(Path.Combine(folder, "Swift", package, "Package.swift"), "// swift-tools-version: 5.9\n");
+        }
+        Directory.CreateSymbolicLink(Path.Combine(folder, "Alias"), "Swift/Screens");
+        Directory.CreateSymbolicLink(Path.Combine(folder, "Link"), "Swift");
+        Directory.CreateSymbolicLink(Path.Combine(folder, "Chain"), "Link/Screens");
+        Directory.CreateSymbolicLink(Path.Combine(folder, "Other"), "Swift/Phone");
+        Directory.CreateSymbolicLink(Path.Combine(folder, "Dangling"), "Swift/Missing");
+        File.WriteAllText(Path.Combine(folder, "Directory.Build.targets"), $"""
+            <Project>
+              <PropertyGroup Condition="'$(TargetFramework)' == '{AppBuild.Framework}'">
+                <TargetPlatformIdentifier>macOS</TargetPlatformIdentifier>
+                <OahuSwiftModule>MacScreens</OahuSwiftModule>
+              </PropertyGroup>
+              <PropertyGroup Condition="'$(TargetFramework)' == '{Earlier}'">
+                <TargetPlatformIdentifier>ios</TargetPlatformIdentifier>
+                <OahuSwiftModule>PhoneScreens</OahuSwiftModule>
+              </PropertyGroup>
+            </Project>
+            """);
+
+        foreach (var framework in new[] { AppBuild.Framework, Earlier })
+        {
+            BuildRun Check(string package) => app.MSBuild(
+                "-t:_OahuCheckFrameworkFolders", $"-p:TargetFramework={framework}", "-clp:NoSummary", $"-p:PhonePackage={package}");
+
+            var run = Check(linked);
+            Assert.NotEqual(0, run.ExitCode);
+            Assert.Equal(1, Errors(run));
+            Assert.Contains(
+                $"error OAHU225: App builds the Swift packages Swift/Screens and {linked}, one folder through a symbolic link, in its builds for {AppBuild.Framework} and {Earlier}, which can run at the same time,",
+                run.Output, StringComparison.Ordinal);
+            Check("Other").Succeeded();
+            Check("Dangling").Succeeded();
+        }
+    }
+
+    // Two packages whose folders' names differ only in a space at the end, however the second is written: two folders
+    // with no link between them, so each build passes. The build reads the folder a path leads to as a line the shell
+    // prints, and leaves out the white space at a line's end. The folder with the space is still one folder through a link.
+    [Theory]
+    [InlineData("Swift/Screens%20")]
+    [InlineData("Swift/Screens /")]
+    [InlineData("Swift/Screens%20/")]
+    public void Swift_packages_whose_folders_differ_in_a_space_at_the_end_are_two_packages(string spaced)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "No folder's name ends in a space on Windows, and the check follows links on macOS and Linux.");
+        using var app = new AppBuild(targetFrameworks: Both, appItems: $"""
+            <OahuSwiftPackage Include="$(MacPackage)" Condition="'$(TargetFramework)' == '{AppBuild.Framework}'" />
+            <OahuSwiftPackage Include="$(PhonePackage)" Condition="'$(TargetFramework)' == '{Earlier}'" />
+            """);
+        var folder = Path.Combine(app.Root, "App");
+        Directory.CreateDirectory(Path.Combine(folder, "Swift", "Screens"));
+        Directory.CreateDirectory(Path.Combine(folder, "Swift", "Screens "));
+        Directory.CreateSymbolicLink(Path.Combine(folder, "Alias"), "Swift/Screens ");
+        File.WriteAllText(Path.Combine(folder, "Directory.Build.targets"), $"""
+            <Project>
+              <PropertyGroup Condition="'$(TargetFramework)' == '{AppBuild.Framework}'">
+                <TargetPlatformIdentifier>macOS</TargetPlatformIdentifier>
+                <OahuSwiftModule>MacScreens</OahuSwiftModule>
+              </PropertyGroup>
+              <PropertyGroup Condition="'$(TargetFramework)' == '{Earlier}'">
+                <TargetPlatformIdentifier>ios</TargetPlatformIdentifier>
+                <OahuSwiftModule>PhoneScreens</OahuSwiftModule>
+              </PropertyGroup>
+            </Project>
+            """);
+
+        foreach (var framework in new[] { AppBuild.Framework, Earlier })
+        {
+            BuildRun Check(string macPackage) => app.MSBuild(
+                "-t:_OahuCheckFrameworkFolders", $"-p:TargetFramework={framework}", "-clp:NoSummary", $"-p:MacPackage={macPackage}",
+                $"-p:PhonePackage={spaced}");
+
+            Check("Swift/Screens").Succeeded();
+            var run = Check("Alias");
+            Assert.NotEqual(0, run.ExitCode);
+            Assert.Equal(1, Errors(run));
+            Assert.Contains(
+                $"error OAHU225: App builds the Swift packages Alias and Swift/Screens , one folder through a symbolic link, in its builds for {AppBuild.Framework} and {Earlier}, which can run at the same time,",
+                run.Output, StringComparison.Ordinal);
+        }
+    }
+
+    // Two packages, each in two frameworks' builds and through a link in one of them: an error names the paths and the
+    // frameworks of one package, and not the other's.
+    [Fact]
+    public void Each_shared_Swift_package_is_an_error_of_its_own()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "The check follows links on macOS and Linux.");
+        string[] frameworks = [.. Enumerable.Range(0, 4).Select(back => $"net{Environment.Version.Major - back}.0")];
+        string[] packages = ["Screens", "Alias", "Phone", "Other"];
+        using var app = new AppBuild(targetFrameworks: string.Join(';', frameworks), appItems: string.Concat(
+            frameworks.Zip(packages, (framework, package) =>
+                $"""<OahuSwiftPackage Include="{package}" Condition="'$(TargetFramework)' == '{framework}'" />""")));
+        var folder = Path.Combine(app.Root, "App");
+        Directory.CreateDirectory(Path.Combine(folder, "Screens"));
+        Directory.CreateDirectory(Path.Combine(folder, "Phone"));
+        Directory.CreateSymbolicLink(Path.Combine(folder, "Alias"), "Screens");
+        Directory.CreateSymbolicLink(Path.Combine(folder, "Other"), "Phone");
+        File.WriteAllText(Path.Combine(folder, "Directory.Build.targets"), """
+            <Project>
+              <PropertyGroup><TargetPlatformIdentifier>ios</TargetPlatformIdentifier></PropertyGroup>
+            </Project>
+            """);
+
+        var run = app.MSBuild("-t:_OahuCheckFrameworkFolders", $"-p:TargetFramework={frameworks[0]}", "-clp:NoSummary");
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Contains(
+            $"error OAHU225: App builds the Swift packages Screens and Alias, one folder through a symbolic link, in its builds for {frameworks[0]} and {frameworks[1]}, which",
+            run.Output, StringComparison.Ordinal);
+    }
+
     // As NuGet imports the targets where the package is referenced alone: the other framework's build has no folders to
     // give, and is not asked for them.
     [Fact]

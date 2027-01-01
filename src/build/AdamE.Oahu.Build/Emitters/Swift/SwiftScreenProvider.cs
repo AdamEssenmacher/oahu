@@ -5,7 +5,7 @@ using AdamE.Oahu.Analyzers.Model;
 namespace AdamE.Oahu.Build.Emitters.Swift;
 
 /// <summary>
-/// The source file of one contract's screen provider, <c>&lt;N&gt;ScreenProvider.swift</c>: the class the iOS host finds
+/// The source file of one contract's screen provider, <c>&lt;N&gt;ScreenProvider.swift</c>: the class the Apple host finds
 /// by its Objective-C name, <c>OAHU&lt;N&gt;ScreenProvider</c>, and asks for the contract's screen. It makes the model on
 /// the host's port and returns the SwiftUI library's handle over the screen the app writes, <c>&lt;N&gt;Screen</c>, a
 /// SwiftUI view with <c>init(model: &lt;N&gt;)</c>, where <c>&lt;N&gt;</c> is the contract's native name.
