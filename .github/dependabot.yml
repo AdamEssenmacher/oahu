@@ -18,6 +18,20 @@ updates:
           - minor
           - patch
 
+  - package-ecosystem: npm
+    # The development tools of the TypeScript runtime, which has no runtime dependency.
+    directory: /src/web/runtime
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      npm:
+        applies-to: version-updates
+        update-types:
+          - minor
+          - patch
+
   - package-ecosystem: nuget
     # Raise Microsoft.CodeAnalysis.CSharp by hand. The analyzer is built against a Roslyn no newer than
     # the one in Visual Studio at the minimum SDK's MinimumMSBuildVersion, so every Visual Studio that

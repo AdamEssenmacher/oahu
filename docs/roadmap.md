@@ -92,6 +92,18 @@ The Kotlin runtime, the Kotlin emitter and the Android host build on the shared 
 - [x] **Awaiting a method in Kotlin.** A `suspend` form `awaitX` of each `Task` method beside the form that returns at once; cancelling its coroutine cancels the token of a method that takes one, and does not end the wait. [Awaiting a call](contracts.md#awaiting-a-call) describes it.
 - [x] **18. Android release gate.** The consumer and release checks of milestones 12A and 13 for Android, and the first preview package of `AdamE.Oahu.Android`.
 
+## Web with React
+
+A web app whose .NET code runs as WebAssembly in the browser and whose screens are written in JavaScript. The .NET app owns the C# view models. Oahu generates TypeScript models, and you write the screens, with React or without. The host calls JavaScript directly from .NET and JavaScript calls it back, with no Blazor component between them.
+
+The `react` branch follows `main`. Until it merges, a check in this section means the work has landed on `react`. Milestones 19–54 cover macOS, Blazor, Windows, KDE and GNOME on their own branches.
+
+- [x] **55. TypeScript runtime.** The npm package [`@oahu/runtime`](../src/web/runtime): the reader and writer for every value kind, the port and the sink, the connection with awaited calls, the state, editable, events and keyed-list stores, and a preview port, as [the architecture](architecture.md#the-typescript-runtime) describes. It passes every [wire vector](../tests/conformance/wire-format/README.md) and plays every [recorded session](../tests/conformance/sessions/README.md) under Node, with no browser.
+- [ ] **56. TypeScript emitter.** The generated TypeScript model, codecs, screen provider and preview for each contract, checked against the emitter conformance contracts and the recorded sessions.
+- [ ] **57. WebAssembly host.** The binding of the fixed interface between .NET running as WebAssembly and the runtime, the loop on the browser's one thread, screen lookup with the contract check, and showing a container or a mount.
+- [ ] **58. React bindings.** Hooks over the stores and a component that shows a mount, tested with the preview port.
+- [ ] **59. Counter and reference planner.** The shared C# counter, then the reference planner, with React screens, run in a headless browser in CI.
+
 ## Building and diagnosing an app's screens
 
 These need no new platform. Each starts in C# and covers iOS and Android together.
