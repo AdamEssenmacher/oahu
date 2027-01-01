@@ -377,20 +377,6 @@ public sealed class InitTests
     }
 
     [Fact]
-    public void A_declared_Swift_package_without_a_manifest_is_refused()
-    {
-        using var app = new Workspace();
-        app.Ios(items: """<ItemGroup><OahuSwiftPackage Include="Native/Views" /></ItemGroup>""");
-        var before = app.Snapshot();
-
-        var run = app.Tool(1, Ios(app));
-
-        Assert.Equal([Conflict], run.Codes);
-        Assert.Contains("has no Package.swift", run.Message);
-        Assert.Equal(before, app.Snapshot());
-    }
-
-    [Fact]
     public void A_file_of_the_apps_own_where_a_starter_file_goes_is_not_written_over()
     {
         using var app = new Workspace();
@@ -593,40 +579,6 @@ public sealed class InitTests
 
         Assert.Equal([Conflict], renamed.Codes);
         Assert.Contains("org.mine", renamed.Message);
-    }
-
-    [Fact]
-    public void A_declared_Gradle_module_with_no_Kotlin_package_is_refused()
-    {
-        using var app = new Workspace();
-        app.Android(items: """<ItemGroup><OahuGradleModule Include="Native/Screens" /></ItemGroup>""");
-        app.Write("Shop.Android/Native/settings.gradle.kts", "include(\":Screens\")\n");
-        app.Write("Shop.Android/Native/Screens/build.gradle.kts", "// the app's own\n");
-        var before = app.Snapshot();
-
-        foreach (var run in new[] { app.Tool(1, Android(app)), app.Tool(1, Android(app, "--kotlin-package", "org.mine")) })
-        {
-            Assert.Equal([Conflict], run.Codes);
-            Assert.Contains("with no Kotlin package", run.Message);
-            Assert.Contains("Package=\"<kotlin.package>\"", run.Message);
-        }
-
-        Assert.Equal(before, app.Snapshot());
-    }
-
-    [Fact]
-    public void A_declared_Gradle_module_in_no_Gradle_build_is_refused()
-    {
-        using var app = new Workspace();
-        app.Android(items: """<ItemGroup><OahuGradleModule Include="Native/Screens" Package="org.mine" /></ItemGroup>""");
-        app.Write("Shop.Android/Native/Screens/build.gradle.kts", "// the app's own\n");
-        var before = app.Snapshot();
-
-        var run = app.Tool(1, Android(app));
-
-        Assert.Equal([Conflict], run.Codes);
-        Assert.Contains("settings.gradle", run.Message);
-        Assert.Equal(before, app.Snapshot());
     }
 
     [Fact]

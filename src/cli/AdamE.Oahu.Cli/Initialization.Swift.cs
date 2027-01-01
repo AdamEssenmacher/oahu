@@ -45,12 +45,9 @@ internal sealed partial class Initialization
     // any, and the folders git should leave out.
     private void SwiftPackage()
     {
-        if (_host.Modules is [var declared])
-        {
-            if (!File.Exists(Path.Combine(declared.Path, "Package.swift")))
-                throw Conflict($"The app declares the Swift package {declared.Path}, and that folder has no Package.swift.");
+        // A package the app declares is the app's own, and init checks nothing about it: the build does.
+        if (_host.Modules.Length > 0)
             return;
-        }
 
         Seed("Screens/Package.swift", SwiftManifest, SwiftDeclaration);
         Seed("Screens/Sources/Screens/Screens.swift", "import SwiftUI\n\n// For each contract, add a SwiftUI view named after its model, such as CounterViewModelScreen.", SwiftDeclaration);

@@ -146,7 +146,6 @@ public sealed class InitReportTests
 
     [Theory]
     [InlineData("<OahuSwift>false</OahuSwift>", "", "The app turns native code generation off with OahuSwift.")]
-    [InlineData("", """<ItemGroup><OahuSwiftPackage Include="One" /><OahuSwiftPackage Include="Two" /></ItemGroup>""", "The app declares 2 native modules")]
     public void A_setting_of_the_apps_that_is_in_the_way_is_a_conflict(string properties, string items, string message)
     {
         using var app = new Workspace();
@@ -304,20 +303,47 @@ public sealed class InitReportTests
         Assert.Single(File.ReadAllText(project).Split("AdamE.Oahu.Build")[1..]);
     }
 
-    [Fact]
-    public void A_declared_Gradle_module_with_no_build_script_is_refused()
+    [Theory]
+    [InlineData("ios", """<OahuSwiftPackage Include="Native/Views" />""")]
+    [InlineData("ios", """<OahuSwiftPackage Include="One" /><OahuSwiftPackage Include="Two" />""")]
+    [InlineData("android", """<OahuGradleModule Include="Native/Screens" Package="org.mine" />""")]
+    [InlineData("android", """<OahuGradleModule Include="Native/Screens" />""")]
+    public void A_declared_native_module_is_the_apps_own_and_nothing_about_it_is_checked(string platform, string declaration)
     {
         using var app = new Workspace();
-        app.Android(items: """<ItemGroup><OahuGradleModule Include="Native/Screens" Package="org.mine" /></ItemGroup>""");
-        app.Write("Shop.Android/Native/settings.gradle.kts", "include(\":Screens\")\n");
-        app.Write("Shop.Android/Native/Screens/Screens.kt", "package org.mine\n");
-        var before = app.Snapshot();
+        var ios = platform == "ios";
+        var project = ios ? app.Ios(items: $"<ItemGroup>{declaration}</ItemGroup>") : app.Android(items: $"<ItemGroup>{declaration}</ItemGroup>");
 
-        var run = app.Tool(1, app.InitAndroid());
+        // Nothing of the module is on disk. The build says what is wrong with it; init writes no starter beside it.
+        var run = app.Tool(0, ios ? app.InitIos() : app.InitAndroid());
 
-        Assert.Equal([Conflict], run.Codes);
-        Assert.EndsWith("that folder has no build.gradle.kts or build.gradle.", run.Message);
-        Assert.Equal(before, app.Snapshot());
+        Assert.Equal([$"update {Path.GetRelativePath(app.Root, project).Replace('\\', '/')}"], app.Changes(run));
+        Assert.Empty(run.Codes);
+        Assert.False(Directory.Exists(app.At("Shop.iOS/Screens")));
+        Assert.False(Directory.Exists(app.At("Shop.Android/OahuAndroid")));
+        Assert.DoesNotContain("Xamarin.", File.ReadAllText(project));
+    }
+
+    [Fact]
+    public void A_reference_written_by_hand_lifts_the_refusal_of_a_path_MSBuild_would_misread()
+    {
+        using var app = new Workspace();
+        var project = app.App("Shop@Home.iOS/Shop@Home.iOS.csproj", "iOS", "17.0");
+        app.Library("Shop@Home.Contracts");
+        string[] init = ["init", "--platform", "ios", "--project", project];
+
+        var refused = app.Tool(2, [.. init, "--dry-run"]);
+
+        Assert.Equal([Usage], refused.Codes);
+        Assert.Contains("Reference the project by hand", refused.Message);
+        Assert.Contains("%40", refused.Message);
+
+        app.App("Shop@Home.iOS/Shop@Home.iOS.csproj", "iOS", "17.0",
+            items: """<ItemGroup><ProjectReference Include="../Shop%40Home.Contracts/Shop%40Home.Contracts.csproj" /></ItemGroup>""");
+        var run = app.Tool(0, init);
+
+        Assert.Single(File.ReadAllText(project).Split("Contracts.csproj")[1..]);
+        Assert.DoesNotContain(Steps(run), step => step.StartsWith("Reference the project that holds your contracts"));
     }
 
     [Fact]

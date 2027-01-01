@@ -150,8 +150,6 @@ internal sealed partial class Initialization
     private void Plan()
     {
         Check();
-        if (_host.Modules.Length > 1)
-            throw Conflict($"The app declares {_host.Modules.Length} native modules, and init sets up an app with one.");
 
         // A project that an option names has that role alone: the naming convention does not give it another too.
         string[] roles = ["Contracts", "Shared", "Previews"];
@@ -266,8 +264,6 @@ internal sealed partial class Initialization
             throw new UsageException($"{option} takes a project, and {path} is a solution.");
         if (found.Files[0].Equals(_host.Project, StringComparison.OrdinalIgnoreCase))
             throw new UsageException($"{option} takes a project other than the app's own.");
-        if (Relative(found.Files[0]).IndexOfAny([';', '*', '?', '$', '%', '@']) >= 0)
-            throw new UsageException($"The path from the app to {found.Files[0]} holds a character MSBuild reads as its own syntax. Reference the project by hand.");
         return found.Files[0];
     }
 
@@ -289,6 +285,10 @@ internal sealed partial class Initialization
             return;
         }
 
+        // Only a reference that has to be written is refused for its path: one the app wrote by hand, with the
+        // characters escaped as MSBuild wants them, was found above.
+        if (Relative(path).IndexOfAny([';', '*', '?', '$', '%', '@']) >= 0)
+            throw new UsageException($"The path from the app to {path} holds a character MSBuild reads as its own syntax. Reference the project by hand, with each such character written as MSBuild escapes it (@ is %40), then run init again.");
         var reference = new XElement("ProjectReference", new XAttribute("Include", Relative(path)));
         if (preview)
             reference.Add(new XAttribute("OahuPreview", "true"), new XAttribute("ReferenceOutputAssembly", "false"), new XAttribute("Condition", "'$(Configuration)' == 'Debug'"));

@@ -15,8 +15,6 @@ internal sealed partial class Initialization
     // The binding packages the starter module's Compose libraries need in the .NET app.
     private static readonly string[] Bindings = ["Xamarin.AndroidX.Activity.Compose", "Xamarin.AndroidX.Compose.Material3"];
 
-    // Words a segment of a Kotlin package cannot be: Kotlin's hard keywords and Java's, since the module's R class and
-    // its namespace are Java names too.
     private const string OahuPackage = "com.adamessenmacher.oahu";
 
     // The names Windows reserves for devices, in any letter case, as the build lists them.
@@ -27,6 +25,8 @@ internal sealed partial class Initialization
         "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
     };
 
+    // Words a segment of a Kotlin package cannot be: Kotlin's hard keywords and Java's, since the module's R class and
+    // its namespace are Java names too.
     private static readonly HashSet<string> Reserved =
     [
         .. ("abstract as assert boolean break byte case catch char class const continue default do double else enum extends " +
@@ -44,16 +44,12 @@ internal sealed partial class Initialization
         if (given is not null && PackageProblem(given) is { } problem)
             throw new UsageException($"--kotlin-package takes a Kotlin package of the app's own, such as com.example.shop, and '{given}' cannot be one: {problem}.");
 
-        if (_host.Modules is [var declared])
+        // A module the app declares is the app's own, and init checks nothing about it: the build does, and reports
+        // what is wrong with it under its own IDs. All that is refused is an option that would then do nothing.
+        if (_host.Modules.Length > 0)
         {
-            if (string.IsNullOrWhiteSpace(declared.Package))
-                throw Conflict($"The app declares the Gradle module {declared.Path} with no Kotlin package, and the build needs one. Add Package=\"<kotlin.package>\" to the OahuGradleModule item, then run init again.");
-            if (given is not null && given != declared.Package)
-                throw Conflict($"The app declares its Gradle module with the Kotlin package {declared.Package}. Leave --kotlin-package out, or move the module's Kotlin to {given} and change the declaration first.");
-            if (!Enclosing(declared.Path).Any(folder => File.Exists(Path.Combine(folder, "settings.gradle.kts")) || File.Exists(Path.Combine(folder, "settings.gradle"))))
-                throw Conflict($"The app declares the Gradle module {declared.Path}, and neither that folder nor one above it has a settings.gradle.kts or settings.gradle.");
-            if (!File.Exists(Path.Combine(declared.Path, "build.gradle.kts")) && !File.Exists(Path.Combine(declared.Path, "build.gradle")))
-                throw Conflict($"The app declares the Gradle module {declared.Path}, and that folder has no build.gradle.kts or build.gradle.");
+            if (given is not null && _host.Modules.All(module => module.Package != given))
+                throw Conflict($"The app declares its Gradle module with the Kotlin package {_host.Modules[0].Package}, and init does not change a module the app declares. Leave --kotlin-package out, or move the module's Kotlin to {given} and change the declaration first.");
             return;
         }
 
@@ -103,12 +99,6 @@ internal sealed partial class Initialization
         if (names.FirstOrDefault(part => Devices.Contains(part)) is { } device)
             return $"{device} is a folder of the generated files, and Windows reserves that name for a device";
         return null;
-    }
-
-    private static IEnumerable<string> Enclosing(string folder)
-    {
-        for (var current = new DirectoryInfo(folder); current is not null; current = current.Parent)
-            yield return current.FullName;
     }
 
     // The version of a binding package that the reference app builds with, whose version catalog the starter shares.
