@@ -65,7 +65,11 @@ fi
 here=$(cd "$(dirname "$0")" && pwd)
 repository=$(cd "$here/../../.." && pwd)
 mkdir -p "$2/logs"
-copy=$(cd "$2" && pwd)
+# The copy's physical path, with every link followed. The restore writes each of the checkout's projects as a path
+# relative to the app's folder as the build was given it, and the system reads that path's .. from the real folder.
+# Given through a link to a folder at another depth, as /tmp and mktemp's folder are on a Mac, the build does not
+# find the checkout's projects, MSB3202.
+copy=$(cd "$2" && pwd -P)
 runtime=$copy/runtime
 app=$copy/SwiftPackageApp/App
 work=$app/obj/Release/net11.0-ios/iossimulator-arm64/oahu/swift

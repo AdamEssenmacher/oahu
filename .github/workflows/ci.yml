@@ -673,20 +673,25 @@ jobs:
       # simulator architectures at once, cold and incremental. It builds and edits a copy of the app, and ends by
       # building the copy as it is checked in, cold from the packages packed above, as an app that installs them is
       # built, which the simulator then runs.
+      # The copy's folder is given through a symbolic link to a folder one level deeper, as /tmp and the folder of
+      # mktemp -d are on a Mac, which is where tests/ios/README.md's commands put it.
       - name: Check the build of an app's Swift package
         id: swift-package-app
         if: ${{ !cancelled() && steps.ios-pack.outcome == 'success' }}
-        run: bash tests/ios/SwiftPackageApp/check-build.sh "$RUNNER_TEMP/xcframeworks" "$RUNNER_TEMP/swift-package-app" "$RUNNER_TEMP/ios-package"
+        run: |
+          mkdir -p "$RUNNER_TEMP/deeper/copies"
+          ln -s deeper/copies "$RUNNER_TEMP/linked"
+          bash tests/ios/SwiftPackageApp/check-build.sh "$RUNNER_TEMP/xcframeworks" "$RUNNER_TEMP/linked/swift-package-app" "$RUNNER_TEMP/ios-package"
 
       # An app that embeds a share extension with its own Swift package, from the packages packed above: the app, which
       # references no Oahu package, gets AdamE.Oahu.iOS's targets through the extension, embeds the extension's Swift
       # frameworks, and removes its copy of the extension's package's framework before each copy, so a resource removed
       # from the package goes from the app. An extension's private reference to the package is OAHU265, and an app's
       # package of the extension's module OAHU264. A reference to the extension that leaves the extension's references
-      # the app's is OAHU266. It is only built.
+      # the app's is OAHU266. It is only built. Its copy's folder too is given through the link the step above makes.
       - name: Check the build of an app with an app extension
         if: ${{ !cancelled() && steps.ios-pack.outcome == 'success' }}
-        run: bash tests/ios/AppExtensionApp/check-build.sh "$RUNNER_TEMP/ios-package" "$RUNNER_TEMP/app-extension-app"
+        run: bash tests/ios/AppExtensionApp/check-build.sh "$RUNNER_TEMP/ios-package" "$RUNNER_TEMP/linked/app-extension-app"
 
       # Keep the trimmed simulator build and device publish ahead of simulator boot too.
       - name: Publish the packaged consumer
@@ -723,7 +728,7 @@ jobs:
       # and calls its view model.
       - name: Run the Swift package app on an iOS simulator
         if: ${{ !cancelled() && steps.swift-package-app.outcome == 'success' && steps.simulator.outcome == 'success' }}
-        run: bash tests/ios/run-probe.sh "$RUNNER_TEMP/swift-package-app/SwiftPackageApp/App/bin/Release/net11.0-ios/iossimulator-arm64/SwiftPackageApp.app" com.adamessenmacher.oahu.swiftpackageapp "PASS the Swift package's screen appeared"
+        run: bash tests/ios/run-probe.sh "$RUNNER_TEMP/linked/swift-package-app/SwiftPackageApp/App/bin/Release/net11.0-ios/iossimulator-arm64/SwiftPackageApp.app" com.adamessenmacher.oahu.swiftpackageapp "PASS the Swift package's screen appeared"
 
       # A launch of its own, because it ends the app: a Swift object that wrongly kept the port calls it after the host
       # disposed it, and the port must end the process with its fixed message.
