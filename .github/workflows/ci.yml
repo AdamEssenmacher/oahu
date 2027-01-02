@@ -837,6 +837,7 @@ jobs:
         run: dotnet workload install macos
 
       - name: Select the Xcode the macOS workload requires
+        id: xcode
         run: bash tests/ios/select-xcode.sh tests/analyzers/RegistrationProbe macos
 
       # The Swift runtime and SwiftUI library for the Mac, as a universal XCFramework of each, which the script checks.
@@ -850,6 +851,25 @@ jobs:
       # refuses arguments it should. Nothing is built again.
       - name: Check what the XCFrameworks script refuses
         run: bash tests/swift/test-build-xcframeworks.sh "$RUNNER_TEMP/xcframeworks"
+
+      # The macOS package, packed with the XCFrameworks above, which its pack refuses if a slice's file is missing or
+      # they are stamped with another version, and checked: the host, both frameworks' archives with their links, the
+      # Swift sources of both packages without their tests, and the props and targets that have an app's build extract
+      # the archives, evaluated by MSBuild. tests/macos/README.md says what the check reads.
+      - name: Pack the macOS package
+        id: macos-pack
+        if: ${{ !cancelled() && steps.xcframeworks.outcome == 'success' }}
+        run: dotnet pack src/macos/AdamE.Oahu.macOS/AdamE.Oahu.macOS.csproj -c Release "-p:OahuXCFrameworksFolder=$RUNNER_TEMP/xcframeworks" -o "$RUNNER_TEMP/macos-package"
+
+      - name: Check the macOS package's layout
+        if: ${{ !cancelled() && steps.macos-pack.outcome == 'success' }}
+        run: python3 tests/macos/package/check_package.py "$RUNNER_TEMP"/macos-package/AdamE.Oahu.macOS.*.nupkg
+
+      # The pack's checks of the XCFrameworks, on stand-ins with a file left out or another version, and the archives it
+      # makes of whole ones. No xcodebuild runs.
+      - name: Check the XCFrameworks the macOS package's pack refuses
+        if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
+        run: bash tests/macos/package/test-pack-rules.sh
 
       # For the runner's test, and for each run of an Intel app below.
       - name: Install Rosetta if the machine has none
@@ -1365,6 +1385,11 @@ jobs:
       # run in the Android reference workflow.
       - name: Exercise the Android reference checks' offline rules
         run: python3 -B -m unittest discover -s tests/android/ReferenceApp -p 'test_*.py' -v
+
+      # The layout check of the macOS package, on stand-in packages with one thing wrong each. Here, as the check must
+      # run on any system; the package itself is made and checked in the macOS host's job.
+      - name: Exercise the macOS package's layout check
+        run: python3 -B -m unittest discover -s tests/macos/package -v
 
       - name: Check the reference app's guide links and acceptance tables
         run: python3 -B tests/ios/ReferenceApp/check_guides.py

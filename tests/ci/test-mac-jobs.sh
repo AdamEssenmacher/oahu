@@ -14,6 +14,7 @@ macos=src/macos/AdamE.Oahu.macOS
 mkdir -p docs src/build src/hosts/apple tests/ios "$ios/buildTransitive" "$macos/buildTransitive"
 touch docs/contracts.md src/build/input "$ios/buildTransitive/AdamE.Oahu.iOS.targets" "$ios/buildTransitive/AdamE.Oahu.iOS.props" "$ios/Host.cs"
 touch src/hosts/apple/AdamE.Oahu.Apple.targets src/hosts/apple/Host.cs "$macos/buildTransitive/AdamE.Oahu.macOS.targets"
+touch "$macos/buildTransitive/AdamE.Oahu.macOS.props" "$macos/buildTransitive/oahu-extract-runtime.sh"
 git add .
 git commit -qm baseline
 export BASE
@@ -43,12 +44,12 @@ selects HEAD^1 MacPullRequest.slnx
 echo changed > docs/contracts.md
 git commit -qam contracts
 selects HEAD^1 Oahu.slnx
-# Of the Apple hosts, the build integration tests read the targets alone.
-echo changed | tee "$ios/buildTransitive/AdamE.Oahu.iOS.props" src/hosts/apple/Host.cs > "$ios/Host.cs"
+# Of the Apple hosts, the build integration tests read the targets alone, and the script that the macOS host's run.
+echo changed | tee "$ios/buildTransitive/AdamE.Oahu.iOS.props" "$macos/buildTransitive/AdamE.Oahu.macOS.props" src/hosts/apple/Host.cs > "$ios/Host.cs"
 git commit -qam hosts
 selects HEAD^1 MacPullRequest.slnx
 for targets in "$ios/buildTransitive/AdamE.Oahu.iOS.targets" "$macos/buildTransitive/AdamE.Oahu.macOS.targets" \
-    src/hosts/apple/AdamE.Oahu.Apple.targets; do
+    "$macos/buildTransitive/oahu-extract-runtime.sh" src/hosts/apple/AdamE.Oahu.Apple.targets; do
     echo changed > "$targets"
     git commit -qam "$targets"
     selects HEAD^1 Oahu.slnx

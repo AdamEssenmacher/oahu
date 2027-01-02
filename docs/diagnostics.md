@@ -13,7 +13,7 @@ Each one is an error, except the four whose rows say **Warning**.
 | [`OAHU200` to `OAHU214`](#the-native-code-generator-oahu200-to-oahu214) | The native code generator | The assemblies it reads and the folders it writes |
 | [`OAHU215` to `OAHU229`](#the-apps-build-oahu215-to-oahu229) | The build targets, and for `OAHU229` the native code generator | The app's project, the Swift package's build, the Gradle module's build, and preview captures |
 | [`OAHU230` to `OAHU234`](#generated-names-and-paths-oahu230-to-oahu234) | The emitter of either language | The names and the file paths of generated code |
-| [`OAHU260` to `OAHU266`](#previews-the-gradle-modules-src-and-app-extensions-oahu260-to-oahu266) | The build targets, the Apple host packages' among them, and the preview runner | Preview fixtures and preview projects, the Gradle module's `src` folder, the Swift frameworks of an app and its app extensions, and an app's reference to an extension |
+| [`OAHU260` to `OAHU268`](#previews-the-gradle-modules-src-app-extensions-and-the-macos-runtime-oahu260-to-oahu268) | The build targets, the Apple host packages' among them, and the preview runner | Preview fixtures and preview projects, the Gradle module's `src` folder, the Swift frameworks of an app and its app extensions, an app's reference to an extension, and the Swift runtime that `AdamE.Oahu.macOS` holds |
 | [`OAHU300` to `OAHU304`](#swift-names-oahu300-to-oahu304) | The Swift emitter | Names that Swift cannot take |
 | [`OAHU400` to `OAHU404`](#kotlin-names-and-limits-oahu400-to-oahu404) | The Kotlin emitter | Names and sizes that Kotlin or the JVM cannot take |
 
@@ -144,9 +144,9 @@ Either language's emitter can report these as it plans its output. Each message 
 | `OAHU233` | Two output paths are one on a file system that ignores letter case, or one path is planned twice. | Only here |
 | `OAHU234` | A part of an output path is a name that not every file system the generator writes for takes. The message says which part, and what a name may be. | Only here |
 
-## Previews, the Gradle module's src, and app extensions: `OAHU260` to `OAHU266`
+## Previews, the Gradle module's src, app extensions, and the macOS runtime: `OAHU260` to `OAHU268`
 
-[App extensions](app-extensions.md) says how to add an extension without meeting the ones about extensions.
+[App extensions](app-extensions.md) says how to add an extension without meeting the ones about extensions. `OAHU267` is not in use.
 
 | ID | What it reports | Explained in |
 | --- | --- | --- |
@@ -157,6 +157,7 @@ Either language's emitter can report these as it plans its output. Each message 
 | `OAHU264` | The Swift packages of two projects whose frameworks the app embeds, as the app's own and an app extension's, have one module name, compared ignoring letter case. The app's `Frameworks` folder holds one framework of a name, and the last one copied would replace the other's files. Give each package a module of its own. | [In an app's build](architecture.md#in-an-apps-build) |
 | `OAHU265` | An app extension that builds a Swift package references `AdamE.Oahu.iOS` with `PrivateAssets` of `all` or `buildtransitive`, which keeps the package's build targets from the app that embeds it, so that app's build would not remove its copies of the extension's Swift frameworks before it copies them in. Remove `PrivateAssets` from the reference. The extension's build cannot see the app that embeds it, so an app that references `AdamE.Oahu.iOS` itself, which has the targets anyway, still gets the error; removing `PrivateAssets` changes nothing for it. An extension with no `OahuSwiftPackage`, or with `OahuSwift` set to `false`, is not checked. | [In an app's build](architecture.md#in-an-apps-build) |
 | `OAHU266` | An iOS or macOS app that builds a Swift package references an app extension, a `ProjectReference` with `IsAppExtension="true"`, without excluding both its `compile` and its `runtime` assets. The extension's own references would become the app's, and the app would generate Swift for the extension's screens. Write `ExcludeAssets="compile;runtime"` on the reference, as the message shows. More assets may be excluded, or `all`, in any order and letter case, separated by semicolons. Only `ExcludeAssets` is read: `IncludeAssets` and `PrivateAssets` on the reference do not replace it. A reference with `ReferenceOutputAssembly="false"` is checked too, though NuGet leaves it out of the app's restore and nothing of the extension's reaches the app through it: write `ExcludeAssets` there as well, which changes nothing in that restore. An app with no `OahuSwiftPackage`, or with `OahuSwift` set to `false`, is not checked. | [In an app's build](architecture.md#in-an-apps-build) |
+| `OAHU268` | The Swift runtime could not be extracted from the archives in the `AdamE.Oahu.macOS` package, in the build of a macOS app that builds a Swift package. The message names the archive that `ditto` could not extract, or that does not hold its XCFramework, or the folder that could not be written. That folder can be one in `oahu/runtime` in the project's intermediate folder that a `dotnet clean` could not delete and that the build cannot empty either: delete it. Delete the package's folder from the NuGet packages folder and restore, if the archive is damaged; or set `OahuSwiftRuntimeFolder` to a folder that holds both XCFrameworks for macOS, and nothing is extracted. An archive that is missing is MSBuild's `MSB3954`, which names it. | [In an app's build](architecture.md#in-an-apps-build) |
 
 ## Swift names: `OAHU300` to `OAHU304`
 

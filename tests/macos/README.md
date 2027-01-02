@@ -1,6 +1,6 @@
 # macOS host checks
 
-CI runs these checks in the `Build and check the macOS host` job, on `main` and on a pull request that is not a draft, when one of its inputs changed: the macOS host, the source it shares with the iOS host in `src/hosts`, the core, the generator, the build targets in `src/build`, the Swift packages and the script that builds them with its test, this folder, the files of the iOS smoke app and of the iOS Swift package app that the ones here use, the SDK, the package sources and versions, the build settings or code style, the CI workflow, the script that selects Xcode and the registration probe's project, from which it reads the version, or the scripts in `tests/ci/`. It also runs when the workflow is started by hand. The job installs the macOS workload, selects the Xcode the workload recommends, builds and checks the [macOS XCFrameworks](../../CONTRIBUTING.md#swift-runtime), then builds the smoke app for Apple silicon and for Intel and verifies the signature of each. It runs the checks and the two launches that must end the process with each app, the Intel one under Rosetta. Before them it runs the [runner's test](#the-runner). Last it checks the build of the [Swift package app](#swift-package-app) and runs it, for Apple silicon, then for Intel, under Rosetta too, and then for both in one universal app, which it runs as each.
+CI runs these checks in the `Build and check the macOS host` job, on `main` and on a pull request that is not a draft, when one of its inputs changed: the macOS host, the source it shares with the iOS host in `src/hosts`, the core, the generator, the build targets in `src/build`, the Swift packages and the script that builds them with its test, this folder, the files of the iOS smoke app and of the iOS Swift package app that the ones here use, the SDK, the package sources and versions, the build settings or code style, the CI workflow, the script that selects Xcode and the registration probe's project, from which it reads the version, or the scripts in `tests/ci/`. It also runs when the workflow is started by hand. The job installs the macOS workload, selects the Xcode the workload recommends, builds and checks the [macOS XCFrameworks](../../CONTRIBUTING.md#swift-runtime), packs and checks the [macOS package](#macos-package), then builds the smoke app for Apple silicon and for Intel and verifies the signature of each. It runs the checks and the two launches that must end the process with each app, the Intel one under Rosetta. Before them it runs the [runner's test](#the-runner). Last it checks the build of the [Swift package app](#swift-package-app) and runs it, for Apple silicon, then for Intel, under Rosetta too, and then for both in one universal app, which it runs as each.
 
 ## Host smoke app
 
@@ -79,6 +79,27 @@ app="$copy/tests/macos/SwiftPackageApp/App/bin/Release/net11.0-macos/SwiftPackag
 bash tests/macos/SwiftPackageApp/check-build.sh "$xcframeworks" "$copy" universal
 bash tests/macos/run-smoke.sh "$app" "PASS the Swift package's screen appeared, Arm64"
 bash tests/macos/run-smoke.sh --architecture x86_64 "$app" "PASS the Swift package's screen appeared, X64"
+```
+
+## macOS package
+
+Packing `AdamE.Oahu.macOS` needs the macOS XCFrameworks, stamped with the package's version, in the folder `OahuXCFrameworksFolder` names, and a Mac.
+[test-pack-rules.sh](package/test-pack-rules.sh) runs the pack's check of them alone on stand-in XCFrameworks, with no xcodebuild. It accepts and refuses the versions and folders that the [iOS package's](../ios/README.md#ios-package) does, as both projects import the file that holds the check, and refuses a pack that is told it is not on a Mac. It then checks the archives the pack made: each extracts to the XCFramework it was made of, with its links, and holds no file of extended attributes.
+[check_package.py](package/check_package.py) reads the package: the host's assembly and documentation, the dependency on `AdamE.Oahu` at the same version without build metadata, the Swift sources of both packages without their tests or what tools leave in their folders, the build files, and the two archives, and nothing else. It reads each archive without extracting it: the XCFramework is its one root folder, with one slice of arm64 and x86_64 for macOS; the framework's four links are stored as links and lead where a versioned bundle's do; the slice's folder holds the framework and its debug symbols alone; no path has an empty part, `.` or `..`, which an extraction could put elsewhere; there is no file of extended attributes; the binary's header names arm64 and x86_64 and no other architecture; and the binary, both module interfaces, the dSYM, the bundle identifier, the versions and the minimum system version, macOS 14.0, are there.
+It judges what the pack made, and is no defence against an archive made to read one way for the check and to extract another way with `ditto`, which no pack makes.
+It calls no macOS tool, so it runs on any system with Python 3. With `dotnet` on the path it also extracts the package and has MSBuild evaluate its props and targets, which must name the archives' folder, leave `OahuSwiftRuntimeFolder` empty and have `AdamE.Oahu.Build` run the target that extracts them. [test_check_package.py](package/test_check_package.py) tests the check with stand-in packages, each with one thing wrong; CI runs it on Linux, in the `Format and pack` job.
+That an app's build extracts the archives, once, and again when their contents change, is tested in the build integration tests, by `SwiftMacRuntimeArchiveTests`.
+
+```sh
+cd -P .
+xcframeworks=$(mktemp -d)
+version=$(dotnet msbuild src/macos/AdamE.Oahu.macOS -getProperty:Version)
+bash src/swift/build-xcframeworks.sh "$xcframeworks" "$version" macos
+package=$(mktemp -d)
+dotnet pack src/macos/AdamE.Oahu.macOS -c Release "-p:OahuXCFrameworksFolder=$xcframeworks" -o "$package"
+python3 tests/macos/package/check_package.py "$package"/AdamE.Oahu.macOS.*.nupkg
+bash tests/macos/package/test-pack-rules.sh
+python3 -B -m unittest discover -s tests/macos/package -v
 ```
 
 ## The runner

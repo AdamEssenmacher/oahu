@@ -13,4 +13,77 @@
         <_OahuAppleTargets Condition="!Exists('$(_OahuAppleTargets)')">$(MSBuildThisFileDirectory)../../../hosts/apple/AdamE.Oahu.Apple.targets</_OahuAppleTargets>
     </PropertyGroup>
     <Import Project="$(_OahuAppleTargets)" />
+
+    <!--
+        The Oahu runtime's XCFrameworks for AdamE.Oahu.Build's targets, from the package's two archives, unless the app
+        set OahuSwiftRuntimeFolder: then nothing is read or extracted. They run this target before they read that
+        property, as OahuSwiftRuntimeDependsOn asks, so only in a build that builds a Swift package.
+
+        The package holds archives because a macOS framework is a versioned bundle, which NuGet would pack without its
+        links. They are extracted here and never given to the SDK, which takes an archive as a NativeReference and
+        extracts it by its entries' dates: after a change to a package whose files are older, it keeps the old framework
+        and says nothing.
+
+        The folder is oahu/runtime/<key>/ in the project's intermediate folder, obj, one for all of its configurations and
+        runtime identifiers. The key is the SHA-256 of the archives' names and contents, read on every build, as that takes
+        some 30 ms. So neither the package's version nor any date is asked: other archives are another folder, which
+        also makes the Swift package archive again, as its settings hold the runtime's path; and the same archives are
+        the folder that is there. The script writes the file named complete in the folder before it gives the folder its
+        name, and a folder without that file is extracted again. The folders of other archives stay when it extracts, as
+        another build may be using one, and Clean removes them all, as _OahuCleanSwiftRuntime says.
+
+        Outside macOS nothing is extracted, and AdamE.Oahu.Build's targets stop on OAHU220.
+    -->
+    <PropertyGroup>
+        <OahuSwiftRuntimeDependsOn>$(OahuSwiftRuntimeDependsOn);_OahuExtractSwiftRuntime</OahuSwiftRuntimeDependsOn>
+    </PropertyGroup>
+    <Target Name="_OahuSwiftRuntimeExtractedFolder">
+        <PropertyGroup>
+            <_OahuSwiftRuntimeExtracted>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)'))oahu/runtime/</_OahuSwiftRuntimeExtracted>
+        </PropertyGroup>
+    </Target>
+    <Target Name="_OahuExtractSwiftRuntime"
+            DependsOnTargets="_OahuSwiftRuntimeExtractedFolder"
+            Condition="'$(OahuSwiftRuntimeFolder)' == '' and '$(_OahuSwiftRuntimeArchives)' != '' and $([MSBuild]::IsOSPlatform('OSX'))">
+        <ItemGroup>
+            <_OahuSwiftRuntimeArchive Include="$(_OahuSwiftRuntimeArchives)OahuRuntime.xcframework.zip;$(_OahuSwiftRuntimeArchives)OahuSwiftUI.xcframework.zip" />
+        </ItemGroup>
+        <!-- A missing archive is an error of this task, which names it. -->
+        <GetFileHash Files="@(_OahuSwiftRuntimeArchive)" Algorithm="SHA256" MetadataName="OahuHash">
+            <Output TaskParameter="Items" ItemName="_OahuHashedRuntimeArchive" />
+        </GetFileHash>
+        <Hash ItemsToHash="@(_OahuHashedRuntimeArchive->'%(Filename) %(OahuHash)')">
+            <Output TaskParameter="HashResult" PropertyName="_OahuSwiftRuntimeKey" />
+        </Hash>
+        <!-- Each argument is an environment variable, which the shell does not parse. -->
+        <Exec Condition="!Exists('$(_OahuSwiftRuntimeExtracted)$(_OahuSwiftRuntimeKey)/complete')"
+              Command="/bin/bash &quot;$OAHU_SCRIPT&quot; &quot;$OAHU_ARCHIVES&quot; &quot;$OAHU_EXTRACTED&quot; &quot;$OAHU_KEY&quot;"
+              EnvironmentVariables="OAHU_SCRIPT=$([MSBuild]::Escape('$(MSBuildThisFileDirectory)oahu-extract-runtime.sh'));OAHU_ARCHIVES=$([MSBuild]::Escape('$(_OahuSwiftRuntimeArchives)'));OAHU_EXTRACTED=$([MSBuild]::Escape('$(_OahuSwiftRuntimeExtracted)'));OAHU_KEY=$(_OahuSwiftRuntimeKey)"
+              EchoOff="true" ConsoleToMSBuild="true" StandardOutputImportance="low" StandardErrorImportance="low" IgnoreStandardErrorWarningFormat="true"
+              IgnoreExitCode="true">
+            <Output TaskParameter="ConsoleOutput" ItemName="_OahuExtractOutput" />
+            <Output TaskParameter="ExitCode" PropertyName="_OahuExtractExitCode" />
+        </Exec>
+        <Error Code="OAHU268" Condition="'$(_OahuExtractExitCode)' != '' and '$(_OahuExtractExitCode)' != '0'"
+               Text="The Oahu Swift runtime could not be extracted from $(_OahuHostPackage)'s archives in $(_OahuSwiftRuntimeArchives) into $(_OahuSwiftRuntimeExtracted). @(_OahuExtractOutput, ' ')" />
+        <PropertyGroup>
+            <OahuSwiftRuntimeFolder>$(_OahuSwiftRuntimeExtracted)$(_OahuSwiftRuntimeKey)/</OahuSwiftRuntimeFolder>
+        </PropertyGroup>
+    </Target>
+
+    <!--
+        Clean deletes the extracted folders, which every configuration and runtime identifier of the project shares. The
+        next build of each extracts them if they are not there, and archives its Swift package again: ditto restores the
+        dates of the files and not those of the links, so the links are newer than the last archive. The files named
+        complete go first, so that a Clean that is ended midway leaves no folder that a build takes for a whole one. Clean
+        leaves, with a warning, a folder it cannot delete.
+    -->
+    <Target Name="_OahuCleanSwiftRuntime" AfterTargets="Clean" DependsOnTargets="_OahuSwiftRuntimeExtractedFolder"
+            Condition="'$(_OahuSwiftRuntimeArchives)' != ''">
+        <ItemGroup>
+            <_OahuCompleteRuntime Include="$(_OahuSwiftRuntimeExtracted)*/complete" />
+        </ItemGroup>
+        <Delete Files="@(_OahuCompleteRuntime)" />
+        <RemoveDir Directories="$(_OahuSwiftRuntimeExtracted)" ContinueOnError="WarnAndContinue" />
+    </Target>
 </Project>

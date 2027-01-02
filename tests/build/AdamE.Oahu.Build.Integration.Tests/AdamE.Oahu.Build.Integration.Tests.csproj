@@ -29,6 +29,7 @@
         <None Include="../../../src/ios/AdamE.Oahu.iOS/buildTransitive/AdamE.Oahu.iOS.targets" Link="IosTargets/AdamE.Oahu.iOS.targets" CopyToOutputDirectory="PreserveNewest" />
         <None Include="../../../src/hosts/apple/AdamE.Oahu.Apple.targets" Link="IosTargets/AdamE.Oahu.Apple.targets" CopyToOutputDirectory="PreserveNewest" />
         <None Include="../../../src/macos/AdamE.Oahu.macOS/buildTransitive/AdamE.Oahu.macOS.targets" Link="MacTargets/AdamE.Oahu.macOS.targets" CopyToOutputDirectory="PreserveNewest" />
+        <None Include="../../../src/macos/AdamE.Oahu.macOS/buildTransitive/oahu-extract-runtime.sh" Link="MacTargets/oahu-extract-runtime.sh" CopyToOutputDirectory="PreserveNewest" />
         <None Include="../../../src/hosts/apple/AdamE.Oahu.Apple.targets" Link="MacTargets/AdamE.Oahu.Apple.targets" CopyToOutputDirectory="PreserveNewest" />
         <None Include="../../../src/core/AdamE.Oahu/buildTransitive/AdamE.Oahu.props" Link="Props/AdamE.Oahu.props" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>

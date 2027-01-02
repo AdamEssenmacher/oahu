@@ -90,6 +90,11 @@
     <!--
         The settings of the Swift build, each checked, before anything is written.
 
+        OahuSwiftRuntimeDependsOn names targets to run before OahuSwiftRuntimeFolder is read, for one that sets it: a
+        host package whose runtime is known only in a build adds its own, as AdamE.Oahu.macOS does, which extracts it. They
+        run only in a build that builds a Swift package, after the checks of the package and the runtime identifier. The
+        name does not change.
+
         An XCFramework of the runtime for another platform is OAHU220 here, and not a failure inside xcodebuild: each has
         its platforms in its Info.plist, SupportedPlatform in each of its AvailableLibraries, which xcodebuild itself
         reads to find a slice and writes as XML. The folder of a slice has a name of xcodebuild's choosing, so it is not
@@ -100,7 +105,7 @@
         is not checked, whatever its platform, and is left to xcodebuild.
     -->
     <Target Name="_OahuSwiftSettings"
-            DependsOnTargets="_OahuSwiftPlatformSettings;_OahuSwiftCheckRuntimeIdentifier;_OahuAddSwiftLanguage"
+            DependsOnTargets="_OahuSwiftPlatformSettings;_OahuSwiftCheckRuntimeIdentifier;_OahuAddSwiftLanguage;$(OahuSwiftRuntimeDependsOn)"
             Condition="('$(TargetPlatformIdentifier)' == 'ios' or '$(TargetPlatformIdentifier)' == 'macos') and '$(OahuSwift)' != 'false' and '@(OahuSwiftPackage)' != ''">
         <PropertyGroup>
             <_OahuSwiftRuntime Condition="'$(OahuSwiftRuntimeFolder)' != ''">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OahuSwiftRuntimeFolder)'))</_OahuSwiftRuntime>
