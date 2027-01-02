@@ -136,8 +136,10 @@
     <!--
         The project's Swift package is a property, the folder of its Package.swift, and that folder is the package's, not
         the app's: it is added to DefaultItemExcludes, as the SDK adds bin and obj, so that the SDKs' default items have
-        no file of it. It is so in every target framework's build and with OahuSwift false, as the folder is the package's
-        there too. It is a property, and not an item, as a property cannot be made from an item while the project is read.
+        no file of it. It is so in each target framework's build that imports this file, and with OahuSwift false, as the
+        folder is the package's there too. Where NuGet imports this file for one framework alone, the others' builds take
+        the folder's files as the project's, with no message. It is a property, and not an item, as a property cannot be
+        made from an item while the project is read.
         - Only a folder inside the project's folder is excluded. A package outside it has no file among the default items;
           one that holds the project's folder would take the app's files with it; and one that is the project's folder is
           an error below.
@@ -170,7 +172,7 @@
     </PropertyGroup>
 
     <!--
-        The declaration and the exclusion above, checked in every target framework's build: a property that is wrong or
+        The declaration and the exclusion above, checked in each build that imports this file: a property that is wrong or
         set too late does nothing, and would leave the package's files among the app's own with no message.
     -->
     <Target Name="_OahuCheckSwiftPackageDeclaration" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'">
