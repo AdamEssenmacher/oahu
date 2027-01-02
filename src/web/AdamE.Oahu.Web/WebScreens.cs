@@ -89,8 +89,9 @@ internal sealed class WebScreens(LoopInitializer initializer, IOahuPage page, Ac
         {
             page.ShowRoot(mount.Id);
         }
-        catch (Exception failure)
+        catch (Exception failure) when (failure is not PlatformNotSupportedException)
         {
+            // Outside a browser there is no page to start: what says so leaves as it is.
             throw new InvalidOperationException(NotStarted, failure);
         }
     }
