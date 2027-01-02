@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Xunit;
@@ -170,46 +169,29 @@ public sealed class SwiftPackageItemsTests
         Assert.Equal(_listed.Length, items["None"].Count(item => item.StartsWith("Screens/", StringComparison.OrdinalIgnoreCase)));
     }
 
-    // An accented letter has two Unicode forms, here c for the composed and d for the decomposed one. A glob gives the
-    // stored one, and APFS finds the folder by either.
+    // An accented letter has two Unicode forms, which APFS takes for one name and a glob does not. Each is an error, in
+    // the package's folder or one above it, whether or not it is the form the folder is stored in.
     [Theory]
-    [InlineData("d", "c")]
-    [InlineData("c", "d")]
-    [InlineData("cd", "cc")]
-    [InlineData("dc", "cc")]
-    [InlineData("cdc", "ccc")]
-    public void A_folder_not_spelled_as_it_is_stored_is_an_error_with_the_stored_name(string stored, string written)
+    [InlineData("\u00c9cran")]
+    [InlineData("E\u0301cran")]
+    [InlineData("Caf\u00e9/Screens")]
+    [InlineData("Screens\u3042")]
+    public void A_path_that_is_not_ASCII_is_an_error(string folder)
     {
-        using var app = App(Accented(stored), Accented(written));
+        using var app = App(folder);
 
-        Assert.EndsWith(": " + Accented(stored) + "/", Error(app.MSBuild(Check), "OAHU216"));
+        Assert.StartsWith($"OahuSwiftPackage, {folder}, has a character that is not printable ASCII", Error(app.MSBuild(Check), "OAHU216"));
     }
 
-    [Theory]
-    [InlineData("c")]
-    [InlineData("d")]
-    [InlineData("cdc")]
-    public void An_accented_folder_spelled_as_it_is_stored_is_kept_out(string stored)
-    {
-        using var app = App(Accented(stored));
-        WritePackage(Path.Combine(app.Root, "App", "Scran"));
-
-        AssertKeptOut(Accented(stored), Read(app).Items);
-        app.MSBuild(Check).Succeeded();
-    }
-
-    // The glob that looks for the stored name also finds a folder that differs by an accented letter.
+    // No default item is in it, so it has no pattern. The project's own path has an accented letter in each test here.
     [Fact]
-    public void A_folder_that_differs_by_another_letter_is_not_taken_for_the_one_named()
+    public void A_package_outside_the_project_may_have_a_path_that_is_not_ASCII()
     {
-        using var app = App(Accented("c"), "\u00c8cran");
+        using var app = App(value: "../\u00c9cran");
+        WritePackage(Path.Combine(app.Root, "\u00c9cran"));
 
         app.MSBuild(Check).Succeeded();
     }
-
-    // A path of one folder for each letter of the forms, each folder's name in the form its letter says.
-    private static string Accented(string forms) => string.Join('/', forms.Select((form, index) =>
-        new[] { "\u00c9cran", "Caf\u00e9", "\u304c (b) 50% x" }[index].Normalize(form == 'c' ? NormalizationForm.FormC : NormalizationForm.FormD)));
 
     [Fact]
     public void A_link_to_a_package_outside_the_project_is_kept_out()

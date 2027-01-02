@@ -147,7 +147,7 @@
           above it is read as a pattern.
         - The value is trimmed, as an item's is, so that it may stand on a line of its own.
         - The pattern is spelled as the property is, and a wildcard gives the names as they are stored. macOS finds a
-          folder stored in one Unicode form by the other, so a name written in the other is an error below.
+          folder stored in one Unicode form by the other, so a path with a character outside ASCII is an error below.
         AdamE.Oahu.Build.props lists the files again as None.
     -->
     <PropertyGroup>
@@ -184,23 +184,9 @@
                Text="OahuSwiftPackage, $(OahuSwiftPackage), does not name one folder: an app has one Swift package, and its folder's name has no semicolon and no wildcard." />
         <Error Code="OAHU216" Condition="'$(_OahuSwiftItemsPlace)' == 'project'"
                Text="The OahuSwiftPackage $(OahuSwiftPackage) is the project's own folder, so its files cannot be told from the app's. Give the package a folder of its own, in the project's folder or outside it." />
-        <!--
-            The property's spelling against the stored one. Only a name with a letter outside ASCII has two Unicode forms.
-            Each such letter, with the one before it, which an accent can belong to, becomes a wildcard, so the glob gives
-            the folder's stored names and its neighbours'. The package is among them in another form and not as written.
-        -->
-        <PropertyGroup Condition="'$(_OahuSwiftItemsGlob)' != '' and $([System.Text.RegularExpressions.Regex]::IsMatch('$(_OahuSwiftItemsGlob)', '[^ -~]'))">
-            <_OahuSwiftItemsSpellings>$([MSBuild]::Unescape($([System.Text.RegularExpressions.Regex]::Replace('$(_OahuSwiftItemsGlob.Replace('**', 'Package.swift'))', '[!-.0-Z^-~]?[^ -~]+', '*'))))</_OahuSwiftItemsSpellings>
-        </PropertyGroup>
-        <ItemGroup Condition="'$(_OahuSwiftItemsSpellings)' != ''">
-            <_OahuSwiftItemsSpelling Include="$(_OahuSwiftItemsSpellings)" />
-            <_OahuSwiftItemsAsWritten Include="@(_OahuSwiftItemsSpelling)"
-                                      Condition="$([System.String]::Equals('%(FullPath)', '$(_OahuSwiftItemsPackage)Package.swift', System.StringComparison.OrdinalIgnoreCase))" />
-            <_OahuSwiftItemsAsStored Include="@(_OahuSwiftItemsSpelling)"
-                                     Condition="$([System.String]::Equals($([System.String]::new('%(FullPath)').Normalize()), '$(_OahuSwiftItemsPackage.Normalize())Package.swift', System.StringComparison.OrdinalIgnoreCase))" />
-        </ItemGroup>
-        <Error Code="OAHU216" Condition="'@(_OahuSwiftItemsAsStored)' != '' and '@(_OahuSwiftItemsAsWritten)' == ''"
-               Text="OahuSwiftPackage, $(OahuSwiftPackage.Trim()), is not spelled as its folder is stored: a letter such as an accented one has two Unicode forms, which look the same, and the two names use different ones. So the package's folder is not kept out of the app's own files. Copy the stored name from here to the property: @(_OahuSwiftItemsAsStored->'%(RelativeDir)')" />
+        <!-- The pattern, as its path is the part below the project's folder: what is above it is not matched. -->
+        <Error Code="OAHU216" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(_OahuSwiftItemsGlob)', '[^ -~]'))"
+               Text="OahuSwiftPackage, $(OahuSwiftPackage.Trim()), has a character that is not printable ASCII in its path below the project's folder. Such a letter can be stored in two Unicode forms that look the same, and the package's folder would not be kept out of the app's own files where the two differ. Rename the folder." />
         <Error Code="OAHU269" Condition="'$(OahuSwiftPackage)' != '$(_OahuSwiftPackageAsRead)'"
                Text="OahuSwiftPackage was '$(_OahuSwiftPackageAsRead)' when Oahu's build files were read and is '$(OahuSwiftPackage)' now, so the package's folder was not kept out of the app's own files. Set it in the project file, above any import of Oahu's targets, or in a Directory.Build.props, and not in a Directory.Build.targets or a target." />
         <!-- Whole entries are compared, as in the .props: NotScreens/** is not Screens/**. -->
