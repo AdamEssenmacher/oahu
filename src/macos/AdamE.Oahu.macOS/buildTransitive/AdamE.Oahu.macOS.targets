@@ -29,8 +29,10 @@
         some 30 ms. So neither the package's version nor any date is asked: other archives are another folder, which
         also makes the Swift package archive again, as its settings hold the runtime's path; and the same archives are
         the folder that is there. The script writes the file named complete in the folder before it gives the folder its
-        name, and a folder without that file is extracted again. It also removes the folders of other archives, as it says.
-        Clean removes them all, as _OahuCleanSwiftRuntime says.
+        name, and a folder without that file is extracted again. It also removes the folders of other archives that no
+        build took in the last hour, as it says: a build takes a folder by setting the date of its file complete to now,
+        which this target does first, so that a build that is running keeps its folder for an hour from then when
+        another build extracts other archives. Clean removes them all, as _OahuCleanSwiftRuntime says.
 
         Outside macOS nothing is extracted, and AdamE.Oahu.Build's targets stop on OAHU220.
     -->
@@ -55,6 +57,8 @@
         <Hash ItemsToHash="@(_OahuHashedRuntimeArchive->'%(Filename) %(OahuHash)')">
             <Output TaskParameter="HashResult" PropertyName="_OahuSwiftRuntimeKey" />
         </Hash>
+        <Touch Files="$(_OahuSwiftRuntimeExtracted)$(_OahuSwiftRuntimeKey)/complete"
+               Condition="Exists('$(_OahuSwiftRuntimeExtracted)$(_OahuSwiftRuntimeKey)/complete')" />
         <!-- Each argument is an environment variable, which the shell does not parse. -->
         <Exec Condition="!Exists('$(_OahuSwiftRuntimeExtracted)$(_OahuSwiftRuntimeKey)/complete')"
               Command="/bin/bash &quot;$OAHU_SCRIPT&quot; &quot;$OAHU_ARCHIVES&quot; &quot;$OAHU_EXTRACTED&quot; &quot;$OAHU_KEY&quot;"
