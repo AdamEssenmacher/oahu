@@ -335,7 +335,13 @@ internal sealed partial class Initialization
         var disk = Projects.OnDisk(path);
         var tail = path.Length - _host.Folder.Length;
         if (disk.Length == path.Length && !disk[^tail..].Equals(path[^tail..], StringComparison.Ordinal))
-            throw Conflict($"{disk} is already there, spelled in another letter case than the {path} init writes. Rename it, or to use a native module of your own declare it in the project with {declaration}, then run init again.");
+        {
+            // Only the name that differs is known to be there: what init would write inside it may not be.
+            var differs = _host.Folder.Length + disk.AsSpan(_host.Folder.Length).CommonPrefixLength(path.AsSpan(_host.Folder.Length));
+            var end = path.IndexOf(Path.DirectorySeparatorChar, differs) is var next and >= 0 ? next : path.Length;
+            throw Conflict($"{disk[..end]} is already there, spelled in another letter case than the {path[..end]} init writes. Rename it, or to use a native module of your own declare it in the project with {declaration}, then run init again.");
+        }
+
         if (File.Exists(path) && File.ReadAllBytes(path).AsSpan().SequenceEqual(content))
             return;
         var own = File.Exists(path) || Directory.Exists(path) ? path : null;

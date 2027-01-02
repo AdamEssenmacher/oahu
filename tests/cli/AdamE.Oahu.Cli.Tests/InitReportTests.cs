@@ -424,8 +424,7 @@ public sealed class InitReportTests
         var run = app.Tool(1, app.InitAndroid());
 
         Assert.Equal([Conflict], run.Codes);
-        Assert.Contains("spelled in another letter case", run.Message);
-        Assert.Contains(Path.Combine("Shop.Android", "oahuandroid"), run.Message);
+        Assert.StartsWith($"{app.At("Shop.Android/oahuandroid")} is already there, spelled in another letter case than the {app.At("Shop.Android/OahuAndroid")} init writes.", run.Message);
         Assert.Equal(before, app.Snapshot());
     }
 
