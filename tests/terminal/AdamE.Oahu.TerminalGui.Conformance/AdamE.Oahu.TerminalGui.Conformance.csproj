@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <Import Project="../../../src/core/AdamE.Oahu/buildTransitive/AdamE.Oahu.props" />
+
+    <!-- The host in a real Terminal.Gui application that has no terminal: the library's ansi driver draws to memory,
+         the tests inject keys and read the screen as text. These tests use the host's public API only, as an app
+         does. -->
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <OutputType>Exe</OutputType>
+        <ImplicitUsings>enable</ImplicitUsings>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="xunit.v3" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="../../../src/terminal/AdamE.Oahu.TerminalGui/AdamE.Oahu.TerminalGui.csproj" />
+        <ProjectReference Include="../../../src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj"
+                          OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+
+        <!-- The tests of a fault's real end start this app. It is built first and not referenced. -->
+        <ProjectReference Include="../AdamE.Oahu.TerminalGui.FaultProbe/AdamE.Oahu.TerminalGui.FaultProbe.csproj"
+                          ReferenceOutputAssembly="false" OutputItemType="FaultProbe" />
+    </ItemGroup>
+
+    <!-- Tells the tests where the probe app was built. -->
+    <Target Name="NameTheFaultProbe" AfterTargets="ResolveProjectReferences" BeforeTargets="GetAssemblyAttributes">
+        <ItemGroup>
+            <AssemblyMetadata Include="FaultProbe" Value="@(FaultProbe->'%(FullPath)')" />
+        </ItemGroup>
+    </Target>
+
+</Project>
