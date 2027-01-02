@@ -1,0 +1,78 @@
+import "./support/dom.js";
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { StrictMode, useState, type ReactElement } from "react";
+import { useOahuEvents } from "../src/index.js";
+import { TestModel } from "./support/model.js";
+import { change, draw } from "./support/render.js";
+
+function Notices(props: { readonly model: TestModel; readonly prefix?: string }): ReactElement {
+  const [heard, setHeard] = useState<readonly string[]>([]);
+  useOahuEvents(props.model.notices, (notice) => {
+    setHeard((before) => [...before, `${props.prefix ?? ""}${notice}`]);
+  });
+  return <p>{heard.join(", ")}</p>;
+}
+
+test("an occurrence is heard once, while the component is on the page", () => {
+  const model = new TestModel();
+  const drawn = draw(<Notices model={model} />);
+  change(() => {
+    model.announce("saved");
+    model.announce("saved");
+  });
+  assert.equal(drawn.text(), "saved, saved");
+  drawn.leave();
+  model.announce("unheard");
+});
+
+for (const strict of [false, true]) {
+  test(`what arrived before the component listens is heard once, in order${strict ? ", under StrictMode" : ""}`, () => {
+    const model = new TestModel();
+    model.announce("first");
+    model.announce("second");
+    const notices = <Notices model={model} />;
+    const drawn = draw(strict ? <StrictMode>{notices}</StrictMode> : notices);
+    assert.equal(drawn.text(), "first, second");
+    change(() => {
+      model.announce("third");
+    });
+    assert.equal(drawn.text(), "first, second, third");
+    drawn.leave();
+  });
+}
+
+test("the handler of the latest draw is the one called", () => {
+  const model = new TestModel();
+  const drawn = draw(<Notices model={model} prefix="a:" />);
+  change(() => {
+    model.announce("one");
+  });
+  drawn.draw(<Notices model={model} prefix="b:" />);
+  change(() => {
+    model.announce("two");
+  });
+  assert.equal(drawn.text(), "a:one, b:two");
+  drawn.leave();
+});
+
+test("a component given other events listens to those", () => {
+  const first = new TestModel();
+  const second = new TestModel();
+  const drawn = draw(<Notices model={first} />);
+  drawn.draw(<Notices model={second} />);
+  change(() => {
+    first.announce("from the first");
+    second.announce("from the second");
+  });
+  assert.equal(drawn.text(), "from the second");
+  drawn.leave();
+});
+
+test("nothing is heard from a screen that closed", () => {
+  const model = new TestModel();
+  const drawn = draw(<Notices model={model} />);
+  model.close();
+  assert.equal(drawn.text(), "");
+  drawn.leave();
+});

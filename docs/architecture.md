@@ -632,11 +632,11 @@ The [TypeScript emitter](../src/build/AdamE.Oahu.Build/Emitters/TypeScript) writ
 
 A name is in lower camel case. One that JavaScript gives a meaning takes an underscore after it: a field or a member named as a member every object has, such as `constructor_` or `toString_`; a case's field named `kind_`; a model's member named `then_` or `toJSON_`, so that a model is never taken for a promise; and a parameter that is a reserved word. A model has no member but its contract's: what closes it comes from `open`, so a contract's own `Close` is the model's `close`. Every file is a module of its own, so a type may be named `Promise`, `Object` or `OahuState`: the file that declares it imports the runtime's name under an alias and writes the global as `globalThis.Promise`.
 
-The emitter does not generate a preview or a preview catalog yet, which is what is left of [its milestone](roadmap.md#web-with-react). There is no binding for a UI framework yet: it is the milestone after the host's.
+The emitter does not generate a preview or a preview catalog yet, which is what is left of [its milestone](roadmap.md#web-with-react).
 
 #### The web host
 
-The web host joins .NET running as WebAssembly in a browser to the generated models of a page. It has two halves. The C# half is the package [`AdamE.Oahu.Web`](../src/web/AdamE.Oahu.Web). The page's half is [`OahuWebHost`](../src/web/runtime/src/host.ts), in `@oahu/runtime`. The app is a `Microsoft.NET.Sdk.WebAssembly` project, and needs no `wasm-tools` workload.
+The web host joins .NET running as WebAssembly in a browser to the generated models of a page. It has two halves. The C# half is the package [`AdamE.Oahu.Web`](../src/web/AdamE.Oahu.Web). The page's half is [`OahuWebHost`](../src/web/runtime/src/host.ts), in `@oahu/runtime`. The app is a `Microsoft.NET.Sdk.WebAssembly` project, and needs no `wasm-tools` workload. [Show a C# counter in React](getting-started-react.md) walks through one.
 
 The two halves call each other directly, through the .NET runtime's JavaScript interop, with no Blazor component and no JSON between them:
 
@@ -658,6 +658,21 @@ The host shows mounts only: it has no container, because the page owns its eleme
 Teardown follows [the order every host keeps](#packages). Disposing the `OahuMount` unregisters the ID on the page, so it stops resolving at once; then the page closes the model, which unsubscribes each stream through its port while C# still answers; then the exporter is disposed, which cancels the calls that wait; then what the mount owned. A model the page resolved before the close stays as it is and shows what it last received.
 
 The [host conformance app](../tests/web/host-conformance) publishes a WebAssembly app and loads it in headless Chrome. It runs probes of the loop and of screens, and plays the [recorded sessions](../tests/conformance/sessions/README.md) through the real interop: every crossing between .NET and the page is compared with the file, in direction, order, bytes and nesting.
+
+#### The React bindings
+
+[`@oahu/react`](../src/web/react) is hooks over a generated model's stores, and a component that draws a mount. It depends on React 18 or later and uses `@oahu/runtime` for its types only.
+
+- `useOahuState` and `useOahuList` read a state and a keyed list's rows with `useSyncExternalStore`. A store's `value` is the same object until it changes, which is what React asks of a snapshot, so a component draws once for each value.
+- `useOahuEditable` gives an editable's settled value and its `set`.
+- [`useOahuText`](../src/web/react/src/text.ts) gives the properties of a text control. It proposes each distinct text and shows what the view model settles on. A browser moves the caret to the end of a control whose text is set, so the hook works out where the caret belongs, from the text the control showed, the settled text and the caret, and places it after React has drawn: in front of the text behind the caret when that text is unchanged, which covers every typed edit the view model changed or refused. During a composition it proposes nothing and keeps the control's own text, because setting a control's text ends its composition.
+- `useOahuEvents` listens while the component is on the page and calls the handler of the latest render.
+- `useOahuCall` runs a method's `await…` function with a signal, says whether a call waits, and cancels the calls that wait when asked to and when the component leaves the page.
+- `OahuHostProvider` gives the host to the components below it. `useOahuMount(provider, id)` resolves a mount's model once for an ID and keeps it. `<OahuMount>` draws it, and draws the root when it is given no ID.
+
+`StrictMode` renders a component twice and starts each effect twice in development. The hooks hold under it: a store ends with one listener, and the occurrences an events stream kept for its first listener are heard once, because the first start takes them and the second hears what comes after.
+
+The hooks are tested under Node with jsdom, over the runtime's preview port. The [FirstReact sample](../samples/FirstReact) is checked in headless Chrome against the published WebAssembly app.
 
 ## The native code generator
 
@@ -879,6 +894,7 @@ The layers, in the order they are built. Each builds only on layers above it, th
 | TypeScript runtime | TypeScript | On the `react` branch: the TypeScript reader and writer, the fixed interface, the connection, awaited calls, the state, editable, events and keyed-list stores, the preview port |
 | TypeScript emitter | C# | On the `react` branch: the generated TypeScript model, codecs and screen provider for each contract |
 | Web host | C#, TypeScript | On the `react` branch: the binding of the fixed interface between .NET on WebAssembly and the page, the loop on the browser's one thread, screen lookup, and mounts |
+| React bindings | TypeScript | On the `react` branch: hooks over the stores, text editing, and the component that draws a mount |
 
 The first release targets iOS 17 and later. The iOS host and the SwiftUI part of the Swift runtime carry no code for other Apple platforms. Support for iOS 16, which an app opts in to, follows as a step of its own. On Android it targets Android 9, API level 28, and later. Android has the same three native layers as iOS: the Kotlin runtime, the Kotlin emitter and the Android host. The [Kotlin wire codecs](../src/android/oahu-runtime) depend only on the wire format and can be built in parallel with the other layers.
 
@@ -887,7 +903,7 @@ Four properties hold across the layers:
 - **The C# layers need no device, apart from the iOS and Android hosts.** The layers that run inside an app (the wire format, vocabulary, loop and sources, exporter, hosting and the property-change adapter) target `net11.0`, are trim- and AOT-compatible, and are tested in plain unit tests, with a test loop standing in for the UI thread. The contract model, the analyzer and the C# generator run inside the compiler and target `netstandard2.0`, as the compiler requires. The Swift and Kotlin emitters and the build integration run on the build machine.
 - **Most of the Swift runtime needs no simulator.** The reader, writer, port and sink protocols, and connection depend only on Foundation, build for macOS as well as iOS, and are tested on the build machine. Only the SwiftUI parts need a simulator.
 - **The Kotlin runtime needs no emulator.** Its reader, writer, port and sink interfaces, and connection are a JVM library with no Android dependency, tested on the build machine. The Compose library's tests run on the JVM too, under Robolectric, on API levels 28 and 36.
-- **The TypeScript runtime needs no browser.** It uses no API of a browser or of Node, and its tests, the wire vectors and the recorded sessions among them, run under Node on the build machine. The web host's C# is tested on desktop .NET with a stand-in for the page. Only the host conformance app needs a browser, which is headless Chrome.
+- **The TypeScript runtime needs no browser.** It uses no API of a browser or of Node, and its tests, the wire vectors and the recorded sessions among them, run under Node on the build machine. The web host's C# is tested on desktop .NET with a stand-in for the page, and the React bindings under Node with jsdom. Only the host conformance app and the sample's check need a browser, which is headless Chrome.
 - **A screen's previews need no .NET.** A **preview port** in the Swift runtime plays the C# side, so a screen can be developed and previewed in Xcode from recorded or hand-written state. The Kotlin runtime's preview port does the same for a Compose screen, and for a JVM test of one.
 
 ## Packages
@@ -899,7 +915,7 @@ Four properties hold across the layers:
 | `AdamE.Oahu.iOS` | The iOS host, and the Swift runtime that the app's native library builds against. |
 | `AdamE.Oahu.Android` | The Android host, the Kotlin runtime and the Compose library, and a Maven repository of the two that the app's Gradle module builds against. |
 | `AdamE.Oahu.Testing` | The test loop, which stands in for the UI thread in a unit test of a view model, with stand-in mounts and native calls for a view model that composes child screens; the keyed-list check, which fails a test at the first batch of a keyed list that breaks a rule; the test screen, which opens a real screen with a stand-in native side and gives the test what crosses; and the capture of [preview fixtures](previews.md). It brings the core, with its analyzer and C# generator. |
-| `AdamE.Oahu.Web` | On the `react` branch, and not published: the web host's C# half, for a `Microsoft.NET.Sdk.WebAssembly` app. The npm package `@oahu/runtime` holds the TypeScript runtime and the host's other half. |
+| `AdamE.Oahu.Web` | On the `react` branch, and not published: the web host's C# half, for a `Microsoft.NET.Sdk.WebAssembly` app. The npm package `@oahu/runtime` holds the TypeScript runtime and the host's other half, and `@oahu/react` the React bindings. |
 
 An iOS app references `AdamE.Oahu`, `AdamE.Oahu.Build` and `AdamE.Oahu.iOS`. An Android app references `AdamE.Oahu`, `AdamE.Oahu.Build` and `AdamE.Oahu.Android`, and its Gradle module takes the Kotlin runtime and the Compose library from the package's Maven repository, which the build names as `$(OahuAndroidMavenRepository)`. An app's view models and contracts live in a library that references only `AdamE.Oahu`, so they stay testable without a device and reusable across platforms.
 

@@ -1,0 +1,36 @@
+{
+  "name": "oahu-first-react",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The page of the FirstReact sample: React screens over a C# view model that runs as WebAssembly.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "dotnet": "node scripts/dotnet.mjs",
+    "dev": "vite",
+    "typecheck": "tsc -p tsconfig.json",
+    "build": "npm run typecheck && vite build",
+    "preview": "vite preview",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test:e2e": "node --test e2e/roundtrip.test.mjs"
+  },
+  "dependencies": {
+    "@oahu/react": "file:../../../src/web/react",
+    "@oahu/runtime": "file:../../../src/web/runtime",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "playwright-core": "1.66.1",
+    "prettier": "3.10.3",
+    "typescript": "6.0.3",
+    "vite": "8.4.6"
+  }
+}

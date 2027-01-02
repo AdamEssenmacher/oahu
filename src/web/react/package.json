@@ -1,0 +1,57 @@
+{
+  "name": "@oahu/react",
+  "version": "0.1.0-preview.1",
+  "description": "React bindings for Oahu: hooks over a generated TypeScript model's stores, and a component that shows a screen C# mounted.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AdamEssenmacher/oahu.git",
+    "directory": "src/web/react"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "eslint --max-warnings 0 .",
+    "pretest": "tsc -p tsconfig.test.json",
+    "test": "node scripts/run-tests.mjs",
+    "check": "npm run format:check && npm run lint && npm run build && npm test"
+  },
+  "peerDependencies": {
+    "@oahu/runtime": "0.1.0-preview.1",
+    "react": ">=18.0.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.39.5",
+    "@oahu/runtime": "file:../runtime",
+    "@types/jsdom": "28.0.3",
+    "@types/node": "20.19.43",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "eslint": "9.39.5",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "jsdom": "29.1.1",
+    "prettier": "3.10.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.79.0"
+  }
+}

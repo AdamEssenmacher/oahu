@@ -181,13 +181,22 @@ OAHU_WRITE_TYPESCRIPT_VECTORS=1 dotnet test --project tests/build/AdamE.Oahu.Bui
 
 As for Swift, the test refuses to write when `CI` is set.
 
-The web host's C# half, `src/web/AdamE.Oahu.Web`, and its tests are in `Oahu.slnx`. One check needs Google Chrome, which it drives headless through `playwright-core`, and .NET 11, with no `wasm-tools` workload:
+The React bindings in `src/web/react` take the runtime from its folder, as built, and have the same commands:
+
+```sh
+cd src/web/react
+npm ci
+npm run check
+```
+
+Their tests draw components in a jsdom document under Node. The web host's C# half, `src/web/AdamE.Oahu.Web`, and its tests are in `Oahu.slnx`. Two checks need Google Chrome, which they drive headless through `playwright-core`, and .NET 11, with no `wasm-tools` workload:
 
 ```sh
 bash tests/web/host-conformance/run-conformance.sh
+bash samples/FirstReact/run-check.sh
 ```
 
-It publishes the [host conformance app](tests/web/host-conformance) and plays the recorded sessions through the real interop. Set `OAHU_CHROME` to use another Chromium executable.
+The first publishes the [host conformance app](tests/web/host-conformance) and plays the recorded sessions through the real interop. The second builds the [FirstReact sample](samples/FirstReact) and works its page. Set `OAHU_CHROME` to use another Chromium executable.
 
 ## Pull requests
 
