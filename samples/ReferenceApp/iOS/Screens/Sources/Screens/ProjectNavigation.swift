@@ -28,6 +28,8 @@ final class ProjectNavigation {
             }
         }
     }
+    // The tasks open in the Favorites tab.
+    var favoritesPath: [OahuKey] = []
     var newTitles: [Workspace: String] = [:]
     // Projects and Favorites can have separate placements of the same model.
     var inlineEditor: (visit: GalleryTab, model: TaskDetailViewModel)?
@@ -58,18 +60,24 @@ final class ProjectNavigation {
         }
     }
 
-    // SwiftUI sets the Projects path for a push, for Back and when the selected tab is tapped again.
+    // SwiftUI sets a tab's path for a push, for Back and when the selected tab is tapped again.
     // Nothing can refuse that last pop. When it leaves an unsaved title, put the editor back, then ask.
-    func systemSetPath(_ proposed: [ProjectRoute]) {
-        let current = path
-        path = proposed
-        guard proposed.count < current.count, let editor = inlineEditor, editor.visit == .projects,
+    func systemSetPath(_ proposed: [ProjectRoute]) { systemSet(\.path, of: .projects, to: proposed) }
+    func systemSetFavoritesPath(_ proposed: [OahuKey]) { systemSet(\.favoritesPath, of: .favorites, to: proposed) }
+
+    private func systemSet<Route: Equatable & Sendable>(
+        _ stack: ReferenceWritableKeyPath<ProjectNavigation, [Route]> & Sendable, of visit: GalleryTab,
+        to proposed: [Route]
+    ) {
+        let current = self[keyPath: stack]
+        self[keyPath: stack] = proposed
+        guard proposed.count < current.count, let editor = inlineEditor, editor.visit == visit,
               editor.model.hasChanges || editor.model.phase == .saving else { return }
         // Keeping the old path here instead left the bar with a second Back button and no title.
         Task { @MainActor [weak self] in
-            guard let self, inlineEditor?.model === editor.model, path == proposed else { return }
-            path = current
-            request { [weak self] in self?.path = proposed }
+            guard let self, inlineEditor?.model === editor.model, self[keyPath: stack] == proposed else { return }
+            self[keyPath: stack] = current
+            request { [weak self] in self?[keyPath: stack] = proposed }
         }
     }
 

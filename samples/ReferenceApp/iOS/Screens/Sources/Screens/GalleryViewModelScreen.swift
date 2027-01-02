@@ -142,7 +142,8 @@ struct GalleryViewModelScreen: View {
             .tabItem { Label("Projects", systemImage: "folder") }
             .tag(GalleryTab.projects)
 
-            NavigationStack {
+            NavigationStack(path: Binding(get: { navigation.favoritesPath },
+                                          set: { navigation.systemSetFavoritesPath($0) })) {
                 FavoritesGrid(model: model)
             }
             .id(model.selection)
@@ -159,6 +160,8 @@ struct GalleryViewModelScreen: View {
             selectedTab = navigation.tab
         }
         .onChange(of: navigation.tab) { _, accepted in selectedTab = accepted }
+        // Favorites belong to a workspace, and a path outlives the stack that .id replaces.
+        .onChange(of: model.selection) { navigation.favoritesPath = [] }
         .alert("Discard changes?", isPresented: $state.confirming) {
             Button("Keep editing", role: .cancel) { navigation.keepEditing() }
             Button("Discard", role: .destructive) { navigation.discardAndContinue() }

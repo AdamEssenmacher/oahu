@@ -219,7 +219,7 @@ struct FavoritesGrid: View {
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150))]) {
                 ForEach(favorites) { task in
-                    NavigationLink(destination: TaskDestination(model: model, key: task.id)) {
+                    NavigationLink(value: task.id) {
                         VStack(alignment: .leading, spacing: 12) {
                             Image(systemName: "star.fill").foregroundStyle(.yellow).accessibilityHidden(true)
                             Text(task.title).font(.headline).strikethrough(task.completed)
@@ -242,6 +242,7 @@ struct FavoritesGrid: View {
             }
         }
         .safeAreaInset(edge: .bottom) { UndoDeletion(model: model) }
+        .navigationDestination(for: OahuKey.self) { TaskDestination(model: model, key: $0) }
         .navigationTitle("Favorites")
     }
 }
