@@ -9,6 +9,9 @@
   <Folder Name="/src/core/">
     <Project Path="src/core/AdamE.Oahu/AdamE.Oahu.csproj" />
   </Folder>
+  <Folder Name="/src/terminal/">
+    <Project Path="src/terminal/AdamE.Oahu.TerminalGui/AdamE.Oahu.TerminalGui.csproj" />
+  </Folder>
   <Folder Name="/src/testing/">
     <Project Path="src/testing/AdamE.Oahu.Testing/AdamE.Oahu.Testing.csproj" />
   </Folder>
