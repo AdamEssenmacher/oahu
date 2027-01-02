@@ -17,21 +17,17 @@
 # step. So no run takes the folder from under the name KEY, and none moves or empties a complete one, also when two runs
 # find the folder at the same time. A folder that cannot be emptied is an error, which names it.
 #
-# Each run that extracts then removes what else is in EXTRACTED and was last used more than an hour ago: the folders of
-# other archives, as of the package's last version, and what a run that was killed left. A folder's last use is the date
-# of its file complete, which AdamE.Oahu.macOS.targets sets to now in each build that takes the folder, before the build
-# reads it; what has no such file has its own date. An hour, and not all of it, because another build that is running
-# now may use a folder of its own there, as one of another configuration with another version of the package: it keeps
-# its folder for an hour from when it took it, however long ago that folder was extracted. A folder that is still wanted
-# and that no build took in that hour is extracted again by its next build. What is removed is renamed into this run's
-# folder first, so no folder is ever partly there under its key. The date is read and the folder renamed in two steps,
-# so a build that takes a folder between them, after an hour in which none did, finds it gone.
+# A folder of other archives, as of another version of the package, stays, whatever its age, until Clean removes it: a
+# build of another configuration with another version of the package may be using one, and nothing here could tell.
+#
+# A run that was killed leaves its .extracting folder, which no build reads. Each run that extracts ends by removing those
+# whose own date is more than an hour ago. The others stay, as one can be that of a run that is extracting now.
 set -uo pipefail
 if (( $# != 3 )); then
     echo 'Usage: oahu-extract-runtime.sh ARCHIVES EXTRACTED KEY' >&2
     exit 2
 fi
-# Without its last slash, so that the paths below are as find prints them.
+# Without their last slash, so that the messages below name each path with single slashes.
 archives=${1%/} extracted=${2%/} key=$3
 # From the root, as one of the moves below is made from inside another folder.
 [[ $extracted == /* ]] || extracted=$PWD/$extracted
@@ -44,7 +40,7 @@ fail() {
 mkdir -p "$extracted" || fail "Could not make the folder $extracted."
 work=$(mktemp -d "$extracted/.extracting.XXXXXX") || fail "Could not make a folder in $extracted."
 trap 'rm -rf "$work"' EXIT
-mkdir "$work/$key" "$work/removed" "$work/incomplete" || fail "Could not make a folder in $work."
+mkdir "$work/$key" "$work/incomplete" || fail "Could not make a folder in $work."
 for name in OahuRuntime.xcframework OahuSwiftUI.xcframework; do
     ditto -x -k "$archives/$name.zip" "$work/$key" || fail "ditto could not extract $archives/$name.zip."
     [[ -f $work/$key/$name/Info.plist ]] || fail "The archive $archives/$name.zip holds no $name/Info.plist."
@@ -65,11 +61,4 @@ if ! message=$(mv "$work/$key" "$extracted/" 2>&1) && [[ ! -e $extracted/$key/co
     fail "Could not move the extracted frameworks to $extracted/$key: $message"
 fi
 
-find "$extracted" -mindepth 1 -maxdepth 1 ! -name "$key" ! -path "$work" -print0 |
-    while IFS= read -r -d '' entry; do
-        used=$entry
-        [[ -e $entry/complete ]] && used=$entry/complete
-        if [[ -n $(find "$used" -maxdepth 0 -mmin +60) ]]; then
-            mv "$entry" "$work/removed/"
-        fi
-    done || true
+find "$extracted" -mindepth 1 -maxdepth 1 -name '.extracting.*' ! -name "${work##*/}" -mmin +60 -exec rm -rf {} + || true

@@ -80,9 +80,13 @@ public sealed class SwiftMacRuntimeArchiveTests : IDisposable
         }
     }
 
-    // As a folder that a build last took 90 minutes ago: each build that takes one sets the date of its file complete.
-    private void TakenLongAgo(string key) =>
-        File.SetLastWriteTimeUtc(Path.Combine(Extracted, key, "complete"), DateTime.UtcNow.AddMinutes(-90));
+    // As a folder that was extracted a year ago and that nothing has changed since.
+    private void DateLongAgo(string key)
+    {
+        var folder = Path.Combine(Extracted, key);
+        File.SetLastWriteTimeUtc(Path.Combine(folder, "complete"), DateTime.UtcNow.AddYears(-1));
+        Directory.SetLastWriteTimeUtc(folder, DateTime.UtcNow.AddYears(-1));
+    }
 
     private static void Ditto(params string[] arguments) => Run("/usr/bin/ditto", arguments);
 
@@ -95,7 +99,10 @@ public sealed class SwiftMacRuntimeArchiveTests : IDisposable
         Assert.Equal(0, run.ExitCode);
     }
 
-    private string ArchivesProperty => $"-p:_OahuSwiftRuntimeArchives={Archives.Replace("%", "%25", StringComparison.Ordinal)}/";
+    private string ArchivesProperty => ArchivesIn(Archives);
+
+    private static string ArchivesIn(string folder) =>
+        $"-p:_OahuSwiftRuntimeArchives={folder.Replace("%", "%25", StringComparison.Ordinal)}/";
 
     private string[] Arguments(string targets, params string[] more) =>
     [
@@ -186,50 +193,57 @@ public sealed class SwiftMacRuntimeArchiveTests : IDisposable
     }
 
     // As after a change to a package whose files are older, or to one packed again at its version: the Swift package is
-    // built again with the new frameworks. The folder of the earlier ones goes when no build has taken it for an hour.
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void Other_archives_of_an_older_date_are_extracted_and_the_Swift_package_archives_again(bool anHourAgo)
+    // built again with the new frameworks. The folder of the earlier ones stays, however old it is.
+    [Fact]
+    public void Other_archives_of_an_older_date_are_extracted_and_the_Swift_package_archives_again()
     {
         ArchivesAreExtracted();
         Pack("one");
         Build();
         var first = Assert.Single(Folders);
-        if (anHourAgo)
-            TakenLongAgo(first);
+        DateLongAgo(first);
 
         Pack("two", DateTime.UtcNow.AddYears(-1));
         Build();
 
         var second = Assert.Single(Folders, folder => folder != first);
-        Assert.Equal(anHourAgo ? [second] : new[] { first, second }.Order(StringComparer.Ordinal), Folders);
+        Assert.Equal(new[] { first, second }.Order(StringComparer.Ordinal), Folders);
+        AssertWhole(Path.Combine(Extracted, first), "one");
         AssertWhole(Path.Combine(Extracted, second), "two");
         Assert.All(Modules, module => Assert.Equal("two", LinkedBinary(module)));
         Assert.Equal(2, SwiftArchives);
     }
 
-    // The hour counts from the last build that took a folder and not from its extraction. So a build that took its folder
-    // just now and is running, as one of another configuration with another version of the package, keeps a folder that
-    // was extracted long ago.
+    // Two configurations of one project, each with a version of the package of its own, build in turn: the extraction for
+    // one leaves the folder of the other, which a build may be reading, whichever is extracted first and however old the
+    // other is.
     [Fact]
-    public void A_folder_that_a_build_took_within_the_hour_stays_however_long_ago_it_was_extracted()
+    public void Configurations_with_other_archives_each_keep_their_folder()
     {
         ArchivesAreExtracted();
-        Pack("one");
-        Settings().Succeeded();
-        var first = Assert.Single(Folders);
-        Directory.SetLastWriteTimeUtc(Path.Combine(Extracted, first), DateTime.UtcNow.AddMinutes(-90));
-        TakenLongAgo(first);
+        var debugArchives = Path.Combine(_app.Root, "package of Debug");
+        Pack("debug");
+        Directory.Move(Archives, debugArchives);
+        Pack("release");
+        void Debug() => Settings("-p:Configuration=Debug", ArchivesIn(debugArchives)).Succeeded();
+        void Release() => Settings("-p:Configuration=Release").Succeeded();
 
-        Settings().Succeeded();
-        Pack("two");
-        Settings().Succeeded();
+        Debug();
+        var debug = Assert.Single(Folders);
+        DateLongAgo(debug);
+        Release();
+        var release = Assert.Single(Folders, folder => folder != debug);
+        AssertWhole(Path.Combine(Extracted, debug), "debug");
 
-        var second = Assert.Single(Folders, folder => folder != first);
-        Assert.Equal(new[] { first, second }.Order(StringComparer.Ordinal), Folders);
-        AssertWhole(Path.Combine(Extracted, first), "one");
-        AssertWhole(Path.Combine(Extracted, second), "two");
+        // The other way around: Debug's is extracted again, beside Release's.
+        Directory.Delete(Path.Combine(Extracted, debug), recursive: true);
+        DateLongAgo(release);
+        Debug();
+        Release();
+
+        Assert.Equal(new[] { debug, release }.Order(StringComparer.Ordinal), Folders);
+        AssertWhole(Path.Combine(Extracted, debug), "debug");
+        AssertWhole(Path.Combine(Extracted, release), "release");
     }
 
     // Each archive counts for the key, as one alone can change.
@@ -285,24 +299,31 @@ public sealed class SwiftMacRuntimeArchiveTests : IDisposable
         Assert.Equal([".extracting.running", key], Folders);
     }
 
-    // Clean removes the extracted folders, and the next build extracts again. Clean runs without the platform, which it
-    // would need the macOS workload for, and which its target does not read.
+    // Clean removes every extracted folder, also those of other archives and what a killed build left, and the next build
+    // extracts again. Clean runs without the platform, which it would need the macOS workload for, and which its target
+    // does not read.
     [Fact]
     public void Clean_removes_the_extracted_folders_and_the_next_build_extracts_again()
     {
         ArchivesAreExtracted();
         Pack("one");
         Settings().Succeeded();
-        var key = Assert.Single(Folders);
+        var first = Assert.Single(Folders);
+        Pack("two");
+        Settings().Succeeded();
+        var second = Assert.Single(Folders, folder => folder != first);
+        Directory.CreateDirectory(Path.Combine(Extracted, ".extracting.killed", second));
 
-        // The file named complete goes by itself, before the folder, whose own removal a build that is ended could leave
-        // half done.
+        // The files named complete go by themselves, before the folders, whose own removal a build that is ended could
+        // leave half done.
         var clean = _app.MSBuild("-t:Clean", "-v:n", ArchivesProperty).Succeeded();
-        Assert.Contains($"Deleting file \"{Path.Combine(Extracted, key, "complete")}\".", clean.Output, StringComparison.Ordinal);
+        Assert.All([first, second], key =>
+            Assert.Contains($"Deleting file \"{Path.Combine(Extracted, key, "complete")}\".", clean.Output, StringComparison.Ordinal));
         Assert.False(Directory.Exists(Extracted));
 
         Settings().Succeeded();
-        AssertWhole(Path.Combine(Extracted, key), "one");
+        Assert.Equal([second], Folders);
+        AssertWhole(Path.Combine(Extracted, second), "two");
     }
 
     // As a Clean that is ended midway leaves it, here by a folder it cannot delete from: a warning, and a folder that the
