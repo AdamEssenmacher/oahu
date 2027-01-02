@@ -54,6 +54,12 @@ internal sealed record Host(string Project, string Framework, string? NetVersion
     /// </summary>
     public bool SharesPlatform { get; init; }
 
+    /// <summary>
+    /// The settings the app gives the build that shape its native module: its name or where its generated files go.
+    /// The starter module is written for the build's defaults.
+    /// </summary>
+    public string[] ModuleSettings { get; init; } = [];
+
     /// <summary>The folder of the project file.</summary>
     public string Folder => Path.GetDirectoryName(Project)!;
 
@@ -66,7 +72,12 @@ internal static class Hosts
 {
     private const string Properties = "TargetFramework,TargetFrameworks,TargetFrameworkVersion,TargetPlatformIdentifier,OutputType,AndroidApplication," +
         "SupportedOSPlatformVersion,OahuVersion,ApplicationId,OahuSwift,OahuKotlin,ManagePackageVersionsCentrally,CentralPackageVersionsFileImported," +
-        "DirectoryPackagesPropsPath";
+        "DirectoryPackagesPropsPath," + SwiftSettings + "," + KotlinSettings;
+
+    // The build's settings that shape the native module, as AdamE.Oahu.Build.targets reads them.
+    private const string SwiftSettings = "OahuSwiftModule,OahuSwiftGeneratedFolder";
+
+    private const string KotlinSettings = "OahuKotlinGeneratedFolder,OahuKotlinPreviewsFolder";
 
     private const string Items = "ProjectReference,PackageReference,PackageVersion,OahuSwiftPackage,OahuGradleModule";
 
@@ -214,6 +225,9 @@ internal static class Hosts
             central, Value("DirectoryPackagesPropsPath"),
             [.. Items("ProjectReference").Select(item => new Reference(Metadata(item, "FullPath"), Is(Metadata(item, "OahuPreview"), "true"), !Is(Metadata(item, "ReferenceOutputAssembly"), "false")))],
             [.. Items(ios ? "OahuSwiftPackage" : "OahuGradleModule").Select(item => new NativeModule(Path.TrimEndingDirectorySeparator(Metadata(item, "FullPath")), ios ? null : Metadata(item, "Package")))],
-            packages, pins);
+            packages, pins)
+        {
+            ModuleSettings = [.. (ios ? SwiftSettings : KotlinSettings).Split(',').Where(name => Value(name) is not null)],
+        };
     }
 }

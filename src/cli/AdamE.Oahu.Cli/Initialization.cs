@@ -60,6 +60,7 @@ internal sealed partial class Initialization
     private readonly List<XElement> _pins = [];
     private readonly List<FileChange> _changes = [];
     private readonly List<string> _next = [];
+    private readonly HashSet<string> _starter = new(StringComparer.OrdinalIgnoreCase);
     private XElement? _module;
     private int _written;
 
@@ -167,6 +168,11 @@ internal sealed partial class Initialization
 
         Package(Ios ? "AdamE.Oahu.iOS" : "AdamE.Oahu.Android", Program.Version, oahu: true);
         Package("AdamE.Oahu.Build", Program.Version, oahu: true);
+
+        // Any other Oahu package the app references with no version gets its central version too, or NuGet has none
+        // for it.
+        foreach (var other in _host.Packages.Where(package => IsOahu(package.Key)))
+            Package(other.Key, Program.Version, oahu: true);
         if (Ios)
             SwiftPackage();
         else
@@ -302,7 +308,8 @@ internal sealed partial class Initialization
     private void Package(string id, string version, bool oahu)
     {
         var referenced = _host.Packages.Contains(id);
-        if (_host.CentralVersions && !_host.Pins.Contains(id) && (!referenced || _host.Packages[id].Any(asked => asked.Length == 0)))
+        var pinned = _host.Pins.Contains(id) || _pins.Any(pin => pin.Attribute("Include")!.Value.Equals(id, StringComparison.OrdinalIgnoreCase));
+        if (_host.CentralVersions && !pinned && (!referenced || _host.Packages[id].Any(asked => asked.Length == 0)))
             _pins.Add(new XElement("PackageVersion", new XAttribute("Include", id), new XAttribute("Version", version)));
         if (referenced)
             return;
@@ -321,6 +328,7 @@ internal sealed partial class Initialization
     private void Seed(string relative, byte[] content, string declaration, bool executable = false)
     {
         var path = Path.GetFullPath(relative, _host.Folder);
+        _starter.Add(path);
         if (File.Exists(path) && File.ReadAllBytes(path).AsSpan().SequenceEqual(content))
             return;
         var own = File.Exists(path) || Directory.Exists(path) ? path : null;
@@ -329,6 +337,14 @@ internal sealed partial class Initialization
         if (own is not null)
             throw Conflict($"{own} is already there, and it is not the starter file init writes at {path}. To use a native module of your own, declare it in the project with {declaration}, then run init again.");
         _changes.Add(new(path, content, executable));
+    }
+
+    // The starter is written for the build's defaults. An app that gives the build a setting of its own for the
+    // module's name or for where the generated files go has a module in mind that the starter is not.
+    private void NoModuleSettings(string declaration)
+    {
+        if (_host.ModuleSettings is [var setting, ..])
+            throw Conflict($"The app sets {setting}, and the starter init writes is for the build's own value of it. Remove the setting, or declare a native module of your own in the project with {declaration}, then run init again.");
     }
 
     private void Seed(string relative, string content, string declaration) => Seed(relative, Utf8.GetBytes(content + "\n"), declaration);

@@ -29,6 +29,22 @@ public sealed class ProjectFileTests
             Add(text));
     }
 
+    [Theory]
+    [InlineData("<Project>\n  <!-- </Project> -->\n</Project >\n")]
+    [InlineData("<Project>\n  <!-- </Project > -->\n</Project>\n")]
+    [InlineData("<Project>\n  <!-- </Project\n> -->\n</Project>\n")]
+    public void A_closing_tag_in_a_comment_beside_the_real_one_however_written_is_refused(string text) =>
+        Assert.Throws<InvalidDataException>(() => Add(text));
+
+    [Fact]
+    public void A_closing_tag_written_with_white_space_is_written_in_front_of()
+    {
+        var edited = Add("<Project>\n  <PropertyGroup />\n</Project\n>\n");
+
+        Assert.EndsWith("  </ItemGroup>\n</Project\n>\n", edited);
+        Assert.Equal(2, XElement.Parse(edited).Elements().Count());
+    }
+
     [Fact]
     public void The_line_ending_is_the_one_in_front_of_the_closing_tag()
     {

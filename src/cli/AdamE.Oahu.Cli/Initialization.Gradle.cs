@@ -60,6 +60,7 @@ internal sealed partial class Initialization
                 (package is null ? "the app states no application ID to take it from." : $"the app's application ID, {package}, cannot be one: {PackageProblem(package)}."));
         }
 
+        NoModuleSettings(GradleDeclaration);
         var assembly = typeof(Initialization).Assembly;
         const string prefix = "Android/";
         foreach (var resource in assembly.GetManifestResourceNames().Where(name => name.StartsWith(prefix, StringComparison.Ordinal)).Order(StringComparer.Ordinal))
@@ -74,6 +75,12 @@ internal sealed partial class Initialization
         Seed($"{GradleModuleFolder}/build.gradle.kts", ModuleScript(package), GradleDeclaration);
         Seed($"{GradleModuleFolder}/src/main/kotlin/Screens.kt", $"package {package}\n\n// For each contract, add a composable named after its model, such as CounterViewModelScreen.", GradleDeclaration);
         Seed($"{GradleRoot}/.gitignore", ".gradle/\n.kotlin/\nbuild/\nlocal.properties\noahu.local.properties\nScreens/src/main/kotlin/generated/\nScreens/src/debug/kotlin/generated/", GradleDeclaration);
+
+        // Gradle reads its whole folder: a settings script or a build script of the app's own in it changes what the
+        // starter builds. So the folder holds the starter's files and nothing else, as after a run that stopped.
+        var root = Path.GetFullPath(GradleRoot, _host.Folder);
+        if (Directory.Exists(root) && Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal).FirstOrDefault(file => !_starter.Contains(file)) is { } own)
+            throw Conflict($"{own} is already there, and init writes its Gradle starter into a folder with nothing else in it. To use a native module of your own, declare it in the project with {GradleDeclaration}, then run init again.");
         foreach (var binding in Bindings)
             Package(binding, BindingVersion(binding), oahu: false);
         _module = new XElement("OahuGradleModule", new XAttribute("Include", GradleModuleFolder), new XAttribute("Package", package));

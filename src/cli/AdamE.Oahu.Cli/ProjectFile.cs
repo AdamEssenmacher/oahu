@@ -8,8 +8,6 @@ namespace AdamE.Oahu.Cli;
 /// <summary>Adds items to an MSBuild file's text without touching the rest of it.</summary>
 internal static class ProjectFile
 {
-    private const string Close = "</Project>";
-
     /// <summary>
     /// Returns the text with one new item group, holding the items, in front of the closing <c>Project</c> tag. Every
     /// other character stays as it is: a byte order mark, the line endings, the comments and the layout. The new lines
@@ -35,9 +33,11 @@ internal static class ProjectFile
         }
 
         // A comment or a string that holds the tag's text would make the place to write ambiguous, and a project
-        // written as one empty element has no closing tag at all.
-        var end = text.LastIndexOf(Close, StringComparison.Ordinal);
-        if (root.Name.LocalName != "Project" || end < 0 || end != text.IndexOf(Close, StringComparison.Ordinal))
+        // written as one empty element has no closing tag at all. The tag is matched as XML allows it to be written,
+        // with white space before its end, so that the one found is the only text that can be the root's.
+        var closes = Regex.Matches(text, @"</Project\s*>");
+        var end = closes.Count == 1 ? closes[0].Index : -1;
+        if (root.Name.LocalName != "Project" || end < 0)
             throw new InvalidDataException($"{path} has no single closing </Project> tag for init to write in front of. Add the settings by hand, as docs/cli.md lists them.");
 
         // The line ending is the one in front of the closing tag, where the group goes: a file can hold a stray line

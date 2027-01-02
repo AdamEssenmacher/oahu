@@ -49,6 +49,7 @@ internal sealed partial class Initialization
         if (_host.Modules.Length > 0)
             return;
 
+        NoModuleSettings(SwiftDeclaration);
         Seed("Screens/Package.swift", SwiftManifest, SwiftDeclaration);
         Seed("Screens/Sources/Screens/Screens.swift", "import SwiftUI\n\n// For each contract, add a SwiftUI view named after its model, such as CounterViewModelScreen.", SwiftDeclaration);
         Seed("Screens/.gitignore", ".build/\n.swiftpm/\n.oahu/\nSources/Screens/Generated/", SwiftDeclaration);

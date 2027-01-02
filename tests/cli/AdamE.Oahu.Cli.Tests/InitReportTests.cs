@@ -325,6 +325,67 @@ public sealed class InitReportTests
     }
 
     [Fact]
+    public void Another_Oahu_package_referenced_with_no_version_gets_its_central_version_too()
+    {
+        using var app = new Workspace();
+        app.Ios(items: """<ItemGroup><PackageReference Include="AdamE.Oahu" /><PackageReference Include="AdamE.Oahu.Build" /></ItemGroup>""");
+        var central = app.Write("Directory.Packages.props", """
+            <Project>
+                <PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>
+            </Project>
+            """);
+
+        app.Tool(0, app.InitIos());
+
+        var versions = File.ReadAllText(central);
+        foreach (var id in new[] { "AdamE.Oahu", "AdamE.Oahu.iOS", "AdamE.Oahu.Build" })
+            Assert.Single(versions.Split($"""<PackageVersion Include="{id}" Version="{V}" />""")[1..]);
+        Assert.Empty(app.Changes(app.Tool(0, app.InitIos())));
+    }
+
+    [Theory]
+    [InlineData("ios", "<OahuSwiftModule>ShopViews</OahuSwiftModule>", "OahuSwiftModule")]
+    [InlineData("ios", "<OahuSwiftGeneratedFolder>Made</OahuSwiftGeneratedFolder>", "OahuSwiftGeneratedFolder")]
+    [InlineData("android", "<OahuKotlinGeneratedFolder>Made</OahuKotlinGeneratedFolder>", "OahuKotlinGeneratedFolder")]
+    [InlineData("android", "<OahuKotlinPreviewsFolder>Made</OahuKotlinPreviewsFolder>", "OahuKotlinPreviewsFolder")]
+    public void A_setting_that_shapes_the_native_module_is_in_the_way_of_the_starter_alone(string platform, string property, string name)
+    {
+        using var app = new Workspace();
+        var ios = platform == "ios";
+        string Project(string items) => ios ? app.Ios(property, items) : app.Android("<ApplicationId>com.example.shop</ApplicationId>" + property, items);
+        Project("");
+        var before = app.Snapshot();
+
+        var run = app.Tool(1, ios ? app.InitIos() : app.InitAndroid());
+
+        Assert.Equal([Conflict], run.Codes);
+        Assert.StartsWith($"The app sets {name}, and", run.Message);
+        Assert.Equal(before, app.Snapshot());
+
+        // With a module of the app's own declared, the setting is the app's business.
+        Project(ios ? """<ItemGroup><OahuSwiftPackage Include="Native" /></ItemGroup>""" : """<ItemGroup><OahuGradleModule Include="Native" Package="org.mine" /></ItemGroup>""");
+        app.Tool(0, ios ? app.InitIos() : app.InitAndroid());
+    }
+
+    [Theory]
+    [InlineData("OahuAndroid/Screens/settings.gradle.kts")]
+    [InlineData("OahuAndroid/Screens/settings.gradle")]
+    [InlineData("OahuAndroid/buildSrc/build.gradle.kts")]
+    public void A_file_of_the_apps_own_in_the_Gradle_starters_folder_is_in_the_way(string file)
+    {
+        using var app = new Workspace();
+        app.Android();
+        var own = app.Write("Shop.Android/" + file, "// the app's own\n");
+        var before = app.Snapshot();
+
+        var run = app.Tool(1, app.InitAndroid());
+
+        Assert.Equal([Conflict], run.Codes);
+        Assert.StartsWith(own + " is already there", run.Message);
+        Assert.Equal(before, app.Snapshot());
+    }
+
+    [Fact]
     public void A_reference_written_by_hand_lifts_the_refusal_of_a_path_MSBuild_would_misread()
     {
         using var app = new Workspace();
