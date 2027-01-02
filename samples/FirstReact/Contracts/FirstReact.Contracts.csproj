@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- In an app of your own this import is not written: the package AdamE.Oahu brings it. -->
+    <Import Project="../../../src/core/AdamE.Oahu/buildTransitive/AdamE.Oahu.props" />
+
+    <!-- The contracts, in a library of their own: the project that generates the TypeScript declares none. -->
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <RootNamespace>FirstReact</RootNamespace>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <!-- In an app of your own: <PackageReference Include="AdamE.Oahu" />, which is both of these. -->
+        <ProjectReference Include="../../../src/core/AdamE.Oahu/AdamE.Oahu.csproj" />
+        <ProjectReference Include="../../../src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj"
+                          OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    </ItemGroup>
+
+</Project>

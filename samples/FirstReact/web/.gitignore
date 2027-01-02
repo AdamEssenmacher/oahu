@@ -1,0 +1,6 @@
+# Written by the .NET build, from the contracts.
+/src/generated/
+# Copied from the .NET publish by `npm run dotnet`.
+/public/_framework/
+/node_modules/
+/dist/

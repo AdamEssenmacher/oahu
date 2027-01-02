@@ -15,6 +15,9 @@ indent_size = 2
 # TypeScript and JavaScript indent by two spaces, as their own tools do.
 indent_size = 2
 
+[samples/FirstReact/web/**/*.{ts,tsx,js,mjs,css,html}]
+indent_size = 2
+
 [*.md]
 trim_trailing_whitespace = false
 

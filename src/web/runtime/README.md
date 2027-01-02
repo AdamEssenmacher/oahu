@@ -2,7 +2,7 @@
 
 The JavaScript side of [Oahu](https://github.com/AdamEssenmacher/oahu) for a web app: the .NET app runs as WebAssembly in the browser, the view models are C#, and the screens are JavaScript. This package is what a generated TypeScript model builds on. It has no dependency and uses no API of a browser or of Node: `OahuWebHost` takes the .NET runtime as an object.
 
-It is experimental and not published. The TypeScript emitter and the [web host](../../../docs/architecture.md#the-web-host), whose page side is this package's `OahuWebHost`, build on it. React bindings are [the milestone that follows](../../../docs/roadmap.md#web-with-react). [The architecture](../../../docs/architecture.md#the-typescript-runtime) describes its rules.
+It is experimental and not published. The TypeScript emitter, the [web host](../../../docs/architecture.md#the-web-host), whose page side is this package's `OahuWebHost`, and the [React bindings](../react) build on it, as [the roadmap](../../../docs/roadmap.md#web-with-react) lists. [The architecture](../../../docs/architecture.md#the-typescript-runtime) describes its rules.
 
 ## What it holds
 
