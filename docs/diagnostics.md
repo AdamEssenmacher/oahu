@@ -14,6 +14,7 @@ Each one is an error, except the four whose rows say **Warning**.
 | [`OAHU215` to `OAHU229`](#the-apps-build-oahu215-to-oahu229) | The build targets, and for `OAHU229` the native code generator | The app's project, the Swift package's build, the Gradle module's build, and preview captures |
 | [`OAHU230` to `OAHU234`](#generated-names-and-paths-oahu230-to-oahu234) | The emitter of any language | The names and the file paths of generated code |
 | [`OAHU260` to `OAHU266`](#previews-the-gradle-modules-src-and-app-extensions-oahu260-to-oahu266) | The build targets, `AdamE.Oahu.iOS`'s among them, and the preview runner | Preview fixtures and preview projects, the Gradle module's `src` folder, the Swift frameworks of an app and its app extensions, and an app's reference to an extension |
+| [`OAHU268`](#the-web-hosts-build-oahu268) | The build targets of `AdamE.Oahu.Web`, on the `react` branch | A web app built with WebAssembly threads |
 | [`OAHU300` to `OAHU304`](#swift-names-oahu300-to-oahu304) | The Swift emitter | Names that Swift cannot take |
 | [`OAHU400` to `OAHU404`](#kotlin-names-and-limits-oahu400-to-oahu404) | The Kotlin emitter | Names and sizes that Kotlin or the JVM cannot take |
 | [`OAHU600`](#typescript-oahu600) | The TypeScript emitter, on the `react` branch | The module generated TypeScript imports the runtime from |
@@ -158,6 +159,14 @@ Either language's emitter can report these as it plans its output. Each message 
 | `OAHU264` | The Swift packages of two projects whose frameworks the app embeds, as the app's own and an app extension's, have one module name, compared ignoring letter case. The app's `Frameworks` folder holds one framework of a name, and the last one copied would replace the other's files. Give each package a module of its own. | [In an app's build](architecture.md#in-an-apps-build) |
 | `OAHU265` | An app extension that builds a Swift package references `AdamE.Oahu.iOS` with `PrivateAssets` of `all` or `buildtransitive`, which keeps the package's build targets from the app that embeds it, so that app's build would not remove its copies of the extension's Swift frameworks before it copies them in. Remove `PrivateAssets` from the reference. The extension's build cannot see the app that embeds it, so an app that references `AdamE.Oahu.iOS` itself, which has the targets anyway, still gets the error; removing `PrivateAssets` changes nothing for it. An extension with no `OahuSwiftPackage`, or with `OahuSwift` set to `false`, is not checked. | [In an app's build](architecture.md#in-an-apps-build) |
 | `OAHU266` | An iOS app that builds a Swift package references an app extension, a `ProjectReference` with `IsAppExtension="true"`, without excluding both its `compile` and its `runtime` assets. The extension's own references would become the app's, and the app would generate Swift for the extension's screens. Write `ExcludeAssets="compile;runtime"` on the reference, as the message shows. More assets may be excluded, or `all`, in any order and letter case, separated by semicolons. Only `ExcludeAssets` is read: `IncludeAssets` and `PrivateAssets` on the reference do not replace it. A reference with `ReferenceOutputAssembly="false"` is checked too, though NuGet leaves it out of the app's restore and nothing of the extension's reaches the app through it: write `ExcludeAssets` there as well, which changes nothing in that restore. An app with no `OahuSwiftPackage`, or with `OahuSwift` set to `false`, is not checked. | [In an app's build](architecture.md#in-an-apps-build) |
+
+## The web host's build: `OAHU268`
+
+The web host is on the `react` branch. `OAHU267` is the Blazor host's, on its own branch.
+
+| ID | What is wrong | Rule |
+| --- | --- | --- |
+| `OAHU268` | A WebAssembly app that references `AdamE.Oahu.Web`, itself or through a library, sets `WasmEnableThreads` to `true`. The web host runs only on the single-threaded WebAssembly runtime, where every change to a view model and every call from the page is made on the browser's one thread, and it refuses to start on the other. Remove the property, or set it to `false`. Only the app's build is refused: a library that sets it, as through a `Directory.Build.props`, still builds. | [The web host](architecture.md#the-web-host) |
 
 ## Swift names: `OAHU300` to `OAHU304`
 

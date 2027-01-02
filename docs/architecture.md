@@ -632,7 +632,34 @@ The [TypeScript emitter](../src/build/AdamE.Oahu.Build/Emitters/TypeScript) writ
 
 A name is in lower camel case. One that JavaScript gives a meaning takes an underscore after it: a field or a member named as a member every object has, such as `constructor_` or `toString_`; a case's field named `kind_`; a model's member named `then_` or `toJSON_`, so that a model is never taken for a promise; and a parameter that is a reserved word. A model has no member but its contract's: what closes it comes from `open`, so a contract's own `Close` is the model's `close`. Every file is a module of its own, so a type may be named `Promise`, `Object` or `OahuState`: the file that declares it imports the runtime's name under an alias and writes the global as `globalThis.Promise`.
 
-The emitter does not generate a preview or a preview catalog yet, and there is no host or binding for a UI framework. They are the [milestones](roadmap.md#web-with-react) that follow.
+The emitter does not generate a preview or a preview catalog yet, which is what is left of [its milestone](roadmap.md#web-with-react). There is no binding for a UI framework yet: it is the milestone after the host's.
+
+#### The web host
+
+The web host joins .NET running as WebAssembly in a browser to the generated models of a page. It has two halves. The C# half is the package [`AdamE.Oahu.Web`](../src/web/AdamE.Oahu.Web). The page's half is [`OahuWebHost`](../src/web/runtime/src/host.ts), in `@oahu/runtime`. The app is a `Microsoft.NET.Sdk.WebAssembly` project, and needs no `wasm-tools` workload.
+
+The two halves call each other directly, through the .NET runtime's JavaScript interop, with no Blazor component and no JSON between them:
+
+- The C# host exports the port of every screen as static functions of one class, [`OahuPort`](../src/web/AdamE.Oahu.Web/OahuPort.cs), each of which names its screen by a number: `Connect`, `Subscribe`, `Unsubscribe`, `Run`, `RunAwaited`, `Cancel`, `ReportFault` and `Close`. An argument crosses as a `Uint8Array`, which .NET copies into a `byte[]` before the function runs.
+- The page registers the functions the C# host imports, as the module `oahu`: `contractHash`, `open`, `close`, `register`, `unregister`, `showRoot`, `end`, and the sink's `receive` and `complete`. A message crosses to the page as a view of .NET's memory, valid during the call, and the page copies it before it decodes it.
+
+A screen's number is issued by C#, counts from 1 and is never used again. A call's id is a `long` in C# and a JavaScript number on the page, which holds every id a page can issue.
+
+The page starts in a fixed order: it creates the .NET runtime, calls `OahuWebHost.start(runtime, screens)`, and then runs `Main`. `start` finds the exported port and registers the page's functions, so `Main` can mount the first screen. `screens` is the constant of the generated `oahu/screens.ts`.
+
+`OahuScreens.Initialize()` creates the loop on the browser's one thread. It is optional: the first `Mount` calls it. The [host](../src/web/AdamE.Oahu.Web/WebMainThreadHost.cs) is the loop's dispatcher: it queues each posted action and drains the queue from a thread-pool work item, which on single-threaded WebAssembly runs in a later browser task on the same thread. It installs no `SynchronizationContext`. A change made in C# therefore reaches the page in a later task, and a call from the page, which is an outermost native call, delivers what it changed before it returns. `Initialize(OahuHostOptions)` takes `OnFailure`, `OnFault` and `OnTrace`. By default a failure is written to the console and the app goes on. A fault is written to the console's errors, told to the page, given to `OnFault`, and ends the .NET runtime.
+
+The page stays when .NET ends, and its host ends with it. The C# host calls the page's `end` before the process ends, whichever side raised the fault and also when `OnFault` throws. The page's host also ends when .NET exits inside a call that a port makes, and when the runtime refuses a call because it has exited, which covers an end that the C# host does not see. `OahuWebHost.ended` is a readable value that turns true, once. Before its listeners hear, every model the page has open closes, as at its screen's close: a model keeps what it last received, its calls do nothing, and a call that waits returns. No ID resolves and the root is null. From then on no port calls .NET, so a port never throws for the end. A function that the app itself exports to the page is not the host's, and throws once .NET has ended.
+
+The host runs only on the single-threaded runtime. A build with `WasmEnableThreads` is [`OAHU268`](diagnostics.md#the-web-hosts-build-oahu268), and `Initialize` throws on a multithreaded runtime that a build did not select, and outside a browser.
+
+`OahuScreens.Mount<TContract>(viewModel)`, its overload with `owned`, and its factory form with an `OahuScope` connect a view model to the page's model of its contract and return an `OahuMount`. The host asks the page for the hash of the model it has for the contract, and the core's contract check compares it with the exporter's before the page opens anything: a page generated from another version of the contract, and a page with no model of the contract, are refused with an `InvalidOperationException` that says which. The page then opens the model over a port that calls the exported functions with the screen's number, and issues the mount's ID, which counts from 1.
+
+The host shows mounts only: it has no container, because the page owns its elements. `OahuScreens.ShowRoot(mount)` names the mount the page draws first, which `OahuWebHost.root` gives as a readable value. `OahuWebHost.resolve(provider, id)` gives the model of a mount, or null for an ID that names none or a screen of another contract. A child screen's ID crosses in a `long` state of its parent's contract, as on the other hosts.
+
+Teardown follows [the order every host keeps](#packages). Disposing the `OahuMount` unregisters the ID on the page, so it stops resolving at once; then the page closes the model, which unsubscribes each stream through its port while C# still answers; then the exporter is disposed, which cancels the calls that wait; then what the mount owned. A model the page resolved before the close stays as it is and shows what it last received.
+
+The [host conformance app](../tests/web/host-conformance) publishes a WebAssembly app and loads it in headless Chrome. It runs probes of the loop and of screens, and plays the [recorded sessions](../tests/conformance/sessions/README.md) through the real interop: every crossing between .NET and the page is compared with the file, in direction, order, bytes and nesting.
 
 ## The native code generator
 
@@ -852,6 +879,8 @@ The layers, in the order they are built. Each builds only on layers above it, th
 | Kotlin emitter | C# | The generated Kotlin model, codecs and screen provider for each contract |
 | Android host | C# | The binding of the fixed interface, the port, screen lookup, and showing a container or a mount in a .NET Android app |
 | TypeScript runtime | TypeScript | On the `react` branch: the TypeScript reader and writer, the fixed interface, the connection, awaited calls, the state, editable, events and keyed-list stores, the preview port |
+| TypeScript emitter | C# | On the `react` branch: the generated TypeScript model, codecs and screen provider for each contract |
+| Web host | C#, TypeScript | On the `react` branch: the binding of the fixed interface between .NET on WebAssembly and the page, the loop on the browser's one thread, screen lookup, and mounts |
 
 The first release targets iOS 17 and later. The iOS host and the SwiftUI part of the Swift runtime carry no code for other Apple platforms. Support for iOS 16, which an app opts in to, follows as a step of its own. On Android it targets Android 9, API level 28, and later. Android has the same three native layers as iOS: the Kotlin runtime, the Kotlin emitter and the Android host. The [Kotlin wire codecs](../src/android/oahu-runtime) depend only on the wire format and can be built in parallel with the other layers.
 
@@ -860,7 +889,7 @@ Four properties hold across the layers:
 - **The C# layers need no device, apart from the iOS and Android hosts.** The layers that run inside an app (the wire format, vocabulary, loop and sources, exporter, hosting and the property-change adapter) target `net11.0`, are trim- and AOT-compatible, and are tested in plain unit tests, with a test loop standing in for the UI thread. The contract model, the analyzer and the C# generator run inside the compiler and target `netstandard2.0`, as the compiler requires. The Swift and Kotlin emitters and the build integration run on the build machine.
 - **Most of the Swift runtime needs no simulator.** The reader, writer, port and sink protocols, and connection depend only on Foundation, build for macOS as well as iOS, and are tested on the build machine. Only the SwiftUI parts need a simulator.
 - **The Kotlin runtime needs no emulator.** Its reader, writer, port and sink interfaces, and connection are a JVM library with no Android dependency, tested on the build machine. The Compose library's tests run on the JVM too, under Robolectric, on API levels 28 and 36.
-- **The TypeScript runtime needs no browser.** It uses no API of a browser or of Node, and its tests, the wire vectors and the recorded sessions among them, run under Node on the build machine.
+- **The TypeScript runtime needs no browser.** It uses no API of a browser or of Node, and its tests, the wire vectors and the recorded sessions among them, run under Node on the build machine. The web host's C# is tested on desktop .NET with a stand-in for the page. Only the host conformance app needs a browser, which is headless Chrome.
 - **A screen's previews need no .NET.** A **preview port** in the Swift runtime plays the C# side, so a screen can be developed and previewed in Xcode from recorded or hand-written state. The Kotlin runtime's preview port does the same for a Compose screen, and for a JVM test of one.
 
 ## Packages
@@ -872,6 +901,7 @@ Four properties hold across the layers:
 | `AdamE.Oahu.iOS` | The iOS host, and the Swift runtime that the app's native library builds against. |
 | `AdamE.Oahu.Android` | The Android host, the Kotlin runtime and the Compose library, and a Maven repository of the two that the app's Gradle module builds against. |
 | `AdamE.Oahu.Testing` | The test loop, which stands in for the UI thread in a unit test of a view model, with stand-in mounts and native calls for a view model that composes child screens; the keyed-list check, which fails a test at the first batch of a keyed list that breaks a rule; the test screen, which opens a real screen with a stand-in native side and gives the test what crosses; and the capture of [preview fixtures](previews.md). It brings the core, with its analyzer and C# generator. |
+| `AdamE.Oahu.Web` | On the `react` branch, and not published: the web host's C# half, for a `Microsoft.NET.Sdk.WebAssembly` app. The npm package `@oahu/runtime` holds the TypeScript runtime and the host's other half. |
 
 An iOS app references `AdamE.Oahu`, `AdamE.Oahu.Build` and `AdamE.Oahu.iOS`. An Android app references `AdamE.Oahu`, `AdamE.Oahu.Build` and `AdamE.Oahu.Android`, and its Gradle module takes the Kotlin runtime and the Compose library from the package's Maven repository, which the build names as `$(OahuAndroidMavenRepository)`. An app's view models and contracts live in a library that references only `AdamE.Oahu`, so they stay testable without a device and reusable across platforms.
 

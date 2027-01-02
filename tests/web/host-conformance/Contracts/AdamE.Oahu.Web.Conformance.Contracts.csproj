@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <Import Project="../../../../src/core/AdamE.Oahu/buildTransitive/AdamE.Oahu.props" />
+
+    <!-- The contracts of the web host's conformance app, in a library of their own, as an app that generates native
+         code keeps them: the recorded sessions' contract, and the contracts of the page's probes. It is not in
+         Oahu.slnx. -->
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="../../../../src/core/AdamE.Oahu/AdamE.Oahu.csproj" />
+        <ProjectReference Include="../../../../src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj"
+                          OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <Compile Include="../../../conformance/sessions/Contract.cs" Link="Sessions/Contract.cs" />
+    </ItemGroup>
+
+</Project>
