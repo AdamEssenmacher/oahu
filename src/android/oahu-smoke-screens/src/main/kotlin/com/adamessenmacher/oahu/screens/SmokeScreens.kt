@@ -29,6 +29,7 @@ import com.adamessenmacher.oahu.compose.abi.OahuScreenHandle
 import com.adamessenmacher.oahu.compose.abi.OahuScreenProvider
 import com.adamessenmacher.oahu.runtime.OahuConnection
 import com.adamessenmacher.oahu.runtime.OahuReader
+import java.lang.ref.WeakReference
 
 /** What the providers did, for the smoke app. UI thread only. */
 public object SmokeProbe {
@@ -38,7 +39,8 @@ public object SmokeProbe {
     internal var mismatchCreates = 0
     internal var shown: String? = null
     internal var placementsComposed = 0
-    private var placement: Placement? = null
+    // The attached ComposeView holds its Placement as the view tree's owner. The probe needn't retain the activity.
+    private var placement: WeakReference<Placement>? = null
 
     /** The greeting of the last screen created, or null if none was. */
     @JvmStatic
@@ -77,14 +79,14 @@ public object SmokeProbe {
         unplace()
         shown = null
         placementsComposed = 0
-        placement = Placement(activity, id)
+        placement = WeakReference(Placement(activity, id))
     }
 
     /** Removes the placement, if any, which ends its composition. */
     @JvmStatic
     public fun unplace() {
         checkUiThread()
-        placement?.remove()
+        placement?.get()?.remove()
         placement = null
     }
 

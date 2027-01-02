@@ -326,6 +326,25 @@ public sealed class OahuPreviewsTests
             thrown.Message);
     }
 
+    [Fact]
+    public void An_update_queued_by_Subscribe_cannot_stand_in_for_the_replay()
+    {
+        var thrown = Fails(typeof(QueuedCount.Missing));
+
+        Assert.Contains("its stream 0, Count, sent no value when it was subscribed", thrown.Message);
+    }
+
+    [Fact]
+    public void An_update_queued_after_the_replay_leaves_the_initial_value_in_the_catalog()
+    {
+        using var output = new MemoryStream();
+
+        OahuPreviews.Capture([typeof(QueuedCount.Immediate)], output);
+
+        // The replay is 1 (zigzag 2). The queued update is 42.
+        Assert.Equal("""[{"number":0,"value":"Ag=="}]""", Streams(output));
+    }
+
     // A keyed list that is not Oahu's own can replay a key twice, rows out of order, or rows with no clear before
     // them. A test screen refuses each, and the fixture fails in its words, which name the stream.
     [Fact]
@@ -853,6 +872,35 @@ internal static class InFlight
     {
         await task;
         model.Count.Set(4);
+    }
+}
+
+internal sealed class QueuedCount(bool replay) : ICounterViewModel, IOahuState<int>
+{
+    public IOahuState<int> Count => this;
+
+    public int Current => 1;
+
+    public IDisposable Subscribe(IObserver<int> observer)
+    {
+        if (replay)
+            observer.OnNext(Current);
+        var events = new EventSource<int>();
+        var subscription = events.Subscribe(observer);
+        events.Publish(42);
+        return subscription;
+    }
+
+    internal static class Missing
+    {
+        [OahuPreview]
+        public static ICounterViewModel Fixture() => new QueuedCount(false);
+    }
+
+    internal static class Immediate
+    {
+        [OahuPreview]
+        public static ICounterViewModel Fixture() => new QueuedCount(true);
     }
 }
 

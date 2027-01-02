@@ -261,19 +261,195 @@ public sealed class SwiftBuildSettingsTests : IDisposable
     }
 
     [Fact]
-    public void An_explicit_directory_link_remains_an_archive_input_without_a_file_hash()
+    public void An_extra_package_archives_only_for_edits_and_membership_changes()
     {
         Assert.SkipUnless(OperatingSystem.IsMacOS(), "Only macOS builds the Swift package.");
-        var app = Path.Combine(_app.Root, "App");
-        Directory.CreateDirectory(Path.Combine(app, "LocalPackage"));
-        Directory.CreateSymbolicLink(Path.Combine(app, "Extra"), "LocalPackage");
+        var log = SwiftBuildStub.Install(_app);
+        var extra = Path.Combine(_app.Root, "App", "Extra");
+        var source = Path.Combine(Directory.CreateDirectory(Path.Combine(extra, "Sources", "Local")).FullName, "File.swift");
+        File.WriteAllText(source, "Alpha");
 
-        using var json = Json(Links().Succeeded().Output);
-        var items = json.RootElement.GetProperty("Items");
-        Assert.Contains(items.GetProperty("_OahuSwiftInput").EnumerateArray(),
-            input => input.GetProperty("Identity").GetString() == "Extra");
-        Assert.Empty(items.GetProperty("_OahuSwiftLink").EnumerateArray());
+        Assert.Equal(1, Archives(log));
+        Assert.Equal(1, Archives(log));
+        foreach (var folder in new[] { ".build", ".swiftpm", ".oahu" })
+            File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(extra, folder)).FullName, "cache"), "");
+        Assert.Equal(1, Archives(log));
+
+        File.WriteAllText(source, "Bravo");
+        Assert.Equal(2, Archives(log));
+        File.Delete(source);
+        Assert.Equal(3, Archives(log));
+        Assert.Equal(3, Archives(log));
+        File.WriteAllText(source, "Charlie");
+        File.SetLastWriteTimeUtc(source, DateTime.UtcNow.AddDays(-1));
+        Assert.Equal(4, Archives(log));
     }
+
+    [Fact]
+    public void A_package_in_an_output_folder_is_tracked_only_when_explicitly_included()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Only macOS builds the Swift package.");
+        var log = SwiftBuildStub.Install(_app);
+        var app = Path.Combine(_app.Root, "App");
+        File.WriteAllText(Path.Combine(app, "Directory.Build.targets"), """
+            <Project>
+              <ItemGroup>
+                <OahuSwiftInput Include="." />
+                <OahuSwiftInput Include="obj/LocalPackage;bin/LocalPackage" />
+              </ItemGroup>
+            </Project>
+            """);
+        string Source(string output) => Path.Combine(app, output, "LocalPackage", "Sources", "My.swift");
+        foreach (var output in new[] { "obj", "bin" })
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Source(output))!);
+            File.WriteAllText(Source(output), "Alpha");
+        }
+
+        Assert.Equal(1, Archives(log));
+        File.WriteAllText(Path.Combine(app, "obj", "build.log"), "intermediate");
+        File.WriteAllText(Path.Combine(app, "bin", "build.log"), "output");
+        Assert.Equal(1, Archives(log));
+        File.WriteAllText(Source("obj"), "Bravo");
+        Assert.Equal(2, Archives(log));
+        File.WriteAllText(Source("bin"), "Charlie");
+        Assert.Equal(3, Archives(log));
+        Assert.Equal(3, Archives(log));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_extra_package_link_retargeted_to_older_files_with_the_same_names_rebuilds_once(bool nested)
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Only macOS builds the Swift package.");
+        var log = SwiftBuildStub.Install(_app);
+        var app = Path.Combine(_app.Root, "App");
+        foreach (var package in new[] { "Current", "Older" })
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(app, package, "Local")).FullName;
+            File.WriteAllText(Path.Combine(folder, "File.swift"), package);
+        }
+
+        var link = Path.Combine(app, "Extra");
+        if (nested)
+            link = Path.Combine(Directory.CreateDirectory(link).FullName, "Sources");
+        Directory.CreateSymbolicLink(link, Path.Combine(app, "Current"));
+        Assert.Equal(1, Archives(log));
+        Assert.Equal(1, Archives(log));
+        Directory.Delete(link);
+        Directory.CreateSymbolicLink(link, Path.Combine(app, "Older"));
+        Assert.Equal(2, Archives(log));
+        Assert.Equal(2, Archives(log));
+    }
+
+    // Such a file is older than the XCFramework, which is written last, though the archive may hold its old text.
+    [Fact]
+    public void A_source_saved_while_the_archive_runs_is_archived_by_the_next_build_that_succeeds()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Only macOS builds the Swift package.");
+        var log = SwiftBuildStub.Install(_app);
+        var source = Path.Combine(_app.Root, "App", "Screens", "Screen.swift");
+        var during = Path.Combine(Path.GetDirectoryName(log)!, "during-archive");
+        File.WriteAllText(source, "Alpha");
+        File.WriteAllText(during, "printf Bravo > Screen.swift\n"); // Runs in the package's folder.
+
+        Assert.Equal(1, Archives(log));
+        Assert.Equal("Bravo", File.ReadAllText(source));
+
+        // An archive that fails leaves it to the one after.
+        File.WriteAllText(during, "exit 1\n");
+        Assert.Contains("error OAHU223: ", Archive().Output, StringComparison.Ordinal);
+        File.Delete(during);
+        Assert.Equal(3, Archives(log));
+        Assert.Equal(3, Archives(log));
+    }
+
+    [Fact]
+    public void An_archive_that_fails_or_is_deleted_runs_again()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Only macOS builds the Swift package.");
+        var log = SwiftBuildStub.Install(_app);
+        var source = Path.Combine(_app.Root, "App", "Screens", "Screen.swift");
+        var during = Path.Combine(Path.GetDirectoryName(log)!, "during-archive");
+        File.WriteAllText(source, "Alpha");
+        Assert.Equal(1, Archives(log));
+
+        File.WriteAllText(source, "Bravo");
+        File.WriteAllText(during, "exit 1\n");
+        Assert.Contains("error OAHU223: ", Archive().Output, StringComparison.Ordinal);
+        File.Delete(during);
+        Assert.Equal(3, Archives(log));
+        Assert.Equal(3, Archives(log));
+
+        var framework = Assert.Single(Directory.GetDirectories(
+            Path.Combine(_app.Root, "App", "obj"), "Screens.xcframework", SearchOption.AllDirectories));
+        Directory.Delete(framework, recursive: true);
+        Assert.Equal(4, Archives(log));
+        Assert.Equal(4, Archives(log));
+    }
+
+    private BuildRun Archive() => _app.MSBuild(
+        "-t:_OahuSwiftSettings;_OahuArchiveSwiftPackage", "-p:TargetPlatformIdentifier=ios", "-p:RuntimeIdentifier=iossimulator-arm64",
+        "-p:SupportedOSPlatformVersion=17.0", $"-p:OahuSwiftRuntimeFolder={Runtime}");
+
+    private int Archives(string log)
+    {
+        Archive().Succeeded();
+        return File.ReadAllLines(log).Length;
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("LocalPackage")]
+    [InlineData("LocalPackage/")]
+    public void A_linked_directory_that_disappears_and_returns_rebuilds_once_per_change(string? input)
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Only macOS builds the Swift package.");
+        var log = SwiftBuildStub.Install(_app);
+        var app = Path.Combine(_app.Root, "App");
+        var docs = Directory.CreateDirectory(Path.Combine(app, "Docs")).FullName;
+        File.WriteAllText(Path.Combine(docs, "Readme.md"), "Readme");
+        if (input is null)
+        {
+            Directory.CreateSymbolicLink(Path.Combine(app, "Screens", "Docs"), "../Docs");
+        }
+        else
+        {
+            IncludeDirectory(input);
+            Directory.CreateSymbolicLink(Path.Combine(app, "LocalPackage"), "Docs");
+        }
+
+        Assert.Equal(1, Archives(log));
+        Directory.Move(docs, docs + ".away");
+        Assert.Equal(2, Archives(log));
+        Assert.Equal(2, Archives(log));
+        Directory.Move(docs + ".away", docs);
+        Assert.Equal(3, Archives(log));
+        Assert.Equal(3, Archives(log));
+    }
+
+    [Fact]
+    public void A_circular_directory_link_with_a_trailing_slash_fails_input_discovery()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Only macOS builds the Swift package.");
+        IncludeDirectory("LocalPackage/");
+        Directory.CreateSymbolicLink(Path.Combine(_app.Root, "App", "LocalPackage"), "LocalPackage");
+
+        var run = Links();
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Contains("LocalPackage", run.Output, StringComparison.Ordinal);
+        Assert.Contains("broken or circular symbolic link", run.Output, StringComparison.Ordinal);
+    }
+
+    private void IncludeDirectory(string input) =>
+        File.WriteAllText(Path.Combine(_app.Root, "App", "Directory.Build.targets"), $"""
+            <Project>
+              <ItemGroup>
+                <OahuSwiftInput Include="{input}" />
+              </ItemGroup>
+            </Project>
+            """);
 
     [Fact]
     public void A_dangling_editor_lock_does_not_hide_a_link_that_later_resolves()

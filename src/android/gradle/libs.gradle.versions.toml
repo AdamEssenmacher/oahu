@@ -1,6 +1,6 @@
 [versions]
 agp = "9.5.2"
-kotlin = "2.4.0"
+kotlin = "2.4.21"
 # The runtime and the Compose library are built for this Kotlin's language and API version, so a module that uses them
 # may compile with any Kotlin of that version or newer. Both ask for this standard library, and the runtime's build
 # compiles generated code with this compiler.

@@ -368,7 +368,7 @@ public static class OahuPreviews
 
             step = "its screen was opened";
             var model = fixture.Contract!.Model;
-            StandIn? standIn = null;
+            var standIn = new StandIn(model);
             loop.Run(() =>
             {
                 var exporter = (OahuExporter)CreateExporter.MakeGenericMethod(fixture.Contract.Contract)
@@ -381,18 +381,15 @@ public static class OahuPreviews
                 }
 
                 // The screen owns the scope once it is created, and closes it last. Until then it is the capture's.
-                standIn = new StandIn(exporter.ContractHash);
                 screen = exporter.CreateOwnedScreen(standIn, static _ => { }, scope);
                 scope = null;
-                foreach (var stream in model.Streams)
-                    standIn.Subscribe(exporter, stream.Number);
             });
 
             step = "its replays were checked";
             var replays = new List<(int, byte[])>();
             foreach (var stream in model.Streams.Where(each => each.Kind != StreamKind.Events))
             {
-                if (!standIn!.Replays.TryGetValue(stream.Number, out var replay))
+                if (!standIn.Replays.TryGetValue(stream.Number, out var replay))
                 {
                     fixture.Fail(string.Create(CultureInfo.InvariantCulture,
                         $"its stream {stream.Number}, {stream.Name}, sent no value when it was subscribed"));
@@ -672,32 +669,32 @@ public static class OahuPreviews
         }
     }
 
-    // The native side of a captured screen: it connects its sink as the screen is created, subscribes each stream in
-    // its own native call, and keeps the first message a stream sends while it is subscribed, which is its replay.
-    private sealed class StandIn(ulong hash) : IOahuScreenProvider<StandIn>, IOahuSink
+    // Subscribe during screen creation, as TestConnection does. Otherwise leaving the outermost Subscribe
+    // drains queued updates while the replay marker is still set, and a late update can pass as a replay.
+    private sealed class StandIn(ContractModel model) : IOahuScreenProvider<StandIn>, IOahuSink
     {
         private int? _subscribing;
 
         public Dictionary<int, byte[]> Replays { get; } = [];
 
-        ulong IOahuScreenProvider<StandIn>.ContractHash => hash;
-
-        public void Subscribe(OahuExporter exporter, int stream)
-        {
-            _subscribing = stream;
-            try
-            {
-                exporter.Subscribe(stream);
-            }
-            finally
-            {
-                _subscribing = null;
-            }
-        }
+        ulong IOahuScreenProvider<StandIn>.ContractHash => model.Hash;
 
         StandIn IOahuScreenProvider<StandIn>.CreateScreen(OahuExporter exporter)
         {
             exporter.Connect(this);
+            foreach (var stream in model.Streams)
+            {
+                _subscribing = stream.Number;
+                try
+                {
+                    exporter.Subscribe(stream.Number);
+                }
+                finally
+                {
+                    _subscribing = null;
+                }
+            }
+
             return this;
         }
 

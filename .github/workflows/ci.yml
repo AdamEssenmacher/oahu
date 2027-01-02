@@ -29,6 +29,29 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 
 jobs:
+  consumer:
+    name: Packed consumer with warnings as errors
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Check that native and MSBuild warnings fail a publish
+        run: bash tests/consumer/test-strict-dotnet.sh
+
+      - name: Install the NativeAOT prerequisites
+        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
+
+      - name: Build the consumer and run the fully trimmed and NativeAOT publishes
+        run: bash tests/consumer/check.sh linux-x64 "$RUNNER_TEMP/consumer"
+
   kotlin:
     name: Build and test the Kotlin runtime
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -316,10 +339,10 @@ jobs:
 
       # The registration probe's Android variant, linked with full trimming. It is built whenever the workload was
       # installed, also after a failed smoke build, so that neither failure hides the other.
-      - name: Publish the x86-64 registration probe with full trimming
+      - name: Package the fully trimmed Android consumer with warnings as errors
         id: probe-apk
         if: ${{ !cancelled() && steps.workload.outcome == 'success' }}
-        run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet publish tests/analyzers/RegistrationProbe -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Release -p:ProbePlatform=-android -r android-x64 -p:AndroidPackageFormats=apk
+        run: JAVA_HOME="$JAVA_HOME_21_X64" bash tests/consumer/check.sh android-x64 "$RUNNER_TEMP/consumer"
 
       # The smoke app as an app ships it: Release with the SDK's defaults, which trim the binding and compile it
       # ahead of time with ReadyToRun. The trimmer keeps the hand-written run connector only because the SDK's
@@ -328,7 +351,7 @@ jobs:
       - name: Publish the x86-64 smoke APK in Release
         id: smoke-release-apk
         if: ${{ !cancelled() && steps.workload.outcome == 'success' }}
-        run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet publish "$SMOKE_PROJECT" -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Release -r android-x64 -p:AndroidPackageFormats=apk
+        run: JAVA_HOME="$JAVA_HOME_21_X64" bash tests/consumer/strict-dotnet.sh publish "$SMOKE_PROJECT" -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Release -r android-x64 -p:AndroidPackageFormats=apk
 
       # The smoke app with NativeAOT, in folders of its own beside the Release build's. A NativeAOT build uses the
       # SDK's trimmable type map, which calls the hand-written run and runAwaited callbacks by name and not through
@@ -337,7 +360,12 @@ jobs:
       - name: Publish the x86-64 smoke APK with NativeAOT
         id: smoke-aot-apk
         if: ${{ !cancelled() && !inputs.skip-android-native-aot && steps.workload.outcome == 'success' }}
-        run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet publish "$SMOKE_PROJECT" -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Release -r android-x64 -p:AndroidPackageFormats=apk -p:SmokeAot=true
+        run: |
+          # The SDK generates an SSLSession wrapper for the NativeAOT type map. Compile it against
+          # Android's API. The host JDK marks getPeerCertificateChain and its return type for removal.
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export JDK_JAVAC_OPTIONS="-bootclasspath \"$ANDROID_HOME/platforms/android-37.0/android.jar\" -Werror"
+          bash tests/consumer/strict-dotnet.sh publish "$SMOKE_PROJECT" -p:JavaSdkDirectory="$JAVA_HOME" -c Release -r android-x64 -p:AndroidPackageFormats=apk -p:SmokeAot=true
 
       # The Android package, packed from the Release build above, holds the Kotlin modules as a Maven repository whose
       # runtime jar is the one the app gets; a throwaway Gradle build resolves the Compose library from it.
@@ -438,7 +466,7 @@ jobs:
             fi;
             if [ "$PROBE_APK_BUILT" = success ]; then
             echo 'Registration probe run';
-            bash tests/android/run-smoke.sh tests/analyzers/RegistrationProbe/bin/Release/net11.0-android/android-x64/publish/com.adamessenmacher.oahu.registrationprobe-Signed.apk
+            bash tests/android/run-smoke.sh "$RUNNER_TEMP/consumer/apk/com.adamessenmacher.oahu.registrationprobe-Signed.apk"
             com.adamessenmacher.oahu.registrationprobe .Main OahuRegistration 'PASS registered ItemViewModel' || status=1;
             fi;
             if [ "$GRADLE_MODULE_APP_BUILT" = success ]; then
@@ -526,6 +554,7 @@ jobs:
             src/core/ \
             src/analyzers/ \
             src/testing/ \
+            tests/consumer/ \
             tests/analyzers/RegistrationProbe/ \
             tests/analyzers/AdamE.Oahu.Generated.Vectors/ \
             tests/conformance/contract-model/ \
@@ -573,16 +602,16 @@ jobs:
       # Every build comes before the simulator exists. A build beside a simulator, booting or booted, took four to
       # five times as long on a hosted runner.
       # Full trimming, as the probe's Release configuration sets it.
-      - name: Build the registration probe for the iOS simulator
+      - name: Build the trimmed iOS simulator consumer with warnings as errors
         id: simulator-app
         if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
-        run: dotnet build "$PROBE" -c Release -p:ProbePlatform=-ios -r iossimulator-arm64
+        run: bash tests/consumer/check.sh iossimulator-arm64 "$RUNNER_TEMP/consumer-sim"
 
       # A device build cannot run here, so this only compiles it, with NativeAOT and without signing or an IPA. It
       # runs whenever Xcode was selected, also after a failed simulator build, so that neither hides the other.
-      - name: Compile the registration probe for an iOS device with NativeAOT
+      - name: Publish the iOS device consumer with NativeAOT and warnings as errors
         if: ${{ !cancelled() && steps.xcode.outcome == 'success' }}
-        run: dotnet publish "$PROBE" -c Release -p:ProbePlatform=-ios -r ios-arm64 -p:ProbeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
+        run: bash tests/consumer/check.sh ios-arm64 "$RUNNER_TEMP/consumer-device"
 
       # The Swift runtime and SwiftUI library as the iOS package will ship them: an XCFramework of each, for devices
       # and the simulator, which the script checks, including that the SwiftUI framework loads the runtime framework
@@ -607,11 +636,11 @@ jobs:
       - name: Build the iOS host smoke app for the simulator
         id: smoke-app
         if: ${{ !cancelled() && steps.xcframeworks.outcome == 'success' }}
-        run: dotnet build "$SMOKE" -c Release -r iossimulator-arm64 "-p:OahuSwiftRuntimeFolder=$RUNNER_TEMP/xcframeworks"
+        run: bash tests/consumer/strict-dotnet.sh build "$SMOKE" -c Release -r iossimulator-arm64 "-p:OahuSwiftRuntimeFolder=$RUNNER_TEMP/xcframeworks"
 
       - name: Compile the iOS host smoke app for an iOS device with NativeAOT
         if: ${{ !cancelled() && steps.xcframeworks.outcome == 'success' }}
-        run: dotnet publish "$SMOKE" -c Release -r ios-arm64 -p:SmokeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false "-p:OahuSwiftRuntimeFolder=$RUNNER_TEMP/xcframeworks"
+        run: bash tests/consumer/strict-dotnet.sh publish "$SMOKE" -c Release -r ios-arm64 -p:SmokeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false "-p:OahuSwiftRuntimeFolder=$RUNNER_TEMP/xcframeworks"
 
       # The iOS package, packed with the XCFrameworks above, which its pack refuses if a slice's file is missing or they
       # are stamped with another version, and checked: the host, both frameworks with their device and simulator
@@ -684,7 +713,7 @@ jobs:
 
       - name: Run the registration probe on an iOS simulator
         if: ${{ !cancelled() && steps.simulator-app.outcome == 'success' && steps.simulator.outcome == 'success' }}
-        run: bash tests/ios/run-probe.sh "$PROBE/bin/Release/net11.0-ios/iossimulator-arm64/RegistrationProbe.app" com.adamessenmacher.oahu.registrationprobe 'PASS registered ItemViewModel'
+        run: bash tests/ios/run-probe.sh "$RUNNER_TEMP/consumer-sim/$PROBE/bin/Release/net11.0-ios/iossimulator-arm64/RegistrationProbe.app" com.adamessenmacher.oahu.registrationprobe 'PASS registered ItemViewModel'
 
       - name: Run the iOS host smoke app on an iOS simulator
         if: ${{ !cancelled() && steps.smoke-app.outcome == 'success' && steps.simulator.outcome == 'success' }}
@@ -1064,11 +1093,11 @@ jobs:
       - name: Test the SwiftUI library with the debug build
         id: swiftui-debug
         if: ${{ !cancelled() && runner.os == 'macOS' && steps.swift.outputs.run != 'false' }}
-        run: swift test --package-path src/swift/OahuSwiftUI --scratch-path "$RUNNER_TEMP/swiftui-debug"
+        run: swift test --package-path src/swift/OahuSwiftUI --scratch-path "$RUNNER_TEMP/swiftui-debug" -Xswiftc -warnings-as-errors
 
       - name: Check that an app linking both Swift libraries has one runtime
         if: ${{ !cancelled() && steps.swiftui-debug.outcome == 'success' }}
-        run: swift run --package-path tests/swift/OneRuntime --scratch-path "$RUNNER_TEMP/swiftui-debug"
+        run: swift run --package-path tests/swift/OneRuntime --scratch-path "$RUNNER_TEMP/swiftui-debug" -Xswiftc -warnings-as-errors
 
       - name: Test Swift runtime
         if: ${{ !cancelled() && runner.os == 'macOS' && steps.swift.outputs.run != 'false' }}
@@ -1171,14 +1200,15 @@ jobs:
 
       # Only the SwiftUI library's tests: the Foundation runtime's run on the build machine in the macOS check. Xcode
       # resolves the runtime's package from the relative path in the manifest. The summary must report at least one
-      # test, so a run that finds none fails.
+      # test, so a run that finds none fails. This test bundle has no App Intents. Skip Xcode's metadata
+      # extraction only for this test run, leaving the package settings for apps unchanged.
       - name: Test the SwiftUI library
         working-directory: src/swift/OahuSwiftUI
         env:
           UDID: ${{ steps.simulator.outputs.udid }}
         run: |
           set -o pipefail
-          xcodebuild test -scheme OahuSwiftUI -only-testing:OahuSwiftUITests \
+          xcodebuild test -scheme OahuSwiftUI -only-testing:OahuSwiftUITests LM_SKIP_METADATA_EXTRACTION=YES \
             -destination "platform=iOS Simulator,id=$UDID" 2>&1 | tee "$RUNNER_TEMP/swiftui-test.log"
           grep -Eq 'Test run with [1-9][0-9]* tests? .*passed' "$RUNNER_TEMP/swiftui-test.log"
 
@@ -1263,12 +1293,14 @@ jobs:
   # is started by hand or called to qualify a candidate, and text-editing-nightly.yml runs the same steps each night.
   # Its name does not start as the two legs' names do, so the script that decides leaves it out: a failure of it in a
   # run started by hand on main would otherwise run the two legs again for the next push, which cannot run this one.
+  # The simulator there at times stops answering for minutes. When time-outs are a run's only failures, those tests run
+  # once more, which takes about five minutes, and the limit leaves room for it.
   text-editing-newest:
     name: Test text editing on the newest iOS
     needs: text-editing-changes
     if: needs.text-editing-changes.outputs.run == 'true' && github.event_name != 'push'
     runs-on: xcode-27
-    timeout-minutes: 50
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1277,6 +1309,7 @@ jobs:
       - uses: ./.github/actions/text-editing
         with:
           pick: newest
+          retry-time-outs: true
 
   # The macOS text-editing harness runs on main as the text-editing UI tests do, and also on a pull request that is not
   # a draft, as the macOS host job does: its legs are short, and need no simulator.
@@ -1426,6 +1459,10 @@ jobs:
 
       - name: Exercise the offline release checks
         run: python3 -B -m unittest discover -s tests/release -v
+
+      # Which failures of the text-editing UI tests run once more, with a stand-in for xcodebuild.
+      - name: Exercise the text-editing UI tests' runner
+        run: python3 -B -m unittest discover -s tests/swift/TextEditing -v
 
       # How the Android reference checks classify delivered keys, what check.sh keeps of a failed check and when a check
       # taps a control that may still be moving, with a stand-in for adb. The checks themselves need an emulator and

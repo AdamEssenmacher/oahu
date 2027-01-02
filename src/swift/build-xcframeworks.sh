@@ -327,7 +327,7 @@ for entry in "${expected[@]}"; do
         swiftui_exports=$(exports_of "$binary" "$arch")
         copied=$(comm -12 <(printf '%s\n' "$runtime_exports") <(printf '%s\n' "$swiftui_exports"))
         [[ -z $copied ]] || fail "$library ($arch): OahuSwiftUI exports $(wc -l <<< "$copied" | tr -d ' ') of OahuRuntime's symbols, so it holds a copy of the runtime, such as $(head -n 1 <<< "$copied")."
-        xcrun --sdk "$sdk" swiftc -swift-version 6 -target "$arch-apple-$platform$minimum$suffix" \
+        xcrun --sdk "$sdk" swiftc -swift-version 6 -warnings-as-errors -target "$arch-apple-$platform$minimum$suffix" \
             -module-cache-path "$work/module-cache" -F "$runtime" -F "$swiftui" \
             "$work/client.swift" -o "$work/client-$library-$arch" ||
             fail "$library ($arch): a client compiled from the interfaces alone did not build."

@@ -26,8 +26,9 @@ namespace AdamE.Oahu;
 /// </para>
 /// <para>
 /// A contract's streams are numbered in the order they are declared, and its members are numbered separately. Its
-/// methods keep the order they are declared in; where each edit falls among them is defined with the contract model, in
-/// a later milestone. So the order matters, and both sides of an app must be built from the same contract.
+/// methods keep the order they are declared in, and each edit falls among them where its editable is declared, as
+/// Numbering in docs/contract-model.md says. So the order matters, and both sides of an app must be built from the same
+/// contract.
 /// </para>
 /// </remarks>
 [AttributeUsage(AttributeTargets.Interface, Inherited = false)]

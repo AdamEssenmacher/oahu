@@ -1,0 +1,9 @@
+<Project>
+    <!-- Copied to a fresh directory outside the checkout. No repository build defaults or audit exceptions. -->
+    <PropertyGroup>
+        <OahuConsumer>true</OahuConsumer>
+        <Nullable>enable</Nullable>
+        <RestoreConfigFile>$(MSBuildThisFileDirectory)NuGet.config</RestoreConfigFile>
+        <RestorePackagesPath>$(MSBuildThisFileDirectory)packages</RestorePackagesPath>
+    </PropertyGroup>
+</Project>

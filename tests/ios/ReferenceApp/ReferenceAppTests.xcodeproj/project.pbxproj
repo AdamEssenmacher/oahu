@@ -61,6 +61,8 @@
             name = Debug;
             buildSettings = {
                 GENERATE_INFOPLIST_FILE = YES;
+                /* This UI test bundle declares no App Intents. */
+                LM_SKIP_METADATA_EXTRACTION = YES;
                 PRODUCT_BUNDLE_IDENTIFIER = com.adamessenmacher.oahu.ReferenceAppTests;
                 PRODUCT_NAME = "$(TARGET_NAME)";
                 TARGETED_DEVICE_FAMILY = "1,2";

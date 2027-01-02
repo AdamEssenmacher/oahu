@@ -40,7 +40,7 @@ final class Note {
         get { settledSubtitle }
         set {
             connection.run(2) { writer throws(OahuWriteError) in try writer.writeString(newValue) }
-            if settledSubtitle != newValue { subtitleRevision += 1 }
+            if !settledSubtitle.utf8.elementsEqual(newValue.utf8) { subtitleRevision += 1 }
         }
     }
 
@@ -48,7 +48,7 @@ final class Note {
         get { settledTitle }
         set {
             connection.run(0) { writer throws(OahuWriteError) in try writer.writeString(newValue) }
-            if settledTitle != newValue { titleRevision += 1 }
+            if !settledTitle.utf8.elementsEqual(newValue.utf8) { titleRevision += 1 }
             Trace.shared.record(
                 "title set \(Trace.quoted(newValue)) settled \(Trace.quoted(settledTitle))"
                     + " titleRevision=\(titleRevision)")
@@ -89,6 +89,8 @@ enum Answer: String, CaseIterable {
     case slowAccept
     /// Settles on the text in upper case.
     case uppercase
+    /// Settles on the canonically composed spelling of the text.
+    case normalize
     /// Refuses any text with a digit: the title stays what it was.
     case refuseDigits
     /// Refuses the first text with a digit, as `refuseDigits` does, and then takes digits, as a view model that
@@ -109,6 +111,7 @@ enum Answer: String, CaseIterable {
                 return proposed
             }()
         case .uppercase: proposed.uppercased()
+        case .normalize: proposed.precomposedStringWithCanonicalMapping
         case .refuseDigits: proposed.contains(where: \.isNumber) ? current : proposed
         case .refuseDigitsOnce: refusals == 0 && proposed.contains(where: \.isNumber) ? current : proposed
         case .cutToFive: String(proposed.prefix(5))
@@ -140,7 +143,7 @@ final class Exporter {
             guard let self else { return }
             proposals.append(proposed)
             let settled = answer.settle(proposed, current: self.title, refusals: refusals)
-            if settled == self.title, settled != proposed { refusals += 1 }
+            if settled.utf8.elementsEqual(self.title.utf8), !settled.utf8.elementsEqual(proposed.utf8) { refusals += 1 }
             setTitle(settled)
         }
         setSubtitle("")
