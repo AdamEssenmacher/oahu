@@ -75,8 +75,15 @@ final class ProjectNavigation {
               editor.model.hasChanges || editor.model.phase == .saving else { return }
         // Keeping the old path here instead left the bar with a second Back button and no title.
         Task { @MainActor [weak self] in
+            // Before iOS 26 a path set while the stack still animates is sometimes dropped, and the stack then
+            // shows one screen while the path names another. There the editor returns once the pop has finished,
+            // and the question waits for the editor, so that no answer can set the path during either move.
+            let settle = { if #unavailable(iOS 26) { try? await Task.sleep(for: .milliseconds(600)) } }
+            await settle()
             guard let self, inlineEditor?.model === editor.model, self[keyPath: stack] == proposed else { return }
             self[keyPath: stack] = current
+            await settle()
+            guard inlineEditor?.model === editor.model, self[keyPath: stack] == current else { return }
             request { [weak self] in self?[keyPath: stack] = proposed }
         }
     }

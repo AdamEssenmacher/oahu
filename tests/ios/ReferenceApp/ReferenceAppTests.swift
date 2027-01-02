@@ -1019,7 +1019,10 @@ final class ReferenceAppTests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 5))
         XCTAssertTrue(try XCTUnwrap(title.value as? String).contains("revised"))
         tab.tap()
-        app.alerts.buttons["Discard"].tap()
+        // A tap while the alert is still appearing is ignored.
+        let discard = app.alerts.buttons["Discard"]
+        XCTAssertTrue(discard.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        discard.tap()
         XCTAssertTrue(app.staticTexts["favorites.count"].waitForExistence(timeout: 5))
         XCTAssertFalse(title.exists)
         // The discarded draft no longer guards the next tab.
