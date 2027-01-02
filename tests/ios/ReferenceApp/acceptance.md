@@ -14,7 +14,7 @@ The guide filename identifies the example. Each guide links to compiled sources.
 | [tabs](../../../samples/ReferenceApp/Guides/tabs.md) | Projects → Field guide | `testTwoVisitsShareAFavoriteButKeepTheirOwnHistory` |
 | [editing](../../../samples/ReferenceApp/Guides/editing.md) | Explore → Text editing | `testTitleSettlementAndSave`, `testLargeTextEditing`, `testSelectiveRefusal`, `testUppercaseSearch`, `testSearchDeliveryClassification`, `testSearchDeliveryRecovery` |
 | [password](../../../samples/ReferenceApp/Guides/password.md) | Explore → Password form | `testPasswordConfirmation`, `testLargeTextPassword` |
-| [workspaces](../../../samples/ReferenceApp/Guides/workspaces.md) | Projects → Studio or sidebar, Explore → Workspace drawer | `testRenameAcrossSizeClasses`, `testWorkspaceSelection`, `testProjectsTabSelectedAgain`, `testWorkspaceDrawer`, `testAdaptiveEditorAndSession` |
+| [workspaces](../../../samples/ReferenceApp/Guides/workspaces.md) | Projects → Studio or sidebar, Explore → Workspace drawer | `testRenameAcrossSizeClasses`, `testWorkspaceSelection`, `testWorkspaceChangeWithFavoriteOpen`, `testProjectsTabSelectedAgain`, `testWorkspaceDrawer`, `testAdaptiveEditorAndSession` |
 | [schedule](../../../samples/ReferenceApp/Guides/schedule.md) | Task → Schedule | `testScheduleAcrossClockChange`, `testReminderSurvivesZoneChangeAndReopen` |
 | [sheets](../../../samples/ReferenceApp/Guides/sheets.md) | Task → Edit task or project → Filters | `testEditorDismissal`, `testNativeFilters`, `testProjectsTabSelectedAgainDuringRename`, `testFavoritesTabSelectedAgainDuringRename` |
 | [controls](../../../samples/ReferenceApp/Guides/controls.md) | Explore → Dependent controls | `testDependentControls` |

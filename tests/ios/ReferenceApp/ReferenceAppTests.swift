@@ -1029,6 +1029,38 @@ final class ReferenceAppTests: XCTestCase {
     }
 
     @MainActor
+    func testWorkspaceChangeWithFavoriteOpen() {
+        continueAfterFailure = false
+        let app = sampleApp()
+        app.launch()
+        defer { app.terminate() }
+        app.buttons["Projects"].firstMatch.tap()
+        app.buttons["Field guide"].tap()
+        app.buttons["Check the proof"].tap()
+        app.buttons["Add to Favorites"].tap()
+        let favorites = app.buttons["Favorites"].firstMatch
+        favorites.tap()
+        app.buttons["Check the proof"].tap()
+        XCTAssertTrue(app.buttons["Rename in place"].waitForExistence(timeout: 5))
+        app.buttons["Explore"].firstMatch.tap()
+        app.buttons["Workspace drawer"].tap()
+        app.buttons["Show workspaces"].tap()
+        app.buttons["Home"].tap()
+        // iOS 17 and 18 stop the app here if the change replaced the stack with the task open.
+        favorites.tap()
+        XCTAssertTrue(app.staticTexts["No favorites"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Rename in place"].exists)
+        // The first workspace comes back at its grid, and its task still opens.
+        app.buttons["Explore"].firstMatch.tap()
+        app.buttons["Show workspaces"].tap()
+        app.buttons["Studio"].tap()
+        favorites.tap()
+        XCTAssertTrue(app.staticTexts["favorites.count"].waitForExistence(timeout: 5))
+        app.buttons["Check the proof"].tap()
+        XCTAssertTrue(app.buttons["Rename in place"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     func testNativeFilters() {
         continueAfterFailure = false
         let app = sampleApp()
