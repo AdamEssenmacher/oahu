@@ -231,6 +231,21 @@ test("a cancel whose call ended before its turn sends nothing", async () => {
   assert.deepStrictEqual(port.log, ["await 3 #1"]);
 });
 
+test("an abort after the call ended, before its code went on, is ignored", async () => {
+  for (const ending of ["complete", "close"] as const) {
+    const { port, connection } = open();
+    const abort = new AbortController();
+    const call = connection.callAwaited(3, undefined, abort.signal);
+    if (ending === "complete") port.complete(1);
+    else connection.close();
+    // In the same task: the code that awaits the call has not gone on yet.
+    abort.abort(new Error("too late"));
+    assert.equal(await stateOf(call), "fulfilled", ending);
+    assert.deepStrictEqual(port.log, ["await 3 #1"], ending);
+    assert.deepStrictEqual(port.faults, []);
+  }
+});
+
 test("only the cancelled call's id is sent", async () => {
   const { port, connection } = open();
   const abort = new AbortController();
