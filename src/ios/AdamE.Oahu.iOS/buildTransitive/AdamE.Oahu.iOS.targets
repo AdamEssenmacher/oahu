@@ -15,7 +15,8 @@
         AdamE.Oahu.Build and this package go together: the build marks the frameworks, and these targets remove them;
         and both read the project's Swift package from the OahuSwiftPackage property, where those of 0.1.0-preview.1
         read an item of that name. Each package says each of the two with a property of its own, and a project that
-        builds a Swift package with one that does not say both, as one of an older version, is OAHU263.
+        names a Swift package, and has one that does not say both, as one of an older version, is OAHU263. To an
+        AdamE.Oahu.Build that reads the property, the item is OAHU216.
     -->
     <PropertyGroup>
         <_OahuIosRemovesSwiftFrameworks>true</_OahuIosRemovesSwiftFrameworks>
@@ -23,11 +24,11 @@
     </PropertyGroup>
 
     <!--
-        A project that names a Swift package, with an AdamE.Oahu.Build older than these targets: OAHU263. One that marks
-        no framework would have its framework copied over the app's last copy. One that reads the item would build no
-        Swift package for the property, and say nothing; and for the item, the checks here that read the property would
-        not run. So this check alone is made for a package named in either way. OahuNativeToolPath is set by the build
-        package's props, of every version that builds Swift.
+        A project that names a Swift package, with an AdamE.Oahu.Build that does not say both, as an older one: OAHU263.
+        With one that marks no framework, the package's framework would be copied over the app's last copy. One that
+        reads the item would build no Swift package for the property, and say nothing; and for the item, the next
+        target's check, OAHU265, which reads the property, would not run. So this check is made for a package named in
+        either way. OahuNativeToolPath is set by the build package's props, of every version that builds Swift.
     -->
     <Target Name="_OahuCheckBuildPackage"
             BeforeTargets="PrepareForBuild"
@@ -71,8 +72,8 @@
           counts as different, and so does a runtime built again with an Xcode that writes other bytes.
           The check has no inputs and outputs and runs on every build that has these frameworks, as hashing them takes
           about 2 ms. A missing file is an error of GetFileHash that names it.
-          An extension built wholly with older packages whose runtime has the same bytes is no error, and its module,
-          which has no metadata, is then not removed before the copy.
+          An extension built wholly with packages from before the frameworks were marked, whose runtime has the same
+          bytes, is no error, and its module, which has no metadata, is then not removed before the copy.
         - OAHU264: two projects' Swift packages of one module, by its name in any letter case, as the folder of the
           app's frameworks ignores case: the SDK copies both into one folder, and the last one's files replace the
           other's.

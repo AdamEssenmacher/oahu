@@ -346,8 +346,9 @@ public sealed class SwiftAppExtensionFrameworkTests : IDisposable
 
     // AdamE.Oahu.Build 0.1.0-preview.1 reads the Swift package from an item and knows no property, and AdamE.Oahu.iOS
     // does not depend on it, so a project may reference that version with these targets. This project stands in for
-    // one: it has the two properties that version's build files set, these targets alone, and a PrepareForBuild for
-    // them to run before. It is an app extension whose reference to AdamE.Oahu.iOS is private.
+    // one: it has the two properties of that version's build files that these targets read, these targets alone, and a
+    // PrepareForBuild for them to run before. It is an app extension, unless a test says otherwise, and its reference
+    // to AdamE.Oahu.iOS is private.
     private BuildRun BuildWithThePublishedBuildPackage(string declaration, params string[] properties)
     {
         Directory.CreateDirectory(Path.Combine(_app.Root, "Share"));
@@ -400,6 +401,6 @@ public sealed class SwiftAppExtensionFrameworkTests : IDisposable
     [InlineData(ByItem, "-p:TargetPlatformIdentifier=android")]
     [InlineData(ByItem, "-p:DesignTimeBuild=true")]
     [InlineData(ByItem, "-p:OahuNativeToolPath=")]
-    public void The_published_build_package_is_no_error_where_it_builds_no_Swift_package(string declaration, params string[] properties) =>
+    public void The_published_build_package_is_no_error_where_no_Swift_package_is_to_be_built(string declaration, params string[] properties) =>
         BuildWithThePublishedBuildPackage(declaration, properties).Succeeded();
 }

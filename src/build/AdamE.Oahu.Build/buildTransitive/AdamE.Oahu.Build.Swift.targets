@@ -234,8 +234,7 @@ let package = Package(
         there. The native references below are marked for them, and the first property says so. The second says that
         these targets read the Swift package from the OahuSwiftPackage property, which those of 0.1.0-preview.1 do not.
         AdamE.Oahu.iOS's targets check both, and have two such properties of their own: a build of a Swift package with
-        these targets and AdamE.Oahu.iOS's of a version that lacks either, or with none, is OAHU263, which
-        _OahuSwiftSettings reports.
+        these targets, and without one of those two, is OAHU263, which _OahuSwiftSettings reports.
     -->
     <PropertyGroup>
         <_OahuBuildMarksSwiftFrameworks>true</_OahuBuildMarksSwiftFrameworks>
