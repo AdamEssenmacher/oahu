@@ -7,6 +7,10 @@ It reads the package alone, and the archives in it without extracting them, so i
 later. With dotnet on the path it also extracts the package and evaluates its props and targets, as an app's build imports
 them; without dotnet it says it skipped that. It is a script of its own, as the iOS and Android packages' checks are, and
 test_check_package.py tests it.
+
+It judges what this repository's pack made, with ditto: a pack that lost the links, added files, or took the wrong
+frameworks or another version. It reads each archive as Python's zipfile does, and is no defence against an archive made
+to read one way here and to extract another way with ditto, which no pack makes.
 A TMPDIR whose path holds %x or %s crashes `dotnet msbuild` itself (.NET 11 SDK), before it reads the props.
 
 Usage: python3 check_package.py PATH/TO/AdamE.Oahu.macOS.<version>.nupkg
