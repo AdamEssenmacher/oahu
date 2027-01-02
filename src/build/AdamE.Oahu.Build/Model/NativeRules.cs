@@ -83,7 +83,8 @@ internal static class NativeRules
     /// <summary>
     /// The build targets' own: an <c>OahuNativeLanguage</c> item without its <c>Folder</c> or its <c>Name</c>; an app
     /// that declares its Swift package as an item and not as the <c>OahuSwiftPackage</c> property, names more than one
-    /// folder or a wildcard in it, names the project's own folder, or names a folder without a <c>Package.swift</c>; or
+    /// folder or a wildcard in it, names the project's own folder, has a character that is not printable ASCII in the
+    /// package's path below the project's folder, or names a folder without a <c>Package.swift</c>; or
     /// an app that declares more than one <c>OahuGradleModule</c>, one without its <c>Package</c>, or one that is not a
     /// folder with a <c>build.gradle.kts</c> or a <c>build.gradle</c>.
     /// </summary>
