@@ -165,6 +165,22 @@ npm run check
 
 `npm run check` runs what the `Web runtime` workflow runs, in order: the format check, ESLint with no warning allowed, the TypeScript build of the package into `dist`, a check of the built package, and the tests. `npm run format` rewrites the TypeScript and JSON files in Prettier's style, which the format check requires. The tests read `tests/conformance/wire-format/vectors.json` and every file of `tests/conformance/sessions` in place, so they run from a checkout. [The package's README](src/web/runtime/README.md) describes each command and the layout.
 
+The TypeScript emitter's output is held to the runtime by a second package, which needs the runtime built first:
+
+```sh
+cd tests/web/emitter-conformance
+npm ci
+npm run check
+```
+
+`npm run check` runs what the workflow's second job runs: the format check of the hand-written tests, a compile of the generated folders alone under `isolatedDeclarations` and `erasableSyntaxOnly`, and the tests. They run the [wire vectors](tests/conformance/wire-format/vectors.json) through the generated codecs, play the [recorded sessions](tests/conformance/sessions) through the generated model of their contract, and run generated types and models of hostile names. That output is checked in, under the package's [`generated`](tests/web/emitter-conformance/generated) folders, which the build tool owns: do not edit them. The build tool's test `TypeScriptConformanceSourcesTests` fails, on every system, when they are not what the emitter writes. After changing the TypeScript emitter, write them again from the repository root, review the change to the generated TypeScript, and commit it with the emitter's:
+
+```sh
+OAHU_WRITE_TYPESCRIPT_VECTORS=1 dotnet test --project tests/build/AdamE.Oahu.Build.Tests -c Release -- --filter-class AdamE.Oahu.Build.Tests.Emitters.TypeScript.TypeScriptConformanceSourcesTests
+```
+
+As for Swift, the test refuses to write when `CI` is set.
+
 ## Pull requests
 
 A pull request must:

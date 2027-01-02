@@ -1,0 +1,28 @@
+{
+  "name": "oahu-typescript-emitter-conformance",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Compiles the TypeScript emitter's output against @oahu/runtime and runs the conformance files through it.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "check:generated": "tsc -p tsconfig.generated.json",
+    "build": "tsc -p tsconfig.json",
+    "pretest": "npm run build",
+    "test": "node scripts/run-tests.mjs",
+    "check": "npm run format:check && npm run check:generated && npm test"
+  },
+  "dependencies": {
+    "@oahu/runtime": "file:../../../src/web/runtime"
+  },
+  "devDependencies": {
+    "@types/node": "20.19.43",
+    "prettier": "3.10.3",
+    "typescript": "6.0.3"
+  }
+}

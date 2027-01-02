@@ -16,6 +16,8 @@ It is experimental and not published. The TypeScript emitter, the WebAssembly ho
 | [`src/state.ts`](src/state.ts) | `OahuState` and `OahuEditable`, with `subscribeState` and `subscribeEditable` |
 | [`src/events.ts`](src/events.ts) | `OahuEvents`, with `subscribeEvents` |
 | [`src/keyedList.ts`](src/keyedList.ts), [`src/listOp.ts`](src/listOp.ts) | `OahuKeyedList`, with `subscribeKeyedList`; the five list operations and how a batch is applied |
+| [`src/codec.ts`](src/codec.ts) | `OahuCodec` and `OahuEnumCodec`, the shape of a generated type's codec |
+| [`src/screen.ts`](src/screen.ts) | `OahuScreenProvider` and `OahuScreen`, the shape of a generated model's class and of what opening one gives |
 | [`src/previewPort.ts`](src/previewPort.ts) | `OahuPreviewPort`, a port with no .NET behind it, for tests and previews |
 | [`src/time.ts`](src/time.ts) | A day and an instant to and from a calendar date and a `Date` |
 | [`src/index.ts`](src/index.ts) | What the package exports |
@@ -24,7 +26,7 @@ A member marked `@internal` is left out of the published declarations: the runti
 
 ## A model by hand
 
-A generated model is to look like this one. Until the emitter exists, the tests' [model of the sessions contract](test/sessions/sessionViewModel.ts) is the fuller example.
+A model is an `OahuConnection` and a store for each stream, as this one written by hand is. The [TypeScript emitter](../../../docs/architecture.md#the-generated-typescript) generates one for each contract, with a codec for each of its types: its class is also the contract's screen provider, and a host opens it with `Model.open(port)`, which gives the model and what closes it. The [emitter's conformance package](../../../tests/web/emitter-conformance) holds generated models to read, such as [the sessions contract's](../../../tests/web/emitter-conformance/generated/sessions/SessionViewModel.ts).
 
 ```ts
 import {
@@ -104,7 +106,7 @@ npm run check
 The tests are in [`test`](test), need no browser, and read the shared conformance files in place from the checkout:
 
 - [`test/vectors`](test/vectors) runs every vector of [`tests/conformance/wire-format/vectors.json`](../../../tests/conformance/wire-format/README.md), one test for each, with a codec that follows the file's type declarations as a generated codec follows a contract's.
-- [`test/sessions`](test/sessions) plays every `.json` file of [`tests/conformance/sessions`](../../../tests/conformance/sessions/README.md) through a hand-written model of that folder's contract, on a port that stands in for the exporter, and checks that the player fails a session that was changed.
+- [`test/sessions`](test/sessions) plays every `.json` file of [`tests/conformance/sessions`](../../../tests/conformance/sessions/README.md) through a [hand-written model](test/sessions/sessionViewModel.ts) of that folder's contract, which keeps the runtime's tests free of the emitter, on a port that stands in for the exporter, and checks that the player fails a session that was changed.
 - The others test one module each: the reader, the writer, UTF-8 against Node's own, the connection, awaited calls and their cancellation, the stores, the keyed list against a plain reading of each operation, the preview port and the time helpers.
 
 A JavaScript engine may replace a NaN with another NaN. Node's keeps a NaN's sign and payload, which the vectors check. On an engine that does not, the vector harness skips the vectors whose double is a NaN and reports them as skipped.

@@ -1,7 +1,8 @@
 // A model of the contract of tests/conformance/sessions/Contract.cs, written by hand in the shape a generated model
 // takes: value types with their codecs, and a class that subscribes each stream in the order of their numbers and
-// runs each member. It stands in for the TypeScript emitter's output until there is one. The signature below is the
-// one it was written from, and the session player fails when a session's contract is another.
+// runs each member. It keeps the runtime's own tests free of the TypeScript emitter, whose output for this contract
+// tests/web/emitter-conformance plays the same sessions through. The signature below is the one it was written from,
+// and the session player fails when a session's contract is another.
 import {
   OahuConnection,
   subscribeEditable,

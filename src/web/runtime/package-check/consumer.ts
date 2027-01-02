@@ -11,8 +11,12 @@ import {
   subscribeEvents,
   subscribeKeyedList,
   subscribeState,
+  type OahuCodec,
+  type OahuEnumCodec,
   type OahuPort,
   type OahuReadable,
+  type OahuScreen,
+  type OahuScreenProvider,
   type OahuSink,
 } from "@oahu/runtime";
 
@@ -59,6 +63,32 @@ export function preview(): OahuPreviewPort {
   port.setList(4, [{ key: "a", rank: 1 }], (row) => row.key, readRow, writeRow);
   port.updateList<Row>(4, [ListOp.insert(1, { key: "b", rank: 2 }), ListOp.move(0, 1), ListOp.clear()]);
   return port;
+}
+
+// What generated code declares: a codec beside its type, and a model's class as its screen's provider.
+type Shade = "light" | "dark";
+
+export const shade: OahuEnumCodec<Shade> = {
+  values: ["light", "dark"],
+  read: (reader) => (reader.readIndex(2) === 0 ? "light" : "dark"),
+  write: (writer, value) => {
+    switch (value) {
+      case "light":
+        writer.writeIndex(0, 2);
+        break;
+      case "dark":
+        writer.writeIndex(1, 2);
+        break;
+      default:
+        writer.refuseValue();
+    }
+  },
+};
+
+export const row: OahuCodec<Row> = { read: readRow, write: writeRow };
+
+export function show<TModel>(provider: OahuScreenProvider<TModel>, port: OahuPort): OahuScreen<TModel> {
+  return provider.open(port);
 }
 
 // What a host's port is given.

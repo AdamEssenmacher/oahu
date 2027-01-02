@@ -1,0 +1,10 @@
+oahu-generated 2
+tool AdamE.Oahu.Build
+language typescript
+file Entry.ts
+file Notice.ts
+file Query.ts
+file Reading.ts
+file SessionViewModel.ts
+file Shade.ts
+file oahu/screens.ts
