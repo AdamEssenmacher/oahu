@@ -193,6 +193,10 @@ A view model that shows a child screen mounts the child's view model and publish
 
 An ID of zero names no mount, and `fallback` is drawn. The model is resolved once for an ID and kept, so a screen whose mount C# has closed stays as it was until its parent stops drawing it.
 
+### When the app ends
+
+A fault, a broken rule of the seam, ends the .NET runtime and leaves the page. The host that `OahuWebHost.start` gave says so: its `ended` is a value that turns true, which `useOahuState(host.ended)` reads in a component. The models close as the app ends, so a screen shows what it last received, its calls do nothing, and a call that waited returns. The root is null from then on, so an `OahuMount` with no `id` draws its `fallback`. Use `ended` to say that the app has stopped and to offer a reload.
+
 ## Test a component without .NET
 
 A component takes its model as a property, so a test gives it one over the runtime's `OahuPreviewPort`, which plays the C# side in memory. The [hooks' own tests](../src/web/react/test) do this under Node with jsdom, and show the pattern: seed the port, make the model, draw the component, and check what it shows after `port.setState` or a click. The emitter does not generate a preview for each contract yet, so a test names streams and members by their numbers, which the comment at the top of each generated model lists.
