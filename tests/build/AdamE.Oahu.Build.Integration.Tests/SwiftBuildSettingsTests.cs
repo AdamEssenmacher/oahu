@@ -108,17 +108,21 @@ public sealed class SwiftBuildSettingsTests : IDisposable
         Assert.Contains("error OAHU220: The OahuSwiftRuntimeFolder ", run.Output, StringComparison.Ordinal);
     }
 
-    // Without AdamE.Oahu.iOS's targets, or with those of an older version, which remove no marked framework: the app's
-    // copy of the package's framework would never be removed. Each other test here has them, as AppBuild imports them.
-    [Fact]
-    public void A_build_without_the_iOS_package_s_removal_is_OAHU263()
+    // Without AdamE.Oahu.iOS's targets, or with those of an older version: one that removes no marked framework, or one
+    // that reads the Swift package from an item, as 0.1.0-preview.1 does, and so makes no check for the property. Each
+    // other test here has them, as AppBuild imports them.
+    [Theory]
+    [InlineData("-p:_OahuIosRemovesSwiftFrameworks=", "-p:_OahuIosReadsSwiftPackageProperty=")]
+    [InlineData("-p:_OahuIosRemovesSwiftFrameworks=")]
+    [InlineData("-p:_OahuIosReadsSwiftPackageProperty=")]
+    public void A_build_without_the_iOS_package_s_targets_or_with_older_ones_is_OAHU263(params string[] older)
     {
-        var run = Settings("-p:_OahuIosRemovesSwiftFrameworks=", "-clp:NoSummary");
+        var run = Settings([.. older, "-clp:NoSummary"]);
 
         Assert.NotEqual(0, run.ExitCode);
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(run.Output, "error OAHU263: "));
         Assert.Contains(
-            "error OAHU263: App builds a Swift package without the build targets of AdamE.Oahu.iOS, or with those of a version older than its AdamE.Oahu.Build, so the app's copy of the package's framework would not be removed before the SDK copies it in. Reference AdamE.Oahu.iOS and AdamE.Oahu.Build at one version.",
+            "error OAHU263: App builds a Swift package without the build targets of AdamE.Oahu.iOS, or with those of a version older than its AdamE.Oahu.Build. The two build it together. Reference AdamE.Oahu.iOS and AdamE.Oahu.Build at one version.",
             run.Output, StringComparison.Ordinal);
     }
 
