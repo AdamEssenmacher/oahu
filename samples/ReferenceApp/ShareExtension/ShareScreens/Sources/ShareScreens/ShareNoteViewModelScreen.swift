@@ -11,11 +11,11 @@ struct ShareNoteViewModelScreen: View {
                     Text(model.link).accessibilityIdentifier("share.link")
                 }
                 Section {
-                    OahuSettled($model.note) { text in
+                    OahuSettled($model.note, id: ObjectIdentifier(model)) { text in
                         TextField("Note", text: text, axis: .vertical)
                             .accessibilityIdentifier("share.note")
                     }
-                    OahuSettled($model.label) { text in
+                    OahuSettled($model.label, id: ObjectIdentifier(model)) { text in
                         TextField("Label", text: text)
                             .autocorrectionDisabled()
                             .textInputAutocapitalization(.never)

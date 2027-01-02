@@ -3,7 +3,7 @@
 import re
 import time
 
-from emulator import adb, button, launch, package, screen, settled, tap, tap_node, wait_for
+from emulator import adb, button, launch, package, resume_after_home, screen, settled, tap, tap_node, wait_for
 from text_entry import type_text
 
 
@@ -25,15 +25,6 @@ def rotate(turn):
 
 def resize(width, height):
     adb("shell", "wm", "size", f"{round(width * density)}x{round(height * density)}")
-
-
-def resume():
-    # Bring the existing launcher task forward, as tapping its launcher icon would.
-    adb("shell", "input", "keyevent", "HOME")
-    adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN",
-        "-c", "android.intent.category.LAUNCHER", "-f", "0x10200000", "-n", activity)
-    if adb("shell", "pidof", package).strip() != pid:
-        raise AssertionError("Process restarted on resume")
 
 
 rotation = adb("shell", "wm", "user-rotation").strip().split()
@@ -58,7 +49,7 @@ try:
     type_text(screen, adb, " draft", prefix="Check the proof", commit="ENTER")
     rotate(1)
     button(window("Check the proof draft", "Save", landscape=True), "Save")
-    resume()
+    resume_after_home(activity, pid)
     button(window("Check the proof draft", "Save", landscape=True), "Save")
     print("PASS dirty editor survived compact landscape and Home")
     rotate(0)
@@ -95,7 +86,7 @@ try:
         x = str((left + right) // 2)
         adb("shell", "input", "swipe", x, str(bottom - 20), x, str(top + 20), "500")
     window("Refreshing inbox", landscape=True)
-    resume()
+    resume_after_home(activity, pid)
     rotate(0)
     window("Refreshing inbox", "Release reply")
     tap("Release reply")

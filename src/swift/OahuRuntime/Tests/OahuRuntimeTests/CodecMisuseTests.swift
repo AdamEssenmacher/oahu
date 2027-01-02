@@ -635,6 +635,7 @@ struct CodecMisuseTests {
         #expect(throws: OahuWriteError.unfinishedList) { try innerResult?.get() }
     }
 
+    #if compiler(>=6.2) && os(macOS)
     @Test func aReaderDroppedInsideAValueStopsTheProcess() async {
         // Nothing is thrown out of the test, so only the drop can end it with a failure.
         let result = await #expect(processExitsWith: .signal(SIGABRT), observing: [\.standardErrorContent]) {
@@ -655,6 +656,7 @@ struct CodecMisuseTests {
         }
         expectStop(result, "A writer was dropped inside a record or union value.")
     }
+    #endif
 
     // An error thrown inside values sets each depth back as it passes, so the reader or writer it leaves is dropped
     // outside every value.

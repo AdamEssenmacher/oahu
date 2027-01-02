@@ -14,7 +14,7 @@ Include:
 
 ## Supported versions
 
-No packages have been released yet. Once packages ship, security fixes go to the latest release.
+Security fixes go to the latest release. That is `0.1.0-preview.1`, the first preview.
 
 ## What to expect
 

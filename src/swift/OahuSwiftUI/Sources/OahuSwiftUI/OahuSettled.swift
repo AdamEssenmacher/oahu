@@ -1,3 +1,4 @@
+import OahuRuntime
 import SwiftUI
 
 /// Gives a text control a binding that shows the view model's settled value while the user types, without losing
@@ -6,7 +7,7 @@ import SwiftUI
 /// Wrap the control that takes the binding, and bind it to the closure's argument:
 ///
 /// ```swift
-/// OahuSettled($model.title) { TextField("Title", text: $0) }
+/// OahuSettled($model.title, id: ObjectIdentifier(model)) { TextField("Title", text: $0) }
 /// OahuSettled($model.notes) { TextField("Notes", text: $0, axis: .vertical) }
 /// OahuSettled($model.pin) { SecureField("PIN", text: $0) }
 /// OahuSettled($model.body) { TextEditor(text: $0) }
@@ -67,6 +68,9 @@ import SwiftUI
 ///   field is given the model's value. A commit that sets a new text is proposed, and the field ends showing what
 ///   the model settled. A composition can last minutes; nothing is lost by waiting, as the model holds the value
 ///   throughout.
+/// - SwiftUI may skip a write that changes only Unicode spelling, such as a decomposed é settled as a composed
+///   one. The model keeps the exact settled spelling. The field can keep the typed spelling until another change.
+///   Such a difference alone does not trigger another release.
 /// - After each release, 50 ms later, the view looks at its field again. If it is still focused, does not compose and
 ///   shows other text than the model's value, the field did not take the value: a commit of the text as last marked
 ///   sets nothing, so the release can come too soon after the field's own edit. The view then gives the field its own
@@ -77,10 +81,10 @@ import SwiftUI
 ///   value until the apply finishes, so S reads as different and T is held; when the hold ends the field is given
 ///   the value the apply left. If that is T, the field was given T throughout, so a later set of T is not proposed
 ///   again.
-/// - The view is reused for another binding: nothing ties its state to the binding. When the field is given the new
-///   binding's value, the record of the last proposal ends, so a text set for the new binding is proposed to it. A
-///   hold for the earlier binding shows its text for at most 50 ms. Give the view an `.id` of the model to start
-///   afresh.
+/// - The field switches records or properties. Pass an `id` that changes with the target. A change ends the old
+///   hold and composition tracking, discards the old field and starts the new one with the model's current value.
+///   SwiftUI may move focus when it replaces the control. Without a change of identity, the next key can send the
+///   previous record's held text to the new record. A binding alone cannot distinguish records with the same text.
 ///
 /// Every path ends with the field showing the model's value: a hold ends by its timer unless the field composes, a
 /// composition ends by the user, by focus or with the view, and a release the field did not take is made again.
@@ -188,30 +192,127 @@ import SwiftUI
 @available(macOS 14, iOS 17, *)
 public struct OahuSettled<Content: View>: View {
     private let text: Binding<String>
+    private let id: AnyHashable?
     private let content: (Binding<String>) -> Content
-    @State private var settled = SettledText()
+    @State private var editor = SettledEditor()
 
-    /// Wraps the control `content` makes, which shows `text` through the binding it is given.
+    /// Wraps a control that edits the same property of the same record for the lifetime of this view.
+    /// Use `init(_:id:content:)` when the target can change.
     public init(_ text: Binding<String>, @ViewBuilder content: @escaping (Binding<String>) -> Content) {
         self.text = text
+        self.id = nil
+        self.content = content
+    }
+
+    /// Wraps a control that edits `text`. Give each editing target a stable identity, such as a row's `id`.
+    /// Include the property in the identity if one control switches between properties. A string ID compares
+    /// by its exact UTF-8 bytes. For strings within a composite identity, use `OahuKey`.
+    public init<ID: Hashable>(
+        _ text: Binding<String>, id: ID, @ViewBuilder content: @escaping (Binding<String>) -> Content
+    ) {
+        self.text = text
+        self.id = id
         self.content = content
     }
 
     public var body: some View {
-        let settled = settled
-        content(shown())
-            .onDisappear { settled.reset() }
+        let session = editor.session(for: id)
+        let field = Field(text: text, session: session, content: content)
+            .id(ObjectIdentifier(session))
+        #if os(macOS)
+        // A macOS List otherwise builds offscreen text fields to discover focusable controls. A focus section
+        // groups its children, so only put one around a single control. A builder's siblings keep their layout.
+        if Content.self is any TextControl.Type {
+            field.focusSection()
+        } else {
+            field
+        }
+        #else
+        field
+        #endif
     }
 
-    /// The binding the control is given, after telling the view's state which binding it shows.
-    private func shown() -> Binding<String> {
-        let settled = settled
-        let text = text
-        settled.binding = (read: { text.wrappedValue }, propose: { text.wrappedValue = $0 })
-        return Binding<String>(
-            get: { settled.read(text.wrappedValue) },
+    // A List can ask for every row's identity up front. Put the binding and the content inside that identity
+    // so only the rows it draws build controls. A view with no layout of its own also preserves sibling views.
+    private struct Field: View {
+        let text: Binding<String>
+        let session: SettledSession
+        let content: (Binding<String>) -> Content
+
+        var body: some View {
+            let (settled, shown) = session.bind(text)
+            content(shown)
+                .onDisappear { settled.reset() }
+        }
+    }
+}
+
+#if os(macOS)
+private protocol TextControl {}
+extension TextField: TextControl {}
+extension SecureField: TextControl {}
+extension TextEditor: TextControl {}
+extension ModifiedContent: TextControl where Content: TextControl {}
+#endif
+
+/// Owns one editing session at a time. Retire the previous session before SwiftUI can read the new binding,
+/// even if the old control is still on screen. Its callbacks stay retired through a switch back to the same ID.
+@available(macOS 14, iOS 17, *)
+@MainActor
+final class SettledEditor {
+    private struct Target: Equatable {
+        let id: AnyHashable?
+        let spelling: OahuKey?
+
+        init(_ id: AnyHashable?) {
+            // A cast to String can unwrap an Optional. Keep the original ID and use its spelling only
+            // to distinguish canonically equivalent strings that AnyHashable considers equal.
+            self.id = id
+            spelling = (id?.base as? String).map(OahuKey.init)
+        }
+    }
+
+    private var current: (target: Target, session: SettledSession)?
+
+    func session(for id: AnyHashable?) -> SettledSession {
+        let target = Target(id)
+        if let current, current.target == target { return current.session }
+        current?.session.retire()
+        let session = SettledSession()
+        current = (target, session)
+        return session
+    }
+}
+
+/// The binding owns its session, so an onDisappear commit still works after the view has gone. Only a change
+/// of target retires the session. The old binding then reads its original model and drops late writes.
+@available(macOS 14, iOS 17, *)
+@MainActor
+final class SettledSession {
+    private var state: SettledText?
+    private var retired = false
+
+    func retire() {
+        retired = true
+        state?.reset()
+        state = nil
+    }
+
+    func bind(_ text: Binding<String>) -> (SettledText, Binding<String>) {
+        let settled = state ?? SettledText()
+        if !retired {
+            state = settled
+            settled.binding = (read: { text.wrappedValue }, propose: { text.wrappedValue = $0 })
+        }
+        let shown = Binding<String>(
+            get: {
+                guard !self.retired else { return text.wrappedValue }
+                return settled.read(text.wrappedValue)
+            },
             set: { typed in
+                guard !self.retired else { return }
                 settled.set(typed, read: { text.wrappedValue }, propose: { text.wrappedValue = $0 })
             })
+        return (settled, shown)
     }
 }

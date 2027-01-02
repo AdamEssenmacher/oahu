@@ -3,7 +3,8 @@
 //   OAHU_GRADLE_ROOT      the Gradle build's root folder, which holds its settings script
 //   OAHU_GRADLE_WORK      the .NET build's own folder for this Gradle build, one per configuration, framework and RID
 //   OAHU_GRADLE_MODULE    the module's Gradle path, as :screens
-//   OAHU_GRADLE_MODULE_FOLDER  the module's folder, which the generator writes into and which must be that project's
+//   OAHU_GRADLE_MODULE_FOLDER  the module's folder, which must be that project's
+//   OAHU_GRADLE_GENERATED the folder of the Kotlin files the generator wrote for this module
 //   OAHU_GRADLE_VARIANT   debug or release
 //   OAHU_GRADLE_ARTIFACT  group:artifact:version, the module's coordinates in its POM
 //
@@ -15,6 +16,8 @@
 // staged/module.aar and staged/module.pom in the work folder. A line that starts with "oahu-error: " is a build error of
 // the .NET build, with the rest of the line as its text.
 
+import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.artifacts.result.ResolvedDependencyResult
@@ -127,8 +130,10 @@ fun registerHandBack(project: Project) {
         val bundle = project.tasks.named("bundle${capitalized}Aar", AbstractArchiveTask::class.java)
         val aar = bundle.flatMap { it.archiveFile }
         val graph = project.configurations.named("${variant}RuntimeClasspath").flatMap { it.incoming.resolutionResult.rootComponent }
+        val marker = File(setting("OAHU_GRADLE_GENERATED"), ".oahu-generated")
         dependsOn(bundle)
         inputs.file(aar)
+        inputs.file(marker)
         outputs.upToDateWhen { false }
         doLast {
             val direct = graph.get().dependencies.filterIsInstance<ResolvedDependencyResult>().filter { !it.isConstraint }
@@ -151,8 +156,33 @@ fun registerHandBack(project: Project) {
                     "\n    <dependency><groupId>${xml(it.group)}</groupId><artifactId>${xml(it.module)}</artifactId>" +
                         "<version>${xml(it.version)}</version><scope>runtime</scope></dependency>"
                 }
+            // A Kotlin task can succeed with a source set that leaves out some or all of the generated files.
+            // Check each provider the host will look up, from the generator's own file list, against the AAR.
+            val archive = aar.get().asFile
+            val missing = marker.useLines { lines ->
+                lines.filter { it.startsWith("file com/adamessenmacher/oahu/screens/") && it.endsWith("ScreenProvider.kt") }
+                    .map { it.removePrefix("file ").removeSuffix(".kt") + ".class" }.toMutableSet()
+            }
+            if (missing.isNotEmpty()) {
+                ZipFile(archive).use { library ->
+                    library.getEntry("classes.jar")?.let { classes ->
+                        ZipInputStream(library.getInputStream(classes)).use { jar ->
+                            while (missing.isNotEmpty()) {
+                                val entry = jar.nextEntry ?: break
+                                missing.remove(entry.name)
+                            }
+                        }
+                    }
+                }
+                if (missing.isNotEmpty()) {
+                    val provider = missing.first().removeSuffix(".class").replace('/', '.')
+                    throw GradleException(
+                        "oahu-error: The $variant AAR of $module is missing the generated screen provider $provider. " +
+                            "Include ${marker.parent} in the variant's Kotlin sources, or set OahuKotlinGeneratedFolder to a folder it compiles.")
+                }
+            }
             staged.mkdirs()
-            aar.get().asFile.copyTo(File(staged, "module.aar"), overwrite = true)
+            archive.copyTo(File(staged, "module.aar"), overwrite = true)
             File(staged, "module.pom").writeText(
                 """
                 |<?xml version="1.0" encoding="UTF-8"?>

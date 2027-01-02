@@ -11,7 +11,7 @@ struct GalleryViewModelScreen: View {
     private var workspace: Binding<Workspace> {
         Binding(
             get: { model.selection },
-            set: { workspace in
+            set: { [navigation] workspace in
                 guard workspace != model.selection else { return }
                 navigation.request { [weak navigation] in
                     navigation?.path = []
@@ -153,7 +153,7 @@ struct GalleryViewModelScreen: View {
         .environment(navigation)
         // TabView can select the destination before the editor approves it.
         // Reflect the accepted tab while a confirmation or save is pending.
-        .onChange(of: selectedTab) { _, proposed in
+        .onChange(of: selectedTab) { [navigation] _, proposed in
             guard navigation.tab != proposed else { return }
             navigation.request { [weak navigation] in navigation?.tab = proposed }
             selectedTab = navigation.tab

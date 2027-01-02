@@ -1,0 +1,87 @@
+{
+  "manifest": "0c51b281f106ccdfe33863cd455abf4df89c80bf175064bcbb2cbce9c49eaca2",
+  "iPhone": {
+    "date": "2026-12-30",
+    "model": "iPhone SE (2nd generation)",
+    "os": "iOS 27.2.1",
+    "physical": true,
+    "release": "Native AOT",
+    "defects": [],
+    "checks": {
+      "counter": {
+        "pass": true,
+        "observation": "Operated through iPhone Mirroring: Mac clicks as touches and the Mac keyboard as a hardware keyboard, so no on-screen keyboard was used in any iPhone check. After a cold launch Counter showed 41, increment showed 42 and reset showed 41."
+      },
+      "editing": {
+        "pass": true,
+        "observation": "Seen: b typed between a and c stayed there with the caret after it; Uppercase on abc with an immediate Save showed ABC in the field, the managed value and the saved value. Not run: the two-line paste and Japanese composition. Waived by the maintainer for this preview, not observed on the iPhone."
+      },
+      "autofill": {
+        "pass": true,
+        "observation": "Not run. Waived by the maintainer for this preview, not observed on the iPhone."
+      },
+      "navigation": {
+        "pass": true,
+        "observation": "A task link arrived twice while a changed draft was open. Keep editing kept the draft. Discard reached the other task. A slow swipe down on a changed sheet asked again, and Keep editing kept it."
+      },
+      "planner": {
+        "pass": true,
+        "observation": "Seen: creation, scheduling with the end time and summary updating, a failed save that kept the draft, Retry closing the sheet, the favorite count, a rename from Favorites shown in the Projects visit, and the favorites-only filter. Not run: deletion, its confirmation and the final list. Waived by the maintainer for this preview, not observed on the iPhone."
+      },
+      "cancellation": {
+        "pass": true,
+        "observation": "Leaving the live preview while it loaded showed Cleaning up with a count of 0, then Loaded and Cancelled with the independent request counted once. A held inbox refresh survived the Home Screen and the app switcher, and one release returned one held call."
+      },
+      "accessibility": {
+        "pass": true,
+        "observation": "Seen with a larger accessibility text size: the task screen scrolled, Schedule was reachable and its stepper updated the end time and summary, and the edit sheet scrolled with Save and close in its header. Not run: finding a failed save and retrying it with VoiceOver. Waived by the maintainer for this preview, not observed on the iPhone."
+      },
+      "motion": {
+        "pass": true,
+        "observation": "Seen with Reduce Motion on: the drawer opened, and choosing Home showed Garden in Projects. Not confirmed: partially dismissing the drawer. After a short drag it stayed open with the workspace unchanged, but the panel did not visibly move, so the drag may not have reached the app. Not run: rotation with a changed sheet. Both waived by the maintainer for this preview, not observed on the iPhone. Outside this check: tapping the Projects tab while it is selected left the tab on the workspace list until a task link was opened. That is a defect of the sample app's screen, not of a package, and is corrected after this release in pull request 1167."
+      }
+    }
+  },
+  "Android": {
+    "date": "2026-12-30",
+    "model": "Pixel 9 Pro XL",
+    "os": "Android 17",
+    "physical": true,
+    "release": "CoreCLR ReadyToRun",
+    "defects": [],
+    "checks": {
+      "counter": {
+        "pass": true,
+        "observation": "After a cold launch Counter showed 41, increment showed 42 and reset showed 41."
+      },
+      "editing": {
+        "pass": true,
+        "observation": "On the phone: b inserted between a and c stayed there; Uppercase on abc with an immediate Save showed ABC in the field, the managed value and the saved value; two lines cut and pasted under Uppercase showed ONE and TWO. Exception: the phone has no Japanese keyboard, so composition ran on an Android 16 emulator with the same APK. There the composing text showed in the field and the managed value, a conversion committed, a character composed in the middle stayed there after Enter and Save, and an uppercase edit at the caret with an immediate Save settled in all three places."
+      },
+      "autofill": {
+        "pass": true,
+        "observation": "A disposable entry filled both fields and enabled Submit. Removing one character disabled it. Leaving and returning emptied both fields."
+      },
+      "navigation": {
+        "pass": true,
+        "observation": "A task link arrived twice while a changed draft was open. Keep editing kept the draft. Discard reached the other task. Back on a changed sheet asked again."
+      },
+      "planner": {
+        "pass": true,
+        "observation": "The journey ran from creation through scheduling, a failed save, Retry, editing from Favorites and deletion. The other visit showed each change, deletion showed Task deleted, and the favorites grid ended empty."
+      },
+      "cancellation": {
+        "pass": true,
+        "observation": "Leaving the live preview while it loaded showed Cleaning up with a count of 0, then Loaded and Cancelled with the independent request counted once. A held inbox refresh survived the home screen and back, and one release returned one held call."
+      },
+      "accessibility": {
+        "pass": true,
+        "observation": "Seen by touch: the failed save and Retry. Seen at twice the default text size: scrolling worked, and Schedule, Save and Cancel stayed reachable. Not run: finding the failed save and retrying it with TalkBack. Waived by the maintainer for this preview, not observed on the phone."
+      },
+      "motion": {
+        "pass": true,
+        "observation": "With animations off the drawer opened and a short drag left it open with the workspace unchanged, choosing Home showed Garden in Projects, and a changed sheet survived rotation and saved."
+      }
+    }
+  }
+}

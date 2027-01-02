@@ -48,7 +48,7 @@ final class Hostile: Observation.Observable {
             _connection.run(0) { (_writer: inout OahuRuntime.OahuWriter) throws(OahuRuntime.OahuWriteError) in
                 try Self._writeStream1(&_writer, _value)
             }
-            if __class != _value {
+            if !__class.elementsEqual(_value, by: { $0.utf8.elementsEqual($1.utf8) }) {
                 _registrar.withMutation(of: self, keyPath: \.`class`) {}
             }
         }

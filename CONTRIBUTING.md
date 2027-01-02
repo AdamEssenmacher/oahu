@@ -1,6 +1,6 @@
 # Contributing to Oahu
 
-Oahu is under construction. It is being built in a planned sequence of small pull requests, and nothing is published yet.
+Oahu is under construction. It is being built in a planned sequence of small pull requests.
 
 - Bug reports and questions are welcome as [issues](https://github.com/AdamEssenmacher/oahu/issues).
 - For anything beyond a small fix (a typo, a broken link, a bug with an obvious fix), open an issue before you write code. The core is being assembled in a fixed order, so a feature pull request that was not discussed first will probably be closed, however good it is. Asking first saves you that work.
@@ -26,30 +26,34 @@ The format check needs the build before it. It compiles the solution in memory a
 
 CI runs these .NET steps on every pull request. The `Build and test (Linux)`, `Build and test (Windows)` and `Build and test (macOS)` checks build and test on each operating system. On macOS only, pull requests confined to the platform hosts, Swift, Android, their platform tests, samples or documentation skip the build integration and analyzer suites. A change to `docs/contracts.md` runs both because the analyzer tests read it. Linux, Windows and pushes to `main` still run the full solution. The macOS check also runs the Swift steps, such as `Test Swift runtime with the debug build`, `Test Swift runtime` and `Test the Swift emitter's output`, when the pull request changes `src/swift/`, `tests/swift/`, `tests/conformance/` or the CI workflow; they always run on `main` and when the workflow is started by hand. `Format and pack` builds, verifies formatting, packs, and checks that both `AdamE.Oahu` and `AdamE.Oahu.Testing` are present and every package has its symbol package. All four checks must pass.
 
-### Exporter registration after publishing
+### Packed consumer with warnings as errors
 
-The Linux job publishes and runs the registration probe with full trimming and with NativeAOT. Its consumer asks for a contract from a separate assembly and checks the name and hash returned by the generated factory. The same probe can run with the iOS and Android workloads. The `Build and run the Android smoke apps` job publishes its x86-64 Android build with full trimming and runs it on the job's API 28 emulator, with the same runner as the smoke app. The `Run the iOS host smoke and the registration probe on a simulator` job builds the fully trimmed iOS simulator variant, runs it on a simulator of its own, and compiles the NativeAOT build for an iOS device without signing; it does the same for the iOS host's smoke app. It does not run on pull requests: it runs on `main`, when its inputs change since the latest attempt, and when the workflow is started by hand. So a change that breaks it is seen on `main` after it merges. If only the reference app's UI tests fail, the failure stays visible on the original run. Retry it manually or change a watched input. Other failures and cancellations still trigger a retry on the next push. For each simulator job and matrix leg, CI keeps a running push and at most one pending replacement. Run it locally before you open a pull request that changes the iOS host; [tests/ios/README.md](tests/ios/README.md) lists its inputs and gives the commands to run it locally.
+The `Packed consumer with warnings as errors` job builds the [registration probe](tests/analyzers/RegistrationProbe) outside the checkout. Its contract library references `AdamE.Oahu` and the app references `AdamE.Oahu.Testing`. Each run packs both, maps those IDs to its own feed and restores into an empty cache. This checks that the packages supply the generator and its build settings. The consumer inherits none of the repository's warning exceptions, including those for NuGet Audit.
 
-For Android, choose the runtime identifier for the connected emulator or device. The following commands use ARM64 and a fully trimmed Release APK. The probe writes the same success marker to the `OahuRegistration` log tag. The log wait ends when the probe reports success, when Android reports an uncaught exception in the probe's process, or after 30 seconds. The check succeeds only when it sees the success marker.
+On Linux with the .NET 11 SDK, Clang and the zlib development headers, run the check from the repository root. Use `linux-arm64` on ARM64. The output directory must be new and outside the checkout.
 
 ```sh
-(
-    probe=tests/analyzers/RegistrationProbe
-    rid=android-arm64
-    package=com.adamessenmacher.oahu.registrationprobe
-    package_pattern=$(printf '%s\n' "$package" | sed 's/\./[.]/g')
-    dotnet publish "$probe" -c Release -p:ProbePlatform=-android -r "$rid" -p:AndroidPackageFormats=apk || exit
-    adb install -r "$probe/bin/Release/net11.0-android/$rid/publish/$package-Signed.apk" || exit
-    since=$(adb shell "date '+%m-%d %H:%M:%S.000'") || exit
-    if ! launch=$(adb shell am start -S -n "$package/.Main" 2>&1) ||
-        printf '%s\n' "$launch" | grep -qF 'Error'; then
-        printf '%s\n' "$launch" >&2
-        exit 1
-    fi
-    adb shell "timeout 30 logcat -T '$since' -m 1 \
-        -e 'PASS registered ItemViewModel|Process: $package_pattern, PID:' -s OahuRegistration:I AndroidRuntime:E" |
-        grep -F 'PASS registered ItemViewModel'
-)
+bash tests/consumer/check.sh linux-x64 "$(mktemp -d)/consumer"
+```
+
+The job builds Release and checks the contract library's generated analyzer configuration for `OahuCheckContractDiscovery = true`. This catches a missing or empty props file even when the exporter still works. It then publishes and runs the app twice, once with full trimming and once with NativeAOT. Each run checks the generated exporter's name, hash and signature across assemblies. The Linux solution job also runs both publishes with project references.
+
+The Android and iOS jobs run the same consumer on an API 28 emulator and an iOS simulator. The iOS job also publishes an unsigned NativeAOT device build. The `Run the iOS host smoke and the registration probe on a simulator` job runs when its inputs change on `main` and when the workflow is started by hand. It skips pull requests. So a change that breaks it is seen on `main` after it merges. If only the reference app's UI tests fail, the failure stays visible on the original run. Retry it manually or change a watched input. Other failures and cancellations still trigger a retry on the next push. For each simulator job and matrix leg, CI keeps a running push and at most one pending replacement. Run it locally before you open a pull request that changes the iOS host; [tests/ios/README.md](tests/ios/README.md) lists its inputs and gives the commands to run it locally.
+
+The [same warning policy](tests/consumer/strict-dotnet.sh) applies to Release builds of the host smoke apps and to the separate apps that use the packed platform hosts and `AdamE.Oahu.Build`. It covers MSBuild, the compiler, analyzers, linker, NativeAOT and native tool output. The reference apps also compare the restored packages with the ones CI packed.
+
+Run `bash tests/consumer/test-strict-dotnet.sh` to check that the wrapper accepts a clean publish and rejects both an MSBuild warning and a native warning hidden by the default console verbosity. The packaged Swift app and iOS reference app enable warnings as errors inside Xcode because their Swift archives write diagnostics to separate logs.
+
+The native consumer checks also treat warnings as errors when Swift links both libraries into `OneRuntime`, Kotlin compiles the sample model against the runtime JAR, Java compiles the stand-in screen provider and R8 shrinks the runtime and Compose fixtures.
+
+For Android, set `JAVA_HOME` to JDK 21 and `ANDROID_SERIAL` to a dedicated test emulator. The [smoke runner](tests/android/README.md#automated-emulator-check) clears the emulator's main and event logs before launching the app. Use `android-x64` for an x86-64 emulator as in CI.
+
+```sh
+work=$(mktemp -d)
+package=com.adamessenmacher.oahu.registrationprobe
+bash tests/consumer/check.sh android-arm64 "$work/consumer"
+bash tests/android/run-smoke.sh "$work/consumer/apk/$package-Signed.apk" \
+    "$package" .Main OahuRegistration 'PASS registered ItemViewModel'
 ```
 
 ### Swift runtime
@@ -59,9 +63,9 @@ On macOS with Xcode and Swift 6, run the Swift tests from the repository root, i
 ```sh
 swift test --package-path src/swift/OahuRuntime
 swift test --package-path src/swift/OahuRuntime -c release -Xswiftc -warnings-as-errors
-swift test --package-path src/swift/OahuSwiftUI
+swift test --package-path src/swift/OahuSwiftUI -Xswiftc -warnings-as-errors
 swift test --package-path src/swift/OahuSwiftUI -c release -Xswiftc -warnings-as-errors
-swift run --package-path tests/swift/OneRuntime
+swift run --package-path tests/swift/OneRuntime -Xswiftc -warnings-as-errors
 swift test --package-path tests/swift/EmitterConformance -Xswiftc -warnings-as-errors
 ```
 
@@ -81,7 +85,7 @@ The [recorded sessions](tests/conformance/sessions) are written the same way, by
 OAHU_WRITE_SESSIONS=1 dotnet test --project tests/analyzers/AdamE.Oahu.Generated.Tests -c Release -- --filter-class AdamE.Oahu.Generated.Tests.Sessions.SessionTests
 ```
 
-To build the runtime and the SwiftUI library as XCFrameworks, as the iOS package will ship them, restricted to the API that app extensions may use, run on a Mac with the Xcode the iOS workload asks for and the .NET SDK, which gives the version:
+To build the runtime and the SwiftUI library as XCFrameworks, as the iOS package ships them, restricted to the API that app extensions may use, run on a Mac with the Xcode the iOS workload asks for and the .NET SDK, which gives the version:
 
 ```sh
 bash src/swift/build-xcframeworks.sh artifacts/xcframeworks
@@ -96,16 +100,25 @@ bash src/swift/build-xcframeworks.sh artifacts/xcframeworks-macos 0.0.0 macos
 bash tests/swift/test-build-xcframeworks.sh artifacts/xcframeworks-macos
 ```
 
-The SwiftUI library's tests also run on an iOS simulator, in CI's `Test the SwiftUI library on a simulator` job. The job does not run on pull requests: it runs on `main`, when `src/swift/`, the CI workflow or the script that decides, in `tests/ci/`, changed since it last passed there, after a failed or cancelled SwiftUI run, and when the workflow is started by hand. So do the text-editing UI tests in [tests/swift/TextEditing](tests/swift/TextEditing), on iOS 17 and on the oldest iOS a hosted image has, which `tests/swift/TextEditing/` and the steps that run them, in `.github/actions/text-editing/`, start as well. On the newest hosted iOS the same tests need 35 to 40 minutes, so a push does not run them there: the `Text editing on the newest iOS` workflow runs them each night, and CI runs them when it is started by hand or qualifies a candidate. About five macOS jobs run at once for the whole repository, and the simulator jobs on every pull request made every check wait; run them locally before you open a pull request that changes Swift. To run them locally, name an available iPhone simulator, from `xcrun simctl list devices available`, and run this command from `src/swift/OahuSwiftUI`:
+The SwiftUI library's tests also run on an iOS simulator, in CI's `Test the SwiftUI library on a simulator` job. The job does not run on pull requests: it runs on `main`, when `src/swift/`, the CI workflow or the script that decides, in `tests/ci/`, changed since it last passed there, after a failed or cancelled SwiftUI run, and when the workflow is started by hand. So do the text-editing UI tests in [tests/swift/TextEditing](tests/swift/TextEditing), on iOS 17 and on the oldest iOS a hosted image has, which `tests/swift/TextEditing/` and the steps that run them, in `.github/actions/text-editing/`, start as well. On the newest hosted iOS the same tests need 35 to 40 minutes, so a push does not run them there: the `Text editing on the newest iOS` workflow runs them each night, and CI runs them when it is started by hand or qualifies a candidate. On that iOS alone, when a run's only failures are tests whose app did not launch or quit in time, or whose query of the screen was not answered in time, those tests run once more, with the test that had launched an app that did not quit, and the run then carries a warning that names them all. About five macOS jobs run at once for the whole repository, and the simulator jobs on every pull request made every check wait; run them locally before you open a pull request that changes Swift. To run them locally, name an available iPhone simulator, from `xcrun simctl list devices available`, and run this command from `src/swift/OahuSwiftUI`:
 
 ```sh
-xcodebuild test -scheme OahuSwiftUI -only-testing:OahuSwiftUITests -destination "platform=iOS Simulator,name=<iPhone>"
+xcodebuild test -scheme OahuSwiftUI -only-testing:OahuSwiftUITests LM_SKIP_METADATA_EXTRACTION=YES \
+    -destination "platform=iOS Simulator,name=<iPhone>"
 ```
+
+The test bundle has no App Intents. Skip metadata extraction for this test run only.
 
 The text-editing UI tests type into a text field with the simulator's keyboard. Run them from `tests/swift/TextEditing`:
 
 ```sh
 xcodebuild test -scheme TextEditing -destination "platform=iOS Simulator,name=<iPhone>"
+```
+
+The [macOS text-editing harness](tests/macos/TextEditing/README.md) types into the same controls on the Mac itself, with no simulator, and does not take the keyboard from you. CI's `Test text editing on macOS` jobs run it on each macOS a hosted image has, on `main` and on a pull request that is not a draft, when `src/swift/` or the harness changes.
+
+```sh
+bash tests/macos/TextEditing/run.sh "$(mktemp -d)"
 ```
 
 The Kotlin runtime and the Compose presentation library are the two projects of one Gradle build in `src/android`, which pins their plugin and library versions in `src/android/gradle/libs.gradle.versions.toml`. The Compose library depends on the runtime. The runtime builds separately from .NET with JDK 17 or 21 and needs no Android SDK: the Android Gradle plugin looks for the SDK only when a Compose task runs. From the repository root, run the following command. On Windows use `.\src\android\gradlew.bat` in place of `./src/android/gradlew`.
@@ -129,10 +142,12 @@ In PowerShell, set `$env:OAHU_WRITE_KOTLIN_VECTORS = "1"` first and remove it af
 
 The emitter's output at the longest names it accepts is not checked in, because a source file of a 200-character stem does not check out on Windows without `core.longpaths`. The test `KotlinLongestNamesFixture` writes it to a folder that `OAHU_KOTLIN_LONGEST_NAMES_OUT` names, and the `oahu-emitter-longest` module, which the Gradle build includes only when `-PoahuLongestNames` names that folder, compiles it to loose class files and loads and uses each class. [Kotlin longest names](tests/conformance/kotlin/longest-names/README.md) gives the commands. The `Build and test the Kotlin runtime` CI job builds both modules on Linux, and the `Build Kotlin source filenames` jobs build the longest names on Windows Server 2022 and 2025.
 
-The binding project's build runs Gradle to publish both projects (see [Check the package](tests/android/README.md#check-the-package)), so it needs what the Compose library needs. The Compose presentation library needs JDK 21 and Android SDK platform 37, found through `ANDROID_HOME` or `sdk.dir` in `src/android/local.properties`. The build no longer reads `src/android/oahu-compose/local.properties`, so move an `sdk.dir` kept there to `src/android/local.properties`. Run release lint, build its Release AAR, check it for the oldest Kotlin as the runtime's build checks the runtime, and run the Robolectric UI tests from the repository root. With both installed, `./src/android/gradlew -p src/android build` builds and checks both projects. Robolectric runs offline: Gradle resolves its Android framework jar for each SDK the tests name in `@Config`, and copies them to `oahu-compose/build/robolectric/android-all`. Their versions in the catalog must be the ones the catalog's Robolectric version names for those SDKs, so update them together; a test on an SDK whose jar is missing fails with `Unable to locate dependency` and lists the jars it found.
+The binding project's build runs Gradle to publish both projects (see [Check the package](tests/android/README.md#check-the-package)), so it needs what the Compose library needs. The Compose presentation library needs JDK 21 and Android SDK platform 37, found through `ANDROID_HOME` or `sdk.dir` in `src/android/local.properties`. The build no longer reads `src/android/oahu-compose/local.properties`, so move an `sdk.dir` kept there to `src/android/local.properties`. Run Debug and Release lint, build its Release AAR, check it for the oldest Kotlin as the runtime's build checks the runtime, and run the Robolectric UI tests from the repository root. With both installed, `./src/android/gradlew -p src/android build` builds and checks all the Android modules. Robolectric runs offline: Gradle resolves its Android framework jar for each SDK the tests name in `@Config`, and copies them to `oahu-compose/build/robolectric/android-all`. Their versions in the catalog must be the ones the catalog's Robolectric version names for those SDKs, so update them together; a test on an SDK whose jar is missing fails with `Unable to locate dependency` and lists the jars it found.
 
 ```sh
-./src/android/gradlew -p src/android :oahu-compose:lintRelease :oahu-compose:assembleRelease :oahu-compose:kotlinFloorCheck :oahu-compose:testDebugUnitTest
+./src/android/gradlew -p src/android \
+    :oahu-compose:lintDebug :oahu-compose:lintRelease :oahu-smoke-screens:lintRelease \
+    :oahu-compose:assembleRelease :oahu-compose:kotlinFloorCheck :oahu-compose:testDebugUnitTest
 ```
 
 The Gradle build asks Google's copy of Maven Central before Maven Central, which rate-limits the shared addresses of CI runners, and checks the SHA-256 of every plugin, library, POM and Gradle module file it uses, from any repository, against `src/android/gradle/verification-metadata.xml`. An artifact with another hash fails the build with `Dependency verification failed`; one the file does not list fails it the same way, with `If the artifacts are trustworthy, you will need to update the gradle/verification-metadata.xml file`. After adding or updating a plugin or library, run the following command from the repository root, which needs no Android SDK, and commit the file with the change. Review the new entries: they are the hashes of what was downloaded, so check any change to an existing hash before you commit it.

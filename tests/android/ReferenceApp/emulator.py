@@ -103,14 +103,19 @@ def press_wait(wait):
 
 def read_window():
     global system_ui_pressed_at
+    root = read_past_dialog()
+    if root is None or not shows_app(root):
+        return []
+    system_ui_pressed_at = None
+    return [node for node in root.iter("node") if node.get("package") == package]
+
+
+def read_past_dialog():
     while True:
         root = read_tree()
-        if root is not None and shows_app(root):
-            system_ui_pressed_at = None
-            return [node for node in root.iter("node") if node.get("package") == package]
         wait = None if root is None else system_ui_wait(root)
         if wait is None:
-            return []
+            return root
         if system_ui_pressed_at is None or time.monotonic() - system_ui_pressed_at >= system_ui_settle:
             press_wait(wait)
         time.sleep(0.5)
@@ -192,6 +197,31 @@ def launch(*extras, planner="memory", expected="Explore"):
         sys.exit("Install the reference APK first")
     adb("shell", "am", "start", "-S", "-W", "-n", activity, "--es", "oahu.planner", planner, *extras)
     wait_for(expected)
+
+
+def resume_after_home(activity, pid):
+    # The key command can return before Android even starts Home. Wait for the launcher's own window.
+    resolved = adb("shell", "cmd", "package", "resolve-activity", "--brief",
+                   "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME")
+    home, _, name = resolved.strip().split("\n")[-1].partition("/")
+    if not home or not name:
+        raise AssertionError(f"Could not resolve Home: {resolved!r}")
+    adb("shell", "input", "keyevent", "HOME")
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        root = read_past_dialog()
+        window = None if root is None else root.find("node")
+        if window is not None and window.get("package") == home:
+            break
+        time.sleep(0.3)
+    else:
+        raise AssertionError(f"Expected Home ({home}) before resuming {package}")
+
+    # Bring the existing launcher task forward, as tapping its launcher icon would.
+    adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN",
+        "-c", "android.intent.category.LAUNCHER", "-f", "0x10200000", "-n", activity)
+    if adb("shell", "pidof", package).strip() != pid:
+        raise AssertionError("Process restarted on resume")
 
 
 def showing(label, control, enabled=True):

@@ -347,7 +347,7 @@ public sealed class SwiftModelTests
                     _connection.run(0) { (_writer: inout OahuRuntime.OahuWriter) throws(OahuRuntime.OahuWriteError) in
                         try Self._writeStream2(&_writer, _value)
                     }
-                    if __note != _value {
+                    if !__note.utf8.elementsEqual(_value.utf8) {
                         _registrar.withMutation(of: self, keyPath: \.note) {}
                     }
                 }

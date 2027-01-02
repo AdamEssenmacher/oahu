@@ -394,11 +394,15 @@ else
 XML
     listed=$(dotnet nuget list source --configfile "$copy/NuGet.config" --format short)
     grep -qxF "E $packages" <<< "$listed" || fail "NuGet reads the package folder from the copy's NuGet.config as: $listed"
+    # The Screens archive writes Swift diagnostics to its own log. Treat warnings as errors in
+    # the nested compiler for this cold package build alone.
+    echo 'SWIFT_TREAT_WARNINGS_AS_ERRORS = YES' > "$copy/consumer.xcconfig"
     # OahuRepository names a folder that does not exist, so a path into the checkout that the switch fails to remove
     # resolves to nothing. A missing import fails the build; a missing project reference is only MSBuild's warning
     # MSB9008, and the build goes on, so any mention of the folder in the log fails the step.
     nowhere=$copy/no-checkout/
-    (cd "$copy" && dotnet build "$app" -c Release -r iossimulator-arm64 "-p:OahuPackageVersion=$version" \
+    (cd "$copy" && XCODE_XCCONFIG_FILE="$copy/consumer.xcconfig" \
+        bash "$repository/tests/consumer/strict-dotnet.sh" build "$app" -c Release -r iossimulator-arm64 "-p:OahuPackageVersion=$version" \
         "-p:RestorePackagesPath=$copy/packages" "-p:OahuRepository=$nowhere" -v:n) > "$log" 2>&1 ||
         fail 'The last build, from the packages, failed.'
     if grep -qF "$nowhere" "$log"; then

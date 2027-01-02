@@ -14,7 +14,7 @@ struct EditingViewModelScreen: View {
                 ])
             }
             Section("Title") {
-                OahuSettled($model.title) { text in
+                OahuSettled($model.title, id: ObjectIdentifier(model)) { text in
                     TextField("Title", text: text)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
@@ -26,14 +26,14 @@ struct EditingViewModelScreen: View {
                 Button("Replace from C#") { model.replaceTitle() }
             }
             Section("More") {
-                OahuSettled($model.notes) { text in
+                OahuSettled($model.notes, id: ObjectIdentifier(model)) { text in
                     TextField("Notes", text: text, axis: .vertical)
                         .lineLimit(2...5)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                 }
                 NavigationLink("Search") {
-                    OahuSettled(delivery.observing($model.query)) { query in
+                    OahuSettled(delivery.observing($model.query), id: ObjectIdentifier(model)) { query in
                         List {
                             Text("Query: \(model.query)")
                                 .accessibilityIdentifier("editing.query")

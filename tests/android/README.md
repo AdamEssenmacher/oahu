@@ -40,10 +40,10 @@ Read the entry for this launch and stop logcat with Ctrl-C. Only a fresh `PASS` 
 
 A .NET 11 Android app runs on CoreCLR. Its Release build trims with `TrimMode=partial`, which still trims the binding because the binding is marked trimmable, and compiles the app ahead of time with composite ReadyToRun. It does not shrink Java code with R8 unless the app sets `AndroidLinkTool`. Marshal methods are off under CoreCLR, the default runtime. The trimmer keeps the hand-written `run` connector because the SDK's `PreserveRegistrations` linker step reads the `[Register]` attribute on `IOahuPort.Run` and keeps the handler it names, `IOahuPortInvoker.GetRunHandler`. The handler returns a static delegate created from `n_Run`, so ordinary references keep the callback and `DispatchRun`. The Debug build is not trimmed, so only the Release run checks this.
 
-Publish and run the Release build with the same runner. The APK has the Debug build's package name and replaces it on the emulator.
+Publish the Release build with warnings as errors and run it with the same runner. The APK has the Debug build's package name and replaces it on the emulator. The [packed consumer check](../../CONTRIBUTING.md#packed-consumer-with-warnings-as-errors) runs the fully trimmed registration probe separately.
 
 ```sh
-dotnet publish tests/android/AdamE.Oahu.Android.Smoke/AdamE.Oahu.Android.Smoke.csproj -c Release -r android-arm64 -p:AndroidPackageFormats=apk
+bash tests/consumer/strict-dotnet.sh publish tests/android/AdamE.Oahu.Android.Smoke/AdamE.Oahu.Android.Smoke.csproj -c Release -r android-arm64 -p:AndroidPackageFormats=apk
 ANDROID_SERIAL=emulator-5554 bash tests/android/run-smoke.sh tests/android/AdamE.Oahu.Android.Smoke/bin/Release/net11.0-android/android-arm64/publish/com.adamessenmacher.oahu.jnismoke-Signed.apk
 ```
 
@@ -53,10 +53,13 @@ An app that sets `PublishAot` is compiled whole with NativeAOT and carries no Co
 
 A callback under another name still builds. The publish's output then says of each wrapper that it `will always throw because: Missing method`, with the name and the signature the type map calls, and the app ends at Kotlin's first `run` with a `MissingMethodException` that names the same method.
 
-`SmokeAot` publishes the smoke app with NativeAOT, into `bin/aot` and `obj/aot`, folders of its own, so that the Release build's APK stays beside it. The APK has the same package name and replaces the other on the emulator. Run both checks with the same runner:
+`SmokeAot` publishes the smoke app with NativeAOT, into `bin/aot` and `obj/aot`, folders of its own, so that the Release build's APK stays beside it. The APK has the same package name and replaces the other on the emulator.
+
+Set `ANDROID_HOME` to the SDK with platform `android-37.0` installed. The SDK generates a Java wrapper that implements Android's `SSLSession.getPeerCertificateChain`. The host JDK marks that method and its return type for removal. For this publish, compile the wrappers against Android's API with Java warnings treated as errors, then run both checks with the same runner.
 
 ```sh
-dotnet publish tests/android/AdamE.Oahu.Android.Smoke/AdamE.Oahu.Android.Smoke.csproj -c Release -r android-arm64 -p:AndroidPackageFormats=apk -p:SmokeAot=true
+JDK_JAVAC_OPTIONS="-bootclasspath \"$ANDROID_HOME/platforms/android-37.0/android.jar\" -Werror" \
+    bash tests/consumer/strict-dotnet.sh publish tests/android/AdamE.Oahu.Android.Smoke/AdamE.Oahu.Android.Smoke.csproj -c Release -r android-arm64 -p:AndroidPackageFormats=apk -p:SmokeAot=true
 apk=tests/android/AdamE.Oahu.Android.Smoke/bin/aot/Release/net11.0-android/android-arm64/publish/com.adamessenmacher.oahu.jnismoke-Signed.apk
 ANDROID_SERIAL=emulator-5554 bash tests/android/run-smoke.sh "$apk"
 ANDROID_SERIAL=emulator-5554 bash tests/android/run-smoke.sh --ends-the-process "$apk" com.adamessenmacher.oahu.jnismoke .ProbeActivity OahuJniSmoke "OahuPort.run reached AdamE.Oahu.Android.Smoke.ProbeActivity+OtherPort. Only the exporter's port may receive run." --es oahu_mode foreign-run

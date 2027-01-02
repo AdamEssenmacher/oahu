@@ -79,10 +79,12 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry, IOahuExport
         "A fault was reported through an EventSource that is not bound to a loop, on a thread that has no Oahu loop. " +
         "There is no host to report it to: subscribe to the source on the UI thread first, or report there.";
 
-    // In the order subscribed. A subscription disposed during a delivery stays here, marked, until the delivery ends,
-    // so that the delivery's indexes hold. The loop's thread only. Its monitor is also the binding lock, as in
-    // StateSource: taken only while the source is unbound, so the bound path takes no lock.
-    private readonly List<Subscription> _subscriptions = [];
+    // In subscription order. Disposing a subscription unlinks its own node without scanning or shifting
+    // later subscriptions. As in StateSource, the monitor doubles as the lock while the source is unbound.
+    private readonly LinkedList<Listener> _subscriptions = [];
+
+    // Advance before invoking an observer. If a callback removes the next listener, Dispose advances this again.
+    private LinkedListNode<Listener>? _next;
 
     // The occurrences published and not yet delivered, each with its number. Its array is reused, so publishing
     // allocates nothing once it has grown. The loop's thread only.
@@ -96,14 +98,9 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry, IOahuExport
     // occurrences with a greater number. The loop's thread only.
     private long _published;
 
-    // The subscriptions not disposed. The list also holds, during a delivery, those disposed in it. The loop's thread
-    // only.
-    private int _live;
-
     // The loop's thread only.
     private bool _queued;
     private bool _delivering;
-    private bool _disposedWhileDelivering;
 
     // The most occurrences the source holds for its first observer, or 0 for a source that holds nothing.
     private readonly int _capacity;
@@ -168,8 +165,11 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry, IOahuExport
     /// <summary>The number of subscriptions inspected during delivery when counting is enabled. For tests.</summary>
     internal long EligibilityChecks { get; private set; }
 
+    /// <summary>The number of nodes visited by removals during delivery when counting is enabled. For tests.</summary>
+    internal long RemovalChecks { get; private set; }
+
     /// <summary>The number of live subscriptions. The loop's thread only. For tests.</summary>
-    internal int ObserverCount => _live;
+    internal int ObserverCount => _subscriptions.Count;
 
     /// <summary>The number of occurrences not yet delivered. The loop's thread only. For tests.</summary>
     internal int PendingCount => _pending.Count;
@@ -235,7 +235,7 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry, IOahuExport
             return;
         }
 
-        if (_live == 0)
+        if (_subscriptions.Count == 0)
             return;
 
         // While the source waits for its release, the occurrence waits too, behind the held ones: the release queues
@@ -437,11 +437,9 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry, IOahuExport
 
         // Run stops at the first subscription whose Since is too great, so the list must stay in Since order.
         Debug.Assert(
-            _subscriptions.Count == 0 || _subscriptions[^1].Since <= since,
+            _subscriptions.Last is null || _subscriptions.Last.Value.Since <= since,
             "Subscriptions are appended in nondecreasing Since order.");
-        var subscription = new Subscription(this, observer, since);
-        _subscriptions.Add(subscription);
-        _live++;
+        var subscription = new Subscription(this, _subscriptions.AddLast(new Listener(observer, since)));
 
         // Posted last, with the observer subscribed and the source registered for the loop's end. Posting calls the
         // host's dispatcher, which may run other work before it returns: a publish made there is for this observer
@@ -474,68 +472,60 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry, IOahuExport
         {
             for (; count > 0; count--)
             {
+                // With no observers left, finally can discard the rest unless a reentrant publish queued
+                // another entry. In that case consume just the occurrences this run owns.
+                if (_subscriptions.Count == 0 && !_queued)
+                    break;
+
                 var (number, occurrence) = _pending.Dequeue();
 
-                for (var i = 0; i < _subscriptions.Count; i++)
+                _next = _subscriptions.First;
+                while (_next is { } node)
                 {
                     if (CountEligibilityChecks)
                         EligibilityChecks++;
 
-                    var subscription = _subscriptions[i];
                     // Subscriptions are appended in nondecreasing Since order, including those added by a callback.
-                    if (subscription.Since >= number)
+                    if (node.Value.Since >= number)
                         break;
 
-                    if (subscription.Observer is { } observer)
-                    {
-                        SourceLoop.Deliver(loop, observer, occurrence);
-                        if (loop.ObserverDeliveryStopped)
-                            return;
-                    }
+                    _next = node.Next;
+                    SourceLoop.Deliver(loop, node.Value.Observer, occurrence);
+                    if (loop.ObserverDeliveryStopped)
+                        return;
                 }
             }
         }
         finally
         {
+            _next = null;
             _delivering = false;
             // A fault or delivery limit can leave original occurrences pending. Clear them and any new occurrences
             // unless a later queued entry still owns the queue.
             if (!_queued)
                 _pending.Clear();
-            if (_disposedWhileDelivering)
-            {
-                _disposedWhileDelivering = false;
-                _subscriptions.RemoveAll(static subscription => subscription.Observer is null);
-            }
         }
     }
 
-    private void Remove(Subscription subscription)
-    {
-        _live--;
-        if (_delivering)
-            _disposedWhileDelivering = true;
-        else
-            _subscriptions.Remove(subscription);
-    }
+    // Since is the last occurrence number at subscription, or -1 for the observer taking the held occurrences.
+    private readonly record struct Listener(IObserver<T> Observer, long Since);
 
-    private sealed class Subscription(EventSource<T> source, IObserver<T> observer, long since) : IDisposable
+    private sealed class Subscription(EventSource<T> source, LinkedListNode<Listener> node) : IDisposable
     {
-        // Null once disposed, so that the source holds the observer no longer.
-        public IObserver<T>? Observer { get; private set; } = observer;
-
-        // The number of the last occurrence queued before this subscription, or -1 for the first subscription to a
-        // source that held occurrences, which have the number 0.
-        public long Since { get; } = since;
+        private LinkedListNode<Listener>? _node = node;
 
         public void Dispose()
         {
             Volatile.Read(ref source._loop)!.CheckThread(DisposedOffThreadMessage);
-            if (Observer is null)
+            if (_node is not { } current)
                 return;
 
-            Observer = null;
-            source.Remove(this);
+            if (CountEligibilityChecks && source._delivering)
+                source.RemovalChecks++;
+            if (source._next == current)
+                source._next = current.Next;
+            source._subscriptions.Remove(current);
+            _node = null;
         }
     }
 }

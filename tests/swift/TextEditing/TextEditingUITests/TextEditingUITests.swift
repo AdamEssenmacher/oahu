@@ -726,13 +726,26 @@ final class TextEditingUITests: XCTestCase {
         focus()
         field.typeText("a")
         app.buttons["switch"].tap()
-        XCTAssertTrue(state().hasPrefix("field= "), app.staticTexts["state"].label)
         focus()
+        XCTAssertTrue(state().hasPrefix("field= "), app.staticTexts["state"].label)
         field.typeText("a")
         app.buttons["read"].tap()
         XCTAssertTrue(
             app.staticTexts["subtitleState"].label.hasPrefix("subtitle=a "), app.staticTexts["subtitleState"].label)
         XCTAssertEqual(field.value as? String, "a")
+    }
+
+    /// The field can keep the user's spelling if SwiftUI skips a write between equivalent graphemes.
+    /// Read the bytes in the app so that Swift string equality cannot hide what reached the setter.
+    func testAFieldProposesTheExactSpellingBeforeNormalization() {
+        launch("normalize")
+        focus()
+        app.buttons["insertAcute"].tap()
+        let result = state()
+        XCTContext.runActivity(named: result) { _ in
+            XCTAssertTrue(result.hasSuffix("proposed=[101, 204, 129] title=[195, 169]"), result)
+            XCTAssertTrue(result.hasPrefix("field=[101, 204, 129] ") || result.hasPrefix("field=[195, 169] "), result)
+        }
     }
 
     // MARK: .searchable

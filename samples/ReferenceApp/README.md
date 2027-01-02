@@ -148,7 +148,7 @@ Use an Apple silicon Mac with the .NET 11 SDK, its iOS workload and the matching
 bash tests/ios/ReferenceApp/check.sh
 ```
 
-This packs three local NuGet packages, builds an independent copy of the sample, publishes an unsigned Native AOT device build, and runs the UI tests on a temporary simulator. The first line names the workspace containing the editable copy under `app/`. The script removes its simulator on exit and keeps the copy for you.
+This packs four local NuGet packages (`AdamE.Oahu`, `AdamE.Oahu.Testing`, `AdamE.Oahu.Build` and `AdamE.Oahu.iOS`), builds an independent copy of the sample, publishes an unsigned Native AOT device build, and runs the UI tests on a temporary simulator. The first line names the workspace containing the editable copy under `app/`. The script removes its simulator on exit and keeps the copy for you.
 
 To interact with the app, start one iPhone in Simulator and run these commands from that workspace. They install the app on the booted simulator, replacing any previous installation of this sample.
 
@@ -173,7 +173,7 @@ Install the .NET 11 SDK with the Android workload, JDK 21, Android SDK platform 
 bash tests/android/ReferenceApp/run.sh emulator-5554
 ```
 
-The script packs the three Oahu packages and builds an isolated copy with its own NuGet cache. It checks the restored archives against the feed, replaces the sample APK on that emulator, and opens Explore. To reuse a candidate feed, append the feed directory and version to the command. The first output line gives the workspace. Open `app/Android` there to inspect the Gradle project and generated Kotlin.
+The script packs four Oahu packages (`AdamE.Oahu`, `AdamE.Oahu.Testing`, `AdamE.Oahu.Build` and `AdamE.Oahu.Android`) and builds an isolated copy with its own NuGet cache. It checks the restored archives against the feed, replaces the sample APK on that emulator, and opens Explore. To reuse a candidate feed that holds these four at one version, append the feed directory and version to the command. The first output line gives the workspace. Open `app/Android` there to inspect the Gradle project and generated Kotlin.
 
 Switch to **Projects → Agenda** to [try the planner](#start-with-the-planner). For automated checks, use the same emulator serial. Each check restarts the installed sample.
 

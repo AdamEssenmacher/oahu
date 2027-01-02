@@ -7,6 +7,7 @@ import javax.inject.Inject
 import javax.xml.parsers.DocumentBuilderFactory
 import org.gradle.process.ExecOperations
 import org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation
+import org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile
 import org.w3c.dom.Element
 
 plugins {
@@ -134,7 +135,21 @@ tasks.check { dependsOn(animalsnifferMain) }
 // A consumer app that references nothing in the runtime, so only the runtime JAR's own rules can keep the ABI.
 val keepRulesConsumer = sourceSets.create("keepRulesConsumer")
 
-val keepRulesConsumerJar = tasks.register<Jar>("keepRulesConsumerJar") {
+// These fixtures run on JDK 17 or in the smoke APK. Keep the shipped runtime at JVM 1.8, but compile the
+// fixtures' Java and Kotlin together at 17 so javac on JDK 21 does not warn about obsolete Java 8 options.
+for (fixture in listOf(sourceSets.test.get(), keepRulesConsumer)) {
+    tasks.named<JavaCompile>(fixture.compileJavaTaskName) {
+        options.release.set(17)
+        options.compilerArgs.add("-Werror")
+    }
+    tasks.named<KotlinJvmCompile>(fixture.getCompileTaskName("kotlin")) {
+        compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
+// Package just the fixture classes. Jar would add a second manifest alongside the runtime's in R8.
+val keepRulesConsumerJar = tasks.register<Zip>("keepRulesConsumerJar") {
+    archiveExtension.set("jar")
     archiveClassifier.set("keep-rules-consumer")
     destinationDirectory.set(layout.buildDirectory.dir("tmp/jniKeepRules"))
     from(keepRulesConsumer.output)
@@ -217,7 +232,7 @@ abstract class JniKeepRulesCheck @Inject constructor(private val exec: ExecOpera
                 classpath = r8
                 mainClass.set("com.android.tools.r8.R8")
                 // R8's command line runs in full mode unless given --pg-compat. Shrinking and obfuscation are on.
-                args("--release", "--classfile", "--lib", System.getProperty("java.home"))
+                args("--release", "--classfile", "--map-diagnostics", "warning", "error", "--lib", System.getProperty("java.home"))
                 runtimeDependencies.forEach { args("--classpath", it.absolutePath) }
                 args("--pg-conf", consumerRules.get().asFile.absolutePath, "--output", output.absolutePath)
                 args(input.absolutePath, consumerJar.get().asFile.absolutePath)
@@ -409,7 +424,7 @@ abstract class GeneratedApiOptInCheck @Inject constructor(private val exec: Exec
             isIgnoreExitValue = true
             classpath = compiler
             mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
-            args("-no-stdlib", "-no-reflect", "-jvm-target", "1.8", "-module-name", "outside-the-runtime")
+            args("-Werror", "-no-stdlib", "-no-reflect", "-jvm-target", "1.8", "-module-name", "outside-the-runtime")
             args("-classpath", this@GeneratedApiOptInCheck.classpath.asPath, "-d", directory.resolve("classes").absolutePath)
             args(files.map { it.absolutePath })
             standardOutput = output
@@ -517,7 +532,7 @@ abstract class KotlinFloorCheck @Inject constructor(private val exec: ExecOperat
             isIgnoreExitValue = true
             classpath = compiler
             mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
-            args("-no-stdlib", "-no-reflect", "-jvm-target", "1.8", "-module-name", "outside-the-runtime")
+            args("-Werror", "-no-stdlib", "-no-reflect", "-jvm-target", "1.8", "-module-name", "outside-the-runtime")
             args("-classpath", this@KotlinFloorCheck.classpath.asPath, "-d", work.resolve("classes").absolutePath)
             args(files.map { it.absolutePath })
             standardOutput = output

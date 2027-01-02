@@ -193,7 +193,12 @@ class ContainerRootDetachTest {
         try {
             val activity = controller.get()
             var compositions = 0
-            val handle = OahuComposeScreen(activity, {}) { remember { ++compositions } }
+            val handle = OahuComposeScreen(activity, {}) {
+                DisposableEffect(Unit) {
+                    compositions++
+                    onDispose {}
+                }
+            }
             val view = handle.view
             view.id = id
             activity.setContentView(view)

@@ -44,7 +44,10 @@ jobs:
       - name: Lint, assemble and run the Robolectric presentation tests
         id: gradle-build
         working-directory: src/android
-        run: JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew --no-daemon :oahu-compose:lintRelease :oahu-compose:assembleRelease :oahu-compose:kotlinFloorCheck :oahu-compose:testDebugUnitTest :oahu-runtime:jar
+        run: |
+          JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew --no-daemon \
+            :oahu-compose:lintDebug :oahu-compose:lintRelease :oahu-smoke-screens:lintRelease \
+            :oahu-compose:assembleRelease :oahu-compose:kotlinFloorCheck :oahu-compose:testDebugUnitTest :oahu-runtime:jar
 
       # A provider is generated into the app, so a stand-in compiled here, which no rule of its own keeps, is shrunk
       # with the AAR. Only the AAR's consumer rules can keep it, its no-argument constructor and the interface's
@@ -69,14 +72,15 @@ jobs:
               }
           }
           JAVA
-          "$JAVA_HOME_21_X64/bin/javac" --release 17 -classpath "presentation.jar:$android:$runtime" \
+          "$JAVA_HOME_21_X64/bin/javac" -Werror --release 17 -classpath "presentation.jar:$android:$runtime" \
             -d provider/classes provider/src/ProbeScreenProvider.java
           "$JAVA_HOME_21_X64/bin/jar" --create --file provider.jar -C provider/classes .
           # This standalone ABI check omits the UI implementation dependencies.
           echo '-dontwarn **' > standalone.pro
           shrink() {
             "$JAVA_HOME_21_X64/bin/java" -cp "$ANDROID_HOME/build-tools/36.0.0/lib/d8.jar" com.android.tools.r8.R8 \
-              --release --classfile --lib "$JAVA_HOME_21_X64" --lib "$android" --classpath "$runtime" \
+              --release --classfile --map-diagnostics warning error \
+              --lib "$JAVA_HOME_21_X64" --lib "$android" --classpath "$runtime" \
               --pg-conf standalone.pro "$@" presentation.jar provider.jar
           }
           shrink --pg-conf consumer.pro --output shrunk.jar
@@ -96,7 +100,9 @@ jobs:
           done
           grep -F 'public com.adamessenmacher.oahu.screens.ProbeScreenProvider();' provider.txt
           shrink --output control.jar
-          if unzip -l control.jar | grep -F 'com/adamessenmacher/oahu/screens/ProbeScreenProvider.class'; then
+          # An empty archive is valid here. Fail separately if the control JAR cannot be read.
+          "$JAVA_HOME_21_X64/bin/jar" --list --file control.jar > control.txt
+          if grep -Fx 'com/adamessenmacher/oahu/screens/ProbeScreenProvider.class' control.txt; then
             echo "::error::R8 kept the stand-in provider without the AAR's consumer rules, so this check cannot test them"
             exit 1
           fi

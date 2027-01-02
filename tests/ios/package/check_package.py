@@ -31,11 +31,15 @@ SLICES = {
     "ios-arm64": (("arm64",), None),
     "ios-arm64_x86_64-simulator": (("arm64", "x86_64"), "simulator"),
 }
-# What NuGet itself writes into every package.
-NUGET_FILES = ("[Content_Types].xml", "_rels/", "package/")
+ROOT_FILES = {"[Content_Types].xml", "README.md", "icon.png"}
+ROOT_FOLDERS = ("_rels/", "package/", "lib/", "buildTransitive/", "xcframeworks/", "swift/")
 # The repository's SDK pin, which MSBuild, run outside the repository, would not find; absent from an exported copy.
 GLOBAL_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "global.json")
-TOP_LEVEL = ("lib/", "buildTransitive/", "xcframeworks/", "swift/", "README.md")
+
+
+def unexpected_files(names, manifest):
+    return sorted(name for name in names if name != manifest and name not in ROOT_FILES
+                  and not name.startswith(ROOT_FOLDERS))
 
 
 def check_framework(package, names, module, bundle_version):
@@ -217,8 +221,7 @@ def check(package_path):
             errors.append(f"xcframeworks/ holds {sorted(frameworks)}.")
         errors += check_sources(names)
 
-        unexpected = sorted(name for name in names if name != manifest
-                            and not name.startswith(TOP_LEVEL) and not name.startswith(NUGET_FILES))
+        unexpected = unexpected_files(names, manifest)
         if unexpected:
             errors.append(f"Files outside the package's folders: {unexpected}")
     if not errors:
