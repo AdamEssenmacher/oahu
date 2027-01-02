@@ -22,7 +22,7 @@ The page uses no bundler: it is the TypeScript compiler's output, and an import 
 - **The loop, in C#.** `Initialize` and its rules, that a change made in C# is heard in a later browser task and not in the task or the microtasks of the change, the order of deliveries, changes after an `await`, a mount's lifetime and teardown order, and the refusal of a contract the page has no model of and of a model generated from another version of the contract.
 - **Screens, from the page.** The root, a call that delivers its change before it returns, an awaited call and its cancellation through an `AbortSignal`, a child mount resolved by the ID a `long` state carries, and a close made in C#.
 - **The recorded sessions.** Each session is played through the generated model of its contract. The page records every crossing of the interop, in both directions, and compares each with the file: direction, action, stream or member, bytes, and the crossing it happened inside.
-- **Faults.** A batch the runtime refuses, and an exception in a delivery turn, with `OnFault` and with the defaults: the host writes the fault, ends .NET, and the page stays and says so.
+- **Faults.** A batch the runtime refuses, and an exception in a delivery turn, with `OnFault` and with the defaults: the host writes the fault, ends .NET, and the page stays and says so. Then the end as the page sees it, for a fault raised in a delivery turn, in C# inside a call from the page, and by the page: the host's `ended` turns true and its root empties inside the call that ends .NET, a call that waited returns, and later calls of the model return without a call that .NET refuses.
 
 ## Run it
 

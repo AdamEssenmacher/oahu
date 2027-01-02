@@ -183,7 +183,7 @@ internal sealed class WebScreens(LoopInitializer initializer, IOahuPage page, Ac
     {
         if (!_open.TryGetValue(screen, out var found))
         {
-            _failFast(
+            End(
                 "An Oahu fault ended the app. The page reported it for screen " + Text(screen) +
                 ", which is not open: " + message);
             return;
@@ -226,8 +226,15 @@ internal sealed class WebScreens(LoopInitializer initializer, IOahuPage page, Ac
         }
         finally
         {
-            _failFast(message);
+            End(message);
         }
+    }
+
+    // Ends the process where no fault sink has: the page is told first, as the sink tells it.
+    private void End(string message)
+    {
+        WebMainThreadHost.TellPage(page);
+        _failFast(message);
     }
 
     // The hash the page's model was generated from. The core compares it with the exporter's before the page is asked

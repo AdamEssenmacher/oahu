@@ -25,6 +25,7 @@ interface Conformance {
   session(name: string): Promise<SessionResult>;
   call(): string;
   raiseFault(): void;
+  endProbe(place: "turn" | "call" | "page"): Promise<string[]>;
 }
 
 declare const conformance: Conformance;
@@ -178,6 +179,43 @@ for (const query of ["?fault", ""]) {
         assert.deepEqual(notes, []);
       }
       assert.equal(await loaded.page.evaluate(() => document.getElementById("status")?.textContent), "Ready");
+    } finally {
+      await loaded.close();
+    }
+  });
+}
+
+// What the page sees of the end of .NET, by where the fault was raised. The page hears of the end inside the C# call
+// that ends .NET, with the root still named, and then that the root is empty.
+const heardEnd = ["heard ended true with the root true", "heard root null"];
+const afterEnd = ["later calls returned", "ended true", "root null", "resolves to null"];
+const ends = {
+  // In a later task of C#'s own, with no call of the page's on the stack.
+  turn: ["ended false", "the change returned with ended false", ...heardEnd, "the call that waited returned"],
+  // Inside a call a port made, which returns although .NET ended in it.
+  call: ["ended false", ...heardEnd, "the call the fault was raised in returned", "the call that waited returned"],
+  // By the page's connection, inside a delivery that a call of the page's caused.
+  page: ["ended false", ...heardEnd, "the call the fault was raised in returned", "the call that waited returned"],
+} as const;
+
+for (const place of ["turn", "call", "page"] as const) {
+  const where = { turn: "in a delivery turn", call: "in C# inside a call from the page", page: "by the page" }[place];
+  test(`after a fault raised ${where}, the page's host has ended and its ports answer without .NET`, async () => {
+    const loaded = await load("?fault");
+    try {
+      const steps = await loaded.page.evaluate((place) => conformance.endProbe(place), place);
+      console.log(steps.join("\n"));
+      console.log(loaded.describe());
+      assert.deepEqual(steps, [...ends[place], ...afterEnd]);
+      // The host wrote the fault once, OnFault ran once, and the process ended.
+      assert.equal(loaded.consoleErrors.filter((text) => text.startsWith(faultLine)).length, 1);
+      assert.equal((await loaded.page.evaluate(() => conformance.notes)).length, 1);
+      assert.ok(loaded.consoleTexts.some((text) => text.includes(endText)));
+      // The runtime writes each call it refuses once it has exited to the console's errors: the host made none.
+      assert.ok(!loaded.consoleTexts.some((text) => text.includes("already exited")));
+      assert.deepEqual(loaded.pageErrors, []);
+      // The app's own exports are not the host's: they still throw.
+      assert.match(await loaded.page.evaluate(() => conformance.call()), /^threw /);
     } finally {
       await loaded.close();
     }

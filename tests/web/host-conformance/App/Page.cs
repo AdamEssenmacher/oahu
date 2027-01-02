@@ -53,7 +53,10 @@ internal static class Faults
         Page.Note("OnFault had " + fault.GetType().FullName);
     }
 
-    /// <summary>An observer that throws is a fault: in a delivery turn, a later task of the browser.</summary>
+    /// <summary>
+    /// An observer that throws is a fault: in a delivery turn, a later task of the browser, or, inside a call from the
+    /// page, in the delivery that call ends with.
+    /// </summary>
     internal static void RaiseInTurn()
     {
         s_subscription ??= s_source.Subscribe(new Observer<int>(static value =>

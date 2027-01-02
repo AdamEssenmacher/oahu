@@ -43,10 +43,10 @@ public sealed class InitializeTests
     {
         var hosts = 0;
         var pump = new ManualPump();
-        var initializer = InBrowser(options =>
+        var initializer = InBrowser((options, page) =>
         {
             hosts++;
-            return pump.CreateHost(options);
+            return pump.CreateHost(options, page);
         });
         initializer.Start(createdWithOptions ? new OahuHostOptions() : null);
         using var loop = initializer.Loop;
@@ -91,6 +91,6 @@ public sealed class InitializeTests
         Assert.Equal(1, mount.Id);
     }
 
-    private static LoopInitializer InBrowser(Func<OahuHostOptions?, WebMainThreadHost> createHost) =>
+    private static LoopInitializer InBrowser(Func<OahuHostOptions?, IOahuPage, WebMainThreadHost> createHost) =>
         new(isBrowser: true, isMultithreaded: false, createHost, new FakePage());
 }

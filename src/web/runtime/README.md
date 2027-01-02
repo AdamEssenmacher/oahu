@@ -19,7 +19,7 @@ It is experimental and not published. The TypeScript emitter and the [web host](
 | [`src/codec.ts`](src/codec.ts) | `OahuCodec` and `OahuEnumCodec`, the shape of a generated type's codec |
 | [`src/screen.ts`](src/screen.ts) | `OahuScreenProvider` and `OahuScreen`, the shape of a generated model's class and of what opening one gives |
 | [`src/previewPort.ts`](src/previewPort.ts) | `OahuPreviewPort`, a port with no .NET behind it, for tests and previews |
-| [`src/host.ts`](src/host.ts) | `OahuWebHost`, the page's side of [the web host](../../../docs/architecture.md#the-web-host): it joins the .NET runtime to the page's generated models, issues each mount's ID and resolves a mount's model |
+| [`src/host.ts`](src/host.ts) | `OahuWebHost`, the page's side of [the web host](../../../docs/architecture.md#the-web-host): it joins the .NET runtime to the page's generated models, issues each mount's ID, resolves a mount's model, and says when .NET has ended |
 | [`src/time.ts`](src/time.ts) | A day and an instant to and from a calendar date and a `Date` |
 | [`src/index.ts`](src/index.ts) | What the package exports |
 

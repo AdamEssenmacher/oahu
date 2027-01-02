@@ -1,7 +1,7 @@
 import { OahuWebHost, type OahuDotnetRuntime, type OahuScreenProvider } from "@oahu/runtime";
 import { ProbeViewModel } from "../generated/ProbeViewModel.js";
 import { SessionViewModel } from "../generated/SessionViewModel.js";
-import { runHostProbes, type ProbeExports } from "./probes.js";
+import { runEndProbe, runHostProbes, type FaultPlace, type ProbeExports } from "./probes.js";
 import { playSession, type SessionExports, type SessionResult } from "./session.js";
 import { Tracer } from "./trace.js";
 
@@ -11,7 +11,6 @@ import { Tracer } from "./trace.js";
 interface AppExports extends SessionExports, ProbeExports {
   RunLoopProbes(): Promise<string>;
   Call(): number;
-  RaiseFaultInTurn(): void;
 }
 
 interface Conformance {
@@ -30,6 +29,8 @@ interface Conformance {
   /** Calls the app's C#, and says whether it answered. */
   call?(): string;
   raiseFault?(): void;
+  /** Raises a fault with a screen open, and answers what the page saw of the end of .NET. */
+  endProbe?(place: FaultPlace): Promise<string[]>;
 }
 
 const task = (): Promise<void> => new Promise((resolve) => setTimeout(resolve));
@@ -96,6 +97,7 @@ try {
   conformance.raiseFault = () => {
     exports.RaiseFaultInTurn();
   };
+  conformance.endProbe = (place) => runEndProbe(host, exports, place);
   conformance.ready = true;
 } catch (failure) {
   conformance.failure = failure instanceof Error ? `${failure.message}\n${failure.stack ?? ""}` : String(failure);

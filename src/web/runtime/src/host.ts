@@ -69,12 +69,17 @@ interface Entry {
  * When C# mounts a view model, the host finds the contract's model among `screens` by its name, gives .NET the hash
  * the model was generated from, which .NET compares with its exporter's, and opens the model over a port that calls
  * .NET. It issues each mount's ID, and {@link OahuWebHost.resolve} gives a mount's model by that ID.
+ *
+ * A fault ends .NET and leaves the page. {@link OahuWebHost.ended} says so, and the models stop as closed ones do.
  */
 export class OahuWebHost {
   private readonly providers = new Map<string, OahuScreenProvider<unknown>>();
   private readonly entries = new Map<number, Entry>();
   private readonly mounts = new Map<number, Entry>();
   private readonly rootState = new OahuState<number | null>(null);
+  private readonly endedState = new OahuState(false);
+  // Set as the end begins, before anything hears of it: from then on no port calls .NET.
+  private over = false;
   private lastMount = 0;
 
   private constructor(
@@ -103,11 +108,25 @@ export class OahuWebHost {
   }
 
   /**
-   * The ID of the mount C# named with `OahuScreens.ShowRoot`, the app's first screen, or null when it has named none
-   * or that mount has closed. Its `subscribe` tells a listener of each change.
+   * The ID of the mount C# named with `OahuScreens.ShowRoot`, the app's first screen, or null when it has named none,
+   * that mount has closed, or .NET has ended. Its `subscribe` tells a listener of each change.
    */
   get root(): OahuReadable<number | null> {
     return this.rootState;
+  }
+
+  /**
+   * Whether .NET has ended: false, and then true for the rest of the page's life. A fault, a broken rule of the seam,
+   * ends the .NET runtime, and the page stays. The C# host tells the page as it ends, whichever side raised the fault,
+   * and the host also ends when .NET exits inside a call a port makes.
+   *
+   * When .NET ends, every model the page has open closes, as at its screen's close: it keeps what it last received,
+   * its calls do nothing, and a call that waits returns. No ID resolves, the root is null, and no port calls .NET
+   * again, so a port never throws for the end. A page that wants to say the app has stopped, or to offer a reload,
+   * reads this. A function the app itself exports from C# still throws once .NET has ended.
+   */
+  get ended(): OahuReadable<boolean> {
+    return this.endedState;
   }
 
   /**
@@ -134,7 +153,11 @@ export class OahuWebHost {
    */
   close(id: number | bigint): void {
     const entry = this.mounts.get(Number(id));
-    if (entry !== undefined) this.exports.Close(entry.screen);
+    if (entry === undefined) return;
+    const screen = entry.screen;
+    this.call(() => {
+      this.exports.Close(screen);
+    }, undefined);
   }
 
   // What the C# host imports as the module "oahu".
@@ -167,6 +190,9 @@ export class OahuWebHost {
       complete: (screen: number, call: number): void => {
         this.sinkOf(screen).complete(call);
       },
+      end: (): void => {
+        this.end();
+      },
     };
   }
 
@@ -175,13 +201,22 @@ export class OahuWebHost {
     if (provider === undefined) throw new Error(`The page has no screen of the contract ${contract}.`);
     const entry: Entry = { screen, provider, sink: null, opened: null };
     this.entries.set(screen, entry);
+    let opened: OahuScreen<unknown>;
     try {
-      entry.opened = provider.open(this.port(entry));
+      opened = provider.open(this.port(entry));
     } catch (failure) {
       // The model closed its connection as its open failed. .NET hears the failure and disposes the exporter.
       this.entries.delete(screen);
       throw failure;
     }
+    if (this.isOver()) {
+      // .NET ended while the model opened, and the end did not have the model to close.
+      dropFailure(() => {
+        opened.close();
+      });
+      return;
+    }
+    entry.opened = opened;
   }
 
   private closeScreen(screen: number): void {
@@ -206,35 +241,119 @@ export class OahuWebHost {
     return sink;
   }
 
+  // A method, so that the compiler does not take the field, once read, as unchanged by a call into .NET.
+  private isOver(): boolean {
+    return this.over;
+  }
+
+  // The end of .NET: the page's models close, which lets their waiting calls return, and then the page hears of it.
+  // Never throws, into the C# host that tells of the end or into a port's caller.
+  private end(): void {
+    if (this.over) return;
+    this.over = true;
+    this.mounts.clear();
+    const open = [...this.entries.values()];
+    this.entries.clear();
+    // A close unsubscribes through the model's port, which calls .NET no more. What a close throws has no one to go to.
+    for (const entry of open) {
+      dropFailure(() => {
+        entry.opened?.close();
+      });
+    }
+    tell(() => {
+      this.endedState.publish(true);
+    });
+    if (this.rootState.value !== null) {
+      tell(() => {
+        this.rootState.publish(null);
+      });
+    }
+  }
+
+  // Calls .NET for a port, unless .NET has ended, and answers `otherwise` in place of a call that was not made or that
+  // .NET ended in. A call that .NET ends in leaves as an exception, which is the end and no failure of the caller's.
+  private call<T>(run: () => T, otherwise: T): T {
+    if (this.over) return otherwise;
+    try {
+      return run();
+    } catch (failure) {
+      // The C# host told of the end inside the call, or the exception is the runtime's exit.
+      if (!this.isOver() && !isExit(failure)) throw failure;
+      this.end();
+      return otherwise;
+    }
+  }
+
   private port(entry: Entry): OahuPort {
     const exports = this.exports;
     const screen = entry.screen;
     return {
       connect: (sink) => {
         entry.sink = sink;
-        exports.Connect(screen);
+        this.call(() => {
+          exports.Connect(screen);
+        }, undefined);
       },
       subscribe: (stream) => {
-        exports.Subscribe(screen, stream);
+        this.call(() => {
+          exports.Subscribe(screen, stream);
+        }, undefined);
       },
       unsubscribe: (stream) => {
-        exports.Unsubscribe(screen, stream);
+        this.call(() => {
+          exports.Unsubscribe(screen, stream);
+        }, undefined);
       },
       run: (member, argument) => {
-        exports.Run(screen, member, argument);
+        this.call(() => {
+          exports.Run(screen, member, argument);
+        }, undefined);
       },
-      runAwaited: (member, call, argument) => exports.RunAwaited(screen, member, call, argument),
+      // True, for no completion follows a call that .NET did not take or ended in.
+      runAwaited: (member, call, argument) => this.call(() => exports.RunAwaited(screen, member, call, argument), true),
       cancel: (call) => {
-        exports.Cancel(screen, call);
+        this.call(() => {
+          exports.Cancel(screen, call);
+        }, undefined);
       },
       reportFault: (message) => {
+        if (this.over) return;
         try {
           exports.ReportFault(screen, message);
         } catch {
           // .NET ends its runtime inside the call, which leaves it as an exception. A port's report never throws.
         }
+        // A fault ends .NET whatever the report did, and the C# host has told so unless it is of an older version.
+        this.end();
       },
     };
+  }
+}
+
+// Whether what a call into .NET threw says that the runtime has exited: the exit itself, which leaves the call it
+// happens in as Emscripten's `ExitStatus`, or the .NET runtime's refusal of a call made after it. An exception of the
+// C# code's is neither. The C# host tells the page of a fault's end itself, so this is for an end it does not see.
+function isExit(failure: unknown): boolean {
+  if (typeof failure !== "object" || failure === null) return false;
+  const { name, message } = failure as { readonly name?: unknown; readonly message?: unknown };
+  return name === "ExitStatus" || (typeof message === "string" && message.includes(".NET runtime already exited"));
+}
+
+// Tells the listeners of a value. One that throws must not keep the rest of the end from happening, and has no caller
+// to throw to: what it threw leaves as an unhandled rejection.
+function tell(publish: () => void): void {
+  try {
+    publish();
+  } catch (failure) {
+    void Promise.reject(failure instanceof Error ? failure : new Error("A listener threw.", { cause: failure }));
+  }
+}
+
+function dropFailure(action: () => void): void {
+  try {
+    action();
+  } catch {
+    // Nothing is left to hear of it.
   }
 }
 
