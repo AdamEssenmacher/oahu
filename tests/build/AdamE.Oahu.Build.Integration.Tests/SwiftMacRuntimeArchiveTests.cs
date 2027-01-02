@@ -328,7 +328,8 @@ public sealed class SwiftMacRuntimeArchiveTests : IDisposable
 
     // Each of two builds has extracted both archives before either gives its folder the name, and the second then finds the
     // first's there: a stand-in for ditto waits for the other build's, and in one of the two until that folder is
-    // there. One makes the folder, and the other uses it.
+    // there. One makes the folder, and the other uses it as it is: the file that the stand-in writes into the folder once
+    // it is there is still in it.
     [Fact]
     public async Task Two_builds_at_once_end_with_one_complete_folder()
     {
@@ -338,8 +339,9 @@ public sealed class SwiftMacRuntimeArchiveTests : IDisposable
             /usr/bin/ditto "$@" || exit
             [[ $* == *OahuSwiftUI* ]] || exit 0
             here=$(dirname "$0") folder=${!#}
+            there=$(dirname "$(dirname "$folder")")/$(basename "$folder")
             both() { files=("$here"/extracted.*); (( ${#files[@]} == 2 )); }
-            named() { [[ -e $(dirname "$(dirname "$folder")")/$(basename "$folder")/complete ]]; }
+            named() { [[ -e $there/complete ]]; }
             await() {
                 for (( i = 0; i < 1200; i++ )); do
                     "$1" && return
@@ -350,13 +352,19 @@ public sealed class SwiftMacRuntimeArchiveTests : IDisposable
             }
             touch "$here/extracted.$$"
             await both
-            mkdir "$here/first" 2> /dev/null || await named
+            if ! mkdir "$here/first" 2> /dev/null; then
+                await named
+                touch "$there/mine"
+            fi
             """);
 
         var runs = await Task.WhenAll(
             Enumerable.Range(0, 2).Select(_ => Task.Run(() => Settings("-getProperty:OahuSwiftRuntimeFolder"), TestContext.Current.CancellationToken)));
 
         var key = Assert.Single(Folders);
+        var mine = Path.Combine(Extracted, key, "mine");
+        Assert.True(File.Exists(mine), "The second build changed the first's whole folder.");
+        File.Delete(mine);
         AssertWhole(Path.Combine(Extracted, key), "one");
         Assert.Equal(2, Directory.EnumerateFiles(StandIns, "extracted.*").Count());
         foreach (var run in runs)
