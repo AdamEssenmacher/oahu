@@ -146,8 +146,8 @@
         - The pattern is relative to the project's folder, as the SDK's default items are, so that nothing in the path
           above it is read as a pattern.
         - The value is trimmed, as an item's is, so that it may stand on a line of its own.
-        - The pattern is also added in the composed and the decomposed Unicode form where they differ from the one
-          written: macOS finds a folder stored in the one by the other, and a wildcard gives the stored form.
+        - The pattern is spelled as the property is, and a wildcard gives the names as they are stored. macOS finds a
+          folder stored in one Unicode form by the other, so a name written in the other is an error below.
         AdamE.Oahu.Build.props lists the files again as None.
     -->
     <PropertyGroup>
@@ -163,12 +163,7 @@
         <_OahuSwiftItemsGlob Condition="'$(_OahuSwiftItemsPlace)' == 'inside'">$([MSBuild]::MakeRelative('$(_OahuSwiftItemsProject)', '$(_OahuSwiftItemsPackage)'))**</_OahuSwiftItemsGlob>
     </PropertyGroup>
     <PropertyGroup Condition="'$(_OahuSwiftItemsGlob)' != ''">
-        <_OahuSwiftItemsGlobC>$(_OahuSwiftItemsGlob.Normalize(System.Text.NormalizationForm.FormC))</_OahuSwiftItemsGlobC>
-        <_OahuSwiftItemsGlobD>$(_OahuSwiftItemsGlob.Normalize(System.Text.NormalizationForm.FormD))</_OahuSwiftItemsGlobD>
-        <_OahuSwiftItemsGlobs>$(_OahuSwiftItemsGlob)</_OahuSwiftItemsGlobs>
-        <_OahuSwiftItemsGlobs Condition="'$(_OahuSwiftItemsGlobC)' != '$(_OahuSwiftItemsGlob)'">$(_OahuSwiftItemsGlobs);$(_OahuSwiftItemsGlobC)</_OahuSwiftItemsGlobs>
-        <_OahuSwiftItemsGlobs Condition="'$(_OahuSwiftItemsGlobD)' != '$(_OahuSwiftItemsGlob)'">$(_OahuSwiftItemsGlobs);$(_OahuSwiftItemsGlobD)</_OahuSwiftItemsGlobs>
-        <DefaultItemExcludes>$(DefaultItemExcludes);$(_OahuSwiftItemsGlobs)</DefaultItemExcludes>
+        <DefaultItemExcludes>$(DefaultItemExcludes);$(_OahuSwiftItemsGlob)</DefaultItemExcludes>
     </PropertyGroup>
 
     <!--
@@ -189,6 +184,23 @@
                Text="OahuSwiftPackage, $(OahuSwiftPackage), does not name one folder: an app has one Swift package, and its folder's name has no semicolon and no wildcard." />
         <Error Code="OAHU216" Condition="'$(_OahuSwiftItemsPlace)' == 'project'"
                Text="The OahuSwiftPackage $(OahuSwiftPackage) is the project's own folder, so its files cannot be told from the app's. Give the package a folder of its own, in the project's folder or outside it." />
+        <!--
+            The property's spelling against the stored one. Only a name with a letter outside ASCII has two Unicode forms.
+            Each such letter, with the one before it, which an accent can belong to, becomes a wildcard, so the glob gives
+            the folder's stored names and its neighbours'. The package is among them in another form and not as written.
+        -->
+        <PropertyGroup Condition="'$(_OahuSwiftItemsGlob)' != '' and $([System.Text.RegularExpressions.Regex]::IsMatch('$(_OahuSwiftItemsGlob)', '[^ -~]'))">
+            <_OahuSwiftItemsSpellings>$([MSBuild]::Unescape($([System.Text.RegularExpressions.Regex]::Replace('$(_OahuSwiftItemsGlob.Replace('**', 'Package.swift'))', '[!-.0-Z^-~]?[^ -~]+', '*'))))</_OahuSwiftItemsSpellings>
+        </PropertyGroup>
+        <ItemGroup Condition="'$(_OahuSwiftItemsSpellings)' != ''">
+            <_OahuSwiftItemsSpelling Include="$(_OahuSwiftItemsSpellings)" />
+            <_OahuSwiftItemsAsWritten Include="@(_OahuSwiftItemsSpelling)"
+                                      Condition="$([System.String]::Equals('%(FullPath)', '$(_OahuSwiftItemsPackage)Package.swift', System.StringComparison.OrdinalIgnoreCase))" />
+            <_OahuSwiftItemsAsStored Include="@(_OahuSwiftItemsSpelling)"
+                                     Condition="$([System.String]::Equals($([System.String]::new('%(FullPath)').Normalize()), '$(_OahuSwiftItemsPackage.Normalize())Package.swift', System.StringComparison.OrdinalIgnoreCase))" />
+        </ItemGroup>
+        <Error Code="OAHU216" Condition="'@(_OahuSwiftItemsAsStored)' != '' and '@(_OahuSwiftItemsAsWritten)' == ''"
+               Text="OahuSwiftPackage, $(OahuSwiftPackage.Trim()), is not spelled as its folder is stored: a letter such as an accented one has two Unicode forms, which look the same, and the two names use different ones. So the package's folder is not kept out of the app's own files. Copy the stored name from here to the property: @(_OahuSwiftItemsAsStored->'%(RelativeDir)')" />
         <Error Code="OAHU269" Condition="'$(OahuSwiftPackage)' != '$(_OahuSwiftPackageAsRead)'"
                Text="OahuSwiftPackage was '$(_OahuSwiftPackageAsRead)' when Oahu's build files were read and is '$(OahuSwiftPackage)' now, so the package's folder was not kept out of the app's own files. Set it in the project file, above any import of Oahu's targets, or in a Directory.Build.props, and not in a Directory.Build.targets or a target." />
         <!-- Whole entries are compared, as in the .props: NotScreens/** is not Screens/**. -->
@@ -199,16 +211,16 @@
             read DefaultItemExcludes, as a MAUI single project's. An item the author wrote has no IsDefaultItem. This
             runs in every build, so the test is one search in one string of paths: a condition on each item's path took
             a second for 3,000 items, and a wildcard here would read the package's folder from disk. The items are named
-            once the test fails. Both sides are in one Unicode form.
+            once the test fails.
         -->
         <PropertyGroup Condition="'$(_OahuSwiftItemsGlob)' != ''">
             <_OahuSwiftItemsDefaultPaths>;@(ImageAsset->WithMetadataValue('IsDefaultItem', 'true')->'%(FullPath)');@(InterfaceDefinition->WithMetadataValue('IsDefaultItem', 'true')->'%(FullPath)');@(SceneKitAsset->WithMetadataValue('IsDefaultItem', 'true')->'%(FullPath)');@(AtlasTexture->WithMetadataValue('IsDefaultItem', 'true')->'%(FullPath)');@(CoreMLModel->WithMetadataValue('IsDefaultItem', 'true')->'%(FullPath)');@(Metal->WithMetadataValue('IsDefaultItem', 'true')->'%(FullPath)');@(BundleResource->WithMetadataValue('IsDefaultItem', 'true')->'%(FullPath)')</_OahuSwiftItemsDefaultPaths>
-            <_OahuSwiftItemsLeftAt>$(_OahuSwiftItemsDefaultPaths.Normalize().IndexOf(';$(_OahuSwiftItemsPackage.Normalize())', System.StringComparison.OrdinalIgnoreCase))</_OahuSwiftItemsLeftAt>
+            <_OahuSwiftItemsLeftAt>$(_OahuSwiftItemsDefaultPaths.IndexOf(';$(_OahuSwiftItemsPackage)', System.StringComparison.OrdinalIgnoreCase))</_OahuSwiftItemsLeftAt>
         </PropertyGroup>
         <ItemGroup Condition="'$(_OahuSwiftItemsLeftAt)' != '' and '$(_OahuSwiftItemsLeftAt)' != '-1'">
             <_OahuSwiftItemsDefault Include="@(ImageAsset->WithMetadataValue('IsDefaultItem', 'true'));@(InterfaceDefinition->WithMetadataValue('IsDefaultItem', 'true'));@(SceneKitAsset->WithMetadataValue('IsDefaultItem', 'true'));@(AtlasTexture->WithMetadataValue('IsDefaultItem', 'true'));@(CoreMLModel->WithMetadataValue('IsDefaultItem', 'true'));@(Metal->WithMetadataValue('IsDefaultItem', 'true'));@(BundleResource->WithMetadataValue('IsDefaultItem', 'true'))" />
             <_OahuSwiftItemsLeft Include="@(_OahuSwiftItemsDefault)"
-                                 Condition="$([System.String]::new('%(_OahuSwiftItemsDefault.FullPath)').Normalize().StartsWith('$(_OahuSwiftItemsPackage.Normalize())', System.StringComparison.OrdinalIgnoreCase))" />
+                                 Condition="$([System.String]::new('%(_OahuSwiftItemsDefault.FullPath)').StartsWith('$(_OahuSwiftItemsPackage)', System.StringComparison.OrdinalIgnoreCase))" />
         </ItemGroup>
         <Error Code="OAHU269" Condition="'$(_OahuSwiftItemsLeftAt)' != '' and '$(_OahuSwiftItemsLeftAt)' != '-1'"
                Text="These files of the Swift package's folder $(OahuSwiftPackage.Trim()) are still the app's own: @(_OahuSwiftItemsLeft->'%(Identity)', ', '). The globs that took them do not read DefaultItemExcludes. Move the package out of the folder those globs cover: in a MAUI single project, out of its Platforms folder." />

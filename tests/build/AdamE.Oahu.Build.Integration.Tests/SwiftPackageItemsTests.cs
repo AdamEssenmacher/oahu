@@ -170,21 +170,37 @@ public sealed class SwiftPackageItemsTests
         Assert.Equal(_listed.Length, items["None"].Count(item => item.StartsWith("Screens/", StringComparison.OrdinalIgnoreCase)));
     }
 
-    // APFS finds a folder stored in one Unicode form by the other, and gives a glob the stored one.
+    // An accented letter has two Unicode forms, here c for the composed and d for the decomposed one. A glob gives the
+    // stored one, and APFS finds the folder by either.
     [Theory]
-    [InlineData(NormalizationForm.FormD, NormalizationForm.FormC)]
-    [InlineData(NormalizationForm.FormC, NormalizationForm.FormD)]
-    public void The_other_Unicode_form_of_the_folders_name_names_it_where_the_file_system_says_so(NormalizationForm stored, NormalizationForm written)
+    [InlineData("d", "c")]
+    [InlineData("c", "d")]
+    [InlineData("cd", "cc")]
+    [InlineData("dc", "cc")]
+    [InlineData("cdc", "ccc")]
+    public void A_folder_not_spelled_as_it_is_stored_is_an_error_with_the_stored_name(string stored, string written)
     {
-        const string name = "\u00c9cran";
-        using var app = App(name.Normalize(stored), name.Normalize(written));
-        Assert.SkipUnless(Directory.Exists(Path.Combine(app.Root, "App", name.Normalize(written))), "The file system tells the two forms apart.");
+        using var app = App(Accented(stored), Accented(written));
 
-        var items = Read(app).Items.ToDictionary(kind => kind.Key, kind => kind.Value.Select(item => item.Normalize()).Order(StringComparer.Ordinal).ToArray());
+        Assert.EndsWith(": " + Accented(stored) + "/", Error(app.MSBuild(Check), "OAHU216"));
+    }
 
-        AssertKeptOut(name, items);
+    [Theory]
+    [InlineData("c")]
+    [InlineData("d")]
+    [InlineData("cdc")]
+    public void An_accented_folder_spelled_as_it_is_stored_is_kept_out(string stored)
+    {
+        using var app = App(Accented(stored));
+        WritePackage(Path.Combine(app.Root, "App", "Scran"));
+
+        AssertKeptOut(Accented(stored), Read(app).Items);
         app.MSBuild(Check).Succeeded();
     }
+
+    // A path of one folder for each letter of the forms, each folder's name in the form its letter says.
+    private static string Accented(string forms) => string.Join('/', forms.Select((form, index) =>
+        new[] { "\u00c9cran", "Caf\u00e9", "\u304c (b) 50% x" }[index].Normalize(form == 'c' ? NormalizationForm.FormC : NormalizationForm.FormD)));
 
     [Fact]
     public void A_link_to_a_package_outside_the_project_is_kept_out()
