@@ -142,10 +142,12 @@ struct GalleryViewModelScreen: View {
             .tabItem { Label("Projects", systemImage: "folder") }
             .tag(GalleryTab.projects)
 
-            NavigationStack {
+            NavigationStack(path: Binding(get: { navigation.favoritesPath },
+                                          set: { navigation.systemSetFavoritesPath($0) })) {
+                // Replacing the whole stack while a task is open in it crashes iOS 17 and 18.
                 FavoritesGrid(model: model)
+                    .id(model.selection)
             }
-            .id(model.selection)
             .tabItem { Label("Favorites", systemImage: "star") }
             .tag(GalleryTab.favorites)
             .environment(\.taskVisit, .favorites)
@@ -159,6 +161,8 @@ struct GalleryViewModelScreen: View {
             selectedTab = navigation.tab
         }
         .onChange(of: navigation.tab) { _, accepted in selectedTab = accepted }
+        // Favorites belong to a workspace, so a new workspace starts at the grid.
+        .onChange(of: model.selection) { navigation.favoritesPath = [] }
         .alert("Discard changes?", isPresented: $state.confirming) {
             Button("Keep editing", role: .cancel) { navigation.keepEditing() }
             Button("Discard", role: .destructive) { navigation.discardAndContinue() }

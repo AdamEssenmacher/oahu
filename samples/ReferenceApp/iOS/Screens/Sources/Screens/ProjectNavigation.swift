@@ -28,16 +28,24 @@ final class ProjectNavigation {
             }
         }
     }
+    // The tasks open in the Favorites tab.
+    var favoritesPath: [OahuKey] = []
     var newTitles: [Workspace: String] = [:]
     // Projects and Favorites can have separate placements of the same model.
     var inlineEditor: (visit: GalleryTab, model: TaskDetailViewModel)?
     var confirming = false
+    // True from a pop that left an unsaved title until its editor is back. Requests wait for that.
+    private(set) var returning = false
     @ObservationIgnored private var pending: (() -> Void)?
     @ObservationIgnored weak var sheet: EditorPresenter.Coordinator?
     @ObservationIgnored private var requestNumber = 0
 
     func request(_ action: @escaping () -> Void) {
         requestNumber &+= 1
+        if returning {
+            pending = action
+            return
+        }
         if let sheet, sheet.editing.wrappedValue {
             // Once dismissal starts UIKit owns this completion. A newer link or tab
             // selection can already have been accepted when the animation finishes.
@@ -58,18 +66,39 @@ final class ProjectNavigation {
         }
     }
 
-    // SwiftUI sets the Projects path for a push, for Back and when the selected tab is tapped again.
+    // SwiftUI sets a tab's path for a push, for Back and when the selected tab is tapped again.
     // Nothing can refuse that last pop. When it leaves an unsaved title, put the editor back, then ask.
-    func systemSetPath(_ proposed: [ProjectRoute]) {
-        let current = path
-        path = proposed
-        guard proposed.count < current.count, let editor = inlineEditor, editor.visit == .projects,
+    func systemSetPath(_ proposed: [ProjectRoute]) { systemSet(\.path, of: .projects, to: proposed) }
+    func systemSetFavoritesPath(_ proposed: [OahuKey]) { systemSet(\.favoritesPath, of: .favorites, to: proposed) }
+
+    private func systemSet<Route: Equatable & Sendable>(
+        _ stack: ReferenceWritableKeyPath<ProjectNavigation, [Route]> & Sendable, of visit: GalleryTab,
+        to proposed: [Route]
+    ) {
+        let current = self[keyPath: stack]
+        self[keyPath: stack] = proposed
+        guard !returning, proposed.count < current.count, let editor = inlineEditor, editor.visit == visit,
               editor.model.hasChanges || editor.model.phase == .saving else { return }
+        // The pop is now the pending action. A newer request replaces it, and is the one the question is about.
+        pending = { [weak self] in self?[keyPath: stack] = proposed }
+        returning = true
         // Keeping the old path here instead left the bar with a second Back button and no title.
         Task { @MainActor [weak self] in
-            guard let self, inlineEditor?.model === editor.model, path == proposed else { return }
-            path = current
-            request { [weak self] in self?.path = proposed }
+            // Before iOS 26 a path set while the stack still animates is sometimes dropped, and the stack then
+            // shows one screen while the path names another. There the editor returns once the pop has finished,
+            // and the question waits for the editor, so that no answer can set the path during either move.
+            let settle = { if #unavailable(iOS 26) { try? await Task.sleep(for: .milliseconds(600)) } }
+            await settle()
+            // The tab can be tapped again while the editor returns.
+            while let self, inlineEditor?.model === editor.model, self[keyPath: stack] != current {
+                self[keyPath: stack] = current
+                await settle()
+            }
+            guard let self else { return }
+            returning = false
+            guard let action = pending else { return }
+            pending = nil
+            request(action)
         }
     }
 
@@ -83,9 +112,11 @@ final class ProjectNavigation {
     }
 
     func finishInlineEdit() {
+        inlineEditor = nil
+        // A save can finish while the editor returns. The pending action then runs once the stack is still.
+        guard !returning else { return }
         let action = pending
         pending = nil
-        inlineEditor = nil
         action?()
     }
 
