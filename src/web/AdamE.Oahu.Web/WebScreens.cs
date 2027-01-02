@@ -89,8 +89,9 @@ internal sealed class WebScreens(LoopInitializer initializer, IOahuPage page, Ac
         {
             page.ShowRoot(mount.Id);
         }
-        catch (Exception failure)
+        catch (Exception failure) when (failure is not PlatformNotSupportedException)
         {
+            // Outside a browser there is no page to start: what says so leaves as it is.
             throw new InvalidOperationException(NotStarted, failure);
         }
     }
@@ -183,7 +184,7 @@ internal sealed class WebScreens(LoopInitializer initializer, IOahuPage page, Ac
     {
         if (!_open.TryGetValue(screen, out var found))
         {
-            _failFast(
+            End(
                 "An Oahu fault ended the app. The page reported it for screen " + Text(screen) +
                 ", which is not open: " + message);
             return;
@@ -207,7 +208,7 @@ internal sealed class WebScreens(LoopInitializer initializer, IOahuPage page, Ac
             found.Exporter.Dispose();
     }
 
-    private WebScreen Find(int screen) =>
+    internal WebScreen Find(int screen) =>
         _open.TryGetValue(screen, out var found)
             ? found
             : throw new InvalidOperationException(
@@ -216,8 +217,9 @@ internal sealed class WebScreens(LoopInitializer initializer, IOahuPage page, Ac
 
     // The host's fault sink sees the failure first. In an app it ends the process there; a sink that returns does not
     // keep the screen running. The end names the port and the failure's type: the failure's own message may run the
-    // app's code or carry its values.
-    private void Fail(WebScreen screen, Exception failure)
+    // app's code or carry its values. The exporter reports what goes wrong in a call as a fault itself and lets no
+    // exception go, so this is reached only through a defect of the core's, and a test calls it.
+    internal void Fail(WebScreen screen, Exception failure)
     {
         var message = "The web port failed with " + OahuExceptionDescription.TypeName(failure) + ".";
         try
@@ -226,8 +228,15 @@ internal sealed class WebScreens(LoopInitializer initializer, IOahuPage page, Ac
         }
         finally
         {
-            _failFast(message);
+            End(message);
         }
+    }
+
+    // Ends the process where no fault sink has: the page is told first, as the sink tells it.
+    private void End(string message)
+    {
+        WebMainThreadHost.TellPage(page);
+        _failFast(message);
     }
 
     // The hash the page's model was generated from. The core compares it with the exporter's before the page is asked

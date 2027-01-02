@@ -8,13 +8,13 @@ namespace AdamE.Oahu.Web;
 /// </summary>
 /// <param name="isBrowser">Whether the app runs in a browser.</param>
 /// <param name="isMultithreaded">Whether the runtime supports more than one thread.</param>
-/// <param name="createHost">Creates the host on the calling thread.</param>
+/// <param name="createHost">Creates the host on the calling thread, with the page it tells of a fault.</param>
 /// <param name="page">The page's side of the binding.</param>
 /// <param name="failFast">Ends the process when the binding itself fails. Only a test passes one that returns.</param>
 internal sealed class LoopInitializer(
     bool isBrowser,
     bool isMultithreaded,
-    Func<OahuHostOptions?, WebMainThreadHost> createHost,
+    Func<OahuHostOptions?, IOahuPage, WebMainThreadHost> createHost,
     IOahuPage page,
     Action<string>? failFast = null)
 {
@@ -57,7 +57,7 @@ internal sealed class LoopInitializer(
             return;
         }
 
-        var host = createHost(options);
+        var host = createHost(options, page);
         // Throws if code on this thread created a loop of its own: a thread has at most one.
         Loop = new OahuLoop(host, host, host) { OnTrace = options?.OnTrace };
         Host = host;

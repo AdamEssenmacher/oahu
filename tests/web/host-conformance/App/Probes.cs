@@ -319,4 +319,7 @@ internal sealed class ProbeModel : IProbeViewModel
         _childMount = null;
         _child.Set(0);
     }
+
+    // Inside a call from the page the change is delivered as the call ends, so the fault is raised in the call.
+    public void Break() => Faults.RaiseInTurn();
 }

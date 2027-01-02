@@ -7,7 +7,11 @@ export interface ProbeExports {
   ShowProbe(): void;
   CloseProbe(): void;
   ProbeReport(): string;
+  RaiseFaultInTurn(): void;
 }
+
+/** Where a fault is raised: in a delivery turn of C#'s own, in C# inside a call from the page, or by the page. */
+export type FaultPlace = "turn" | "call" | "page";
 
 function expect(expected: string, steps: readonly unknown[]): string {
   const saw = steps.join(", ");
@@ -131,4 +135,54 @@ export async function runHostProbes(host: OahuWebHost, exports: ProbeExports): P
     }
   }
   return lines;
+}
+
+/**
+ * Raises a fault with the probe screen open and a call waiting, and answers what the page saw of the end of .NET, in
+ * order, and what its host and the model then did.
+ */
+export async function runEndProbe(host: OahuWebHost, exports: ProbeExports, place: FaultPlace): Promise<string[]> {
+  exports.ShowProbe();
+  const id = host.root.value ?? 0;
+  const model = host.resolve(ProbeViewModel, id);
+  if (model === null) throw new Error("The probe screen did not open.");
+  const steps: string[] = [`ended ${host.ended.value}`];
+  const waiting = model.awaitWork(600000).then(
+    () => steps.push("the call that waited returned"),
+    (reason: unknown) => steps.push(`the call that waited was rejected with ${String(reason)}`),
+  );
+  host.ended.subscribe(() => steps.push(`heard ended ${host.ended.value} with the root ${host.root.value === id}`));
+  host.root.subscribe(() => steps.push(`heard root ${host.root.value}`));
+  try {
+    if (place === "turn") {
+      exports.RaiseFaultInTurn();
+      steps.push(`the change returned with ended ${host.ended.value}`);
+    } else if (place === "call") {
+      model.break();
+      steps.push("the call the fault was raised in returned");
+    } else {
+      // A listener that throws while a message is applied is a fault, which the page's connection reports.
+      model.count.subscribe(() => {
+        throw new Error("a listener's");
+      });
+      model.increment();
+      steps.push("the call the fault was raised in returned");
+    }
+  } catch (failure) {
+    steps.push(`threw ${String(failure)}`);
+  }
+  const limit = performance.now() + 5000;
+  while (!host.ended.value && performance.now() < limit) await task();
+  await Promise.race([waiting, task(5000)]);
+  try {
+    model.increment();
+    await model.awaitWork(1);
+    model.openChild();
+    host.close(id);
+    steps.push("later calls returned");
+  } catch (failure) {
+    steps.push(`a later call threw ${String(failure)}`);
+  }
+  steps.push(`ended ${host.ended.value}`, `root ${host.root.value}`, `resolves to ${host.resolve(ProbeViewModel, id)}`);
+  return steps;
 }

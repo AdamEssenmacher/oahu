@@ -39,9 +39,10 @@ internal sealed class ManualPump
             RunOne();
     }
 
-    /// <summary>A host on the calling thread that this pump drains.</summary>
-    internal WebMainThreadHost CreateHost(OahuHostOptions? options = null) => new(
+    /// <summary>A host on the calling thread that this pump drains, which tells the page, if it has one, of a fault.</summary>
+    internal WebMainThreadHost CreateHost(OahuHostOptions? options = null, IOahuPage? page = null) => new(
         options,
+        page ?? new FakePage(),
         Faults.Add,
         static message => throw new InvalidOperationException("Unexpected fail-fast: " + message),
         Schedule);

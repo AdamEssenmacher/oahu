@@ -25,6 +25,7 @@ internal sealed class WebMainThreadHost : IOahuDispatcher, IOahuFaultSink, IOahu
     private readonly int _threadId = Environment.CurrentManagedThreadId;
     private readonly Action<OahuFailure> _onFailure;
     private readonly Action<Exception>? _onFault;
+    private readonly IOahuPage _page;
     private readonly Action<Exception> _endProcess;
     private readonly Action<string> _failFast;
     private readonly Func<IThreadPoolWorkItem, bool> _schedule;
@@ -37,14 +38,14 @@ internal sealed class WebMainThreadHost : IOahuDispatcher, IOahuFaultSink, IOahu
     private readonly Queue<Action> _actions = new();
     private bool _drainScheduled;
 
-    internal WebMainThreadHost(OahuHostOptions? options)
-        : this(options, OahuLoop.EndProcess, Environment.FailFast)
+    internal WebMainThreadHost(OahuHostOptions? options, IOahuPage page)
+        : this(options, page, OahuLoop.EndProcess, Environment.FailFast)
     {
     }
 
     /// <summary>
-    /// Creates the host on the loop's thread, with the call that ends the process after a fault, and the fail-fast that
-    /// ends it when a fault handler throws.
+    /// Creates the host on the loop's thread, with the page it tells of a fault, the call that ends the process after
+    /// a fault, and the fail-fast that ends it when a fault handler throws.
     /// </summary>
     /// <remarks>
     /// Only a test passes calls that return, or a <paramref name="schedule"/> in place of the thread pool's queue. It
@@ -52,12 +53,14 @@ internal sealed class WebMainThreadHost : IOahuDispatcher, IOahuFaultSink, IOahu
     /// </remarks>
     internal WebMainThreadHost(
         OahuHostOptions? options,
+        IOahuPage page,
         Action<Exception> endProcess,
         Action<string> failFast,
         Func<IThreadPoolWorkItem, bool>? schedule = null)
     {
         _onFailure = options?.OnFailure ?? LogFailure;
         _onFault = options?.OnFault;
+        _page = page;
         _endProcess = endProcess;
         _failFast = failFast;
         _schedule = schedule ?? (static drain => ThreadPool.UnsafeQueueUserWorkItem(drain, preferLocal: false));
@@ -129,13 +132,31 @@ internal sealed class WebMainThreadHost : IOahuDispatcher, IOahuFaultSink, IOahu
     }
 
     // The log is written whether or not the app has a handler, and first, so that a handler that throws does not lose
-    // it: the page stays after the runtime ends, and the console is the one sign of it that the host can give. If the
-    // handler throws, the loop ends the process itself, naming what it threw.
+    // it. The page, which stays after the runtime ends, is told next, before the app's handler, so that it is told
+    // also when the handler throws. If the handler throws, the loop ends the process itself, naming what it threw.
     public void HandleFatalFault(Exception cause)
     {
         LogFault(cause);
+        TellPage(_page);
         _onFault?.Invoke(cause);
         _endProcess(cause);
+    }
+
+    /// <summary>
+    /// Tells the page that the runtime ends now, so that its host stops calling .NET and says that the app has ended.
+    /// Never throws: the app ends whatever the page does.
+    /// </summary>
+    internal static void TellPage(IOahuPage page)
+    {
+        try
+        {
+            page.End();
+        }
+        catch (Exception)
+        {
+            // The page has not started its side, is of a version without the function, or threw from it. Its ports
+            // then learn of the end from the first call that .NET does not answer.
+        }
     }
 
     // The defaults call no virtual member of the exception, which can be the app's code and could throw, block, or

@@ -131,13 +131,19 @@ public sealed class DispatcherTests
         Assert.Empty(pump.Faults);
     }
 
-    [Fact]
-    public void A_fault_is_given_to_OnFault_before_the_process_ends()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_fault_is_told_to_the_page_and_given_to_OnFault_before_the_process_ends(bool pageThrows)
     {
-        var steps = new List<string>();
+        var page = new FakePage();
+        var steps = page.Log;
+        if (pageThrows)
+            page.Failures["end"] = new InvalidOperationException("The page's function threw.");
         var thrown = new ArithmeticException();
         var host = new WebMainThreadHost(
             new OahuHostOptions { OnFault = fault => steps.Add("fault " + ReferenceEquals(fault, thrown)) },
+            page,
             fault => steps.Add("end " + ReferenceEquals(fault, thrown)),
             static message => throw new InvalidOperationException(message),
             new ManualPump().Schedule);
@@ -153,8 +159,35 @@ public sealed class DispatcherTests
             Console.SetError(error);
         }
 
-        Assert.Equal(["fault True", "end True"], steps);
+        // What the page throws does not keep the fault from the app's handler or the process from ending.
+        Assert.Equal(["end", "fault True", "end True"], steps);
         Assert.Equal("An Oahu fault ends the app: System.ArithmeticException" + Environment.NewLine, written.ToString());
+    }
+
+    [Fact]
+    public void The_page_is_told_of_a_fault_also_when_OnFault_throws()
+    {
+        var page = new FakePage();
+        var thrown = new TimeoutException();
+        var host = new WebMainThreadHost(
+            new OahuHostOptions { OnFault = _ => throw thrown },
+            page,
+            static _ => throw new InvalidOperationException("The process ended although the handler threw."),
+            static message => throw new InvalidOperationException(message),
+            new ManualPump().Schedule);
+        var error = Console.Error;
+        Console.SetError(TextWriter.Null);
+        try
+        {
+            // The loop answers what the sink throws by ending the process itself.
+            Assert.Same(thrown, Assert.Throws<TimeoutException>(() => host.HandleFatalFault(new ArithmeticException())));
+        }
+        finally
+        {
+            Console.SetError(error);
+        }
+
+        Assert.Equal(["end"], page.Log);
     }
 
     private sealed class Observer<T>(Action<T> onNext) : IObserver<T>

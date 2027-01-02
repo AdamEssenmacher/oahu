@@ -37,7 +37,7 @@ public static class OahuScreens
     private static readonly LoopInitializer s_initializer = new(
         OperatingSystem.IsBrowser(),
         RuntimeFeature.IsMultithreadingSupported,
-        static options => new WebMainThreadHost(options),
+        static (options, page) => new WebMainThreadHost(options, page),
         OperatingSystem.IsBrowser() ? new JsPage() : new NoPage());
 
     /// <summary>The app's one initializer, which the port's exported functions reach.</summary>
@@ -241,5 +241,7 @@ public static class OahuScreens
         public void Receive(int screen, int stream, ReadOnlySpan<byte> message) => throw NotABrowser();
 
         public void Complete(int screen, long call) => throw NotABrowser();
+
+        public void End() => throw NotABrowser();
     }
 }

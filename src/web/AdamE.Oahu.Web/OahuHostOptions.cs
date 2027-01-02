@@ -37,20 +37,22 @@ public sealed class OahuHostOptions
     public Action<Hosting.OahuFailure>? OnFailure { get; init; }
 
     /// <summary>
-    /// Receives a fault just before the process ends, after the host has written it to standard error.
+    /// Receives a fault just before the process ends, after the host has written it to standard error and told the
+    /// page.
     /// </summary>
     /// <remarks>
     /// <para>
     /// The host writes the fault to standard error whether or not this is set, because the page stays after the runtime
-    /// ends, and the console is then the one sign of it that the host gives. So this adds to the log, where
-    /// <see cref="OnFailure"/> replaces its own.
+    /// ends. So this adds to the log, where <see cref="OnFailure"/> replaces its own. The host then tells the page's
+    /// side, whose <c>OahuWebHost.ended</c> turns true, before this runs, so the page is told also when this throws.
     /// </para>
     /// <para>
     /// It runs where the fault was raised, once for each fault. When it returns, the host ends the process with
     /// <see cref="Hosting.OahuLoop.EndProcess"/>. In a browser the process is the page's .NET runtime, not the browser's
-    /// tab: the page stays, its screens show what they last received, and every call they make into .NET then throws.
-    /// Use it to record the fault, for example for crash reporting, or to have the page say that the app has ended; it
-    /// cannot keep the app running.
+    /// tab: the page stays, its screens are closed and show what they last received, and the calls they make do
+    /// nothing. A function the app exports to the page itself throws from then on. Use it to record the fault, for
+    /// example for crash reporting; it cannot keep the app running. The page says that the app has ended from
+    /// <c>OahuWebHost.ended</c>.
     /// </para>
     /// <para>
     /// What it reads of the fault, such as its <see cref="Exception.Message"/>, can be the app's own code. Work it

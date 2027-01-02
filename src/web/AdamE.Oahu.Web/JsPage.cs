@@ -33,6 +33,8 @@ internal sealed partial class JsPage : IOahuPage
 
     public void Complete(int screen, long call) => JsComplete(screen, call);
 
+    public void End() => JsEnd();
+
     [JSImport("contractHash", "oahu")]
     private static partial string? JsContractHash(string contract);
 
@@ -57,4 +59,7 @@ internal sealed partial class JsPage : IOahuPage
 
     [JSImport("complete", "oahu")]
     private static partial void JsComplete(int screen, [JSMarshalAs<JSType.Number>] long call);
+
+    [JSImport("end", "oahu")]
+    private static partial void JsEnd();
 }

@@ -22,6 +22,9 @@ public interface IProbeViewModel
     void OpenChild();
 
     void CloseChild();
+
+    /// <summary>Raises a fault inside the call: an observer throws in the delivery the call ends with.</summary>
+    void Break();
 }
 
 /// <summary>A contract the page has a model of that was generated from another version: its hash is another.</summary>

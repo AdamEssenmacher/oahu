@@ -225,16 +225,40 @@ public sealed class MountTests : IDisposable
 
         Assert.Contains("The page broke a rule.", Assert.IsType<OahuFaultException>(Assert.Single(_pump.Faults)).Message, StringComparison.Ordinal);
         Assert.Empty(_failFasts);
+        // The fault sink told the page that .NET ends.
+        Assert.Equal("end", _log[^1]);
     }
 
     [Fact]
-    public void A_fault_for_a_screen_that_is_not_open_ends_the_process()
+    public void A_fault_for_a_screen_that_is_not_open_tells_the_page_and_ends_the_process()
     {
+        _page.Failures["end"] = new ArithmeticException();
+
         Screens.ReportFault(5, "The page broke a rule.");
 
+        // The page is told first, and what it throws does not keep the process.
+        Assert.Equal(["end"], _log);
         Assert.Equal(
             ["An Oahu fault ended the app. The page reported it for screen 5, which is not open: The page broke a rule."],
             _failFasts);
+    }
+
+    [Fact]
+    public void A_port_call_that_threw_is_a_fault_with_its_cause_and_ends_the_process()
+    {
+        using var mount = Screens.Mount<ICounterViewModel>(new Counter(), null);
+        _log.Clear();
+        var thrown = new ArithmeticException("A message of the app's.");
+
+        // The exporter lets no exception go from a call, so no call of the page's makes the port fail: the test does.
+        Screens.Fail(Screens.Find(1), thrown);
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(_pump.Faults));
+        Assert.Equal("The web port failed with System.ArithmeticException.", fault.Message);
+        Assert.Same(thrown, fault.InnerException);
+        // The test's fault sink returns where an app's ends the process, so the port ends it, and tells the page again.
+        Assert.Equal(["The web port failed with System.ArithmeticException."], _failFasts);
+        Assert.Equal(["end", "end"], _log);
     }
 
     [Fact]

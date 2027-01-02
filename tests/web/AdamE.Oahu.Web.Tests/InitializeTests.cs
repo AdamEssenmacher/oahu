@@ -25,6 +25,21 @@ public sealed class InitializeTests
     }
 
     [Fact]
+    public void Outside_a_browser_ShowRoot_throws_for_a_mount_as_the_other_members_do()
+    {
+        // A mount of a host that is told it runs in a browser: the app's own host, on desktop .NET, has no page.
+        var page = new FakePage();
+        var initializer = new LoopInitializer(isBrowser: true, isMultithreaded: false, new ManualPump().CreateHost, page);
+        page.Port = initializer.Screens;
+        using var mount = initializer.Screens.Mount<ICounterViewModel>(new Counter(), null);
+        using var loop = initializer.Loop;
+
+        var thrown = Assert.Throws<PlatformNotSupportedException>(() => OahuScreens.ShowRoot(mount));
+
+        Assert.Contains("runs only in a browser", thrown.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void On_a_multithreaded_browser_runtime_it_throws_and_creates_no_loop()
     {
         var initializer = new LoopInitializer(
@@ -43,10 +58,10 @@ public sealed class InitializeTests
     {
         var hosts = 0;
         var pump = new ManualPump();
-        var initializer = InBrowser(options =>
+        var initializer = InBrowser((options, page) =>
         {
             hosts++;
-            return pump.CreateHost(options);
+            return pump.CreateHost(options, page);
         });
         initializer.Start(createdWithOptions ? new OahuHostOptions() : null);
         using var loop = initializer.Loop;
@@ -91,6 +106,6 @@ public sealed class InitializeTests
         Assert.Equal(1, mount.Id);
     }
 
-    private static LoopInitializer InBrowser(Func<OahuHostOptions?, WebMainThreadHost> createHost) =>
+    private static LoopInitializer InBrowser(Func<OahuHostOptions?, IOahuPage, WebMainThreadHost> createHost) =>
         new(isBrowser: true, isMultithreaded: false, createHost, new FakePage());
 }

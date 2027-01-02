@@ -153,6 +153,12 @@ internal sealed class FakePage : IOahuPage
 
     public void Complete(int screen, long call) => Log.Add($"complete {screen} {call}");
 
+    public void End()
+    {
+        Log.Add("end");
+        Enter("end");
+    }
+
     private void Enter(string function)
     {
         if (Failures.TryGetValue(function, out var failure))

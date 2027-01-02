@@ -41,4 +41,10 @@ internal interface IOahuPage
 
     /// <summary>Tells the screen's sink that a call run awaited has ended.</summary>
     void Complete(int screen, long call);
+
+    /// <summary>
+    /// Tells the page that the .NET runtime ends now, for a fault: no call into .NET is answered from here on. The host
+    /// calls it once it has written the fault, before the call that ends the process.
+    /// </summary>
+    void End();
 }
