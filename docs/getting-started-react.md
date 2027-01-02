@@ -177,6 +177,8 @@ The control must be one that has a caret: an `input` of type `text`, `search`, `
 
 An events stream keeps what arrives before its first listener. `useOahuEvents` starts to listen when the component is on the page, and hears the newest of those first. Under `StrictMode`, which starts every effect twice in development, they are still heard once.
 
+A handler that throws while an occurrence is applied is a fault, which ends the app: the occurrence came from the view model, with none of the component's code on the stack. A handler that throws on an occurrence that was kept is the component's own failure, because its effect hears those as it starts: React gives it to the nearest error boundary, and the app goes on.
+
 `useOahuCall` is for a contract method that returns a `Task`, by its generated `await…` function. `pending` is true while a call waits. `cancel`, and the component leaving the page, cancel the method's `CancellationToken`. The promise says nothing of the outcome: a state of the contract carries it.
 
 ### Child screens

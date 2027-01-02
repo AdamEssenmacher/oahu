@@ -10,7 +10,10 @@ import type { OahuEvents } from "@oahu/runtime";
  * development starts every effect twice, they are still heard once: the first listener takes them, and the second
  * hears what comes after.
  *
- * A handler that throws is a fault of the screen, which ends the app.
+ * A handler that throws while an occurrence is applied is a fault of the screen, which ends the app: the occurrence
+ * came from the view model, with none of the component's code on the stack. What a handler throws on an occurrence
+ * that was kept for the first listener is not a fault. The component's own effect hears those, as it starts, so React
+ * has the failure, as for any effect that throws: the nearest error boundary draws in the component's place.
  */
 export function useOahuEvents<T>(events: OahuEvents<T>, handler: (value: T) => void): void {
   const latest = useRef(handler);

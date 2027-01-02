@@ -1,10 +1,10 @@
 import "./support/dom.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { StrictMode, useState, type ReactElement } from "react";
+import { Component, StrictMode, useState, type ReactElement, type ReactNode } from "react";
 import { useOahuEvents } from "../src/index.js";
 import { TestModel } from "./support/model.js";
-import { change, draw } from "./support/render.js";
+import { change, draw, muteConsole } from "./support/render.js";
 
 function Notices(props: { readonly model: TestModel; readonly prefix?: string }): ReactElement {
   const [heard, setHeard] = useState<readonly string[]>([]);
@@ -75,4 +75,67 @@ test("nothing is heard from a screen that closed", () => {
   model.close();
   assert.equal(drawn.text(), "");
   drawn.leave();
+});
+
+// Draws what a component below it threw, in its place.
+class Boundary extends Component<{ readonly children: ReactNode }, { readonly caught: string | null }> {
+  override state: { readonly caught: string | null } = { caught: null };
+
+  static getDerivedStateFromError(failure: unknown): { caught: string } {
+    return { caught: failure instanceof Error ? failure.message : String(failure) };
+  }
+
+  override render(): ReactNode {
+    return this.state.caught === null ? this.props.children : <p>caught {this.state.caught}</p>;
+  }
+}
+
+function Refuses(props: { readonly model: TestModel }): ReactElement {
+  useOahuEvents(props.model.notices, (notice) => {
+    throw new Error(`the handler's, for ${notice}`);
+  });
+  return <p>listening</p>;
+}
+
+test("a handler that throws while an occurrence is applied is a fault of the screen", () => {
+  const model = new TestModel();
+  const drawn = draw(
+    <Boundary>
+      <Refuses model={model} />
+    </Boundary>,
+  );
+  // The preview port throws the fault it is told of to the test that published, where a host ends the app.
+  assert.throws(() => {
+    change(() => {
+      model.announce("now");
+    });
+  }, /Stream 2 failed during delivery: Error/);
+  // No code of the component's called the handler, so React had nothing to catch.
+  assert.equal(drawn.text(), "listening");
+  assert.equal(model.port.preview.reportedFault, "Stream 2 failed during delivery: Error");
+  drawn.leave();
+});
+
+test("a handler that throws on an occurrence that was kept is the component's failure, and no fault", () => {
+  const model = new TestModel();
+  model.announce("kept");
+  model.announce("unheard");
+  const written: unknown[] = [];
+  const restore = muteConsole(written);
+  try {
+    const drawn = draw(
+      <Boundary>
+        <Refuses model={model} />
+      </Boundary>,
+    );
+    // The effect that started to listen threw, so the boundary drew in the component's place.
+    assert.equal(drawn.text(), "caught the handler's, for kept");
+    assert.equal(model.port.preview.reportedFault, null);
+    // The handler is not left listening, and the screen goes on.
+    model.announce("later");
+    assert.equal(model.port.preview.reportedFault, null);
+    drawn.leave();
+  } finally {
+    restore();
+  }
 });
