@@ -290,6 +290,25 @@ public sealed class SwiftPackageItemsTests
         app.MSBuild(Check).Succeeded();
     }
 
+    // An exclude that begins with **/ may name the package's folder itself, one above it, or a path that begins there: the
+    // None items are then those the project has without the property, where the SDK's glob begins at the project's folder.
+    [Theory]
+    [InlineData(true, ".Hidden", "", 0)]
+    [InlineData(false, ".Hidden", "", 0)]
+    [InlineData(true, ".pkgs/Inner", "", 0)]
+    [InlineData(true, "Apple/Screens", "**/Screens/**", 0)]
+    [InlineData(false, "Apple/Screens", "**/Screens/**", 0)]
+    [InlineData(true, "Apple/Screens", "**/Screens/Sources/**", 1)]
+    public void The_None_items_have_an_exclude_that_reaches_above_the_packages_files(bool asNuGet, string folder, string excludes, int listed)
+    {
+        using var app = App(folder, asNuGet: asNuGet, properties: $"<DefaultItemExcludes>$(DefaultItemExcludes);{excludes}</DefaultItemExcludes>");
+
+        var declared = Read(app).Items["None"];
+
+        Assert.Equal(Read(app, "-p:Undeclared=true").Items["None"], declared);
+        Assert.Equal(listed, In(folder, declared).Length);
+    }
+
     // Each app that was built with the published form, an item, meets this error, so it also says how to get rid of the
     // catalog that build compiled.
     [Theory]
