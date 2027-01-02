@@ -166,6 +166,51 @@ The second job tests `tests/android/run-smoke.sh` with a stand-in `adb`, and run
 
 The [Android reference app checks](tests/android/ReferenceApp/acceptance.md) run on API 28 and API 36 emulators. They run on pushes to `main` that change the source, the build settings or the suite's own files. They also run on a pull request that is not a draft when it changes `samples/ReferenceApp`, `tests/android/ReferenceApp`, `tests/release/setup-android.sh` or their workflow. They are not required for merging. To run them on another branch, start the `Android reference app` workflow by hand.
 
+### TypeScript runtime
+
+The TypeScript runtime in `src/web/runtime` is on the `react` branch. It needs Node 20 or later and nothing else: it has no runtime dependency, and its development tools are pinned by `package-lock.json`.
+
+```sh
+cd src/web/runtime
+npm ci
+npm run check
+```
+
+`npm run check` runs what the `Web runtime` workflow runs, in order: the format check, ESLint with no warning allowed, the TypeScript build of the package into `dist`, a check of the built package, and the tests. `npm run format` rewrites the TypeScript and JSON files in Prettier's style, which the format check requires. The tests read `tests/conformance/wire-format/vectors.json` and every file of `tests/conformance/sessions` in place, so they run from a checkout. [The package's README](src/web/runtime/README.md) describes each command and the layout.
+
+The TypeScript emitter's output is held to the runtime by a second package, which needs the runtime built first:
+
+```sh
+cd tests/web/emitter-conformance
+npm ci
+npm run check
+```
+
+`npm run check` runs what the workflow's second job runs: the format check of the hand-written tests, a compile of the generated folders alone under `isolatedDeclarations` and `erasableSyntaxOnly`, and the tests. They run the [wire vectors](tests/conformance/wire-format/vectors.json) through the generated codecs, play the [recorded sessions](tests/conformance/sessions) through the generated model of their contract, and run generated types and models of hostile names. That output is checked in, under the package's [`generated`](tests/web/emitter-conformance/generated) folders, which the build tool owns: do not edit them. The build tool's test `TypeScriptConformanceSourcesTests` fails, on every system, when they are not what the emitter writes. After changing the TypeScript emitter, write them again from the repository root, review the change to the generated TypeScript, and commit it with the emitter's:
+
+```sh
+OAHU_WRITE_TYPESCRIPT_VECTORS=1 dotnet test --project tests/build/AdamE.Oahu.Build.Tests -c Release -- --filter-class AdamE.Oahu.Build.Tests.Emitters.TypeScript.TypeScriptConformanceSourcesTests
+```
+
+As for Swift, the test refuses to write when `CI` is set.
+
+The React bindings in `src/web/react` take the runtime from its folder, as built, and have the same commands:
+
+```sh
+cd src/web/react
+npm ci
+npm run check
+```
+
+Their tests draw components in a jsdom document under Node. The web host's C# half, `src/web/AdamE.Oahu.Web`, and its tests are in `Oahu.slnx`. Two checks need Google Chrome, which they drive headless through `playwright-core`, and .NET 11, with no `wasm-tools` workload:
+
+```sh
+bash tests/web/host-conformance/run-conformance.sh
+bash samples/FirstReact/run-check.sh
+```
+
+The first publishes the [host conformance app](tests/web/host-conformance) and plays the recorded sessions through the real interop. The second builds the [FirstReact sample](samples/FirstReact) and works its page. Set `OAHU_CHROME` to use another Chromium executable.
+
 ## Pull requests
 
 A pull request must:

@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+
+    <!--
+        The app that tests/web/host-conformance/run-conformance.sh publishes and loads in a browser. It is not in
+        Oahu.slnx. It is built from this checkout as an app that references the packages is: the build targets of
+        AdamE.Oahu.Build imported from it, with the generator this build makes, and the host as a project reference.
+    -->
+    <Import Project="../../../../src/build/AdamE.Oahu.Build/buildTransitive/AdamE.Oahu.Build.props" />
+
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <!-- The code generated for JSImport and JSExport needs it. -->
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <!-- The page loads _framework/dotnet.js by that name. -->
+        <WasmFingerprintAssets>false</WasmFingerprintAssets>
+        <OahuNativeToolPath>$(MSBuildThisFileDirectory)../../../../src/build/AdamE.Oahu.Build/bin/$(Configuration)/net11.0/AdamE.Oahu.Build.dll</OahuNativeToolPath>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <!-- The page's models, which its TypeScript build compiles with the page. -->
+        <OahuNativeLanguage Include="typescript" Folder="../page/generated" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="../Contracts/AdamE.Oahu.Web.Conformance.Contracts.csproj" />
+        <ProjectReference Include="../../../../src/web/AdamE.Oahu.Web/AdamE.Oahu.Web.csproj" />
+    </ItemGroup>
+
+    <Import Project="../../../../src/build/AdamE.Oahu.Build/buildTransitive/AdamE.Oahu.Build.targets" />
+    <Import Project="../../../../src/web/AdamE.Oahu.Web/buildTransitive/AdamE.Oahu.Web.targets" />
+
+    <!-- The generator, built for the targets to run, as the package holds it built. -->
+    <Target Name="BuildNativeTool" BeforeTargets="_OahuNativeArguments" Condition="'$(DesignTimeBuild)' != 'true'">
+        <MSBuild Projects="../../../../src/build/AdamE.Oahu.Build/AdamE.Oahu.Build.csproj" Targets="Restore"
+                 Properties="Configuration=$(Configuration);MSBuildRestoreSessionId=$([System.Guid]::NewGuid())"
+                 RemoveProperties="RuntimeIdentifier;SelfContained;TargetFramework" />
+        <MSBuild Projects="../../../../src/build/AdamE.Oahu.Build/AdamE.Oahu.Build.csproj" Targets="Build"
+                 Properties="Configuration=$(Configuration)"
+                 RemoveProperties="RuntimeIdentifier;SelfContained;TargetFramework" />
+    </Target>
+
+</Project>

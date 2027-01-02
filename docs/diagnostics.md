@@ -14,10 +14,12 @@ Each one is an error, except the four whose rows say **Warning**.
 | [`OAHU215` to `OAHU229`](#the-apps-build-oahu215-to-oahu229) | The build targets, and for `OAHU229` the native code generator | The app's project, the Swift package's build, the Gradle module's build, and preview captures |
 | [`OAHU230` to `OAHU234`](#generated-names-and-paths-oahu230-to-oahu234) | The native emitters | The names and the file paths of generated code |
 | [`OAHU260` to `OAHU266`](#previews-the-gradle-modules-src-and-app-extensions-oahu260-to-oahu266) | The build targets, the Apple host packages' among them, and the preview runner | Preview fixtures and preview projects, the Gradle module's `src` folder, the Swift frameworks of an app and its app extensions, and an app's reference to an extension |
+| [`OAHU268`](#the-web-hosts-build-oahu268) | The build targets of `AdamE.Oahu.Web`, on the `react` branch | A web app built with WebAssembly threads |
 | [`OAHU300` to `OAHU304`](#swift-names-oahu300-to-oahu304) | The Swift emitter | Names that Swift cannot take |
 | [`OAHU400` to `OAHU404`](#kotlin-names-and-limits-oahu400-to-oahu404) | The Kotlin emitter | Names and sizes that Kotlin or the JVM cannot take |
 | [`OAHU500`](#qt-models) | The experimental Qt emitter | QML module names |
 | [`OAHU550` and `OAHU551`](#vala-models) | The experimental Vala emitter | Namespace names and preview metadata |
+| [`OAHU600`](#typescript-oahu600) | The TypeScript emitter, on the `react` branch | The module generated TypeScript imports the runtime from |
 
 A contract rule keeps its ID wherever it is found, so the native code generator can report an `OAHU0nn` too.
 
@@ -119,7 +121,7 @@ The build targets of `AdamE.Oahu.Build` report these, as [In an app's build](arc
 | ID | What it reports | Explained in |
 | --- | --- | --- |
 | `OAHU215` | The generator reported errors, which stops the build before the compiler, or stops `OahuCheckNative`; or it exited with no error of its own, as when the host cannot run it; or it, or the preview runner, is not where the targets look for it. | [In an app's build](architecture.md#in-an-apps-build) |
-| `OAHU216` | An `OahuNativeLanguage` item has no `Folder` or no `Name`, or the `kotlin` one has no `PreviewsFolder` though the app has preview captures; the app declares more than one `OahuSwiftPackage`, or one that is not a folder with a `Package.swift`; or it declares more than one `OahuGradleModule`, one without its `Package`, or one that is not a folder with a `build.gradle.kts` or a `build.gradle`. | [In an app's build](architecture.md#in-an-apps-build) |
+| `OAHU216` | An `OahuNativeLanguage` item has no `Folder` or no `Name`, the `typescript` one has no `Folder` or has a `Name`, which it does not take, or the `kotlin` one has no `PreviewsFolder` though the app has preview captures; the app declares more than one `OahuSwiftPackage`, or one that is not a folder with a `Package.swift`; or it declares more than one `OahuGradleModule`, one without its `Package`, or one that is not a folder with a `build.gradle.kts` or a `build.gradle`. | [In an app's build](architecture.md#in-an-apps-build) |
 | `OAHU217` | `OahuCheckNative` found generated files that a build would change. | [In an app's build](architecture.md#in-an-apps-build) |
 | `OAHU218` | The project declares a Swift package and has no runtime identifier to build it for: it has neither a `RuntimeIdentifier` nor `RuntimeIdentifiers`, or it is a library with `RuntimeIdentifiers`, which the SDK never builds one by one. An app's outer build for several identifiers is accepted. Declare the package in the app's project, or build for one identifier. | [In an app's build](architecture.md#in-an-apps-build) |
 | `OAHU219` | **Warning.** The build is not on macOS, so it builds no Swift. | [In an app's build](architecture.md#in-an-apps-build) |
@@ -160,6 +162,14 @@ Each native emitter can report these as it plans its output. Each message starts
 | `OAHU265` | An app extension that builds a Swift package references `AdamE.Oahu.iOS` with `PrivateAssets` of `all` or `buildtransitive`, which keeps the package's build targets from the app that embeds it, so that app's build would not remove its copies of the extension's Swift frameworks before it copies them in. Remove `PrivateAssets` from the reference. The extension's build cannot see the app that embeds it, so an app that references `AdamE.Oahu.iOS` itself, which has the targets anyway, still gets the error; removing `PrivateAssets` changes nothing for it. An extension with no `OahuSwiftPackage`, or with `OahuSwift` set to `false`, is not checked. | [In an app's build](architecture.md#in-an-apps-build) |
 | `OAHU266` | An iOS app that builds a Swift package references an app extension, a `ProjectReference` with `IsAppExtension="true"`, without excluding both its `compile` and its `runtime` assets. The extension's own references would become the app's, and the app would generate Swift for the extension's screens. Write `ExcludeAssets="compile;runtime"` on the reference, as the message shows. More assets may be excluded, or `all`, in any order and letter case, separated by semicolons. Only `ExcludeAssets` is read: `IncludeAssets` and `PrivateAssets` on the reference do not replace it. A reference with `ReferenceOutputAssembly="false"` is checked too, though NuGet leaves it out of the app's restore and nothing of the extension's reaches the app through it: write `ExcludeAssets` there as well, which changes nothing in that restore. An app with no `OahuSwiftPackage`, or with `OahuSwift` set to `false`, is not checked. | [In an app's build](architecture.md#in-an-apps-build) |
 
+## The web host's build: `OAHU268`
+
+The web host is on the `react` branch. `OAHU267` is the Blazor host's, on its own branch.
+
+| ID | What is wrong | Rule |
+| --- | --- | --- |
+| `OAHU268` | A WebAssembly app that references `AdamE.Oahu.Web`, itself or through a library, sets `WasmEnableThreads` to `true`. The web host runs only on the single-threaded WebAssembly runtime, where every change to a view model and every call from the page is made on the browser's one thread, and it refuses to start on the other. Remove the property, or set it to `false`. Only the app's build is refused: a library that sets it, as through a `Directory.Build.props`, still builds. | [The web host](architecture.md#the-web-host) |
+
 ## Swift names: `OAHU300` to `OAHU304`
 
 | ID | What it reports | Explained in |
@@ -192,3 +202,11 @@ Each native emitter can report these as it plans its output. Each message starts
 | --- | --- | --- |
 | `OAHU550` | The Vala namespace has a reserved or invalid part. Use a name such as `App.Screens`. | [GTK model generation](../tests/gtk/README.md#model-generation) |
 | `OAHU551` | A preview ID or title contains U+0000. Remove the embedded NUL so the label fits in a Vala string. | [GTK previews](../tests/gtk/README.md#preview-alerts-on-gnome) |
+
+## TypeScript: `OAHU600`
+
+The TypeScript emitter is on the `react` branch. Its IDs are `OAHU600` to `OAHU649`.
+
+| ID | What is wrong | Rule |
+| --- | --- | --- |
+| `OAHU600` | The value of the option `runtime`, which `--typescript-runtime` or the item's `Runtime` gives, is no bare module: it is empty, longer than 200 characters, starts with `.` or `/` as a path does, or has a character other than an ASCII letter or digit, `@`, `/`, `.`, `_`, `~`, `#` or `-`. | [The native code generator](architecture.md#the-native-code-generator) |

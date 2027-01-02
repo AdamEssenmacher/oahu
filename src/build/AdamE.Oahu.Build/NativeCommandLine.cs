@@ -5,7 +5,7 @@ namespace AdamE.Oahu.Build;
 
 /// <summary>
 /// The tool's command line, read into a <see cref="PipelineRequest"/>:
-/// <c>--assembly &lt;path&gt;... [--reference &lt;path&gt;...] [--previews &lt;capture.json&gt;...] [--swift-out &lt;dir&gt; --swift-module &lt;Name&gt;] [--kotlin-out &lt;dir&gt; --kotlin-package &lt;a.b.c&gt; [--kotlin-previews-out &lt;dir&gt;]] [--qt-out &lt;dir&gt; --qt-module &lt;Name&gt;] [--vala-out &lt;dir&gt; --vala-namespace &lt;Name&gt;] [--check] [@file.rsp]</c>.
+/// <c>--assembly &lt;path&gt;... [--reference &lt;path&gt;...] [--previews &lt;capture.json&gt;...] [--swift-out &lt;dir&gt; --swift-module &lt;Name&gt;] [--kotlin-out &lt;dir&gt; --kotlin-package &lt;a.b.c&gt; [--kotlin-previews-out &lt;dir&gt;]] [--qt-out &lt;dir&gt; --qt-module &lt;Name&gt;] [--typescript-out &lt;dir&gt; [--typescript-runtime &lt;module&gt;]] [--vala-out &lt;dir&gt; --vala-namespace &lt;Name&gt;] [--check] [@file.rsp]</c>.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -15,7 +15,12 @@ namespace AdamE.Oahu.Build;
 /// assembly a project references, and is warned of none that registers nothing.
 /// <c>--check</c> takes no value. A value may not be empty, nor start with <c>--</c>, which is taken as a value left
 /// out. A language is asked for by its folder and its name together: <c>--swift-out</c> with <c>--swift-module</c>,
-/// <c>--kotlin-out</c> with <c>--kotlin-package</c>, <c>--qt-out</c> with <c>--qt-module</c>, <c>--vala-out</c> with <c>--vala-namespace</c>. At least one assembly or reference, and one language, are required.
+/// <c>--kotlin-out</c> with <c>--kotlin-package</c>, <c>--qt-out</c> with <c>--qt-module</c>, <c>--vala-out</c> with <c>--vala-namespace</c>.
+/// TypeScript's files have no name of their own, so it is asked for by
+/// its folder alone, <c>--typescript-out</c>; <c>--typescript-runtime</c>, which is given only with it, names the module
+/// the files import the runtime from. A scoped module starts with <c>@</c>, which alone names a response file, so it is
+/// given with an equals sign: <c>--typescript-runtime=@scope/name</c>. At least one assembly or reference, and one
+/// language, are required.
 /// <c>--previews</c> names a preview capture file, whose catalogs each language writes: Swift's, Qt's and Vala's in their own output folders, and
 /// Kotlin's in the folder <c>--kotlin-previews-out</c> names, which is given only with <c>--kotlin-out</c>, and must be
 /// when <c>--previews</c> is. Each mistake
@@ -50,15 +55,18 @@ internal static class NativeCommandLine
     /// <summary>The command line's form, as a message gives it.</summary>
     internal const string Usage =
         "AdamE.Oahu.Build --assembly <path>... [--reference <path>...] [--previews <capture.json>...] [--swift-out <dir> --swift-module <Name>] " +
-        "[--kotlin-out <dir> --kotlin-package <a.b.c> [--kotlin-previews-out <dir>]] [--qt-out <dir> --qt-module <Name>] [--vala-out <dir> --vala-namespace <Name>] [--check] [@file.rsp]";
+        "[--kotlin-out <dir> --kotlin-package <a.b.c> [--kotlin-previews-out <dir>]] [--qt-out <dir> --qt-module <Name>] " +
+        "[--typescript-out <dir> [--typescript-runtime <module>]] [--vala-out <dir> --vala-namespace <Name>] [--check] [@file.rsp]";
 
-    // Each language's folder option and name option, and the emitter option its name is.
-    private static readonly (string Language, string Out, string Name, string Option)[] Languages =
+    // Each language's folder option and name option, the emitter option its name is, and whether a run that gives the
+    // folder must give the name too.
+    private static readonly (string Language, string Out, string Name, string Option, bool NameRequired)[] Languages =
     [
-        ("kotlin", "--kotlin-out", "--kotlin-package", "package"),
-        ("qt", "--qt-out", "--qt-module", "module"),
-        ("swift", "--swift-out", "--swift-module", "module"),
-        ("vala", "--vala-out", "--vala-namespace", "namespace"),
+        ("kotlin", "--kotlin-out", "--kotlin-package", "package", true),
+        ("qt", "--qt-out", "--qt-module", "module", true),
+        ("swift", "--swift-out", "--swift-module", "module", true),
+        ("typescript", "--typescript-out", "--typescript-runtime", "runtime", false),
+        ("vala", "--vala-out", "--vala-namespace", "namespace", true),
     ];
 
     /// <summary>The most response files read one inside another.</summary>
@@ -158,21 +166,26 @@ internal static class NativeCommandLine
             errors.Add(Error($"no {Assembly} or {Reference} is given: a run reads at least one assembly. Usage: {Usage}"));
 
         var languages = ImmutableArray.CreateBuilder<LanguageRequest>();
-        foreach (var (language, outOption, nameOption, option) in Languages)
+        foreach (var (language, outOption, nameOption, option, nameRequired) in Languages)
         {
             var hasOut = single.TryGetValue(outOption, out var folder);
             var hasName = single.TryGetValue(nameOption, out var given);
-            if (seen.Contains(outOption) != seen.Contains(nameOption))
+            if (!nameRequired && seen.Contains(nameOption) && !seen.Contains(outOption))
+            {
+                errors.Add(Error($"the option {nameOption} is given without {outOption}: it names what the {language} output in that folder imports."));
+            }
+            else if (nameRequired && seen.Contains(outOption) != seen.Contains(nameOption))
             {
                 errors.Add(Error(seen.Contains(outOption)
                     ? $"the option {outOption} is given without {nameOption}: the {language} output needs both."
                     : $"the option {nameOption} is given without {outOption}: the {language} output needs both."));
             }
-            else if (hasOut && hasName)
+            else if (hasOut && (hasName || (!nameRequired && !seen.Contains(nameOption))))
             {
                 single.TryGetValue(KotlinPreviewsOut, out var previewsFolder);
+                var options = ImmutableSortedDictionary.Create<string, string>(StringComparer.Ordinal);
                 languages.Add(new LanguageRequest(
-                    language, folder!, ImmutableSortedDictionary.Create<string, string>(StringComparer.Ordinal).Add(option, given!),
+                    language, folder!, hasName ? options.Add(option, given!) : options,
                     language == "kotlin" ? previewsFolder : null));
             }
         }
@@ -184,7 +197,11 @@ internal static class NativeCommandLine
             errors.Add(Error($"the option {Previews} is given with --kotlin-out and without {KotlinPreviewsOut}: the Kotlin preview catalogs are written to a folder of their own, meant to be src/debug/kotlin/generated."));
 
         if (!seen.Any(key => Languages.Any(language => key == language.Out || key == language.Name)))
-            errors.Add(Error($"no language is asked for: give {string.Join(" or ", Languages.Select(language => $"{language.Out} with {language.Name}"))}. Usage: {Usage}"));
+        {
+            errors.Add(Error(
+                $"no language is asked for: give {string.Join(" or ", Languages.Select(language => language.NameRequired ? $"{language.Out} with {language.Name}" : language.Out))}. " +
+                $"Usage: {Usage}"));
+        }
 
         return errors.Count > 0
             ? (null, errors.ToImmutable())

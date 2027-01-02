@@ -12,6 +12,13 @@ TestResults/
 /src/android/**/build/
 /src/android/**/local.properties
 
+# Node and TypeScript output
+/src/web/**/node_modules/
+/src/web/**/dist/
+/src/web/**/build/
+/tests/web/**/node_modules/
+/tests/web/**/build/
+
 # Swift Package Manager
 .build/
 .swiftpm/

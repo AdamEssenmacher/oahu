@@ -589,6 +589,114 @@ Once the rows have no row of the key, while the field is still composed, the fie
 
 Each read searches the rows from the first, so it takes time in proportion to the row's place in the list. The [row binding's tests](../src/android/oahu-compose/src/test/kotlin/com/adamessenmacher/oahu/compose/OahuRowTextFieldStateTest.kt) drive row fields through the input connection, as the binding's tests do.
 
+### The TypeScript runtime
+
+The [TypeScript runtime](../src/web/runtime), the npm package `@oahu/runtime`, is the native side of the fixed interface for a web app: the .NET app runs as WebAssembly in the browser, and the screens are written in JavaScript, with React or without. It is on the `react` branch, which follows `main`, with the [Web milestones](roadmap.md#web-with-react) that build on it. The package depends on nothing and uses no API of a browser or of Node, so it runs in either. It follows the Kotlin runtime's rules, which the sections above give, and is held to the same [wire vectors](../tests/conformance/wire-format/README.md) and [recorded sessions](../tests/conformance/sessions/README.md).
+
+The [port and the sink](../src/web/runtime/src/port.ts) are the interfaces `OahuPort` and `OahuSink`. Stream and member numbers and a call's id are JavaScript numbers. A message's bytes are a `Uint8Array`, valid only during the call that carries them: the side that receives them decodes or copies them before it returns. A host's port is given its sink by `connect(sink)`, as the Kotlin port is. `runAwaited(member, call, argument)` answers `true` when the member's work was over as it returned. The connection never lets a failure of the screen's own code unwind into a sink call: it reports a fault to the port instead.
+
+JavaScript has one number type, so the [reader](../src/web/runtime/src/reader.ts) and the [writer](../src/web/runtime/src/writer.ts) give each contract value the type that holds it exactly:
+
+| Contract value | TypeScript |
+| --- | --- |
+| `bool`, `string` | `boolean`, `string` |
+| `int` | `number`, a whole number of 32 bits |
+| `long` | `bigint` |
+| `double` | `number` |
+| An instant | `bigint`, milliseconds since the Unix epoch |
+| A duration | `bigint`, ticks of 100 nanoseconds |
+| A day | `number`, days since 1970-01-01 |
+| A time of day | `bigint`, ticks of 100 nanoseconds since midnight |
+| A color | `OahuColor`, four whole numbers from 0 to 255 |
+| Bytes | `Uint8Array`, a copy the message's buffer does not back |
+| A nullable value | `T \| null` |
+| A list | An array |
+
+A writer refuses a value outside its type's range, a number that is not whole where a whole number is written, and a value of another JavaScript type, with an `OahuWriteError` whose `reason` is one of a fixed set of codes. A reader rejects a malformed message with an `OahuFormatError` whose `reason` is the code the wire vectors give and whose `offset` is the start of the field that failed. Once a reader or a writer has failed, a codec that catches the failure cannot complete the message. `calendarDay`, `daysFromCalendar`, `dateFromInstant` and `instantFromDate` convert a day and an instant to and from a calendar date and a `Date`.
+
+The runtime has its own UTF-8, so that it needs neither `TextEncoder` nor `TextDecoder`: a reader rejects ill-formed UTF-8, keeps U+0000 and a leading U+FEFF, and a writer writes a lone surrogate as U+FFFD, as [the wire format](wire-format.md) says.
+
+A double's bits cross unchanged where the JavaScript engine keeps them. ECMAScript lets an engine replace any NaN with another, so the sign and payload of a NaN are kept only by an engine that keeps them. V8 keeps them through a `DataView` and a number, which the wire vectors check under Node; a harness on an engine that does not skips those vectors and says so.
+
+The [connection](../src/web/runtime/src/connection.ts), `OahuConnection`, is the screen's one sink and what a generated model calls. It decodes each message whole, and checks a keyed list's batch against the rows, inside the sink call that delivered it, and applies a message that arrives while another is being applied afterwards, in arrival order, for every kind of stream. It reports a fault to the port once, with the Kotlin connection's messages, and then applies nothing and calls the port no more. JavaScript runs a screen on one thread, so the connection has no thread check.
+
+`callAwaited(member, write, signal)` runs the member before it returns and gives a `Promise` that settles when the port completes the call, when the screen closes, or when a fault's report returns. Code that awaits it goes on in a later microtask, never inside the sink call that completed it. Aborting the optional signal, an `AbortSignal` or an object of its shape, asks the port to cancel the call once, in a later microtask; the call goes on waiting until it completes and then rejects with the signal's reason. An abort that comes once the call has completed or the screen has closed is ignored, and the call fulfils.
+
+A generated model opens each stream with one of four functions, which subscribe the stream and return its store:
+
+- `subscribeState` returns an [`OahuState`](../src/web/runtime/src/state.ts), which has the replayed value from the moment it is made. `value` is the current value and `subscribe(listener)` registers a listener that is called after it has changed, the shape React's `useSyncExternalStore` takes.
+- `subscribeEditable` returns an `OahuEditable`, a state with `set(value)`, which proposes a value through the edit member and stores nothing: the editable gives what the exporter then publishes.
+- `subscribeEvents` returns an [`OahuEvents`](../src/web/runtime/src/events.ts). `listen(listener)` registers a listener. The first listener receives, before `listen` returns, the newest 64 occurrences that arrived since the model subscribed; once it has started, an occurrence no one listens to is dropped. A listener that throws while an occurrence is applied is a fault. What the first listener throws on an occurrence that was kept is no fault: it leaves `listen`, to the code that called it, and the listener is removed.
+- `subscribeKeyedList` returns an [`OahuKeyedList`](../src/web/runtime/src/keyedList.ts). Its `rows` are a frozen array that a batch replaces as one change, so a listener never sees the list between two operations of a batch. `onBatch(listener)` gives each batch's operations with the rows they leave. A batch is applied by [the contract's rules](contracts.md#keyed-lists), all of it or none: the first operation that is not valid where it applies is a fault, and the rows stay as they were.
+
+The [preview port](../src/web/runtime/src/previewPort.ts), `OahuPreviewPort`, plays one screen's exporter with no .NET behind it, for a test of a model or a component and for a preview of one, as the Kotlin preview port does: `setState`, `setList` and `updateList` seed and change what a subscribe replays, `publish` sends an occurrence, `onMethod` and `onEdit` answer members, and `calls`, `reportedFailures`, `reportedFault` and `liveSubscriptions` say what the screen did. It names streams and members by number; a generated preview is to give them names.
+
+The runtime also declares the shapes generated code has. A record, a union or an enum is a type and, under the same name, its [codec](../src/web/runtime/src/codec.ts): an `OahuCodec` has `read` and `write`, and an enum's `OahuEnumCodec` also has `values`, every value in the contract's order. A contract's model is a class whose static side is its [screen provider](../src/web/runtime/src/screen.ts), an `OahuScreenProvider`: `contract` is the contract's native name, `contractHash` the hash the model was generated from, as 16 hexadecimal digits, and `open(port)` subscribes every stream and returns an `OahuScreen`, the model with the `close` that ends it. A host finds the provider by the contract's name, compares the hash with the exporter's, and opens the screen. `OahuWriter.refuseValue()` is what a generated codec calls for a value that is none of its type's, which JavaScript can pass it: it fails the write with `wrong-type`.
+
+#### The generated TypeScript
+
+The [TypeScript emitter](../src/build/AdamE.Oahu.Build/Emitters/TypeScript) writes one ES module for each type and each contract, named after it, into one folder, and `oahu/screens.ts`, whose constant `screens` holds every model of the run by its contract's name. Each file imports the runtime from `@oahu/runtime`, or from the module the run names, and the other files by their names with `.js`. The files compile under `strict`, `isolatedDeclarations` and `erasableSyntaxOnly`, and start with `/* eslint-disable */`.
+
+| In the contract | In TypeScript |
+| --- | --- |
+| `bool`, `string` | `boolean`, `string` |
+| `int`, `double`, `day` | `number`; a day is its days since 1970-01-01 |
+| `long`, `instant`, `duration`, `time` | `bigint`: the milliseconds of an instant, the ticks of a duration or a time of day |
+| `color`, `bytes` | `OahuColor`, `Uint8Array` |
+| `T?`, `list<T>` | `T \| null`, `readonly T[]` |
+| A record | An `interface` with a `readonly` property for each field |
+| An enum | A union of its values' names in lower camel case, as strings: `"light" \| "dark"` |
+| A union | A union of object types told apart by `kind`, the case's name in lower camel case: `{ kind: "saved"; name: string } \| { kind: "lost" }` |
+| A state, an editable, events, a keyed list | A `readonly` property that is an `OahuState`, an `OahuEditable`, an `OahuEvents` or an `OahuKeyedList` |
+| A method | A property that holds a function, so it is passed on without its model, as in `onClick={model.save}` |
+| A method that returns a `Task` | That, and `awaitSave(value?, signal?)`, which returns the promise of `callAwaited` |
+
+A name is in lower camel case. One that JavaScript gives a meaning takes an underscore after it: a field or a member named as a member every object has, such as `constructor_` or `toString_`; a case's field named `kind_`; a model's member named `then_` or `toJSON_`, so that a model is never taken for a promise; and a parameter that is a reserved word. A model has no member but its contract's: what closes it comes from `open`, so a contract's own `Close` is the model's `close`. Every file is a module of its own, so a type may be named `Promise`, `Object` or `OahuState`: the file that declares it imports the runtime's name under an alias and writes the global as `globalThis.Promise`.
+
+The emitter does not generate a preview or a preview catalog yet, which is what is left of [its milestone](roadmap.md#web-with-react).
+
+#### The web host
+
+The web host joins .NET running as WebAssembly in a browser to the generated models of a page. It has two halves. The C# half is the package [`AdamE.Oahu.Web`](../src/web/AdamE.Oahu.Web). The page's half is [`OahuWebHost`](../src/web/runtime/src/host.ts), in `@oahu/runtime`. The app is a `Microsoft.NET.Sdk.WebAssembly` project, and needs no `wasm-tools` workload. [Show a C# counter in React](getting-started-react.md) walks through one.
+
+The two halves call each other directly, through the .NET runtime's JavaScript interop, with no Blazor component and no JSON between them:
+
+- The C# host exports the port of every screen as static functions of one class, [`OahuPort`](../src/web/AdamE.Oahu.Web/OahuPort.cs), each of which names its screen by a number: `Connect`, `Subscribe`, `Unsubscribe`, `Run`, `RunAwaited`, `Cancel`, `ReportFault` and `Close`. An argument crosses as a `Uint8Array`, which .NET copies into a `byte[]` before the function runs.
+- The page registers the functions the C# host imports, as the module `oahu`: `contractHash`, `open`, `close`, `register`, `unregister`, `showRoot`, `end`, and the sink's `receive` and `complete`. A message crosses to the page as a view of .NET's memory, valid during the call, and the page copies it before it decodes it.
+
+A screen's number is issued by C#, counts from 1 and is never used again. A call's id is a `long` in C# and a JavaScript number on the page, which holds every id a page can issue.
+
+The page starts in a fixed order: it creates the .NET runtime, calls `OahuWebHost.start(runtime, screens)`, and then runs `Main`. `start` finds the exported port and registers the page's functions, so `Main` can mount the first screen. `screens` is the constant of the generated `oahu/screens.ts`.
+
+`OahuScreens.Initialize()` creates the loop on the browser's one thread. It is optional: the first `Mount` calls it. The [host](../src/web/AdamE.Oahu.Web/WebMainThreadHost.cs) is the loop's dispatcher: it queues each posted action and drains the queue from a thread-pool work item, which on single-threaded WebAssembly runs in a later browser task on the same thread. It installs no `SynchronizationContext`. A change made in C# therefore reaches the page in a later task, and a call from the page, which is an outermost native call, delivers what it changed before it returns. `Initialize(OahuHostOptions)` takes `OnFailure`, `OnFault` and `OnTrace`. By default a failure is written to the console and the app goes on. A fault is written to the console's errors, told to the page, given to `OnFault`, and ends the .NET runtime.
+
+The page stays when .NET ends, and its host ends with it. The C# host calls the page's `end` before the process ends, whichever side raised the fault and also when `OnFault` throws. The page's host also ends when .NET exits inside a call that a port makes, and when the runtime refuses a call because it has exited, which covers an end that the C# host does not see. `OahuWebHost.ended` is a readable value that turns true, once. Before its listeners hear, every model the page has open closes, as at its screen's close: a model keeps what it last received, its calls do nothing, and a call that waits returns. No ID resolves and the root is null. From then on no port calls .NET, so a port never throws for the end. A function that the app itself exports to the page is not the host's, and throws once .NET has ended.
+
+The host runs only on the single-threaded runtime. A build with `WasmEnableThreads` is [`OAHU268`](diagnostics.md#the-web-hosts-build-oahu268), and `Initialize` throws on a multithreaded runtime that a build did not select, and outside a browser.
+
+`OahuScreens.Mount<TContract>(viewModel)`, its overload with `owned`, and its factory form with an `OahuScope` connect a view model to the page's model of its contract and return an `OahuMount`. The host asks the page for the hash of the model it has for the contract, and the core's contract check compares it with the exporter's before the page opens anything: a page generated from another version of the contract, and a page with no model of the contract, are refused with an `InvalidOperationException` that says which. The page then opens the model over a port that calls the exported functions with the screen's number, and issues the mount's ID, which counts from 1.
+
+The host shows mounts only: it has no container, because the page owns its elements. `OahuScreens.ShowRoot(mount)` names the mount the page draws first, which `OahuWebHost.root` gives as a readable value. `OahuWebHost.resolve(provider, id)` gives the model of a mount, or null for an ID that names none or a screen of another contract. A child screen's ID crosses in a `long` state of its parent's contract, as on the other hosts.
+
+Teardown follows [the order every host keeps](#packages). Disposing the `OahuMount` unregisters the ID on the page, so it stops resolving at once; then the page closes the model, which unsubscribes each stream through its port while C# still answers; then the exporter is disposed, which cancels the calls that wait; then what the mount owned. A model the page resolved before the close stays as it is and shows what it last received.
+
+The [host conformance app](../tests/web/host-conformance) publishes a WebAssembly app and loads it in headless Chrome. It runs probes of the loop and of screens, and plays the [recorded sessions](../tests/conformance/sessions/README.md) through the real interop: every crossing between .NET and the page is compared with the file, in direction, order, bytes and nesting.
+
+#### The React bindings
+
+[`@oahu/react`](../src/web/react) is hooks over a generated model's stores, and a component that draws a mount. It depends on React 18 or later and uses `@oahu/runtime` for its types only.
+
+- `useOahuState` and `useOahuList` read a state and a keyed list's rows with `useSyncExternalStore`. A store's `value` is the same object until it changes, which is what React asks of a snapshot, so a component draws once for each value.
+- `useOahuEditable` gives an editable's settled value and its `set`.
+- [`useOahuText`](../src/web/react/src/text.ts) gives the properties of a text control. It proposes each distinct text and shows what the view model settles on. A browser moves the caret to the end of a control whose text is set, so the hook works out where the caret belongs, from the text the control showed, the settled text and the caret, and places it after React has drawn: in front of the text behind the caret when that text is unchanged, which covers every typed edit the view model changed or refused. Each end of a selection is placed by that rule, and its direction is kept. During a composition it proposes nothing and keeps the control's own text, because setting a control's text ends its composition.
+- `useOahuEvents` listens while the component is on the page and calls the handler of the latest render. A handler that throws while an occurrence is applied is a fault. One that throws on an occurrence that was kept for the first listener is not: the component's effect hears those as it starts, so the failure is React's, for the nearest error boundary.
+- `useOahuCall` runs a method's `await…` function with a signal, says whether a call waits, and cancels the calls that wait when asked to and when the component leaves the page.
+- `OahuHostProvider` gives the host to the components below it. `useOahuMount(provider, id)` resolves a mount's model once for an ID and keeps it. `<OahuMount>` draws it, and draws the root when it is given no ID.
+
+`StrictMode` renders a component twice and starts each effect twice in development. The hooks hold under it: a store ends with one listener, and the occurrences an events stream kept for its first listener are heard once, because the first start takes them and the second hears what comes after.
+
+The hooks are tested under Node with jsdom, over the runtime's preview port. The [FirstReact sample](../samples/FirstReact) is checked in headless Chrome against the published WebAssembly app.
+
 ## The native code generator
 
 The native code generator turns an app's compiled contracts into native source, one folder for each language. It reads each contract's [canonical signature](contract-model.md#the-canonical-signature) from the assemblies, without loading them, and checks each contract again with the analyzer's rules, and the names across contracts with `OAHU043`. Each language's emitter then plans its files from the checked contracts. Before it writes any folder, the generator rehearses each language's write, up to its first change on the disk. The rehearsal looks at every path the write will make, write or rename through, and refuses one that what is on the disk would fail, such as a folder above the output that is a file, or a folder where a file is to be staged. Any error, of a contract, an emitter or a rehearsal, in any language, and no folder is touched; warnings do not stop a run. A write can still fail as it is written, such as on a locked file or a full disk, which no rehearsal can see. It reports the error and goes on with the rest, and the next run repairs what was written.
@@ -596,10 +704,10 @@ The native code generator turns an app's compiled contracts into native source, 
 It is one command, run on the built tool:
 
 ```sh
-dotnet exec AdamE.Oahu.Build.dll --assembly <path>... [--reference <path>...] [--previews <capture.json>...] [--swift-out <dir> --swift-module <Name>] [--kotlin-out <dir> --kotlin-package <a.b.c> [--kotlin-previews-out <dir>]] [--qt-out <dir> --qt-module <App.Screens>] [--check] [@file.rsp]
+dotnet exec AdamE.Oahu.Build.dll --assembly <path>... [--reference <path>...] [--previews <capture.json>...] [--swift-out <dir> --swift-module <Name>] [--kotlin-out <dir> --kotlin-package <a.b.c> [--kotlin-previews-out <dir>]] [--qt-out <dir> --qt-module <App.Screens>] [--typescript-out <dir> [--typescript-runtime <module>]] [--check] [@file.rsp]
 ```
 
-`--assembly` names an input assembly, and may be given any number of times. `--reference` names an assembly that is read the same way but may register no contract, as most of the assemblies an app references do: one of them that registers none is no warning, unless it is also given with `--assembly` or is a copy of an assembly given with it, and when only references are given and none registers a contract, one `OAHU200` warning says so. For each language, pass both the output folder and the name. Use `--swift-out` with `--swift-module`, `--kotlin-out` with `--kotlin-package` or `--qt-out` with `--qt-module`. At least one assembly or reference, and one language, are required. Every other option may be given once. A value follows its option as the next argument, or after `=`, as in `--swift-out=Generated`. A relative path is resolved against the current folder. `--check` writes nothing, and reports whether each folder is current.
+`--assembly` names an input assembly, and may be given any number of times. `--reference` names an assembly that is read the same way but may register no contract, as most of the assemblies an app references do: one of them that registers none is no warning, unless it is also given with `--assembly` or is a copy of an assembly given with it, and when only references are given and none registers a contract, one `OAHU200` warning says so. For each language, pass both the output folder and the name. Use `--swift-out` with `--swift-module`, `--kotlin-out` with `--kotlin-package` or `--qt-out` with `--qt-module`. TypeScript's files have no name of their own, so `--typescript-out` alone asks for it. At least one assembly or reference, and one language, are required. Every other option may be given once. A value follows its option as the next argument, or after `=`, as in `--swift-out=Generated`. A relative path is resolved against the current folder. `--check` writes nothing, and reports whether each folder is current.
 
 An argument that starts with `@` names a response file, read as `dotnet` and the C# compiler read one. Its arguments stand in its place, set apart by white space. A line that starts with `#` is a comment. Double quotes keep white space inside one argument, and are dropped. A response file may name another, but not one that is being read already, and not more than 32 deep.
 
@@ -617,7 +725,9 @@ A check answers whether a write would change anything. A file the generator did 
 
 Ctrl+C cancels a run, which exits with 2 and `OAHU214`. A folder it had begun to write is made current by the next run. A second Ctrl+C ends the process at once. An exception the tool did not expect is `OAHU213`, with its type and the first line of its message, and no stack trace.
 
-The Swift, Kotlin and Qt emitters are compiled into the tool. `--swift-out` and `--swift-module` write each contract's value types with their codecs, its model with its preview, and its screen provider, into one flat folder of that Swift module. Nothing generated names the module. A module name that is not an ASCII identifier, is a Swift keyword, or is a module that generated code or the app's screens name, such as `Swift` or `SwiftUI`, is `OAHU300`, exit 2. `--kotlin-out` and `--kotlin-package` write each contract's value types with their codecs, and its model with its preview, in that package, one file to a type or a model in the package's folders under the output folder: a type `T` of the package `a.b.c` is `a/b/c/T.kt`. The screen provider of a contract `N` goes in the same folder as `com/adamessenmacher/oahu/screens/NScreenProvider.kt`, in the package the Android host finds it by. A package that is not names set apart by dots, each an ASCII letter or an underscore and then ASCII letters, digits and underscores, or that has a segment made only of underscores or one that is a Kotlin hard keyword, or that is `kotlin`, `java`, `kotlinx`, `android` or `androidx` or a package inside one, such as `kotlin.app`, or that has a segment Windows reserves for a device in any letter case, such as `com.aux.app`, is `OAHU205`, exit 2. A package that is `com.adamessenmacher.oahu` or inside it, in any letter case, is Oahu's own and is `OAHU401`, exit 2. A device's name is checked last, so `com.adamessenmacher.oahu.aux` is `OAHU401` and `android.aux` is told as Android's package. A build of the tool that lacks a language's emitter answers a run that asks for that language with `OAHU212`, exit 2, and touches no folder of the run.
+`--typescript-out` writes [the generated TypeScript](#the-generated-typescript) on the `react` branch: a file for each type and each model in the folder itself, and `oahu/screens.ts`. `--typescript-runtime` names the module the files import the runtime from, which is `@oahu/runtime` otherwise. It is a bare module, such as a package's name: a relative or absolute path, which would be another file from each folder that imports it, or a value with a character no package name has, is `OAHU600`, exit 2. A scoped module starts with `@`, which as an argument of its own names a response file, so it is given after `=`, as in `--typescript-runtime=@example/runtime`. TypeScript has no preview catalog yet: a run's `--previews` change nothing in its folder.
+
+The emitters are compiled into the tool. `--swift-out` and `--swift-module` write each contract's value types with their codecs, its model with its preview, and its screen provider, into one flat folder of that Swift module. Nothing generated names the module. A module name that is not an ASCII identifier, is a Swift keyword, or is a module that generated code or the app's screens name, such as `Swift` or `SwiftUI`, is `OAHU300`, exit 2. `--kotlin-out` and `--kotlin-package` write each contract's value types with their codecs, and its model with its preview, in that package, one file to a type or a model in the package's folders under the output folder: a type `T` of the package `a.b.c` is `a/b/c/T.kt`. The screen provider of a contract `N` goes in the same folder as `com/adamessenmacher/oahu/screens/NScreenProvider.kt`, in the package the Android host finds it by. A package that is not names set apart by dots, each an ASCII letter or an underscore and then ASCII letters, digits and underscores, or that has a segment made only of underscores or one that is a Kotlin hard keyword, or that is `kotlin`, `java`, `kotlinx`, `android` or `androidx` or a package inside one, such as `kotlin.app`, or that has a segment Windows reserves for a device in any letter case, such as `com.aux.app`, is `OAHU205`, exit 2. A package that is `com.adamessenmacher.oahu` or inside it, in any letter case, is Oahu's own and is `OAHU401`, exit 2. A device's name is checked last, so `com.adamessenmacher.oahu.aux` is `OAHU401` and `android.aux` is told as Android's package. A build of the tool that lacks a language's emitter answers a run that asks for that language with `OAHU212`, exit 2, and touches no folder of the run.
 
 `--qt-out` and `--qt-module` write one C++ header per contract in a flat folder. The generated model exposes the QML module URI. An invalid URI is [`OAHU500`](diagnostics.md#qt-models). The [Qt build targets](../src/qt/AdamE.Oahu.Qt/buildTransitive/AdamE.Oahu.Qt.targets) use `OahuQtModule` for this URI and `OahuQtProject` for the app's CMake source directory. After `OahuGenerateNative`, CMake builds the app's QML module and any enabled preview. The app ships the module as `liboahu-qt.so`. See [Build, publish and clean](../tests/qt/README.md#build-publish-and-clean).
 
@@ -642,6 +752,14 @@ Each language the app is built with is one `OahuNativeLanguage` item. Its `Folde
 ```xml
 <OahuNativeLanguage Include="swift" Folder="Screens/Sources/Screens/Generated" Name="Screens" />
 ```
+
+A web app, on the `react` branch, names `typescript` with a folder of its TypeScript sources and no `Name`. Its `Runtime`, when it has one, is the module the files import the runtime from:
+
+```xml
+<OahuNativeLanguage Include="typescript" Folder="web/src/generated" />
+```
+
+The build writes the files and compiles none of them: the app's own tools, such as `tsc` or a bundler, build them with the screens that import them.
 
 `OahuGenerateNative` writes every language in one run of the generator. It runs after `ResolveReferences` and before `CoreCompile`, or earlier in an Android build that declares its Gradle module, as below, on every build, and the generator rewrites only the files that changed and deletes the ones no contract makes any more, so a build that changes nothing writes nothing, and a renamed contract leaves no file of its old name. A target that needs the generated files, such as one that builds them, orders itself after `OahuGenerateNative` by that name, which does not change. A design-time build, as an IDE runs on each edit, never runs it. Nor does a build that an outer build runs for one of several runtime identifiers: the outer build of an iOS app built with `RuntimeIdentifiers` runs it once, before those builds, which then share its files. A target ordered after `OahuGenerateNative` with `AfterTargets` still runs in each of those builds, as MSBuild runs it after a target that its condition skipped, and in the outer build too, which compiles nothing and has no `RuntimeIdentifier`: three times for two identifiers. A target that builds the generated files for the build's identifier conditions itself on `'$(RuntimeIdentifier)' != ''`, so it runs once in a build for one identifier and once in each identifier's build, and not in the outer build.
 
@@ -807,6 +925,10 @@ The layers, in the order they are built. Each builds only on layers above it, th
 | Kotlin emitter | C# | The generated Kotlin model, codecs and screen provider for each contract |
 | Android host | C# | The binding of the fixed interface, the port, screen lookup, and showing a container or a mount in a .NET Android app |
 | macOS host | C# | The iOS host's code, built for a .NET macOS app, whose containers are `NSViewController`s |
+| TypeScript runtime | TypeScript | On the `react` branch: the TypeScript reader and writer, the fixed interface, the connection, awaited calls, the state, editable, events and keyed-list stores, the preview port |
+| TypeScript emitter | C# | On the `react` branch: the generated TypeScript model, codecs and screen provider for each contract |
+| Web host | C#, TypeScript | On the `react` branch: the binding of the fixed interface between .NET on WebAssembly and the page, the loop on the browser's one thread, screen lookup, and mounts |
+| React bindings | TypeScript | On the `react` branch: hooks over the stores, text editing, and the component that draws a mount |
 
 The first release targets iOS 17 and later. The macOS host, which targets macOS 14 and later, is built from the same C# and the same SwiftUI library, which has a container for each. Support for iOS 16, which an app opts in to, follows as a step of its own. On Android it targets Android 9, API level 28, and later. Android has the same three native layers as iOS: the Kotlin runtime, the Kotlin emitter and the Android host. The [Kotlin wire codecs](../src/android/oahu-runtime) depend only on the wire format and can be built in parallel with the other layers.
 
@@ -815,6 +937,7 @@ Four properties hold across the layers:
 - **The C# layers need no device, apart from the iOS and Android hosts.** The layers that run inside an app (the wire format, vocabulary, loop and sources, exporter, hosting and the property-change adapter) target `net11.0`, are trim- and AOT-compatible, and are tested in plain unit tests, with a test loop standing in for the UI thread. The contract model, the analyzer and the C# generator run inside the compiler and target `netstandard2.0`, as the compiler requires. The Swift and Kotlin emitters and the build integration run on the build machine.
 - **Most of the Swift runtime needs no simulator.** The reader, writer, port and sink protocols, and connection depend only on Foundation, build for macOS as well as iOS, and are tested on the build machine. So is the SwiftUI library's container. Only its tests that need UIKit, such as those of text editing and navigation, need a simulator.
 - **The Kotlin runtime needs no emulator.** Its reader, writer, port and sink interfaces, and connection are a JVM library with no Android dependency, tested on the build machine. The Compose library's tests run on the JVM too, under Robolectric, on API levels 28 and 36.
+- **The TypeScript runtime needs no browser.** It uses no API of a browser or of Node, and its tests, the wire vectors and the recorded sessions among them, run under Node on the build machine. The web host's C# is tested on desktop .NET with a stand-in for the page, and the React bindings under Node with jsdom. Only the host conformance app and the sample's check need a browser, which is headless Chrome.
 - **A screen's previews need no .NET.** A **preview port** in the Swift runtime plays the C# side, so a screen can be developed and previewed in Xcode from recorded or hand-written state. The Kotlin runtime's preview port does the same for a Compose screen, and for a JVM test of one.
 
 ## Packages
@@ -826,6 +949,7 @@ Four properties hold across the layers:
 | `AdamE.Oahu.iOS` | The iOS host, and the Swift runtime that the app's native library builds against. |
 | `AdamE.Oahu.Android` | The Android host, the Kotlin runtime and the Compose library, and a Maven repository of the two that the app's Gradle module builds against. |
 | `AdamE.Oahu.Testing` | The test loop, which stands in for the UI thread in a unit test of a view model, with stand-in mounts and native calls for a view model that composes child screens; the keyed-list check, which fails a test at the first batch of a keyed list that breaks a rule; the test screen, which opens a real screen with a stand-in native side and gives the test what crosses; and the capture of [preview fixtures](previews.md). It brings the core, with its analyzer and C# generator. |
+| `AdamE.Oahu.Web` | On the `react` branch, and not published: the web host's C# half, for a `Microsoft.NET.Sdk.WebAssembly` app. The npm package `@oahu/runtime` holds the TypeScript runtime and the host's other half, and `@oahu/react` the React bindings. |
 
 An iOS app references `AdamE.Oahu`, `AdamE.Oahu.Build` and `AdamE.Oahu.iOS`. An Android app references `AdamE.Oahu`, `AdamE.Oahu.Build` and `AdamE.Oahu.Android`, and its Gradle module takes the Kotlin runtime and the Compose library from the package's Maven repository, which the build names as `$(OahuAndroidMavenRepository)`. An app's view models and contracts live in a library that references only `AdamE.Oahu`, so they stay testable without a device and reusable across platforms.
 

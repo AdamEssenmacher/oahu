@@ -9,6 +9,14 @@
         before the compiler runs. A target that needs the generated files, as one that builds them, orders itself after
         OahuGenerateNative by that name, which stays as it is.
 
+        A web app names typescript itself, with the folder of its TypeScript sources the generated files go to:
+
+            <OahuNativeLanguage Include="typescript" Folder="web/src/generated" />
+
+        TypeScript's files have no name of their own, so the item has no Name. Its Runtime, when it has one, is the
+        module the files import the runtime from, which is @oahu/runtime otherwise. The build writes the files and
+        builds none of them: the app's own tools compile its TypeScript.
+
         An iOS build adds swift itself when the project declares its Swift package, the folder of its Package.swift:
 
             <OahuSwiftPackage Include="Screens" />
@@ -440,8 +448,13 @@
             Batching over an empty list still runs the task once, with every metadata empty, so the check is of a list
             that has items.
         -->
-        <Error Code="OAHU216" Condition="'@(OahuNativeLanguage)' != '' and ('%(OahuNativeLanguage.Folder)' == '' or '%(OahuNativeLanguage.Name)' == '')"
+        <Error Code="OAHU216" Condition="'@(OahuNativeLanguage)' != '' and '%(OahuNativeLanguage.Identity)' != 'typescript' and ('%(OahuNativeLanguage.Folder)' == '' or '%(OahuNativeLanguage.Name)' == '')"
                Text="The OahuNativeLanguage %(OahuNativeLanguage.Identity) needs a Folder and a Name." />
+        <!-- TypeScript's files have no name of their own: its item has a Folder, and may name the runtime's module. -->
+        <Error Code="OAHU216" Condition="'@(OahuNativeLanguage)' != '' and '%(OahuNativeLanguage.Identity)' == 'typescript' and '%(OahuNativeLanguage.Folder)' == ''"
+               Text="The OahuNativeLanguage typescript needs a Folder." />
+        <Error Code="OAHU216" Condition="'@(OahuNativeLanguage)' != '' and '%(OahuNativeLanguage.Identity)' == 'typescript' and '%(OahuNativeLanguage.Name)' != ''"
+               Text="The OahuNativeLanguage typescript takes no Name, and has &quot;%(OahuNativeLanguage.Name)&quot;: its files have no module or package name of their own. To name the module they import the runtime from, set Runtime." />
         <Error Code="OAHU215" Condition="'@(OahuNativeLanguage)' != '' and !Exists('$(OahuNativeToolPath)')"
                Text="The native code generator is not at $(OahuNativeToolPath)." />
         <PropertyGroup>
@@ -485,7 +498,13 @@
                                   Condition="'$(TargetPlatformIdentifier)' == 'android' and '$(OahuKotlin)' != 'false' and '@(OahuGradleModule)' != '' and !Exists('%(_OahuNativeReference.FullPath)') and $([System.String]::Copy('%(_OahuNativeReference.FullPath)').ToLowerInvariant().StartsWith('$(_OahuIntermediateFolder)'))" />
             <_OahuNativeArgument Include="@(_OahuNativeReference->'--reference &quot;%(FullPath)&quot;')" />
             <_OahuNativeArgument Include="@(_OahuNativeLanguage->'--%(Identity)-out &quot;%(Folder)&quot;')" />
-            <_OahuNativeArgument Include="@(_OahuNativeLanguage->'--%(Identity)-%(NameOption) &quot;%(Name)&quot;')" />
+            <_OahuNativeArgument Include="@(_OahuNativeLanguage->'--%(Identity)-%(NameOption) &quot;%(Name)&quot;')" Condition="'%(_OahuNativeLanguage.Identity)' != 'typescript'" />
+            <!--
+                TypeScript has no name, and one option the item may leave out: the module of the runtime. It is written
+                with an equals sign, because a scoped module starts with an at sign, and an argument that starts with
+                one names a response file.
+            -->
+            <_OahuNativeArgument Include="@(_OahuNativeLanguage->'--typescript-runtime=&quot;%(Runtime)&quot;')" Condition="'%(_OahuNativeLanguage.Identity)' == 'typescript' and '%(_OahuNativeLanguage.Runtime)' != ''" />
             <!--
                 The captures, and each language's previews folder, as Kotlin's, when the build has captures or the folder
                 holds the generator's marker, as one that a build with previews wrote: a build without previews, as with

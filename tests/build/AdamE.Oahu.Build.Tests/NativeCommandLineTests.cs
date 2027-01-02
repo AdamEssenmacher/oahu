@@ -97,6 +97,22 @@ public sealed class NativeCommandLineTests : IDisposable
         Assert.Equal(Path.Combine(Here, "Debug"), Assert.Single(request.Languages).PreviewsFolder);
     }
 
+    // TypeScript's files have no name of their own, so its folder alone asks for it, and the run gives the emitter no
+    // option; the module of the runtime is an option when the run names it, with an equals sign when it is a scoped
+    // module, whose at sign would name a response file as an argument of its own.
+    [Fact]
+    public void TypeScript_is_asked_for_by_its_folder_alone()
+    {
+        var alone = Assert.Single(Read("--assembly", "App.dll", "--typescript-out", "web/src/generated").Languages);
+        var named = Assert.Single(Read("--assembly", "App.dll", "--typescript-out=Out", "--typescript-runtime=@example/runtime").Languages);
+
+        Assert.Equal(("typescript", Path.Combine(Here, "web", "src", "generated")), (alone.Language, alone.Folder));
+        Assert.Empty(alone.Options);
+        Assert.Null(alone.PreviewsFolder);
+        Assert.Equal(("typescript", Path.Combine(Here, "Out")), (named.Language, named.Folder));
+        Assert.Equal([new KeyValuePair<string, string>("runtime", "@example/runtime")], named.Options);
+    }
+
     [Fact]
     public void Previews_with_swift_alone_need_no_other_folder()
     {
@@ -120,17 +136,19 @@ public sealed class NativeCommandLineTests : IDisposable
         Assert.Equal([error], Errors(arguments));
 
     [Theory]
-    [InlineData(new[] { "--assembly", "A.dll", "--swift-out", "O", "--swift-module", "M", "--verbose" }, "The option --verbose is not one the tool takes, which takes --assembly, --check, --kotlin-out, --kotlin-package, --kotlin-previews-out, --previews, --qt-module, --qt-out, --reference, --swift-module, --swift-out, --vala-namespace, --vala-out.")]
+    [InlineData(new[] { "--assembly", "A.dll", "--swift-out", "O", "--swift-module", "M", "--verbose" }, "The option --verbose is not one the tool takes, which takes --assembly, --check, --kotlin-out, --kotlin-package, --kotlin-previews-out, --previews, --qt-module, --qt-out, --reference, --swift-module, --swift-out, --typescript-out, --typescript-runtime, --vala-namespace, --vala-out.")]
     [InlineData(new[] { "--assembly", "A.dll", "--swift-out", "O", "--swift-module" }, "The option --swift-module needs a value.")]
     [InlineData(new[] { "--assembly", "B.dll", "--assembly", "--swift-out", "O", "--swift-module", "M" }, "The option --assembly needs a value.")]
     [InlineData(new[] { "--assembly=", "--assembly", "A.dll", "--swift-out", "O", "--swift-module", "M" }, "The option --assembly needs a value.")]
     [InlineData(new[] { "--assembly", "A.dll", "--swift-out", "O" }, "The option --swift-out is given without --swift-module: the swift output needs both.")]
     [InlineData(new[] { "--assembly", "A.dll", "--kotlin-package", "a.b" }, "The option --kotlin-package is given without --kotlin-out: the kotlin output needs both.")]
+    [InlineData(new[] { "--assembly", "A.dll", "--typescript-runtime=@oahu/runtime" }, "The option --typescript-runtime is given without --typescript-out: it names what the typescript output in that folder imports.")]
+    [InlineData(new[] { "--assembly", "A.dll", "--typescript-out", "O", "--typescript-runtime" }, "The option --typescript-runtime needs a value.")]
     [InlineData(new[] { "--assembly", "A.dll", "--swift-out", "O", "--swift-module", "M", "--swift-out", "P" }, "The option --swift-out is given twice.")]
     [InlineData(new[] { "--assembly", "A.dll", "--swift-out", "O", "--swift-module", "M", "--check", "--check" }, "The option --check is given twice.")]
     [InlineData(new[] { "--assembly", "A.dll", "--swift-out", "O", "--swift-module", "M", "--check=yes" }, "The option --check takes no value.")]
     [InlineData(new[] { "--assembly", "A.dll", "B.dll", "--swift-out", "O", "--swift-module", "M" }, "The argument \"B.dll\" is no option, nor an option's value. Usage: " + NativeCommandLine.Usage)]
-    [InlineData(new[] { "--assembly", "A.dll" }, "No language is asked for: give --kotlin-out with --kotlin-package or --qt-out with --qt-module or --swift-out with --swift-module or --vala-out with --vala-namespace. Usage: " + NativeCommandLine.Usage)]
+    [InlineData(new[] { "--assembly", "A.dll" }, "No language is asked for: give --kotlin-out with --kotlin-package or --qt-out with --qt-module or --swift-out with --swift-module or --typescript-out or --vala-out with --vala-namespace. Usage: " + NativeCommandLine.Usage)]
     [InlineData(new[] { "--swift-out", "O", "--swift-module", "M" }, "No --assembly or --reference is given: a run reads at least one assembly. Usage: " + NativeCommandLine.Usage)]
     public void Each_mistake_is_one_error_that_names_it(string[] arguments, string error)
     {
@@ -143,7 +161,7 @@ public sealed class NativeCommandLineTests : IDisposable
     {
         Assert.Equal(
             [
-                "The option --Swift-Module is not one the tool takes, which takes --assembly, --check, --kotlin-out, --kotlin-package, --kotlin-previews-out, --previews, --qt-module, --qt-out, --reference, --swift-module, --swift-out, --vala-namespace, --vala-out.",
+                "The option --Swift-Module is not one the tool takes, which takes --assembly, --check, --kotlin-out, --kotlin-package, --kotlin-previews-out, --previews, --qt-module, --qt-out, --reference, --swift-module, --swift-out, --typescript-out, --typescript-runtime, --vala-namespace, --vala-out.",
                 "The option --swift-out is given without --swift-module: the swift output needs both.",
             ],
             Errors("--assembly", "A.dll", "--swift-out", "O", "--Swift-Module", "M"));
@@ -154,7 +172,7 @@ public sealed class NativeCommandLineTests : IDisposable
     {
         Assert.Equal(
             [
-                "The option --what is not one the tool takes, which takes --assembly, --check, --kotlin-out, --kotlin-package, --kotlin-previews-out, --previews, --qt-module, --qt-out, --reference, --swift-module, --swift-out, --vala-namespace, --vala-out.",
+                "The option --what is not one the tool takes, which takes --assembly, --check, --kotlin-out, --kotlin-package, --kotlin-previews-out, --previews, --qt-module, --qt-out, --reference, --swift-module, --swift-out, --typescript-out, --typescript-runtime, --vala-namespace, --vala-out.",
                 "The option --swift-module needs a value.",
                 "No --assembly or --reference is given: a run reads at least one assembly. Usage: " + NativeCommandLine.Usage,
             ],
@@ -167,7 +185,7 @@ public sealed class NativeCommandLineTests : IDisposable
         Assert.Equal(
             [
                 "No --assembly or --reference is given: a run reads at least one assembly. Usage: " + NativeCommandLine.Usage,
-                "No language is asked for: give --kotlin-out with --kotlin-package or --qt-out with --qt-module or --swift-out with --swift-module or --vala-out with --vala-namespace. Usage: " + NativeCommandLine.Usage,
+                "No language is asked for: give --kotlin-out with --kotlin-package or --qt-out with --qt-module or --swift-out with --swift-module or --typescript-out or --vala-out with --vala-namespace. Usage: " + NativeCommandLine.Usage,
             ],
             Errors());
     }

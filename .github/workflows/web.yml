@@ -1,0 +1,168 @@
+name: Web runtime
+
+on:
+  pull_request:
+    # Converting back to draft lets concurrency cancel the active run.
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    paths:
+      - 'src/web/**'
+      - 'tests/web/**'
+      - 'src/build/AdamE.Oahu.Build/Emitters/TypeScript/**'
+      - 'tests/conformance/wire-format/**'
+      - 'tests/conformance/sessions/**'
+      - '.editorconfig'
+      - '.github/workflows/web.yml'
+  push:
+    branches: [main, react]
+    paths:
+      - 'src/web/**'
+      - 'tests/web/**'
+      - 'src/build/AdamE.Oahu.Build/Emitters/TypeScript/**'
+      - 'tests/conformance/wire-format/**'
+      - 'tests/conformance/sessions/**'
+      - '.editorconfig'
+      - '.github/workflows/web.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Retrying an older commit must not cancel the current build on the same ref.
+  group: web-${{ github.workflow }}-${{ (github.event_name == 'workflow_dispatch' || github.run_attempt > 1) && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  runtime:
+    name: Check the TypeScript runtime on Node ${{ matrix.node }}
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Node the package supports, and the current one.
+        node: [20, 24]
+    defaults:
+      run:
+        working-directory: src/web/runtime
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: src/web/runtime/package-lock.json
+
+      - name: Install the pinned development tools
+        run: npm ci
+
+      - name: Check the format
+        run: npm run format:check
+
+      - name: Lint with no warning allowed
+        run: npm run lint
+
+      - name: Build the package
+        run: npm run build
+
+      - name: Check the built package
+        run: npm run check:package
+
+      - name: Run the tests, the wire vectors and the recorded sessions
+        run: npm test
+
+  emitter-conformance:
+    name: Check the TypeScript emitter's output on Node ${{ matrix.node }}
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 24]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: |
+            src/web/runtime/package-lock.json
+            tests/web/emitter-conformance/package-lock.json
+
+      # The conformance package takes the runtime from its folder, as built.
+      - name: Build the runtime
+        working-directory: src/web/runtime
+        run: npm ci && npm run build
+
+      - name: Install the pinned development tools
+        working-directory: tests/web/emitter-conformance
+        run: npm ci
+
+      - name: Check the format of the tests
+        working-directory: tests/web/emitter-conformance
+        run: npm run format:check
+
+      # The checked-in folders are what the emitter writes: the build tool's tests hold them to it, in the main workflow.
+      - name: Compile the generated TypeScript alone, under the strictest options
+        working-directory: tests/web/emitter-conformance
+        run: npm run check:generated
+
+      - name: Run the wire vectors and the recorded sessions through the generated code
+        working-directory: tests/web/emitter-conformance
+        run: npm test
+
+  react:
+    name: Check the React bindings on Node ${{ matrix.node }}
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 24]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: |
+            src/web/runtime/package-lock.json
+            src/web/react/package-lock.json
+
+      # The bindings take the runtime from its folder, as built.
+      - name: Build the runtime
+        working-directory: src/web/runtime
+        run: npm ci && npm run build
+
+      - name: Install the pinned development tools
+        working-directory: src/web/react
+        run: npm ci
+
+      - name: Check the format
+        working-directory: src/web/react
+        run: npm run format:check
+
+      - name: Lint with no warning allowed, with the rules of hooks
+        working-directory: src/web/react
+        run: npm run lint
+
+      - name: Build the package
+        working-directory: src/web/react
+        run: npm run build
+
+      # In a jsdom document, over the runtime's preview port.
+      - name: Run the hooks' tests
+        working-directory: src/web/react
+        run: npm test

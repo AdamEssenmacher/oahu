@@ -4,6 +4,8 @@
 
 The [Kotlin harness](../../../src/android/oahu-runtime/src/test/kotlin/com/adamessenmacher/oahu/runtime/WireVectorTest.kt) runs the same file on the JVM. Its [test codec](../../../src/android/oahu-runtime/src/test/kotlin/com/adamessenmacher/oahu/runtime/VectorCodec.kt) reads the type declarations in the file and makes the calls a generated codec would make.
 
+The [TypeScript harness](../../../src/web/runtime/test/vectors/wireVectors.test.ts), on the `react` branch, runs every vector of the same file under Node, with a [test codec](../../../src/web/runtime/test/vectors/vectorCodec.ts) that follows the type declarations in the same way. A JavaScript string holds a lone surrogate, so it skips nothing for strings. It compares doubles by bit pattern; on a JavaScript engine that does not keep a NaN's sign and payload it skips the vectors whose double is a NaN, and reports them as skipped.
+
 ## The file
 
 The file is JSON in ASCII: every other character in a string is a `\u` escape. No object has a key twice. Values nest up to 256 levels deep in the JSON, so a harness's parser must allow that depth. The top-level object has five fields:

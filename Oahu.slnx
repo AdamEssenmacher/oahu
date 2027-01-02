@@ -21,6 +21,9 @@
   <Folder Name="/src/testing/">
     <Project Path="src/testing/AdamE.Oahu.Testing/AdamE.Oahu.Testing.csproj" />
   </Folder>
+  <Folder Name="/src/web/">
+    <Project Path="src/web/AdamE.Oahu.Web/AdamE.Oahu.Web.csproj" />
+  </Folder>
   <Folder Name="/src/windows/">
     <Project Path="src/windows/AdamE.Oahu.WinUI/AdamE.Oahu.WinUI.csproj" />
   </Folder>
@@ -55,6 +58,9 @@
   <Folder Name="/tests/testing/">
     <Project Path="tests/testing/AdamE.Oahu.Testing.Previews/AdamE.Oahu.Testing.Previews.csproj" />
     <Project Path="tests/testing/AdamE.Oahu.Testing.Tests/AdamE.Oahu.Testing.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tests/web/">
+    <Project Path="tests/web/AdamE.Oahu.Web.Tests/AdamE.Oahu.Web.Tests.csproj" />
   </Folder>
   <Folder Name="/tests/windows/">
     <Project Path="tests/windows/AdamE.Oahu.WinUI.Tests/AdamE.Oahu.WinUI.Tests.csproj" />

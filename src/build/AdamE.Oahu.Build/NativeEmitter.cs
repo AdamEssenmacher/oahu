@@ -23,11 +23,14 @@ internal sealed record NativeLanguage(string Name, string Extension, int FirstRu
     /// <summary>Qt C++ headers for QML models.</summary>
     internal static readonly NativeLanguage Qt = new("qt", ".h", 500, 549);
 
+    /// <summary>TypeScript: <c>.ts</c> files, and IDs <c>OAHU600</c> to <c>OAHU649</c>.</summary>
+    internal static readonly NativeLanguage TypeScript = new("typescript", ".ts", 600, 649);
+
     /// <summary>Vala models for GTK and GLib.</summary>
     internal static readonly NativeLanguage Vala = new("vala", ".vala", 550, 599);
 
     /// <summary>Every language, in ordinal order of its name.</summary>
-    internal static readonly IReadOnlyList<NativeLanguage> All = [Kotlin, Qt, Swift, Vala];
+    internal static readonly IReadOnlyList<NativeLanguage> All = [Kotlin, Qt, Swift, TypeScript, Vala];
 
     /// <summary>The language of the name.</summary>
     /// <exception cref="ArgumentException">A name that is no language's.</exception>

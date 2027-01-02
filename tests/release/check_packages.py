@@ -70,6 +70,21 @@ for package in sorted(Path(sys.argv[1]).glob("*.nupkg")):
             errors.append(f"No contract analyzer in {package.name}")
         if package_id == "AdamE.Oahu" and "buildTransitive/AdamE.Oahu.props" not in archive.namelist():
             errors.append(f"No contract analyzer source metadata in {package.name}")
+        # The web host brings the build check that refuses WebAssembly threads, and the core with all its assets.
+        if package_id == "AdamE.Oahu.Web":
+            for name in ["lib/net11.0/AdamE.Oahu.Web.dll", "lib/net11.0/AdamE.Oahu.Web.xml",
+                         "buildTransitive/AdamE.Oahu.Web.targets"]:
+                if name not in archive.namelist():
+                    errors.append(f"Missing {name} in {package.name}")
+            core = nuspec.findall(".//{*}dependencies//{*}dependency[@id='AdamE.Oahu']")
+            if not core:
+                errors.append(f"No AdamE.Oahu dependency in {package.name}")
+            for dependency in core:
+                excluded = dependency.get("exclude", "").lower().replace(" ", "").split(",")
+                if any(asset in excluded for asset in ["analyzers", "build", "buildtransitive", "compile", "runtime"]):
+                    errors.append(
+                        f"The AdamE.Oahu dependency in {package.name} excludes {dependency.get('exclude')!r}, "
+                        "so an app may lose the core's analyzer, generator and build props")
         if package_id == "AdamE.Oahu":
             docs_path = "lib/net11.0/AdamE.Oahu.xml"
             if docs_path not in archive.namelist():
