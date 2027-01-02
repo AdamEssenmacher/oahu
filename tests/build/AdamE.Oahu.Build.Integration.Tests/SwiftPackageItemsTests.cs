@@ -198,6 +198,15 @@ public sealed class SwiftPackageItemsTests
         app.MSBuild(Check).Succeeded();
     }
 
+    // The glob that looks for the stored name also finds a folder that differs by an accented letter.
+    [Fact]
+    public void A_folder_that_differs_by_another_letter_is_not_taken_for_the_one_named()
+    {
+        using var app = App(Accented("c"), "\u00c8cran");
+
+        app.MSBuild(Check).Succeeded();
+    }
+
     // A path of one folder for each letter of the forms, each folder's name in the form its letter says.
     private static string Accented(string forms) => string.Join('/', forms.Select((form, index) =>
         new[] { "\u00c9cran", "Caf\u00e9", "\u304c (b) 50% x" }[index].Normalize(form == 'c' ? NormalizationForm.FormC : NormalizationForm.FormD)));
