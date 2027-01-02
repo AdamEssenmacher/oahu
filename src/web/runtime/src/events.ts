@@ -17,7 +17,9 @@ export const EVENT_CAPACITY = 64;
  * - When the stream ends, at the screen's close, what still waits for a first listener is discarded, and a listener
  *   hears nothing more.
  *
- * A listener that throws while an occurrence is applied is a fault of the screen's connection.
+ * A listener that throws while an occurrence is applied is a fault of the screen's connection. What the first listener
+ * throws on an occurrence that was kept is not: the screen's own code called {@link OahuEvents.listen}, so the failure
+ * leaves `listen` to that code, and the listener is removed.
  */
 export class OahuEvents<T> {
   // The occurrences kept for the first listener, until it comes.

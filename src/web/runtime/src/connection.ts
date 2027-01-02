@@ -284,7 +284,8 @@ export class OahuConnection implements OahuSink {
    * Aborting `signal` while the call waits asks the port to cancel the call, once, in a later microtask. The call goes
    * on waiting until it completes or the screen closes, and then rejects with the signal's reason: a C# method that
    * takes a cancellation token sees its token cancelled and decides when its `Task` ends. A signal already aborted
-   * still runs the member, and the cancel follows if the call waits. A call that did not wait fulfils.
+   * still runs the member, and the cancel follows if the call waits. A call that did not wait fulfils, and so does one
+   * whose signal is aborted only after it completed or the screen closed.
    */
   callAwaited(member: number, write?: (writer: OahuWriter) => void, signal?: OahuAbortSignal): Promise<void> {
     try {
@@ -329,6 +330,8 @@ export class OahuConnection implements OahuSink {
 
     let cancelled = false;
     const cancel = (): void => {
+      // An abort that comes once the call has ended, before the code that awaits it has gone on, cancels nothing.
+      if (this.waiters.get(call) !== waiter) return;
       cancelled = true;
       // Only a microtask, so the port is never called inside the abort, a delivery or the port's own call.
       void Promise.resolve().then(() => {
