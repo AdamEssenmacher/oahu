@@ -27,6 +27,7 @@
         <ApplicationId>com.adamessenmacher.oahu.swiftpackageapp</ApplicationId>
         <ApplicationVersion>3</ApplicationVersion>
         <ApplicationDisplayVersion>1.2</ApplicationDisplayVersion>
+        <OahuSwiftPackage>Screens</OahuSwiftPackage>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
         <!-- UniversalSimulator builds for both of the simulator's architectures at once, as check-build.sh does. -->
@@ -35,7 +36,6 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <OahuSwiftPackage Include="Screens" />
         <ProjectReference Include="../Contracts/SwiftPackageApp.Contracts.csproj" />
         <ProjectReference Include="$(OahuRepository)src/ios/AdamE.Oahu.iOS/AdamE.Oahu.iOS.csproj" Condition="'$(OahuFromPackages)' != 'true'" />
     </ItemGroup>

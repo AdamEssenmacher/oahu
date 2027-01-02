@@ -8,7 +8,7 @@ The [contracts library](../Contracts/Contracts.csproj) references `AdamE.Oahu`. 
 
 ## Add the SwiftUI screen
 
-The [iOS project](../iOS/ReferenceApp.csproj) references that library, `AdamE.Oahu.iOS` and `AdamE.Oahu.Build`. The `OahuSwiftPackage` item points at [Screens](../iOS/Screens/Package.swift). The build generates the managed exporter and the Swift model and provider. It also supplies the runtime frameworks used by the Swift package. Leave the generated sources to the build.
+The [iOS project](../iOS/ReferenceApp.csproj) references that library, `AdamE.Oahu.iOS` and `AdamE.Oahu.Build`. The `OahuSwiftPackage` property names the folder of [Screens](../iOS/Screens/Package.swift), relative to the project, and needs no platform condition. The build generates the managed exporter and the Swift model and provider. It also supplies the runtime frameworks used by the Swift package. Leave the generated sources to the build.
 
 Write [CounterViewModelScreen.swift](../iOS/Screens/Sources/Screens/CounterViewModelScreen.swift) beside the generated directory. SwiftUI reads `model.count` in the view body. The button calls `model.increment()`. C# sets the new state, the generated model receives it and SwiftUI redraws the label. There is no second count to synchronize in Swift. The navigation title, spacing and button style belong to the native view.
 

@@ -8,6 +8,7 @@
         <ApplicationId>com.adamessenmacher.oahu.referenceapp.share</ApplicationId>
         <ApplicationVersion>1</ApplicationVersion>
         <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
+        <OahuSwiftPackage>ShareScreens</OahuSwiftPackage>
         <PublishAot Condition="'$(RuntimeIdentifier)' == 'ios-arm64' and '$(Configuration)' == 'Release'">true</PublishAot>
         <TrimMode Condition="'$(Configuration)' == 'Release' and '$(PublishAot)' != 'true'">full</TrimMode>
     </PropertyGroup>
@@ -15,6 +16,5 @@
         <PackageReference Include="AdamE.Oahu.iOS" Version="$(OahuVersion)" />
         <PackageReference Include="AdamE.Oahu.Build" Version="$(OahuVersion)" PrivateAssets="all" />
         <ProjectReference Include="../ShareContracts/ShareContracts.csproj" />
-        <OahuSwiftPackage Include="ShareScreens" />
     </ItemGroup>
 </Project>

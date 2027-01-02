@@ -62,9 +62,14 @@ internal sealed class AppBuild : IDisposable
     /// <param name="folder">The start of the name of the folder that holds the projects.</param>
     /// <param name="appFramework">The app's one <c>TargetFramework</c>, in place of <see cref="Framework"/>.</param>
     /// <param name="appProperties">More of the app's properties.</param>
+    /// <param name="asNuGet">
+    /// The app imports the package's props and targets where NuGet imports a package's: from files in its <c>obj</c>
+    /// folder, which the SDK reads before and after the whole of the project file. Unset, the project file imports the
+    /// props at its start and the targets at its end, after the SDK's props and before its targets.
+    /// </param>
     internal AppBuild(
         string contract = Counter, string? appItems = null, string? targetFrameworks = null, string? targetsIn = null,
-        string folder = "oahu-native-build R&D'é-", string? appFramework = null, string? appProperties = null)
+        string folder = "oahu-native-build R&D'é-", string? appFramework = null, string? appProperties = null, bool asNuGet = false)
     {
         _directory = Directory.CreateTempSubdirectory(folder);
         Directory.CreateDirectory(Path.Combine(Root, "Contracts"));
@@ -110,9 +115,22 @@ internal sealed class AppBuild : IDisposable
               </PropertyGroup>
             </Project>
             """);
+        var props = $"""<Import Project="{Escaped(Beside("BuildTargets", "AdamE.Oahu.Build.props"))}"{inFramework}/>""";
+        var targets = $"""
+            <Import Project="{Escaped(Beside("BuildTargets", "AdamE.Oahu.Build.targets"))}"{inFramework}/>
+              <Import Project="{Escaped(Beside("IosTargets", "AdamE.Oahu.iOS.targets"))}"{inFramework}/>
+            """;
+        if (asNuGet)
+        {
+            Directory.CreateDirectory(Path.Combine(Root, "App", "obj"));
+            File.WriteAllText(Path.Combine(Root, "App", "obj", "App.csproj.oahu.g.props"), $"<Project>{props}</Project>");
+            File.WriteAllText(Path.Combine(Root, "App", "obj", "App.csproj.oahu.g.targets"), $"<Project>{targets}</Project>");
+            props = targets = "";
+        }
+
         File.WriteAllText(Path.Combine(Root, "App", "App.csproj"), $"""
             <Project Sdk="Microsoft.NET.Sdk">
-              <Import Project="{Escaped(Beside("BuildTargets", "AdamE.Oahu.Build.props"))}"{inFramework}/>
+              {props}
               <PropertyGroup>
                 {frameworks}
                 <OahuNativeToolPath>{Escaped(Beside("AdamE.Oahu.Build.dll"))}</OahuNativeToolPath>
@@ -124,8 +142,7 @@ internal sealed class AppBuild : IDisposable
                 <ProjectReference Include="../Contracts/Contracts.csproj" GlobalPropertiesToRemove="TargetPlatformIdentifier"{library}/>
                 {appItems ?? """<OahuNativeLanguage Include="swift" Folder="Swift/Generated" Name="$(SwiftModule)" />"""}
               </ItemGroup>
-              <Import Project="{Escaped(Beside("BuildTargets", "AdamE.Oahu.Build.targets"))}"{inFramework}/>
-              <Import Project="{Escaped(Beside("IosTargets", "AdamE.Oahu.iOS.targets"))}"{inFramework}/>
+              {targets}
               <Target Name="AfterGeneration" AfterTargets="OahuGenerateNative" Condition="'$(DesignTimeBuild)' != 'true' and '@(OahuNativeLanguage)' != ''">
                 <WriteLinesToFile File="$(IntermediateOutputPath)after-generation" Lines="$([System.IO.File]::Exists('Swift/Generated/.oahu-generated'))" Overwrite="true" />
               </Target>

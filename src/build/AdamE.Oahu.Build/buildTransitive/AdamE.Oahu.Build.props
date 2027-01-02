@@ -7,4 +7,28 @@
         <OahuNativeToolPath Condition="'$(OahuNativeToolPath)' == ''">$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)../tools/net11.0/any/AdamE.Oahu.Build.dll'))</OahuNativeToolPath>
         <OahuPreviewRunnerPath Condition="'$(OahuPreviewRunnerPath)' == ''">$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)../tools/net11.0/any/AdamE.Oahu.Build.PreviewRunner.dll'))</OahuPreviewRunnerPath>
     </PropertyGroup>
+
+    <!--
+        The files of the project's Swift package, which AdamE.Oahu.Build.targets keeps out of every default item, listed
+        as the None items they would be without it. The list is here so that it comes before the project's own items: a
+        None Update or None Remove in the project file applies to it. It reads properties that the targets set, as items
+        are read after every property.
+        - It has the SDK's excludes and the author's, without Oahu's own entry. That is taken out whole, from
+          the list written with two semicolons between entries and no space around them, so that an author's
+          Screens/**/*.bak stays. No backslash is written here: on macOS and Linux MSBuild turns one in a value that
+          looks like a path into a slash.
+        - The files are found first and the excludes applied to the list of them. Beside a glob, MSBuild compares an
+          exclude such as **/.*/** or **/Screens/** with the folders below the one the glob begins in, here the package's,
+          and would miss that folder's own name and the names above it, as of a package in a hidden folder. Applied to a
+          list, it is compared with each file's path in the project, as for the SDK's own glob, which begins at the
+          project's folder. The glob leaves out the hidden folders in the package too, so that a large .build is not read.
+        - Unescape: without it the wildcards of the SDK's excludes match nothing.
+        - C# and .resx files are left out, as the SDK removes them from None: it does so after this list where NuGet
+          imports this file, and before it where a project imports it in its body.
+    -->
+    <ItemGroup Condition="'$(_OahuSwiftItemsGlob)' != '' and '$(EnableDefaultItems)' == 'true' and '$(EnableDefaultNoneItems)' == 'true'">
+        <_OahuSwiftItemsFile Include="$(_OahuSwiftItemsGlob)" Exclude="$(DefaultExcludesInProjectFolder)" />
+        <None Include="@(_OahuSwiftItemsFile)"
+              Exclude="$([MSBuild]::Unescape($([System.Text.RegularExpressions.Regex]::Replace(';$(DefaultItemExcludes);', '[&#x20;&#x9;&#xD;&#xA;]*;[&#x20;&#x9;&#xD;&#xA;]*', ';;').Replace(';$(_OahuSwiftItemsGlob);', ''))));$(DefaultExcludesInProjectFolder);**/*$(DefaultLanguageSourceExtension);**/*.resx" />
+    </ItemGroup>
 </Project>

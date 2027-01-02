@@ -107,8 +107,7 @@ public sealed class MultiTargetingBuildTests
     [Fact]
     public void The_Swift_an_iOS_build_adds_is_one_of_its_folders()
     {
-        using var app = new AppBuild(targetFrameworks: Both, appItems: $"""
-            <OahuSwiftPackage Include="Screens" />
+        using var app = new AppBuild(targetFrameworks: Both, appProperties: "<OahuSwiftPackage>Screens</OahuSwiftPackage>", appItems: $"""
             <OahuNativeLanguage Include="swift" Name="Screens" Folder="Screens/Sources/Screens/Generated" Condition="'$(TargetFramework)' == '{AppBuild.Framework}'" />
             """);
         Directory.CreateDirectory(Path.Combine(app.Root, "App", "Screens"));
@@ -194,10 +193,9 @@ public sealed class MultiTargetingBuildTests
     [Fact]
     public void An_app_for_Android_and_iOS_has_each_language_in_its_own_build()
     {
-        using var app = new AppBuild(targetFrameworks: Both, appItems: """
-            <OahuGradleModule Include="Kotlin" Package="com.example.screens" />
-            <OahuSwiftPackage Include="Swift" />
-            """);
+        using var app = new AppBuild(
+            targetFrameworks: Both, appItems: """<OahuGradleModule Include="Kotlin" Package="com.example.screens" />""",
+            appProperties: "<OahuSwiftPackage>Swift</OahuSwiftPackage>");
         Directory.CreateDirectory(Path.Combine(app.Root, "App", "Kotlin"));
         File.WriteAllText(Path.Combine(app.Root, "App", "Kotlin", "build.gradle.kts"), "plugins { }\n");
         Directory.CreateDirectory(Path.Combine(app.Root, "App", "Swift"));
@@ -245,8 +243,7 @@ public sealed class MultiTargetingBuildTests
     [Fact]
     public void A_Swift_package_without_its_manifest_is_an_error_of_the_iOS_build_alone()
     {
-        using var app = new AppBuild(targetFrameworks: Both, appItems: $"""
-            <OahuSwiftPackage Include="Screens" />
+        using var app = new AppBuild(targetFrameworks: Both, appProperties: "<OahuSwiftPackage>Screens</OahuSwiftPackage>", appItems: $"""
             <OahuNativeLanguage Include="swift" Name="Screens" Folder="Swift/Generated" Condition="'$(TargetFramework)' == '{AppBuild.Framework}'" />
             """);
         Directory.CreateDirectory(Path.Combine(app.Root, "App", "Screens"));

@@ -17,8 +17,7 @@ public sealed class SwiftAppExtensionFrameworkTests : IDisposable
     private readonly AppBuild _app = new(appItems: """
         <OahuNativeLanguage Include="swift" Folder="Swift/Generated" Name="Screens" />
         <PackageReference Include="AdamE.Oahu.iOS" PrivateAssets="$(IosPrivateAssets)" Condition="'$(IosReference)' == 'true'" />
-        <OahuSwiftPackage Include="Screens" Condition="'$(SwiftPackage)' == 'true'" />
-        """);
+        """, appProperties: """<OahuSwiftPackage Condition="'$(SwiftPackage)' == 'true'">Screens</OahuSwiftPackage>""");
 
     public void Dispose() => _app.Dispose();
 
@@ -319,19 +318,21 @@ public sealed class SwiftAppExtensionFrameworkTests : IDisposable
             "-p:IosPrivateAssets=all").Succeeded();
     }
 
-    // A project that builds a Swift package with an AdamE.Oahu.Build that marks no framework, as an older one: OAHU263
-    // before the build, from AdamE.Oahu.iOS's targets. With a build package that marks them, none.
+    // A project that names a Swift package with an older AdamE.Oahu.Build, one that marks no framework or one that reads
+    // the package from an item: OAHU263 before the build, from AdamE.Oahu.iOS's targets. With this one, none.
     [Theory]
-    [InlineData(true)]
     [InlineData(false)]
-    public void A_build_package_that_marks_no_framework_is_OAHU263(bool marks)
+    [InlineData(true, "-p:_OahuBuildMarksSwiftFrameworks=", "-p:_OahuBuildReadsSwiftPackageProperty=")]
+    [InlineData(true, "-p:_OahuBuildMarksSwiftFrameworks=")]
+    [InlineData(true, "-p:_OahuBuildReadsSwiftPackageProperty=")]
+    public void An_older_build_package_is_OAHU263(bool refused, params string[] older)
     {
         _app.Build("-t:Restore").Succeeded();
 
-        string[] arguments = ["-t:_OahuCheckBuildPackage", "-p:TargetPlatformIdentifier=ios", "-p:SwiftPackage=true", "-clp:NoSummary"];
-        var run = _app.MSBuild(marks ? arguments : [.. arguments, "-p:_OahuBuildMarksSwiftFrameworks="]);
+        var run = _app.MSBuild(
+            ["-t:_OahuCheckBuildPackage", "-p:TargetPlatformIdentifier=ios", "-p:SwiftPackage=true", "-clp:NoSummary", .. older]);
 
-        if (marks)
+        if (!refused)
         {
             run.Succeeded();
             return;
@@ -339,7 +340,74 @@ public sealed class SwiftAppExtensionFrameworkTests : IDisposable
 
         Assert.NotEqual(0, run.ExitCode);
         Assert.Contains(
-            "error OAHU263: App references an AdamE.Oahu.Build older than its AdamE.Oahu.iOS, which removes the app's copies of the Swift frameworks that the newer AdamE.Oahu.Build marks. Reference AdamE.Oahu.iOS and AdamE.Oahu.Build at one version.",
+            "error OAHU263: App names a Swift package and references an AdamE.Oahu.Build older than its AdamE.Oahu.iOS. The two build it together. Reference AdamE.Oahu.iOS and AdamE.Oahu.Build at one version.",
             run.Output, StringComparison.Ordinal);
     }
+
+    // AdamE.Oahu.Build 0.1.0-preview.1 reads the Swift package from an item and knows no property, and AdamE.Oahu.iOS
+    // does not depend on it, so a project may reference that version with these targets. This project stands in for
+    // one: it has the two properties of that version's build files that these targets read, these targets alone, and a
+    // PrepareForBuild for them to run before, with that version's OahuBuildSwiftPackage, which runs for the item. It is
+    // an app extension, unless a test says otherwise, and its reference to AdamE.Oahu.iOS is private.
+    private BuildRun BuildWithThePublishedBuildPackage(string declaration, params string[] properties) =>
+        RunWithThePublishedBuildPackage("PrepareForBuild", declaration, properties);
+
+    private BuildRun RunWithThePublishedBuildPackage(string target, string declaration, params string[] properties)
+    {
+        Directory.CreateDirectory(Path.Combine(_app.Root, "Share"));
+        File.WriteAllText(Path.Combine(_app.Root, "Share", "Share.csproj"), $"""
+            <Project>
+              <PropertyGroup>
+                <TargetPlatformIdentifier>ios</TargetPlatformIdentifier>
+                <IsAppExtension>true</IsAppExtension>
+                <OahuNativeToolPath>tool</OahuNativeToolPath>
+                <_OahuBuildMarksSwiftFrameworks>true</_OahuBuildMarksSwiftFrameworks>
+              </PropertyGroup>
+              {declaration}
+              <ItemGroup>
+                <PackageReference Include="AdamE.Oahu.iOS" PrivateAssets="all" />
+              </ItemGroup>
+              <Import Project="{AppBuild.Escaped(AppBuild.Beside("IosTargets", "AdamE.Oahu.iOS.targets"))}" />
+              <Target Name="PrepareForBuild" />
+              <Target Name="OahuBuildSwiftPackage" Condition="'@(OahuSwiftPackage)' != ''" />
+            </Project>
+            """);
+        return _app.Run(["msbuild", "Share/Share.csproj", $"-t:{target}", "-clp:NoSummary", .. properties]);
+    }
+
+    private const string ByItem = """<ItemGroup><OahuSwiftPackage Include="ShareScreens" /></ItemGroup>""";
+
+    private const string ByProperty = "<PropertyGroup><OahuSwiftPackage>ShareScreens</OahuSwiftPackage></PropertyGroup>";
+
+    // That build package builds the package the item names, and nothing for the property, with no message of its own.
+    // Each is OAHU263, in an extension and in an app, in a build and where OahuBuildSwiftPackage is run alone, and it is
+    // the one error.
+    [Theory]
+    [InlineData("PrepareForBuild", ByItem, "true")]
+    [InlineData("PrepareForBuild", ByItem, "false")]
+    [InlineData("PrepareForBuild", ByProperty, "true")]
+    [InlineData("PrepareForBuild", ByProperty, "false")]
+    [InlineData("OahuBuildSwiftPackage", ByItem, "false")]
+    [InlineData("OahuBuildSwiftPackage", ByProperty, "false")]
+    public void The_published_build_package_is_OAHU263(string target, string declaration, string extension)
+    {
+        var run = RunWithThePublishedBuildPackage(target, declaration, $"-p:IsAppExtension={extension}");
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Single(Regex.Matches(run.Output, "error OAHU[0-9]+: "));
+        Assert.Contains(
+            "error OAHU263: Share names a Swift package and references an AdamE.Oahu.Build older than its AdamE.Oahu.iOS.",
+            run.Output, StringComparison.Ordinal);
+    }
+
+    // No Swift package is named, or its build is not wanted, is not iOS's, or is a design-time build; or the project has
+    // no build package at all: no error, whatever the build package says of itself.
+    [Theory]
+    [InlineData("")]
+    [InlineData(ByItem, "-p:OahuSwift=false")]
+    [InlineData(ByItem, "-p:TargetPlatformIdentifier=android")]
+    [InlineData(ByItem, "-p:DesignTimeBuild=true")]
+    [InlineData(ByItem, "-p:OahuNativeToolPath=")]
+    public void The_published_build_package_is_no_error_where_no_Swift_package_is_to_be_built(string declaration, params string[] properties) =>
+        BuildWithThePublishedBuildPackage(declaration, properties).Succeeded();
 }

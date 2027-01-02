@@ -2,9 +2,11 @@
 set -Eeuo pipefail
 
 # Builds the Swift package app for the simulator, as an app that references AdamE.Oahu.Build is built, and checks the
-# Swift build's steps, each on the build before it:
+# Swift build's steps, each on the build before it. First, with nothing built, no item that the SDKs' globs give the app
+# is a file of the package's folder, but for the None items. Then:
 # 1. cold: the app embeds its Swift package's framework and the runtime's two, and links all three, and the package's
-#    resource bundle is in its framework, with the compiled asset catalog, the localized string and the plain file;
+#    resource bundle is in its framework, with the compiled asset catalog, the localized string and the plain file; the
+#    package's image is in that catalog alone, and the app's own catalog holds the app's image alone;
 # 2. incremental: only the app's C# changed, so the Swift archive is skipped and the framework is not rewritten, and
 #    the app, linked again, still embeds and links the three;
 #    then a linked Swift file changes outside the package: both copies of the binary change, once;
@@ -127,18 +129,32 @@ architectures() {
     done
 }
 
+# The names of what the compiled asset catalog $1 holds, in one line.
+images() {
+    xcrun --sdk iphonesimulator assetutil --info "$1" | sed -n 's/^ *"Name" : "\(.*\)",*$/\1/p' | sort -u | paste -sd ' ' -
+}
+
 # Checks that the app at $1 holds the package's resource bundle in its framework, where Bundle.module finds it, and not
 # in its own folder: the compiled asset catalog, the localized string, the plain file with the text $2, and the
-# bundle's Info.plist as XML.
+# bundle's Info.plist as XML. The package's catalog holds its image alone.
 resources() {
     local folder=$1/Frameworks/Screens.framework/Screens_Screens.bundle greeting
     [[ -f $folder/Assets.car ]] || fail "$1's package bundle holds no compiled asset catalog."
+    [[ $(images "$folder/Assets.car") == Dot ]] || fail "$1's package bundle's catalog holds $(images "$folder/Assets.car"), not Dot alone."
     greeting=$(plutil -extract greeting raw -o - "$folder/en.lproj/Localizable.strings") ||
         fail "$1's package bundle holds no localized greeting."
     [[ $greeting == 'Hello from the package' ]] || fail "$1's package bundle's greeting is $greeting."
     [[ -f $folder/note.txt && $(< "$folder/note.txt") == "$2" ]] || fail "$1's package bundle does not hold note.txt with $2."
     [[ $(head -c 5 "$folder/Info.plist") == '<?xml' ]] || fail "$1's package bundle's Info.plist is not XML."
     [[ ! -e $1/Screens_Screens.bundle ]] || fail "$1 holds the package bundle in its own folder."
+}
+
+# Checks that the app at $1 has a compiled asset catalog of its own, which holds the app's image and none of the
+# package's. The SDK keeps a compiled catalog it is no longer asked for, so this is of an app built from empty bin and obj
+# folders. In a build for both architectures the SDK compiles the app's catalog into the merged app alone.
+own_catalog() {
+    [[ -f $1/Assets.car ]] || fail "$1 holds no compiled asset catalog of its own."
+    [[ $(images "$1/Assets.car") == AppMark ]] || fail "$1's own catalog holds $(images "$1/Assets.car"), not AppMark alone."
 }
 
 # The provider classes the framework's binary declares to the Objective-C runtime.
@@ -164,6 +180,16 @@ mkdir -p "$copy/SwiftPackageApp"
 sync_sources
 cp -R "$1/." "$runtime"
 
+step "The app's items, with nothing built" items
+(cd "$copy" && dotnet msbuild "$app" -nologo "-p:OahuRepository=$repository/" -p:Configuration=Release \
+    -p:RuntimeIdentifier=iossimulator-arm64 \
+    -getItem:ImageAsset,InterfaceDefinition,AtlasTexture,CoreMLModel,Metal,SceneKitAsset,BundleResource,Content,Compile,EmbeddedResource) \
+    > "$log" 2>&1 || fail "The app's project could not be read."
+grep -qF '"Identity": "Assets.xcassets/AppMark.imageset/mark.png"' "$log" || fail "The app's own image is not one of its items."
+if grep -qF '"Identity": "Screens/' "$log"; then
+    fail "The app's items hold files of its Swift package's folder."
+fi
+
 step '1. A cold build' cold
 build || fail 'The cold build failed.'
 embedded
@@ -173,6 +199,7 @@ ls "$bundle/Frameworks"
 otool -L "$bundle/SwiftPackageApp" | grep -E 'Screens|Oahu'
 [[ $(providers) == 'OBJC_CLASS_$_OAHUCounterViewModelScreenProvider' ]] || fail "The framework's providers are $(providers)."
 resources "$bundle" "$note_text"
+own_catalog "$bundle"
 find "$bundle/Frameworks/Screens.framework/Screens_Screens.bundle" -type f | sed "s|^$bundle/||"
 
 step '2. An incremental build' incremental
@@ -324,6 +351,7 @@ lipo -archs "$products/SwiftPackageApp.app/Frameworks/Screens.framework/Screens"
 for each in iossimulator-arm64/SwiftPackageApp.app iossimulator-x64/SwiftPackageApp.app SwiftPackageApp.app; do
     resources "$products/$each" "$note_text"
 done
+own_catalog "$products/SwiftPackageApp.app"
 # Xcode compiles the package's string catalog to binary property lists. The SDK merges a file only when its bytes are
 # the same in both apps, so the merged app must hold both files, and still binary.
 catalog=$products/SwiftPackageApp.app/Frameworks/Screens.framework/Screens_Screens.bundle/en.lproj
@@ -425,4 +453,5 @@ fi
 [[ $(providers) == 'OBJC_CLASS_$_OAHUCounterViewModelScreenProvider' ]] || fail "The last build's providers are $(providers)."
 embedded
 resources "$bundle" "$note_text"
+own_catalog "$bundle"
 echo "check-build.sh: every step passed. The app is $bundle."

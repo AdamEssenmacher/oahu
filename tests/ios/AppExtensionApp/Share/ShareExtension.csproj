@@ -15,6 +15,7 @@
         <ApplicationId>com.adamessenmacher.oahu.appextensionapp.share</ApplicationId>
         <ApplicationVersion>1</ApplicationVersion>
         <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
+        <OahuSwiftPackage>ShareScreens</OahuSwiftPackage>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
         <RuntimeIdentifiers Condition="'$(UniversalSimulator)' == 'true'">iossimulator-arm64;iossimulator-x64</RuntimeIdentifiers>
@@ -25,7 +26,6 @@
         <PackageReference Include="AdamE.Oahu.iOS" PrivateAssets="$(ShareIosPrivateAssets)" />
         <PackageReference Include="AdamE.Oahu.Build" PrivateAssets="all" />
         <ProjectReference Include="../Contracts/AppExtensionApp.Contracts.csproj" />
-        <OahuSwiftPackage Include="ShareScreens" />
     </ItemGroup>
 
 </Project>
