@@ -34,12 +34,18 @@ final class ProjectNavigation {
     // Projects and Favorites can have separate placements of the same model.
     var inlineEditor: (visit: GalleryTab, model: TaskDetailViewModel)?
     var confirming = false
+    // True from a pop that left an unsaved title until its editor is back. Requests wait for that.
+    private(set) var returning = false
     @ObservationIgnored private var pending: (() -> Void)?
     @ObservationIgnored weak var sheet: EditorPresenter.Coordinator?
     @ObservationIgnored private var requestNumber = 0
 
     func request(_ action: @escaping () -> Void) {
         requestNumber &+= 1
+        if returning {
+            pending = action
+            return
+        }
         if let sheet, sheet.editing.wrappedValue {
             // Once dismissal starts UIKit owns this completion. A newer link or tab
             // selection can already have been accepted when the animation finishes.
@@ -71,8 +77,11 @@ final class ProjectNavigation {
     ) {
         let current = self[keyPath: stack]
         self[keyPath: stack] = proposed
-        guard proposed.count < current.count, let editor = inlineEditor, editor.visit == visit,
+        guard !returning, proposed.count < current.count, let editor = inlineEditor, editor.visit == visit,
               editor.model.hasChanges || editor.model.phase == .saving else { return }
+        // The pop is now the pending action. A newer request replaces it, and is the one the question is about.
+        pending = { [weak self] in self?[keyPath: stack] = proposed }
+        returning = true
         // Keeping the old path here instead left the bar with a second Back button and no title.
         Task { @MainActor [weak self] in
             // Before iOS 26 a path set while the stack still animates is sometimes dropped, and the stack then
@@ -80,11 +89,16 @@ final class ProjectNavigation {
             // and the question waits for the editor, so that no answer can set the path during either move.
             let settle = { if #unavailable(iOS 26) { try? await Task.sleep(for: .milliseconds(600)) } }
             await settle()
-            guard let self, inlineEditor?.model === editor.model, self[keyPath: stack] == proposed else { return }
-            self[keyPath: stack] = current
-            await settle()
-            guard inlineEditor?.model === editor.model, self[keyPath: stack] == current else { return }
-            request { [weak self] in self?[keyPath: stack] = proposed }
+            // The tab can be tapped again while the editor returns.
+            while let self, inlineEditor?.model === editor.model, self[keyPath: stack] != current {
+                self[keyPath: stack] = current
+                await settle()
+            }
+            guard let self else { return }
+            returning = false
+            guard let action = pending else { return }
+            pending = nil
+            request(action)
         }
     }
 
@@ -98,9 +112,11 @@ final class ProjectNavigation {
     }
 
     func finishInlineEdit() {
+        inlineEditor = nil
+        // A save can finish while the editor returns. The pending action then runs once the stack is still.
+        guard !returning else { return }
         let action = pending
         pending = nil
-        inlineEditor = nil
         action?()
     }
 

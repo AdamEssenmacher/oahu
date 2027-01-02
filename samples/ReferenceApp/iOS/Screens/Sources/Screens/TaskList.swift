@@ -208,6 +208,7 @@ private struct TaskActions: View {
 
 struct FavoritesGrid: View {
     let model: GalleryViewModel
+    @Environment(ProjectNavigation.self) private var navigation
 
     var body: some View {
         ScrollView {
@@ -242,6 +243,8 @@ struct FavoritesGrid: View {
             }
         }
         .safeAreaInset(edge: .bottom) { UndoDeletion(model: model) }
+        // The grid is on screen for a moment before an unsaved rename returns. Opening a task then would hide it.
+        .allowsHitTesting(!navigation.returning)
         .navigationDestination(for: OahuKey.self) { TaskDestination(model: model, key: $0) }
         .navigationTitle("Favorites")
     }
