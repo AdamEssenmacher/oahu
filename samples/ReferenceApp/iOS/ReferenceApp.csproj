@@ -6,6 +6,7 @@
         <ApplicationId>com.adamessenmacher.oahu.referenceapp</ApplicationId>
         <ApplicationVersion>1</ApplicationVersion>
         <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
+        <OahuSwiftPackage>Screens</OahuSwiftPackage>
         <PublishAot Condition="'$(RuntimeIdentifier)' == 'ios-arm64' and '$(Configuration)' == 'Release'">true</PublishAot>
         <TrimMode Condition="'$(Configuration)' == 'Release' and '$(PublishAot)' != 'true'">full</TrimMode>
     </PropertyGroup>
@@ -20,6 +21,5 @@
         <!-- Without ExcludeAssets, the app would generate Swift for the extension's contracts too. A copy of the app alone has no extension. -->
         <ProjectReference Include="../ShareExtension/ShareExtension.csproj" IsAppExtension="true" ExcludeAssets="compile;runtime"
                           Condition="Exists('../ShareExtension/ShareExtension.csproj')" />
-        <OahuSwiftPackage Include="Screens" />
     </ItemGroup>
 </Project>

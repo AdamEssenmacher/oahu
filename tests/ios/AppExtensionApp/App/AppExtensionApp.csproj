@@ -18,6 +18,7 @@
         <ApplicationId>com.adamessenmacher.oahu.appextensionapp</ApplicationId>
         <ApplicationVersion>1</ApplicationVersion>
         <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
+        <OahuSwiftPackage Condition="'$(AppSwiftPackage)' == 'true'">ShareScreens</OahuSwiftPackage>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
         <ShareExcludeAssets Condition="'$(ShareExcludeAssets)' == ''">compile;runtime</ShareExcludeAssets>
@@ -33,7 +34,6 @@
         <PackageReference Include="AdamE.Oahu.iOS" />
         <PackageReference Include="AdamE.Oahu.Build" PrivateAssets="all" />
         <ProjectReference Include="../Contracts/AppExtensionApp.Contracts.csproj" />
-        <OahuSwiftPackage Include="ShareScreens" />
     </ItemGroup>
 
 </Project>
