@@ -28,10 +28,11 @@
         With one that marks no framework, the package's framework would be copied over the app's last copy. One that
         reads the item would build no Swift package for the property, and say nothing; and for the item, the next
         target's check, OAHU265, which reads the property, would not run. So this check is made for a package named in
-        either way. OahuNativeToolPath is set by the build package's props, of every version that builds Swift.
+        either way. It also runs before the build package's OahuBuildSwiftPackage, which reaches no PrepareForBuild when
+        it is run alone. OahuNativeToolPath is set by the build package's props, of every version that builds Swift.
     -->
     <Target Name="_OahuCheckBuildPackage"
-            BeforeTargets="PrepareForBuild"
+            BeforeTargets="PrepareForBuild;OahuBuildSwiftPackage"
             Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and ('$(OahuSwiftPackage)' != '' or '@(OahuSwiftPackage)' != '') and '$(OahuNativeToolPath)' != '' and '$(DesignTimeBuild)' != 'true'">
         <Error Code="OAHU263" Condition="'$(_OahuBuildMarksSwiftFrameworks)' != 'true' or '$(_OahuBuildReadsSwiftPackageProperty)' != 'true'"
                Text="$(MSBuildProjectName) names a Swift package and references an AdamE.Oahu.Build older than its AdamE.Oahu.iOS. The two build it together. Reference AdamE.Oahu.iOS and AdamE.Oahu.Build at one version." />

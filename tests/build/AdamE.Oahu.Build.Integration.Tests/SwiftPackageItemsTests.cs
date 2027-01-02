@@ -353,6 +353,18 @@ public sealed class SwiftPackageItemsTests
             Error(app.Build(), "OAHU216"));
     }
 
+    // OahuBuildSwiftPackage run alone, as to refresh an app's previews, reaches no PrepareForBuild, and for an item it
+    // would build nothing. The item is the error there too.
+    [Fact]
+    public void The_item_form_is_an_error_where_the_Swift_target_is_run_alone()
+    {
+        using var app = App(items: """<OahuSwiftPackage Include="Screens" />""");
+
+        var run = app.MSBuild("-t:OahuBuildSwiftPackage", "-p:TargetPlatformIdentifier=ios", "-p:Undeclared=true");
+
+        Assert.StartsWith("App declares its Swift package as an item, Screens. ", Error(run, "OAHU216"), StringComparison.Ordinal);
+    }
+
     // Directory.Build.targets is read after the package's targets, in both places they can be imported from.
     [Theory]
     [InlineData(true)]

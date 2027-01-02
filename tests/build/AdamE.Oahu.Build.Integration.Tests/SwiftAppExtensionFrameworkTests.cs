@@ -347,9 +347,12 @@ public sealed class SwiftAppExtensionFrameworkTests : IDisposable
     // AdamE.Oahu.Build 0.1.0-preview.1 reads the Swift package from an item and knows no property, and AdamE.Oahu.iOS
     // does not depend on it, so a project may reference that version with these targets. This project stands in for
     // one: it has the two properties of that version's build files that these targets read, these targets alone, and a
-    // PrepareForBuild for them to run before. It is an app extension, unless a test says otherwise, and its reference
-    // to AdamE.Oahu.iOS is private.
-    private BuildRun BuildWithThePublishedBuildPackage(string declaration, params string[] properties)
+    // PrepareForBuild for them to run before, with that version's OahuBuildSwiftPackage, which runs for the item. It is
+    // an app extension, unless a test says otherwise, and its reference to AdamE.Oahu.iOS is private.
+    private BuildRun BuildWithThePublishedBuildPackage(string declaration, params string[] properties) =>
+        RunWithThePublishedBuildPackage("PrepareForBuild", declaration, properties);
+
+    private BuildRun RunWithThePublishedBuildPackage(string target, string declaration, params string[] properties)
     {
         Directory.CreateDirectory(Path.Combine(_app.Root, "Share"));
         File.WriteAllText(Path.Combine(_app.Root, "Share", "Share.csproj"), $"""
@@ -366,9 +369,10 @@ public sealed class SwiftAppExtensionFrameworkTests : IDisposable
               </ItemGroup>
               <Import Project="{AppBuild.Escaped(AppBuild.Beside("IosTargets", "AdamE.Oahu.iOS.targets"))}" />
               <Target Name="PrepareForBuild" />
+              <Target Name="OahuBuildSwiftPackage" Condition="'@(OahuSwiftPackage)' != ''" />
             </Project>
             """);
-        return _app.Run(["msbuild", "Share/Share.csproj", "-t:PrepareForBuild", "-clp:NoSummary", .. properties]);
+        return _app.Run(["msbuild", "Share/Share.csproj", $"-t:{target}", "-clp:NoSummary", .. properties]);
     }
 
     private const string ByItem = """<ItemGroup><OahuSwiftPackage Include="ShareScreens" /></ItemGroup>""";
@@ -376,15 +380,18 @@ public sealed class SwiftAppExtensionFrameworkTests : IDisposable
     private const string ByProperty = "<PropertyGroup><OahuSwiftPackage>ShareScreens</OahuSwiftPackage></PropertyGroup>";
 
     // That build package builds the package the item names, and nothing for the property, with no message of its own.
-    // Each is OAHU263, in an extension and in an app, and it is the one error.
+    // Each is OAHU263, in an extension and in an app, in a build and where OahuBuildSwiftPackage is run alone, and it is
+    // the one error.
     [Theory]
-    [InlineData(ByItem, "true")]
-    [InlineData(ByItem, "false")]
-    [InlineData(ByProperty, "true")]
-    [InlineData(ByProperty, "false")]
-    public void The_published_build_package_is_OAHU263(string declaration, string extension)
+    [InlineData("PrepareForBuild", ByItem, "true")]
+    [InlineData("PrepareForBuild", ByItem, "false")]
+    [InlineData("PrepareForBuild", ByProperty, "true")]
+    [InlineData("PrepareForBuild", ByProperty, "false")]
+    [InlineData("OahuBuildSwiftPackage", ByItem, "false")]
+    [InlineData("OahuBuildSwiftPackage", ByProperty, "false")]
+    public void The_published_build_package_is_OAHU263(string target, string declaration, string extension)
     {
-        var run = BuildWithThePublishedBuildPackage(declaration, $"-p:IsAppExtension={extension}");
+        var run = RunWithThePublishedBuildPackage(target, declaration, $"-p:IsAppExtension={extension}");
 
         Assert.NotEqual(0, run.ExitCode);
         Assert.Single(Regex.Matches(run.Output, "error OAHU[0-9]+: "));

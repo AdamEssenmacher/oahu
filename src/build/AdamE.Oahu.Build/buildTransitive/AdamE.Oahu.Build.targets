@@ -173,9 +173,10 @@
 
     <!--
         The declaration and the exclusion above, checked in each build that imports this file: a property that is wrong or
-        set too late does nothing, and would leave the package's files among the app's own with no message.
+        set too late does nothing, and would leave the package's files among the app's own with no message. It also runs
+        before OahuBuildSwiftPackage, which reaches no PrepareForBuild when it is run alone and builds nothing for an item.
     -->
-    <Target Name="_OahuCheckSwiftPackageDeclaration" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Target Name="_OahuCheckSwiftPackageDeclaration" BeforeTargets="PrepareForBuild;OahuBuildSwiftPackage" Condition="'$(DesignTimeBuild)' != 'true'">
         <PropertyGroup Condition="'@(OahuSwiftPackage)' != ''">
             <_OahuSwiftItemsCleanOnce>As a property, the folder is also kept out of the app's own files. Then run dotnet clean once, or delete the project's bin and obj folders: an earlier build compiled the package's asset catalog into the app's own, and the SDK keeps that copy until its output folders are emptied.</_OahuSwiftItemsCleanOnce>
         </PropertyGroup>
