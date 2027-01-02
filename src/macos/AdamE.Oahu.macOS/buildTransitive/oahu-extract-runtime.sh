@@ -22,8 +22,10 @@
 # A folder of other archives, as of another version of the package, stays, whatever its age, until Clean removes it: a
 # build of another configuration with another version of the package may be using one, and nothing here could tell.
 #
-# A run that was killed leaves its .extracting folder, which no build reads. Each run that extracts ends by removing those
-# whose own date is more than an hour ago. The others stay, as one can be that of a run that is extracting now.
+# A run that was killed leaves its .extracting folder, which no build reads. That stays too, whatever its age, until Clean
+# removes it: nothing here could tell it from the folder of a run that is extracting now and stood still for that long, as
+# on a Mac that slept. A run that lost its folder after its first archive would extract the second into a new one, and
+# give KEY that XCFramework alone with the file complete.
 set -uo pipefail
 if (( $# != 3 )); then
     echo 'Usage: oahu-extract-runtime.sh ARCHIVES EXTRACTED KEY' >&2
@@ -64,5 +66,3 @@ touch "$work/$key/complete" || fail "Could not write $work/$key/complete."
 if ! message=$(mv "$work/$key" "$extracted/" 2>&1) && [[ ! -e $extracted/$key/complete ]]; then
     fail "Could not move the extracted frameworks to $extracted/$key: $message"
 fi
-
-find "$extracted" -mindepth 1 -maxdepth 1 -name '.extracting.*' ! -name "${work##*/}" -mmin +60 -exec rm -rf {} + || true

@@ -277,9 +277,10 @@ public sealed class SwiftMacRuntimeArchiveTests : IDisposable
     }
 
     // What a build that was killed left, and a folder with the right name that is not whole, as a cleaning tool can leave
-    // one: the build extracts again. A temporary folder that may be another build's own stays until it is an hour old.
+    // one: the build extracts again. The temporary folder stays, however old it is, as nothing tells it from the folder
+    // of a build that is extracting now.
     [Fact]
-    public void A_folder_that_is_not_complete_is_extracted_again_and_old_temporary_folders_go()
+    public void A_folder_that_is_not_complete_is_extracted_again_and_a_temporary_folder_stays()
     {
         ArchivesAreExtracted();
         Pack("one");
@@ -289,14 +290,59 @@ public sealed class SwiftMacRuntimeArchiveTests : IDisposable
         File.Delete(Path.Combine(folder, "complete"));
         Directory.Delete(Path.Combine(folder, "OahuSwiftUI.xcframework", "slice"), recursive: true);
         File.WriteAllText(Path.Combine(folder, "left over"), "");
-        foreach (var name in new[] { ".extracting.killed", ".extracting.running" })
-            Directory.CreateDirectory(Path.Combine(Extracted, name, key));
-        Directory.SetLastWriteTimeUtc(Path.Combine(Extracted, ".extracting.killed"), DateTime.UtcNow.AddMinutes(-90));
+        var killed = Path.Combine(Extracted, ".extracting.killed");
+        Directory.CreateDirectory(Path.Combine(killed, key));
+        Directory.SetLastWriteTimeUtc(killed, DateTime.UtcNow.AddYears(-1));
 
         Settings().Succeeded();
 
         AssertWhole(folder, "one");
-        Assert.Equal([".extracting.running", key], Folders);
+        Assert.Equal([".extracting.killed", key], Folders);
+        Assert.True(Directory.Exists(Path.Combine(killed, key)));
+    }
+
+    // A build that stands still in the middle of its extraction for more than an hour, as on a Mac that sleeps: a stand-in
+    // for ditto holds it after its first archive, its temporary folder gets a date of two hours ago, and a build with other
+    // archives extracts meanwhile, to its end. The first build's folder is then still its own, and it ends with both
+    // frameworks: without the folder, ditto would make it again for the second archive alone.
+    [Fact]
+    public async Task An_extraction_leaves_the_temporary_folder_of_a_build_that_stands_still_for_hours()
+    {
+        ArchivesAreExtracted();
+        var otherArchives = Path.Combine(_app.Root, "other package");
+        Pack("other");
+        Directory.Move(Archives, otherArchives);
+        Pack("one");
+        ShellPathTests.Tool(StandIns, "ditto", """
+            here=$(dirname "$0")
+            if [[ $* == *OahuSwiftUI* ]] && mkdir "$here/held" 2> /dev/null; then
+                for (( i = 0; i < 3000; i++ )); do
+                    [[ -e $here/released ]] && break
+                    sleep 0.1
+                done
+            fi
+            exec /usr/bin/ditto "$@"
+            """);
+
+        var held = Task.Run(() => Settings(), TestContext.Current.CancellationToken);
+        for (var i = 0; !Directory.Exists(Path.Combine(StandIns, "held")); i++)
+        {
+            Assert.False(held.IsCompleted || i == 3000, "The first build extracted nothing, or took five minutes to.");
+            await Task.Delay(100, TestContext.Current.CancellationToken);
+        }
+
+        var temporary = Assert.Single(Folders);
+        Assert.StartsWith(".extracting.", temporary, StringComparison.Ordinal);
+        Directory.SetLastWriteTimeUtc(Path.Combine(Extracted, temporary), DateTime.UtcNow.AddHours(-2));
+        Settings(ArchivesIn(otherArchives)).Succeeded();
+        var other = Assert.Single(Folders, folder => folder != temporary);
+        AssertWhole(Path.Combine(Extracted, other), "other");
+        File.WriteAllText(Path.Combine(StandIns, "released"), "");
+        (await held).Succeeded();
+
+        var key = Assert.Single(Folders, folder => folder != other);
+        Assert.Matches("^[0-9a-f]{64}$", key);
+        AssertWhole(Path.Combine(Extracted, key), "one");
     }
 
     // Clean removes every extracted folder, also those of other archives and what a killed build left, and the next build
