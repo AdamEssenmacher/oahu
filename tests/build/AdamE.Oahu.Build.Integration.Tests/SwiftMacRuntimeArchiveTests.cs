@@ -472,6 +472,37 @@ public sealed class SwiftMacRuntimeArchiveTests : IDisposable
         AssertWhole(folder, "one");
     }
 
+    // A link under the key's name, to a folder elsewhere: the script empties the folder of that name only from inside it,
+    // and would be inside the link's folder. It leaves that folder as it is, and the build stops until the link is gone.
+    [Fact]
+    public void A_link_where_the_folder_would_be_is_an_error_and_what_it_leads_to_stays()
+    {
+        ArchivesAreExtracted();
+        Pack("one");
+        Settings().Succeeded();
+        var key = Assert.Single(Folders);
+        var folder = Path.Combine(Extracted, key);
+        Directory.Delete(folder, recursive: true);
+        var elsewhere = Path.Combine(_app.Root, "elsewhere");
+        Directory.CreateDirectory(elsewhere);
+        File.WriteAllText(Path.Combine(elsewhere, "mine"), "kept");
+        Directory.CreateSymbolicLink(folder, elsewhere);
+
+        var run = Settings();
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Single(Regex.Matches(run.Output, "error [A-Z]+[0-9]+: "));
+        Assert.Contains("error OAHU268: ", run.Output, StringComparison.Ordinal);
+        Assert.Contains($"Could not move the extracted frameworks to {folder}: ", run.Output, StringComparison.Ordinal);
+        Assert.Equal(elsewhere, new DirectoryInfo(folder).LinkTarget);
+        Assert.Equal(["mine"], Directory.EnumerateFileSystemEntries(elsewhere).Select(Path.GetFileName));
+        Assert.Equal([key], Folders);
+
+        Directory.Delete(folder);
+        Settings().Succeeded();
+        AssertWhole(folder, "one");
+    }
+
     // An archive that is cut short, one of something else, and one that is missing: an error that names the archive, and no
     // folder that a later build could take for the runtime.
     [Theory]

@@ -15,7 +15,9 @@
 # A folder KEY that is not complete, which this script never leaves and a Clean that could not delete it does, stays
 # where it is: the script moves what it holds out of it, and the rename then replaces the empty folder, in the same one
 # step. So no run takes the folder from under the name KEY, and none moves or empties a complete one, also when two runs
-# find the folder at the same time. A folder that cannot be emptied is an error, which names it.
+# find the folder at the same time. A folder that cannot be emptied is an error, which names it. So is a file under the
+# name KEY, and a link there to anything but a complete folder: the script leaves both as they are, and what the link
+# leads to.
 #
 # A folder of other archives, as of another version of the package, stays, whatever its age, until Clean removes it: a
 # build of another configuration with another version of the package may be using one, and nothing here could tell.
@@ -49,8 +51,10 @@ touch "$work/$key/complete" || fail "Could not write $work/$key/complete."
 
 # The subshell works inside the folder that has the name KEY now, so it tests and empties that folder and no other. By a
 # path through EXTRACTED it would take the files of a complete folder, which another run can put there after the test.
+# It empties the folder only where that is EXTRACTED's own entry KEY: under a link of that name it would be inside the
+# folder the link leads to, whose files are not the runtime's. The rename below then fails, and names KEY.
 (
-    cd "$extracted/$key" 2> /dev/null && [[ ! -e complete ]] &&
+    cd "$extracted/$key" 2> /dev/null && [[ $(pwd -P) == "$(cd "$extracted" && pwd -P)/$key" && ! -e complete ]] &&
         find . -mindepth 1 -maxdepth 1 -exec mv {} "$work/incomplete/" \;
 )
 
