@@ -341,4 +341,71 @@ public sealed class SwiftAppExtensionFrameworkTests : IDisposable
             "error OAHU263: App references an AdamE.Oahu.Build older than its AdamE.Oahu.iOS, which removes the app's copies of the Swift frameworks that the newer AdamE.Oahu.Build marks. Reference AdamE.Oahu.iOS and AdamE.Oahu.Build at one version.",
             run.Output, StringComparison.Ordinal);
     }
+
+    // AdamE.Oahu.Build 0.1.0-preview.1 reads the Swift package from an item and knows no property, and AdamE.Oahu.iOS
+    // does not depend on it, so a project may reference that version with these targets. This project stands in for
+    // one: it has the item, the two properties that version's build files set, these targets alone, and a
+    // PrepareForBuild for them to run before. It is an app extension whose reference to AdamE.Oahu.iOS is private.
+    private BuildRun BuildWithTheItem(params string[] properties)
+    {
+        Directory.CreateDirectory(Path.Combine(_app.Root, "Share"));
+        File.WriteAllText(Path.Combine(_app.Root, "Share", "Share.csproj"), $"""
+            <Project>
+              <PropertyGroup>
+                <TargetPlatformIdentifier>ios</TargetPlatformIdentifier>
+                <IsAppExtension>true</IsAppExtension>
+                <OahuNativeToolPath>tool</OahuNativeToolPath>
+                <_OahuBuildMarksSwiftFrameworks>true</_OahuBuildMarksSwiftFrameworks>
+              </PropertyGroup>
+              <ItemGroup>
+                <OahuSwiftPackage Include="ShareScreens" Condition="'$(Undeclared)' != 'true'" />
+                <PackageReference Include="AdamE.Oahu.iOS" PrivateAssets="$(IosPrivateAssets)" />
+              </ItemGroup>
+              <Import Project="{AppBuild.Escaped(AppBuild.Beside("IosTargets", "AdamE.Oahu.iOS.targets"))}" />
+              <Target Name="PrepareForBuild" />
+            </Project>
+            """);
+        return _app.Run(["msbuild", "Share/Share.csproj", "-t:PrepareForBuild", "-clp:NoSummary", "-p:IosPrivateAssets=all", .. properties]);
+    }
+
+    // That build package builds the Swift package the item names, so the extension has frameworks for the app to clean,
+    // and its private reference is OAHU265, as it is where the property names the package.
+    [Fact]
+    public void An_extension_whose_package_is_an_item_as_the_published_build_package_reads_it_is_OAHU265()
+    {
+        var run = BuildWithTheItem();
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Single(Regex.Matches(run.Output, "error OAHU[0-9]+: "));
+        Assert.Contains(
+            "error OAHU265: The app extension Share references AdamE.Oahu.iOS with PrivateAssets=\"all\", which keeps the package's build targets from the app that embeds it",
+            run.Output, StringComparison.Ordinal);
+    }
+
+    // A build package that reads the item and marks no framework, as one older than 0.1.0-preview.1 would be, in an app:
+    // OAHU263.
+    [Fact]
+    public void A_build_package_that_reads_the_item_and_marks_no_framework_is_OAHU263()
+    {
+        var run = BuildWithTheItem("-p:_OahuBuildMarksSwiftFrameworks=", "-p:IsAppExtension=false");
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Single(Regex.Matches(run.Output, "error OAHU[0-9]+: "));
+        Assert.Contains(
+            "error OAHU263: Share references an AdamE.Oahu.Build older than its AdamE.Oahu.iOS",
+            run.Output, StringComparison.Ordinal);
+    }
+
+    // Each is that project but for one property, and is no error: the item counts as the property does, and for no more.
+    // The first four also have a build package that marks nothing, so neither check may run for them. The last two are
+    // an app, and an extension whose reference is not private.
+    [Theory]
+    [InlineData("-p:Undeclared=true", "-p:_OahuBuildMarksSwiftFrameworks=")]
+    [InlineData("-p:OahuSwift=false", "-p:_OahuBuildMarksSwiftFrameworks=")]
+    [InlineData("-p:TargetPlatformIdentifier=android", "-p:_OahuBuildMarksSwiftFrameworks=")]
+    [InlineData("-p:DesignTimeBuild=true", "-p:_OahuBuildMarksSwiftFrameworks=")]
+    [InlineData("-p:IsAppExtension=false")]
+    [InlineData("-p:IosPrivateAssets=")]
+    public void A_package_that_is_an_item_is_checked_only_where_the_property_is(params string[] properties) =>
+        BuildWithTheItem(properties).Succeeded();
 }

@@ -15,6 +15,12 @@
         AdamE.Oahu.Build and this package go together: the build marks the frameworks, and these targets remove them.
         Each says it does with a property, and a build that has one without the other, as with one package of an older
         version, is OAHU263, so the removal runs once and not never.
+
+        A project names its Swift package with the OahuSwiftPackage property, which the AdamE.Oahu.Build of these
+        targets' version reads, or with an OahuSwiftPackage item, which the one of 0.1.0-preview.1 reads. This package
+        does not depend on that one, so a project may have either version of it beside these targets, and the two
+        checks before the build are made for a package named in either way. To an AdamE.Oahu.Build that reads the
+        property, the item is OAHU216.
     -->
     <PropertyGroup>
         <_OahuIosRemovesSwiftFrameworks>true</_OahuIosRemovesSwiftFrameworks>
@@ -27,7 +33,7 @@
     -->
     <Target Name="_OahuCheckBuildPackage"
             BeforeTargets="PrepareForBuild"
-            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and '$(OahuSwiftPackage)' != '' and '$(OahuNativeToolPath)' != '' and '$(DesignTimeBuild)' != 'true'">
+            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(OahuSwift)' != 'false' and ('$(OahuSwiftPackage)' != '' or '@(OahuSwiftPackage)' != '') and '$(OahuNativeToolPath)' != '' and '$(DesignTimeBuild)' != 'true'">
         <Error Code="OAHU263" Condition="'$(_OahuBuildMarksSwiftFrameworks)' != 'true'"
                Text="$(MSBuildProjectName) references an AdamE.Oahu.Build older than its AdamE.Oahu.iOS, which removes the app's copies of the Swift frameworks that the newer AdamE.Oahu.Build marks. Reference AdamE.Oahu.iOS and AdamE.Oahu.Build at one version." />
     </Target>
@@ -42,7 +48,7 @@
     -->
     <Target Name="_OahuCheckExtensionReference"
             BeforeTargets="PrepareForBuild"
-            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(IsAppExtension)' == 'true' and '$(OahuSwift)' != 'false' and '$(OahuSwiftPackage)' != '' and '$(DesignTimeBuild)' != 'true'">
+            Condition="'$(TargetPlatformIdentifier)' == 'ios' and '$(IsAppExtension)' == 'true' and '$(OahuSwift)' != 'false' and ('$(OahuSwiftPackage)' != '' or '@(OahuSwiftPackage)' != '') and '$(DesignTimeBuild)' != 'true'">
         <ItemGroup>
             <_OahuPrivateIosReference Include="@(PackageReference)"
                                       Condition="'%(PackageReference.Identity)' == 'AdamE.Oahu.iOS' and $([System.Text.RegularExpressions.Regex]::IsMatch('%(PackageReference.PrivateAssets)', '(?i)(^|;)\s*(all|buildtransitive)\s*(;|$)'))" />
