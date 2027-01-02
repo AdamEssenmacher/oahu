@@ -181,6 +181,14 @@ OAHU_WRITE_TYPESCRIPT_VECTORS=1 dotnet test --project tests/build/AdamE.Oahu.Bui
 
 As for Swift, the test refuses to write when `CI` is set.
 
+The web host's C# half, `src/web/AdamE.Oahu.Web`, and its tests are in `Oahu.slnx`. One check needs Google Chrome, which it drives headless through `playwright-core`, and .NET 11, with no `wasm-tools` workload:
+
+```sh
+bash tests/web/host-conformance/run-conformance.sh
+```
+
+It publishes the [host conformance app](tests/web/host-conformance) and plays the recorded sessions through the real interop. Set `OAHU_CHROME` to use another Chromium executable.
+
 ## Pull requests
 
 A pull request must:

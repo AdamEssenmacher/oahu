@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <IsAotCompatible>true</IsAotCompatible>
+        <GenerateDocumentationFile>true</GenerateDocumentationFile>
+        <!-- The code generated for JSImport and JSExport needs it. -->
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    </PropertyGroup>
+
+    <PropertyGroup>
+        <!-- Packed and checked by CI. The release scripts do not list it: a preview of its own publishes it. -->
+        <IsPackable>true</IsPackable>
+        <PackageId>AdamE.Oahu.Web</PackageId>
+        <Description>Oahu for .NET (One App, Host-native UIs): the web host, which runs the Oahu loop in .NET on single-threaded WebAssembly in a browser and connects C# view models to screens written in JavaScript or TypeScript, with React or without.</Description>
+        <PackageTags>$(PackageTags);webassembly;javascript;typescript;react</PackageTags>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <!-- Refuses an app built with WebAssembly threads. -->
+        <None Include="buildTransitive/AdamE.Oahu.Web.targets" Pack="true" PackagePath="buildTransitive/AdamE.Oahu.Web.targets" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- The platform analyzer then refuses an API that a browser lacks. -->
+        <SupportedPlatform Include="browser" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- An app that references only this package gets the core's analyzer, generator and build props. -->
+        <ProjectReference Include="../../core/AdamE.Oahu/AdamE.Oahu.csproj" PrivateAssets="contentfiles" />
+        <Compile Include="../../hosts/OahuExceptionDescription.cs" Link="OahuExceptionDescription.cs" />
+        <InternalsVisibleTo Include="AdamE.Oahu.Web.Tests" />
+        <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
+    </ItemGroup>
+
+</Project>

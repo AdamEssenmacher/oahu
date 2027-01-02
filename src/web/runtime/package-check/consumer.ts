@@ -6,17 +6,20 @@ import {
   OahuConnection,
   OahuPreviewPort,
   OahuReader,
+  OahuWebHost,
   OahuWriter,
   subscribeEditable,
   subscribeEvents,
   subscribeKeyedList,
   subscribeState,
   type OahuCodec,
+  type OahuDotnetRuntime,
   type OahuEnumCodec,
   type OahuPort,
   type OahuReadable,
   type OahuScreen,
   type OahuScreenProvider,
+  type OahuScreens,
   type OahuSink,
 } from "@oahu/runtime";
 
@@ -95,6 +98,15 @@ export function show<TModel>(provider: OahuScreenProvider<TModel>, port: OahuPor
 export function deliver(sink: OahuSink, bytes: Uint8Array): void {
   sink.receive(0, bytes);
   sink.complete(1);
+}
+
+// A page's start, with the runtime that dotnet.create() resolves to.
+export async function start(runtime: OahuDotnetRuntime, screens: OahuScreens): Promise<number | null> {
+  const host = await OahuWebHost.start(runtime, screens);
+  const root: OahuReadable<number | null> = host.root;
+  // @ts-expect-error A host is made by OahuWebHost.start.
+  new OahuWebHost(runtime, screens);
+  return root.value;
 }
 
 export function internals(reader: OahuReader, writer: OahuWriter, connection: OahuConnection): void {

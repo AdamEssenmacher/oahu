@@ -16,6 +16,8 @@ export { OahuKeyedList, subscribeKeyedList } from "./keyedList.js";
 export type { OahuBatchListener } from "./keyedList.js";
 export type { OahuCodec, OahuEnumCodec } from "./codec.js";
 export type { OahuScreen, OahuScreenProvider } from "./screen.js";
+export { OahuWebHost } from "./host.js";
+export type { OahuDotnetRuntime, OahuScreens } from "./host.js";
 export { OahuPreviewPort } from "./previewPort.js";
 export type { OahuPreviewCall } from "./previewPort.js";
 export { calendarDay, dateFromInstant, daysFromCalendar, instantFromDate } from "./time.js";
