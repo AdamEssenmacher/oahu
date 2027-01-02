@@ -15,6 +15,9 @@
   <Folder Name="/src/qt/">
     <Project Path="src/qt/AdamE.Oahu.Qt/AdamE.Oahu.Qt.csproj" />
   </Folder>
+  <Folder Name="/src/terminal/">
+    <Project Path="src/terminal/AdamE.Oahu.TerminalGui/AdamE.Oahu.TerminalGui.csproj" />
+  </Folder>
   <Folder Name="/src/testing/">
     <Project Path="src/testing/AdamE.Oahu.Testing/AdamE.Oahu.Testing.csproj" />
   </Folder>
@@ -43,6 +46,11 @@
   </Folder>
   <Folder Name="/tests/ios/">
     <Project Path="tests/ios/AdamE.Oahu.iOS.Tests/AdamE.Oahu.iOS.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tests/terminal/">
+    <Project Path="tests/terminal/AdamE.Oahu.TerminalGui.Conformance/AdamE.Oahu.TerminalGui.Conformance.csproj" />
+    <Project Path="tests/terminal/AdamE.Oahu.TerminalGui.FaultProbe/AdamE.Oahu.TerminalGui.FaultProbe.csproj" />
+    <Project Path="tests/terminal/AdamE.Oahu.TerminalGui.Tests/AdamE.Oahu.TerminalGui.Tests.csproj" />
   </Folder>
   <Folder Name="/tests/testing/">
     <Project Path="tests/testing/AdamE.Oahu.Testing.Previews/AdamE.Oahu.Testing.Previews.csproj" />

@@ -1,14 +1,24 @@
-"""Shared package checks for CI and release candidates."""
+"""Shared package checks for CI and release candidates.
+
+    python3 tests/release/check_packages.py FEED [--release | --gtk]
+
+The feed is what the solution packs, which includes the Terminal.Gui host. With --release it is a release candidate's
+feed, which does not hold that host: the host is experimental and is not published with the others. With --gtk it is
+the feed tests/gtk/pack.sh writes, which holds the GTK host in place of the testing package and the Terminal.Gui host.
+"""
 import json
 import sys
 from pathlib import Path
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
-if len(sys.argv) not in (2, 3) or (len(sys.argv) == 3 and sys.argv[2] != "--gtk"):
-    raise SystemExit("Usage: check_packages.py FEED [--gtk]")
+if len(sys.argv) < 2 or sys.argv[2:] not in ([], ["--release"], ["--gtk"]):
+    raise SystemExit("Usage: check_packages.py FEED [--release | --gtk]")
 
+TERMINAL = "AdamE.Oahu.TerminalGui"
 missing_ids = {"AdamE.Oahu", "AdamE.Oahu.Build", "AdamE.Oahu.Gtk" if "--gtk" in sys.argv else "AdamE.Oahu.Testing"}
+if not sys.argv[2:]:
+    missing_ids.add(TERMINAL)
 errors = []
 for package in sorted(Path(sys.argv[1]).glob("*.nupkg")):
     with ZipFile(package) as archive:
@@ -17,7 +27,7 @@ for package in sorted(Path(sys.argv[1]).glob("*.nupkg")):
         package_id = nuspec.findtext("{*}metadata/{*}id")
         missing_ids.discard(package_id)
         # Restore ignores a dependency's exclude today, so only the manifest shows the core's assets held back.
-        if package_id in ("AdamE.Oahu.Testing", "AdamE.Oahu.Gtk", "AdamE.Oahu.Qt"):
+        if package_id in ("AdamE.Oahu.Testing", "AdamE.Oahu.Gtk", "AdamE.Oahu.Qt", TERMINAL):
             core = nuspec.findall(".//{*}dependencies//{*}dependency[@id='AdamE.Oahu']")
             if not core:
                 errors.append(f"No AdamE.Oahu dependency in {package.name}")
@@ -26,7 +36,7 @@ for package in sorted(Path(sys.argv[1]).glob("*.nupkg")):
                     errors.append(
                         f"The AdamE.Oahu dependency in {package.name} restricts its assets "
                         f"(include={dependency.get('include')!r}, exclude={dependency.get('exclude')!r}), "
-                        "so a consumer may lose the core's analyzer, generator and build props")
+                        "so a project that references it may lose the core's analyzer, generator and build props")
         if package_id == "AdamE.Oahu.Gtk":
             names = archive.namelist()
             required = {"lib/net11.0/AdamE.Oahu.Gtk.dll", "lib/net11.0/AdamE.Oahu.Gtk.xml",
@@ -49,6 +59,13 @@ for package in sorted(Path(sys.argv[1]).glob("*.nupkg")):
                     errors.append(f"Missing {name} in {package.name}")
             if any(name.endswith((".o", ".so", ".a")) for name in names):
                 errors.append(f"Compiled native code in {package.name}")
+        # An app references the terminal host alone, and gets the core and Terminal.Gui through it.
+        if package_id == TERMINAL:
+            if not nuspec.findall(".//{*}dependencies//{*}dependency[@id='Terminal.Gui']"):
+                errors.append(f"No Terminal.Gui dependency in {package.name}")
+            for name in [f"lib/net11.0/{TERMINAL}.dll", f"lib/net11.0/{TERMINAL}.xml", "README.md"]:
+                if name not in archive.namelist():
+                    errors.append(f"Missing {name} in {package.name}")
         if package_id == "AdamE.Oahu" and "analyzers/dotnet/cs/AdamE.Oahu.Analyzers.dll" not in archive.namelist():
             errors.append(f"No contract analyzer in {package.name}")
         if package_id == "AdamE.Oahu" and "buildTransitive/AdamE.Oahu.props" not in archive.namelist():

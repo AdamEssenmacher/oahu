@@ -145,6 +145,10 @@ Open **Projects → Agenda** to schedule and complete tasks, or open **Explore**
 
 On the `windows` branch, [build your first WinUI 3 screen](docs/getting-started-winui.md) from local NuGet packages or [run the planner](samples/ReferenceApp/README.md#run-on-windows) on Windows 11. The WinUI views use compiled XAML bindings and call the shared C# contracts directly.
 
+### Terminal (experimental)
+
+On the `terminal` branch, [build your first terminal screen](https://github.com/AdamEssenmacher/oahu/blob/terminal/docs/getting-started-terminal.md) from local NuGet packages on Linux or macOS. Terminal.Gui draws the views, which call the C# contracts directly.
+
 ## Preview both platforms from one C# fixture
 
 Set up a screen’s state once in C#, then use it in the native previews for both platforms. This [preview fixture](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/Previews/AlertPreviews.cs) uses the reference app’s [real alerts view model](https://github.com/AdamEssenmacher/oahu/blob/main/samples/ReferenceApp/Shared/Examples/Controls.cs).

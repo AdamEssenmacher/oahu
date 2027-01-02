@@ -1,0 +1,42 @@
+#nullable enable
+AdamE.Oahu.OahuHostOptions
+AdamE.Oahu.OahuHostOptions.OahuHostOptions() -> void
+AdamE.Oahu.OahuHostOptions.OnFailure.get -> System.Action<AdamE.Oahu.Hosting.OahuFailure!>?
+AdamE.Oahu.OahuHostOptions.OnFailure.init -> void
+AdamE.Oahu.OahuHostOptions.OnFault.get -> System.Action<System.Exception!>?
+AdamE.Oahu.OahuHostOptions.OnFault.init -> void
+AdamE.Oahu.OahuHostOptions.OnTrace.get -> System.Action<AdamE.Oahu.Hosting.OahuTraceEvent>?
+AdamE.Oahu.OahuHostOptions.OnTrace.init -> void
+AdamE.Oahu.OahuListSource<T>
+static AdamE.Oahu.OahuListSource<T>.Bind(Terminal.Gui.Views.ListView! view, AdamE.Oahu.IOahuKeyedList<T>! list, System.Func<T, string!>! text) -> AdamE.Oahu.OahuListSource<T>!
+AdamE.Oahu.OahuListSource<T>.CollectionChanged -> System.Collections.Specialized.NotifyCollectionChangedEventHandler?
+AdamE.Oahu.OahuListSource<T>.Count.get -> int
+AdamE.Oahu.OahuListSource<T>.Dispose() -> void
+AdamE.Oahu.OahuListSource<T>.IsMarked(int item) -> bool
+AdamE.Oahu.OahuListSource<T>.MaxItemLength.get -> int
+AdamE.Oahu.OahuListSource<T>.Render(Terminal.Gui.Views.ListView! listView, bool selected, int item, int col, int row, int width, int viewportX = 0) -> void
+AdamE.Oahu.OahuListSource<T>.RenderMark(Terminal.Gui.Views.ListView! listView, int item, int row, bool isMarked, bool markMultiple) -> bool
+AdamE.Oahu.OahuListSource<T>.Rows.get -> System.Collections.Generic.IReadOnlyList<T>!
+AdamE.Oahu.OahuListSource<T>.SetMark(int item, bool value) -> void
+AdamE.Oahu.OahuListSource<T>.SuspendCollectionChangedEvent.get -> bool
+AdamE.Oahu.OahuListSource<T>.SuspendCollectionChangedEvent.set -> void
+AdamE.Oahu.OahuListSource<T>.ToList() -> System.Collections.IList!
+AdamE.Oahu.OahuObservations
+static AdamE.Oahu.OahuObservations.Attach(System.Action! refresh, System.Action<AdamE.Oahu.OahuObservations!>! observe) -> AdamE.Oahu.OahuObservations!
+AdamE.Oahu.OahuObservations.Dispose() -> void
+AdamE.Oahu.OahuObservations.Observe<T>(AdamE.Oahu.IOahuEvents<T>! events, System.Action<T>! onEvent) -> void
+AdamE.Oahu.OahuObservations.Observe<T>(AdamE.Oahu.IOahuKeyedList<T>! list) -> void
+AdamE.Oahu.OahuObservations.Observe<T>(AdamE.Oahu.IOahuState<T>! state) -> void
+AdamE.Oahu.OahuScreenLease<TContract>
+AdamE.Oahu.OahuScreenLease<TContract>.Dispose() -> void
+AdamE.Oahu.OahuScreenLease<TContract>.ViewModel.get -> TContract!
+AdamE.Oahu.OahuScreens
+static AdamE.Oahu.OahuScreens.Mount<TContract>(System.Func<AdamE.Oahu.OahuScope!, TContract!>! factory) -> AdamE.Oahu.OahuMount!
+static AdamE.Oahu.OahuScreens.Mount<TContract>(TContract! viewModel) -> AdamE.Oahu.OahuMount!
+static AdamE.Oahu.OahuScreens.Mount<TContract>(TContract! viewModel, System.IDisposable! owned) -> AdamE.Oahu.OahuMount!
+static AdamE.Oahu.OahuScreens.OpenScreens.get -> System.Collections.Generic.IReadOnlyList<AdamE.Oahu.Hosting.OahuOpenScreen>!
+static AdamE.Oahu.OahuScreens.Resolve<TContract>(long id) -> AdamE.Oahu.OahuScreenLease<TContract!>?
+static AdamE.Oahu.OahuScreens.Run(Terminal.Gui.App.IApplication! app, System.Func<Terminal.Gui.App.IRunnable!>! createRoot, AdamE.Oahu.OahuHostOptions? options = null) -> void
+AdamE.Oahu.OahuTextField
+static AdamE.Oahu.OahuTextField.Bind(Terminal.Gui.Views.TextField! field, AdamE.Oahu.IOahuEditable<string!>! source) -> AdamE.Oahu.OahuTextField!
+AdamE.Oahu.OahuTextField.Dispose() -> void

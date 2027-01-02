@@ -10,7 +10,7 @@ In the [reference app](../samples/ReferenceApp/README.md), complete a task in **
 
 ## Build a first screen
 
-The counter isolates the connection between a native control and C# state. Build it on [iOS](getting-started-ios.md), [Android](getting-started-android.md) or [WinUI 3 (experimental)](getting-started-winui.md), then [test it without a device](getting-started-testing.md). For editing, validation and cancellation, [pick an example in Explore](../samples/ReferenceApp/README.md#explore-one-technique).
+The counter isolates the connection between a native control and C# state. Build it on [iOS](getting-started-ios.md), [Android](getting-started-android.md), [WinUI 3 (experimental)](getting-started-winui.md) or [in a terminal (experimental)](getting-started-terminal.md), then [test it without a device](getting-started-testing.md). For editing, validation and cancellation, [pick an example in Explore](../samples/ReferenceApp/README.md#explore-one-technique).
 
 On Linux, [build the standalone GTK 4 counter](getting-started-gtk.md) from local
 NuGet packages. The [GNOME planner](../samples/ReferenceApp/README.md#run-on-gnome)
