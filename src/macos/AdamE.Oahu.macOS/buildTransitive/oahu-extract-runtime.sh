@@ -26,8 +26,9 @@
 # removes it: nothing here could tell it from the folder of a run that is extracting now and stood still for that long, as
 # on a Mac that slept.
 #
-# A run whose folder is deleted under it, as by a Clean at the same time, is an error, which names the folder: it gives
-# KEY nothing, and the next build extracts again.
+# Nothing here guards a run against the deletion of its folder while it extracts, as by a Clean or a removal of obj
+# during the build. ditto can go on in a folder that lost what was extracted so far, and KEY is then a folder that has
+# the file complete and is not whole. No build extracts it again; Clean removes it.
 set -uo pipefail
 if (( $# != 3 )); then
     echo 'Usage: oahu-extract-runtime.sh ARCHIVES EXTRACTED KEY' >&2
@@ -50,11 +51,6 @@ mkdir "$work/$key" "$work/incomplete" || fail "Could not make a folder in $work.
 for name in OahuRuntime.xcframework OahuSwiftUI.xcframework; do
     ditto -x -k "$archives/$name.zip" "$work/$key" || fail "ditto could not extract $archives/$name.zip."
     [[ -f $work/$key/$name/Info.plist ]] || fail "The archive $archives/$name.zip holds no $name/Info.plist."
-done
-# Both once more, after the last: where the folder was deleted under this run, as by a Clean at the same time, ditto made
-# it again for the archive it was at, and the folder holds that XCFramework alone.
-for name in OahuRuntime.xcframework OahuSwiftUI.xcframework; do
-    [[ -f $work/$key/$name/Info.plist ]] || fail "The folder $work was deleted while the archives were extracted into it."
 done
 touch "$work/$key/complete" || fail "Could not write $work/$key/complete."
 

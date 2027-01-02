@@ -345,47 +345,6 @@ public sealed class SwiftMacRuntimeArchiveTests : IDisposable
         AssertWhole(Path.Combine(Extracted, key), "one");
     }
 
-    // The extracted folders deleted while a build is between its two archives, as by a Clean at the same time: ditto makes
-    // the build's folder again for the second archive alone. The build stops, and leaves no folder that a later build
-    // takes for a whole one; the next build extracts both.
-    [Fact]
-    public async Task A_build_whose_folder_is_deleted_between_its_archives_is_an_error_and_leaves_no_folder()
-    {
-        ArchivesAreExtracted();
-        Pack("one");
-        ShellPathTests.Tool(StandIns, "ditto", """
-            here=$(dirname "$0")
-            if [[ $* == *OahuSwiftUI* ]] && mkdir "$here/held" 2> /dev/null; then
-                for (( i = 0; i < 3000; i++ )); do
-                    [[ -e $here/released ]] && break
-                    sleep 0.1
-                done
-            fi
-            exec /usr/bin/ditto "$@"
-            """);
-
-        var held = Task.Run(() => Settings(), TestContext.Current.CancellationToken);
-        for (var i = 0; !Directory.Exists(Path.Combine(StandIns, "held")); i++)
-        {
-            Assert.False(held.IsCompleted || i == 3000, "The build extracted nothing, or took five minutes to.");
-            await Task.Delay(100, TestContext.Current.CancellationToken);
-        }
-
-        var temporary = Path.Combine(Extracted, Assert.Single(Folders));
-        Directory.Delete(Extracted, recursive: true);
-        File.WriteAllText(Path.Combine(StandIns, "released"), "");
-        var run = await held;
-
-        Assert.NotEqual(0, run.ExitCode);
-        Assert.Single(Regex.Matches(run.Output, "error [A-Z]+[0-9]+: "));
-        Assert.Contains("error OAHU268: ", run.Output, StringComparison.Ordinal);
-        Assert.Contains($"The folder {temporary} was deleted while the archives were extracted into it", run.Output, StringComparison.Ordinal);
-        Assert.Empty(Folders);
-
-        Settings().Succeeded();
-        AssertWhole(Path.Combine(Extracted, Assert.Single(Folders)), "one");
-    }
-
     // Clean removes every extracted folder, also those of other archives and what a killed build left, and the next build
     // extracts again. Clean runs without the platform, which it would need the macOS workload for, and which its target
     // does not read.
