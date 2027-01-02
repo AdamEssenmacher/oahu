@@ -153,6 +153,18 @@ The second job tests `tests/android/run-smoke.sh` with a stand-in `adb`, and run
 
 The [Android reference app checks](tests/android/ReferenceApp/acceptance.md) run on API 28 and API 36 emulators. They run on pushes to `main` that change the source, the build settings or the suite's own files. They also run on a pull request that is not a draft when it changes `samples/ReferenceApp`, `tests/android/ReferenceApp`, `tests/release/setup-android.sh` or their workflow. They are not required for merging. To run them on another branch, start the `Android reference app` workflow by hand.
 
+### TypeScript runtime
+
+The TypeScript runtime in `src/web/runtime` is on the `react` branch. It needs Node 20 or later and nothing else: it has no runtime dependency, and its development tools are pinned by `package-lock.json`.
+
+```sh
+cd src/web/runtime
+npm ci
+npm run check
+```
+
+`npm run check` runs what the `Web runtime` workflow runs, in order: the format check, ESLint with no warning allowed, the TypeScript build of the package into `dist`, a check of the built package, and the tests. `npm run format` rewrites the TypeScript and JSON files in Prettier's style, which the format check requires. The tests read `tests/conformance/wire-format/vectors.json` and every file of `tests/conformance/sessions` in place, so they run from a checkout. [The package's README](src/web/runtime/README.md) describes each command and the layout.
+
 ## Pull requests
 
 A pull request must:

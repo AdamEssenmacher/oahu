@@ -568,6 +568,50 @@ Once the rows have no row of the key, while the field is still composed, the fie
 
 Each read searches the rows from the first, so it takes time in proportion to the row's place in the list. The [row binding's tests](../src/android/oahu-compose/src/test/kotlin/com/adamessenmacher/oahu/compose/OahuRowTextFieldStateTest.kt) drive row fields through the input connection, as the binding's tests do.
 
+### The TypeScript runtime
+
+The [TypeScript runtime](../src/web/runtime), the npm package `@oahu/runtime`, is the native side of the fixed interface for a web app: the .NET app runs as WebAssembly in the browser, and the screens are written in JavaScript, with React or without. It is on the `react` branch, which follows `main`, with the [Web milestones](roadmap.md#web-with-react) that build on it. The package depends on nothing and uses no API of a browser or of Node, so it runs in either. It follows the Kotlin runtime's rules, which the sections above give, and is held to the same [wire vectors](../tests/conformance/wire-format/README.md) and [recorded sessions](../tests/conformance/sessions/README.md).
+
+The [port and the sink](../src/web/runtime/src/port.ts) are the interfaces `OahuPort` and `OahuSink`. Stream and member numbers and a call's id are JavaScript numbers. A message's bytes are a `Uint8Array`, valid only during the call that carries them: the side that receives them decodes or copies them before it returns. A host's port is given its sink by `connect(sink)`, as the Kotlin port is. `runAwaited(member, call, argument)` answers `true` when the member's work was over as it returned. The connection never lets a failure of the screen's own code unwind into a sink call: it reports a fault to the port instead.
+
+JavaScript has one number type, so the [reader](../src/web/runtime/src/reader.ts) and the [writer](../src/web/runtime/src/writer.ts) give each contract value the type that holds it exactly:
+
+| Contract value | TypeScript |
+| --- | --- |
+| `bool`, `string` | `boolean`, `string` |
+| `int` | `number`, a whole number of 32 bits |
+| `long` | `bigint` |
+| `double` | `number` |
+| An instant | `bigint`, milliseconds since the Unix epoch |
+| A duration | `bigint`, ticks of 100 nanoseconds |
+| A day | `number`, days since 1970-01-01 |
+| A time of day | `bigint`, ticks of 100 nanoseconds since midnight |
+| A color | `OahuColor`, four whole numbers from 0 to 255 |
+| Bytes | `Uint8Array`, a copy the message's buffer does not back |
+| A nullable value | `T \| null` |
+| A list | An array |
+
+A writer refuses a value outside its type's range, a number that is not whole where a whole number is written, and a value of another JavaScript type, with an `OahuWriteError` whose `reason` is one of a fixed set of codes. A reader rejects a malformed message with an `OahuFormatError` whose `reason` is the code the wire vectors give and whose `offset` is the start of the field that failed. Once a reader or a writer has failed, a codec that catches the failure cannot complete the message. `calendarDay`, `daysFromCalendar`, `dateFromInstant` and `instantFromDate` convert a day and an instant to and from a calendar date and a `Date`.
+
+The runtime has its own UTF-8, so that it needs neither `TextEncoder` nor `TextDecoder`: a reader rejects ill-formed UTF-8, keeps U+0000 and a leading U+FEFF, and a writer writes a lone surrogate as U+FFFD, as [the wire format](wire-format.md) says.
+
+A double's bits cross unchanged where the JavaScript engine keeps them. ECMAScript lets an engine replace any NaN with another, so the sign and payload of a NaN are kept only by an engine that keeps them. V8 keeps them through a `DataView` and a number, which the wire vectors check under Node; a harness on an engine that does not skips those vectors and says so.
+
+The [connection](../src/web/runtime/src/connection.ts), `OahuConnection`, is the screen's one sink and what a generated model calls. It decodes each message whole, and checks a keyed list's batch against the rows, inside the sink call that delivered it, and applies a message that arrives while another is being applied afterwards, in arrival order, for every kind of stream. It reports a fault to the port once, with the Kotlin connection's messages, and then applies nothing and calls the port no more. JavaScript runs a screen on one thread, so the connection has no thread check.
+
+`callAwaited(member, write, signal)` runs the member before it returns and gives a `Promise` that settles when the port completes the call, when the screen closes, or when a fault's report returns. Code that awaits it goes on in a later microtask, never inside the sink call that completed it. Aborting the optional signal, an `AbortSignal` or an object of its shape, asks the port to cancel the call once, in a later microtask; the call goes on waiting until it completes and then rejects with the signal's reason. An abort that comes once the call has completed or the screen has closed is ignored, and the call fulfils.
+
+A generated model opens each stream with one of four functions, which subscribe the stream and return its store:
+
+- `subscribeState` returns an [`OahuState`](../src/web/runtime/src/state.ts), which has the replayed value from the moment it is made. `value` is the current value and `subscribe(listener)` registers a listener that is called after it has changed, the shape React's `useSyncExternalStore` takes.
+- `subscribeEditable` returns an `OahuEditable`, a state with `set(value)`, which proposes a value through the edit member and stores nothing: the editable gives what the exporter then publishes.
+- `subscribeEvents` returns an [`OahuEvents`](../src/web/runtime/src/events.ts). `listen(listener)` registers a listener. The first listener receives, before `listen` returns, the newest 64 occurrences that arrived since the model subscribed; once it has started, an occurrence no one listens to is dropped. A listener that throws while an occurrence is applied is a fault. What the first listener throws on an occurrence that was kept is no fault: it leaves `listen`, to the code that called it, and the listener is removed.
+- `subscribeKeyedList` returns an [`OahuKeyedList`](../src/web/runtime/src/keyedList.ts). Its `rows` are a frozen array that a batch replaces as one change, so a listener never sees the list between two operations of a batch. `onBatch(listener)` gives each batch's operations with the rows they leave. A batch is applied by [the contract's rules](contracts.md#keyed-lists), all of it or none: the first operation that is not valid where it applies is a fault, and the rows stay as they were.
+
+The [preview port](../src/web/runtime/src/previewPort.ts), `OahuPreviewPort`, plays one screen's exporter with no .NET behind it, for a test of a model or a component and for a preview of one, as the Kotlin preview port does: `setState`, `setList` and `updateList` seed and change what a subscribe replays, `publish` sends an occurrence, `onMethod` and `onEdit` answer members, and `calls`, `reportedFailures`, `reportedFault` and `liveSubscriptions` say what the screen did. It names streams and members by number; a generated preview is to give them names.
+
+What the Kotlin and Swift runtimes have and this one does not yet: a screen provider and the contract-hash check, a generated model, a host, and bindings for a UI framework. They are the [milestones](roadmap.md#web-with-react) that follow.
+
 ## The native code generator
 
 The native code generator turns an app's compiled contracts into native source, one folder for each language. It reads each contract's [canonical signature](contract-model.md#the-canonical-signature) from the assemblies, without loading them, and checks each contract again with the analyzer's rules, and the names across contracts with `OAHU043`. Each language's emitter then plans its files from the checked contracts. Before it writes any folder, the generator rehearses each language's write, up to its first change on the disk. The rehearsal looks at every path the write will make, write or rename through, and refuses one that what is on the disk would fail, such as a folder above the output that is a file, or a folder where a file is to be staged. Any error, of a contract, an emitter or a rehearsal, in any language, and no folder is touched; warnings do not stop a run. A write can still fail as it is written, such as on a locked file or a full disk, which no rehearsal can see. It reports the error and goes on with the rest, and the next run repairs what was written.
@@ -775,6 +819,7 @@ The layers, in the order they are built. Each builds only on layers above it, th
 | Kotlin runtime | Kotlin | The Kotlin reader and writer, the fixed interface, the connection, events, keyed lists, awaited calls, the preview port, and the Compose library: the screen handle, the mount registry and `OahuMount`, text fields and colors |
 | Kotlin emitter | C# | The generated Kotlin model, codecs and screen provider for each contract |
 | Android host | C# | The binding of the fixed interface, the port, screen lookup, and showing a container or a mount in a .NET Android app |
+| TypeScript runtime | TypeScript | On the `react` branch: the TypeScript reader and writer, the fixed interface, the connection, awaited calls, the state, editable, events and keyed-list stores, the preview port |
 
 The first release targets iOS 17 and later. The iOS host and the SwiftUI part of the Swift runtime carry no code for other Apple platforms. Support for iOS 16, which an app opts in to, follows as a step of its own. On Android it targets Android 9, API level 28, and later. Android has the same three native layers as iOS: the Kotlin runtime, the Kotlin emitter and the Android host. The [Kotlin wire codecs](../src/android/oahu-runtime) depend only on the wire format and can be built in parallel with the other layers.
 
@@ -783,6 +828,7 @@ Four properties hold across the layers:
 - **The C# layers need no device, apart from the iOS and Android hosts.** The layers that run inside an app (the wire format, vocabulary, loop and sources, exporter, hosting and the property-change adapter) target `net11.0`, are trim- and AOT-compatible, and are tested in plain unit tests, with a test loop standing in for the UI thread. The contract model, the analyzer and the C# generator run inside the compiler and target `netstandard2.0`, as the compiler requires. The Swift and Kotlin emitters and the build integration run on the build machine.
 - **Most of the Swift runtime needs no simulator.** The reader, writer, port and sink protocols, and connection depend only on Foundation, build for macOS as well as iOS, and are tested on the build machine. Only the SwiftUI parts need a simulator.
 - **The Kotlin runtime needs no emulator.** Its reader, writer, port and sink interfaces, and connection are a JVM library with no Android dependency, tested on the build machine. The Compose library's tests run on the JVM too, under Robolectric, on API levels 28 and 36.
+- **The TypeScript runtime needs no browser.** It uses no API of a browser or of Node, and its tests, the wire vectors and the recorded sessions among them, run under Node on the build machine.
 - **A screen's previews need no .NET.** A **preview port** in the Swift runtime plays the C# side, so a screen can be developed and previewed in Xcode from recorded or hand-written state. The Kotlin runtime's preview port does the same for a Compose screen, and for a JVM test of one.
 
 ## Packages
