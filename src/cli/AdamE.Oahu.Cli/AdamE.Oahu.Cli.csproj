@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!--
+        The oahu command-line tool. Its version is the version of the Oahu packages it sets an app up with, so it is
+        packed with the same Version as they are. No release packs it yet: IsPackable stays off, as Directory.Build.props
+        sets it, until the release inventory names the tool. To try it as an installed tool, pack it by hand with
+        -p:IsPackable=true, as docs/cli.md shows.
+    -->
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <OutputType>Exe</OutputType>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <PackAsTool>true</PackAsTool>
+        <ToolCommandName>oahu</ToolCommandName>
+        <PackageId>AdamE.Oahu.Cli</PackageId>
+        <Description>Sets up Oahu in an existing iOS or Android app.</Description>
+        <IncludeSymbols>false</IncludeSymbols>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="AdamE.Oahu.Cli.Tests" />
+    </ItemGroup>
+
+    <!--
+        What init gives an Android app with no Gradle build of its own: the reference app's wrapper, settings and
+        version catalog, which CI builds, and the versions of the two binding packages its starter module needs, read
+        from the reference app's project file. One copy of each of those, so they cannot fall behind what is tested.
+        The starter module's own build script and the Swift package's manifest are text in the tool.
+    -->
+    <ItemGroup>
+        <EmbeddedResource Include="../../../samples/ReferenceApp/Android/build.gradle.kts" LogicalName="Android/build.gradle.kts" />
+        <EmbeddedResource Include="../../../samples/ReferenceApp/Android/gradle.properties" LogicalName="Android/gradle.properties" />
+        <EmbeddedResource Include="../../../samples/ReferenceApp/Android/settings.gradle.kts" LogicalName="Android/settings.gradle.kts" />
+        <EmbeddedResource Include="../../../samples/ReferenceApp/Android/gradlew" LogicalName="Android/gradlew" />
+        <EmbeddedResource Include="../../../samples/ReferenceApp/Android/gradlew.bat" LogicalName="Android/gradlew.bat" />
+        <EmbeddedResource Include="../../../samples/ReferenceApp/Android/gradle/libs.versions.toml" LogicalName="Android/gradle/libs.versions.toml" />
+        <EmbeddedResource Include="../../../samples/ReferenceApp/Android/gradle/wrapper/gradle-wrapper.jar" LogicalName="Android/gradle/wrapper/gradle-wrapper.jar" />
+        <EmbeddedResource Include="../../../samples/ReferenceApp/Android/gradle/wrapper/gradle-wrapper.properties" LogicalName="Android/gradle/wrapper/gradle-wrapper.properties" />
+        <EmbeddedResource Include="../../../samples/ReferenceApp/Android/ReferenceApp.csproj" LogicalName="ReferenceApp.Android.csproj" />
+    </ItemGroup>
+
+    <!-- The package's page shows the tool's own README, not the repository's. -->
+    <ItemGroup>
+        <None Remove="$(MSBuildThisFileDirectory)../../../README.md" />
+        <None Include="README.md" Pack="true" PackagePath="/" />
+    </ItemGroup>
+
+</Project>
