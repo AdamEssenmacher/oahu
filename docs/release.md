@@ -37,6 +37,8 @@ bash src/swift/build-xcframeworks.sh "$XC" 0.1.0-preview.1
 dotnet pack src/ios/AdamE.Oahu.iOS -c Release -o "$FEED" -p:Version=0.1.0-preview.1 "-p:OahuXCFrameworksFolder=$XC"
 ```
 
+Keep the `OahuSwiftPackage` property in the app's project. Packages packed from this checkout read it, whatever their version says. The item that the guide gives in its place is only for the packages published on NuGet.org.
+
 For the [Android guide](getting-started-android.md), add its host package with that guide's prerequisites, `JAVA_HOME` and `ANDROID_HOME` included.
 
 ```sh
