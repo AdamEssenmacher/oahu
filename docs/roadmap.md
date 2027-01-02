@@ -92,6 +92,28 @@ The Kotlin runtime, the Kotlin emitter and the Android host build on the shared 
 - [x] **Awaiting a method in Kotlin.** A `suspend` form `awaitX` of each `Task` method beside the form that returns at once; cancelling its coroutine cancels the token of a method that takes one, and does not end the wait. [Awaiting a call](contracts.md#awaiting-a-call) describes it.
 - [x] **18. Android release gate.** The consumer and release checks of milestones 12A and 13 for Android, and the first preview package of `AdamE.Oahu.Android`.
 
+## Terminal
+
+These milestones add a host for terminal apps built with [Terminal.Gui](https://github.com/gui-cs/Terminal.Gui) 2 on .NET 11. As in the other .NET hosts, a view reads the C# contract directly. It reads `Current` and `Items`, proposes edits with `Edit` and calls methods on the view model. No generated model, exporter call or wire format sits between them. The app owns its Terminal.Gui application, views and navigation. Its view models need no reference to Terminal.Gui.
+
+The work lands on the `terminal` branch, which follows `main`. Until it merges, a checked box here means the work is merged to `terminal`. Milestones 19–24 cover macOS, 25–29 Blazor, 30–40 Windows, 41–47 KDE and 48–54 GNOME on their respective branches.
+
+- [x] **55. Terminal.Gui loop host.** Start `AdamE.Oahu.TerminalGui` with `OahuScreens.Run` and options for failures, faults and tracing. Run the [loop](loop.md#for-hosts) on the UI thread from a queue of the host's own, run in passes at the start of each iteration of Terminal.Gui's main loop, because the library's `Invoke` and the `Post` of its synchronization context run a callback at once on the UI thread. Test ordered posts from that thread and from workers, deferred delivery, resumption on the UI thread after `await`, a dialog's nested session and refusal of work after the run. A loop fault ends the process after the host has stopped the UI thread's drawing and left the alternate screen.
+
+  The [host](../src/terminal/AdamE.Oahu.TerminalGui) builds in the solution, and its [portable tests](../tests/terminal/AdamE.Oahu.TerminalGui.Tests) run the queue's passes by hand.
+
+- [x] **56. Screens and view helpers.** Support `OahuScreens.Mount`, including the factory that receives an `OahuScope`, and leases resolved by contract, as the [stack of child screens](child-screens.md) uses them. Group a view's observations into one refresh for each turn, and run an event's handler when the turn has returned, so that it can show a dialog. Show a keyed list in a `ListView` through a data source that checks a whole batch before it changes a row, raises one change for it, and keeps the selection and the marks with their rows. Attach a `TextField` to a string editable: one proposal for each change, the settled text shown without a second edit, and the insertion point kept after a refusal.
+
+- [x] **57. Conformance without a terminal.** Run a real Terminal.Gui application on its ansi driver with no terminal attached, inject keys and read the screen as text. Check the order of a key, its state change and the delivery, posts from workers to an idle loop, list batches against the library's own list source, typing with accepted, corrected and refused keys, the order in which a run closes its screens, and each kind of fault in a separate process.
+
+  The [conformance tests](../tests/terminal/AdamE.Oahu.TerminalGui.Conformance) and their [fault probe](../tests/terminal/AdamE.Oahu.TerminalGui.FaultProbe) run with the solution's tests.
+
+- [x] **58. Package, sample and guide.** Pack `AdamE.Oahu.TerminalGui`. Build the [first-screen sample](../samples/FirstTerminal), a counter and a task list, from the packed packages outside the checkout, in Debug and from a Native AOT publish with warnings as errors, and use both in a pseudo-terminal on Linux. Fault the probe app in a pseudo-terminal, and check that the host gave the screen back and that nothing was drawn after it. Document the host's lifetime and diagnostics in the [guide](getting-started-terminal.md).
+
+- [ ] **59. Terminal reference app.** Add a Terminal.Gui frontend to the [reference app](../samples/ReferenceApp/README.md) using its existing contracts and shared project unchanged, with the checks the other frontends pass: complete a task in Agenda, restart, and open and close a mounted editor.
+
+- [ ] **60. Release checks.** Check the host in a Windows console window and in the common Linux and macOS terminals. Restore the terminal's input mode when a fault ends the process: today the host leaves the alternate screen, and the shell may need `stty sane`. Keep support experimental until these pass, and publish in a separate preview.
+
 ## Building and diagnosing an app's screens
 
 These need no new platform. Each starts in C# and covers iOS and Android together.

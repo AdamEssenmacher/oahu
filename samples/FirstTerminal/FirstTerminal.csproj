@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <OutputType>Exe</OutputType>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+        <PublishAot Condition="'$(Configuration)' == 'Release'">true</PublishAot>
+        <OahuVersion Condition="'$(OahuVersion)' == ''">0.0.0-local</OahuVersion>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="AdamE.Oahu.TerminalGui" Version="$(OahuVersion)" />
+    </ItemGroup>
+</Project>
