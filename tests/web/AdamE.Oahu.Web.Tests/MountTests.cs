@@ -244,6 +244,24 @@ public sealed class MountTests : IDisposable
     }
 
     [Fact]
+    public void A_port_call_that_threw_is_a_fault_with_its_cause_and_ends_the_process()
+    {
+        using var mount = Screens.Mount<ICounterViewModel>(new Counter(), null);
+        _log.Clear();
+        var thrown = new ArithmeticException("A message of the app's.");
+
+        // The exporter lets no exception go from a call, so no call of the page's makes the port fail: the test does.
+        Screens.Fail(Screens.Find(1), thrown);
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(_pump.Faults));
+        Assert.Equal("The web port failed with System.ArithmeticException.", fault.Message);
+        Assert.Same(thrown, fault.InnerException);
+        // The test's fault sink returns where an app's ends the process, so the port ends it, and tells the page again.
+        Assert.Equal(["The web port failed with System.ArithmeticException."], _failFasts);
+        Assert.Equal(["end", "end"], _log);
+    }
+
+    [Fact]
     public void A_contract_the_page_has_no_model_of_is_refused_and_owned_is_disposed()
     {
         var thrown = Assert.Throws<InvalidOperationException>(

@@ -208,7 +208,7 @@ internal sealed class WebScreens(LoopInitializer initializer, IOahuPage page, Ac
             found.Exporter.Dispose();
     }
 
-    private WebScreen Find(int screen) =>
+    internal WebScreen Find(int screen) =>
         _open.TryGetValue(screen, out var found)
             ? found
             : throw new InvalidOperationException(
@@ -217,8 +217,9 @@ internal sealed class WebScreens(LoopInitializer initializer, IOahuPage page, Ac
 
     // The host's fault sink sees the failure first. In an app it ends the process there; a sink that returns does not
     // keep the screen running. The end names the port and the failure's type: the failure's own message may run the
-    // app's code or carry its values.
-    private void Fail(WebScreen screen, Exception failure)
+    // app's code or carry its values. The exporter reports what goes wrong in a call as a fault itself and lets no
+    // exception go, so this is reached only through a defect of the core's, and a test calls it.
+    internal void Fail(WebScreen screen, Exception failure)
     {
         var message = "The web port failed with " + OahuExceptionDescription.TypeName(failure) + ".";
         try

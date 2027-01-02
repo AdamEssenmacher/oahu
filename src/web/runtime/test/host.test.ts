@@ -371,6 +371,22 @@ test("close asks .NET to close the mount's screen, and does nothing for an ID th
   assert.deepEqual(dotnet.log, ["close 3", "unsubscribe 3 0"]);
 });
 
+test("a model whose close throws is forgotten all the same, and .NET hears what it threw", async () => {
+  const { dotnet } = await start();
+  dotnet.imports.open(3, "BrokenViewModel");
+  assert.throws(
+    () => {
+      dotnet.imports.close(3);
+    },
+    (thrown) => thrown === closeFailure,
+  );
+  // The screen is gone: .NET takes no call for it from here on, and the page keeps none for it.
+  assert.throws(() => {
+    dotnet.send(3, 1);
+  }, /Screen 3 is not open in the page/);
+  assert.throws(() => dotnet.imports.register(3), /Screen 3 is not open in the page/);
+});
+
 test("a fault is reported to .NET under the screen's number, the report never throws, and .NET has ended", async () => {
   for (const tells of [true, false]) {
     const { dotnet, host } = await start();
