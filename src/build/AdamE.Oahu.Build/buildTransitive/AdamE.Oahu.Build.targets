@@ -174,7 +174,8 @@
     <!--
         The declaration and the exclusion above, checked in each build that imports this file: a property that is wrong or
         set too late does nothing, and would leave the package's files among the app's own with no message. It also runs
-        before OahuBuildSwiftPackage, which reaches no PrepareForBuild when it is run alone and builds nothing for an item.
+        before OahuBuildSwiftPackage: for an item that target's condition is false, so when it is run alone it runs none
+        of its dependencies, reaches no PrepareForBuild and builds nothing.
     -->
     <Target Name="_OahuCheckSwiftPackageDeclaration" BeforeTargets="PrepareForBuild;OahuBuildSwiftPackage" Condition="'$(DesignTimeBuild)' != 'true'">
         <PropertyGroup Condition="'@(OahuSwiftPackage)' != ''">

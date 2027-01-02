@@ -353,8 +353,8 @@ public sealed class SwiftPackageItemsTests
             Error(app.Build(), "OAHU216"));
     }
 
-    // OahuBuildSwiftPackage run alone, as to refresh an app's previews, reaches no PrepareForBuild, and for an item it
-    // would build nothing. The item is the error there too.
+    // For an item, the condition of OahuBuildSwiftPackage is false: run alone, as to refresh an app's previews, it runs
+    // none of its dependencies, so it reaches no PrepareForBuild and would build nothing. The item is the error there too.
     [Fact]
     public void The_item_form_is_an_error_where_the_Swift_target_is_run_alone()
     {
