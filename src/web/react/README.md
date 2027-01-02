@@ -10,7 +10,7 @@ It is experimental and not published. [Show a C# counter in React](../../../docs
 | --- | --- |
 | [`src/state.ts`](src/state.ts) | `useOahuState`, the value of a state, and `useOahuList`, the rows of a keyed list |
 | [`src/editable.ts`](src/editable.ts) | `useOahuEditable`, an editable's settled value and the function that proposes another |
-| [`src/text.ts`](src/text.ts) | `useOahuText`, the properties of a text control that keeps its caret when the view model settles on another text than was typed, and `settledCaret`, the rule it places the caret by |
+| [`src/text.ts`](src/text.ts) | `useOahuText`, the properties of a text control that keeps its caret or selection when the view model settles on another text than was typed, and `settledCaret`, the rule it places the caret by |
 | [`src/events.ts`](src/events.ts) | `useOahuEvents`, which calls a handler with each occurrence |
 | [`src/call.ts`](src/call.ts) | `useOahuCall`, for a method whose work the component waits for: `run`, `pending` and `cancel` |
 | [`src/mount.tsx`](src/mount.tsx) | `OahuHostProvider`, `OahuMount`, `useOahuMount`, `useOahuRoot` and `useOahuHost` |

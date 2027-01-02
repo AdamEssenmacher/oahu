@@ -142,6 +142,36 @@ test("a change from the view model keeps the caret of a control that has the foc
   drawn.leave();
 });
 
+test("a change from the view model keeps the selection of a control that has the focus, and its direction", () => {
+  const model = new TestModel();
+  model.setTitle("hello world");
+  const { drawn, input } = open(model);
+  const selected = (): string =>
+    `${input.selectionStart}-${input.selectionEnd} ${input.selectionDirection} "${input.value.slice(input.selectionStart ?? 0, input.selectionEnd ?? 0)}"`;
+  input.setSelectionRange(0, 5, "backward");
+  change(() => {
+    model.setTitle("hello world!");
+  });
+  assert.equal(selected(), '0-5 backward "hello"');
+  // Each end keeps its place by the caret's rule: the text behind the selection is as it was.
+  input.setSelectionRange(6, 11, "forward");
+  change(() => {
+    model.setTitle("oh, hello world!");
+  });
+  assert.equal(selected(), '10-15 forward "world"');
+  // Text that goes away inside the selection leaves what is left of it selected.
+  change(() => {
+    model.setTitle("oh, hello wd!");
+  });
+  assert.equal(selected(), '10-12 forward "wd"');
+  // Text that is replaced whole leaves a caret at its end.
+  change(() => {
+    model.setTitle("hi");
+  });
+  assert.equal(selected(), '2-2 forward ""');
+  drawn.leave();
+});
+
 test("a control without the focus is given the text and no caret", () => {
   const model = new TestModel();
   const { drawn, input } = open(model);

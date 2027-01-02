@@ -166,7 +166,7 @@ A view model accepts an edit, changes it or refuses it, and the screen shows wha
 
 - An edit the view model settles as typed leaves the control as it is.
 - An edit it changes or refuses shows the settled text at once. A refused character leaves the caret where it was typed. Text added exactly at the caret goes in front of it.
-- A change that comes from the view model while the control has the focus keeps the caret by the same rule.
+- A change that comes from the view model while the control has the focus keeps the caret by the same rule, and a selection by the same rule for each of its ends.
 - During a composition, with an input method, nothing is proposed and the control keeps its own text. The text is proposed when the composition ends.
 
 The sample's view model takes the spaces from the start of a label and refuses one longer than twenty characters. Type two spaces and a word, then keep typing past twenty characters in the middle of the label.

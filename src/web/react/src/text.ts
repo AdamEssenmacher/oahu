@@ -72,7 +72,8 @@ export function settledCaret(shown: string, next: string, caret: number): number
  * - An edit the view model settles as typed leaves the control as it is.
  * - An edit the view model changes or refuses shows the settled text at once, with the caret where
  *   {@link settledCaret} puts it, and not at the end, where a browser puts the caret of a control whose text is set.
- * - A change that comes from the view model while the control has the focus keeps the caret by the same rule.
+ * - A change that comes from the view model while the control has the focus keeps the caret by the same rule, and a
+ *   selection by the same rule for each of its ends, with its direction.
  * - While the user composes a character, with an input method, nothing is proposed and the control keeps its own
  *   text, because setting a control's text ends its composition. The text is proposed when the composition ends, and
  *   the control then shows what the view model holds.
@@ -87,8 +88,8 @@ export function useOahuText(editable: OahuEditable<string>): OahuTextProps {
   const [, setSettles] = useState(0);
   const element = useRef<OahuTextElement | null>(null);
   const composing = useRef(false);
-  // The caret to place once the control shows the text it was worked out for.
-  const caret = useRef<{ readonly text: string; readonly at: number } | null>(null);
+  // The selection to place once the control shows the text it was worked out for. A caret is an empty one.
+  const caret = useRef<(Selection & { readonly text: string }) | null>(null);
 
   // A change the view model publishes is heard here before React draws it, while the control still shows the text
   // before it and its caret.
@@ -99,7 +100,7 @@ export function useOahuText(editable: OahuEditable<string>): OahuTextProps {
         if (control === null || composing.current || control.ownerDocument.activeElement !== control) return;
         const shown = control.value;
         const next = editable.value;
-        if (shown !== next) caret.current = { text: next, at: settledCaret(shown, next, caretOf(control)) };
+        if (shown !== next) caret.current = { text: next, ...settledSelection(shown, next, selectionOf(control)) };
       }),
     [editable],
   );
@@ -112,7 +113,7 @@ export function useOahuText(editable: OahuEditable<string>): OahuTextProps {
     caret.current = null;
     if (control.value !== wanted.text || control.ownerDocument.activeElement !== control) return;
     try {
-      control.setSelectionRange(wanted.at, wanted.at);
+      control.setSelectionRange(wanted.start, wanted.end, wanted.direction);
     } catch {
       // A control whose type has no caret.
     }
@@ -123,12 +124,12 @@ export function useOahuText(editable: OahuEditable<string>): OahuTextProps {
       const typed = control.value;
       // The control shows the model's text: there is no other text to propose.
       if (typed !== editable.value) {
-        const at = caretOf(control);
+        const selection = selectionOf(control);
         editable.set(typed);
         const now = editable.value;
         if (now !== typed) {
           // Also for a refused edit, which publishes nothing: the control still shows what was typed.
-          caret.current = { text: now, at: settledCaret(typed, now, at) };
+          caret.current = { text: now, ...settledSelection(typed, now, selection) };
           setSettles((count) => count + 1);
         }
       }
@@ -166,10 +167,27 @@ export function useOahuText(editable: OahuEditable<string>): OahuTextProps {
   return { ref, value: draft?.of === editable ? draft.text : settled, onChange, onCompositionStart, onCompositionEnd };
 }
 
-function caretOf(control: OahuTextElement): number {
+// What a control has selected: its two ends, which are one place for a caret, and the end that moves.
+interface Selection {
+  readonly start: number;
+  readonly end: number;
+  readonly direction: "forward" | "backward" | "none";
+}
+
+function selectionOf(control: OahuTextElement): Selection {
+  const last = control.value.length;
   try {
-    return control.selectionStart ?? control.value.length;
+    const start = control.selectionStart ?? last;
+    return { start, end: control.selectionEnd ?? start, direction: control.selectionDirection ?? "none" };
   } catch {
-    return control.value.length;
+    // A control whose type has no caret.
+    return { start: last, end: last, direction: "none" };
   }
+}
+
+// Where a selection goes: each end where settledCaret puts a caret there, and never the end in front of the start.
+function settledSelection(shown: string, next: string, selection: Selection): Selection {
+  const start = settledCaret(shown, next, selection.start);
+  const end = selection.end === selection.start ? start : Math.max(start, settledCaret(shown, next, selection.end));
+  return { start, end, direction: selection.direction };
 }
