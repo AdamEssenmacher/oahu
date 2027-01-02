@@ -386,6 +386,50 @@ public sealed class InitReportTests
     }
 
     [Fact]
+    public void A_temporary_file_a_stopped_run_left_in_the_Gradle_starters_folder_is_not_in_the_way()
+    {
+        using var app = new Workspace();
+        app.Android();
+        app.Write("Shop.Android/OahuAndroid/build.gradle.kts.0123456789abcdef0123456789abcdef.tmp", "half");
+
+        app.Tool(0, app.InitAndroid());
+
+        Assert.Empty(app.Changes(app.Tool(0, app.InitAndroid())));
+    }
+
+    [Fact]
+    public void A_Swift_manifest_for_one_Swift_version_is_in_the_way_of_the_starter()
+    {
+        using var app = new Workspace();
+        app.Ios();
+        var own = app.Write("Shop.iOS/Screens/Package@swift-6.swift", "// the app's own\n");
+        var before = app.Snapshot();
+
+        var run = app.Tool(1, app.InitIos());
+
+        Assert.Equal([Conflict], run.Codes);
+        Assert.StartsWith(own + " is already there", run.Message);
+        Assert.Equal(before, app.Snapshot());
+    }
+
+    [Fact]
+    public void A_starter_folder_already_there_in_another_letter_case_is_in_the_way()
+    {
+        using var app = new Workspace();
+        app.Android();
+        Directory.CreateDirectory(app.At("Shop.Android/oahuandroid/screens"));
+        Assert.SkipUnless(Directory.Exists(app.At("Shop.Android/OahuAndroid/Screens")), "This disk tells letter case apart.");
+        var before = app.Snapshot();
+
+        var run = app.Tool(1, app.InitAndroid());
+
+        Assert.Equal([Conflict], run.Codes);
+        Assert.Contains("spelled in another letter case", run.Message);
+        Assert.Contains(Path.Combine("Shop.Android", "oahuandroid"), run.Message);
+        Assert.Equal(before, app.Snapshot());
+    }
+
+    [Fact]
     public void A_reference_written_by_hand_lifts_the_refusal_of_a_path_MSBuild_would_misread()
     {
         using var app = new Workspace();

@@ -36,6 +36,13 @@ public sealed class ProjectFileTests
     public void A_closing_tag_in_a_comment_beside_the_real_one_however_written_is_refused(string text) =>
         Assert.Throws<InvalidDataException>(() => Add(text));
 
+    [Theory]
+    [InlineData("<Project Sdk=\"Microsoft.NET.Sdk\" /> <!-- </Project> -->")]
+    [InlineData("<Project Sdk=\"Microsoft.NET.Sdk\" />\n<!--\n</Project>\n-->\n")]
+    [InlineData("<Project><PropertyGroup><A><![CDATA[ </Project> ]]></A></PropertyGroup></Project >")]
+    public void Text_that_only_looks_like_the_closing_tag_is_not_written_in_front_of(string text) =>
+        Assert.Throws<InvalidDataException>(() => Add(text));
+
     [Fact]
     public void A_closing_tag_written_with_white_space_is_written_in_front_of()
     {

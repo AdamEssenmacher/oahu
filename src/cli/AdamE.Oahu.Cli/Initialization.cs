@@ -329,6 +329,13 @@ internal sealed partial class Initialization
     {
         var path = Path.GetFullPath(relative, _host.Folder);
         _starter.Add(path);
+
+        // A folder of the starter that is already there in another letter case would take the files on a disk that
+        // ignores case, while the project names the folder as init spells it, which another disk cannot resolve.
+        var disk = Projects.OnDisk(path);
+        var tail = path.Length - _host.Folder.Length;
+        if (disk.Length == path.Length && !disk[^tail..].Equals(path[^tail..], StringComparison.Ordinal))
+            throw Conflict($"{disk} is already there, spelled in another letter case than the {path} init writes. Rename it, or to use a native module of your own declare it in the project with {declaration}, then run init again.");
         if (File.Exists(path) && File.ReadAllBytes(path).AsSpan().SequenceEqual(content))
             return;
         var own = File.Exists(path) || Directory.Exists(path) ? path : null;
@@ -373,6 +380,9 @@ internal sealed partial class Initialization
 
     // Writes the planned files in order, each through a temporary file beside it, so a file is either the old one or
     // the whole new one.
+    // Whether a file is one that Write made and a stopped run left behind.
+    private static bool IsTemporary(string file) => Regex.IsMatch(Path.GetFileName(file), @"\.[0-9a-f]{32}\.tmp\z", RegexOptions.CultureInvariant);
+
     private void Write()
     {
         foreach (var change in _changes)

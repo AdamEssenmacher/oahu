@@ -36,7 +36,7 @@ internal sealed class Workspace : IDisposable
     public void Dispose() => Directory.Delete(Root, recursive: true);
 
     /// <summary>The absolute path of a file in the folder.</summary>
-    public string At(string relative) => Path.Combine(Root, relative);
+    public string At(string relative) => Path.GetFullPath(Path.Combine(Root, relative));
 
     /// <summary>Writes a file in the folder and returns its path.</summary>
     public string Write(string relative, string content)

@@ -38,7 +38,7 @@ internal static class ProjectFile
         var closes = Regex.Matches(text, @"</Project\s*>");
         var end = closes.Count == 1 ? closes[0].Index : -1;
         if (root.Name.LocalName != "Project" || end < 0)
-            throw new InvalidDataException($"{path} has no single closing </Project> tag for init to write in front of. Add the settings by hand, as docs/cli.md lists them.");
+            throw new InvalidDataException(NoPlace(path));
 
         // The line ending is the one in front of the closing tag, where the group goes: a file can hold a stray line
         // of the other kind.
@@ -54,6 +54,17 @@ internal static class ProjectFile
         foreach (var item in items)
             block.Append(indent).Append(indent).Append(item.ToString(SaveOptions.DisableFormatting)).Append(newline);
         block.Append(indent).Append("</ItemGroup>").Append(newline);
-        return text.Insert(ownLine ? line : end, block.ToString());
+        var edited = text.Insert(ownLine ? line : end, block.ToString());
+
+        // The text was edited, not the document, so the result is read back: the group has to be the root's last
+        // element, with the items in it. Text that only looks like the closing tag, as in a comment after a root
+        // written as one empty element, fails this whatever its layout.
+        var added = XElement.Parse(edited.TrimStart('\uFEFF')).Elements().LastOrDefault();
+        if (added?.Name.LocalName != "ItemGroup" || added.Elements().Count() != items.Count() || XElement.Parse(edited.TrimStart('\uFEFF')).Elements().Count() != root.Elements().Count() + 1)
+            throw new InvalidDataException(NoPlace(path));
+        return edited;
     }
+
+    private static string NoPlace(string path) =>
+        $"{path} has no single closing </Project> tag for init to write in front of. Add the settings by hand, as docs/cli.md lists them.";
 }

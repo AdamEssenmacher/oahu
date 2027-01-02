@@ -77,9 +77,10 @@ internal sealed partial class Initialization
         Seed($"{GradleRoot}/.gitignore", ".gradle/\n.kotlin/\nbuild/\nlocal.properties\noahu.local.properties\nScreens/src/main/kotlin/generated/\nScreens/src/debug/kotlin/generated/", GradleDeclaration);
 
         // Gradle reads its whole folder: a settings script or a build script of the app's own in it changes what the
-        // starter builds. So the folder holds the starter's files and nothing else, as after a run that stopped.
+        // starter builds. So the folder holds the starter's files and nothing else, as after a run that stopped, which can
+        // also leave a temporary file of init's own.
         var root = Path.GetFullPath(GradleRoot, _host.Folder);
-        if (Directory.Exists(root) && Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal).FirstOrDefault(file => !_starter.Contains(file)) is { } own)
+        if (Directory.Exists(root) && Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal).FirstOrDefault(file => !_starter.Contains(file) && !IsTemporary(file)) is { } own)
             throw Conflict($"{own} is already there, and init writes its Gradle starter into a folder with nothing else in it. To use a native module of your own, declare it in the project with {GradleDeclaration}, then run init again.");
         foreach (var binding in Bindings)
             Package(binding, BindingVersion(binding), oahu: false);

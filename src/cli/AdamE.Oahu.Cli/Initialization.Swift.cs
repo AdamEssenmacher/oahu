@@ -50,6 +50,11 @@ internal sealed partial class Initialization
             return;
 
         NoModuleSettings(SwiftDeclaration);
+
+        // Swift reads a manifest named for its own version, such as Package@swift-6.swift, in place of Package.swift.
+        var folder = Path.GetFullPath("Screens", _host.Folder);
+        if (Directory.Exists(folder) && Directory.EnumerateFiles(folder, "Package@swift-*.swift").Order(StringComparer.Ordinal).FirstOrDefault() is { } manifest)
+            throw Conflict($"{manifest} is already there, and Swift would read it in place of the Package.swift init writes. To use a native module of your own, declare it in the project with {SwiftDeclaration}, then run init again.");
         Seed("Screens/Package.swift", SwiftManifest, SwiftDeclaration);
         Seed("Screens/Sources/Screens/Screens.swift", "import SwiftUI\n\n// For each contract, add a SwiftUI view named after its model, such as CounterViewModelScreen.", SwiftDeclaration);
         Seed("Screens/.gitignore", ".build/\n.swiftpm/\n.oahu/\nSources/Screens/Generated/", SwiftDeclaration);
