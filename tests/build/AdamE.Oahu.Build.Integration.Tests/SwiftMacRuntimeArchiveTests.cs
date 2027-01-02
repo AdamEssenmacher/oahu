@@ -363,6 +363,86 @@ public sealed class SwiftMacRuntimeArchiveTests : IDisposable
             Assert.Contains(Path.Combine(Extracted, key) + "/", run.Succeeded().Output, StringComparison.Ordinal);
     }
 
+    // Two builds find a folder that is not complete. A stand-in for mv holds the first, which has found that and has moved
+    // nothing yet, until the other has put a whole folder there and ended: the first leaves that folder, which the other
+    // build's app is built from by then, where it is and as it is. The file written into it shows that it is the same
+    // folder.
+    [Fact]
+    public async Task A_whole_folder_that_another_build_put_where_one_was_not_complete_stays()
+    {
+        ArchivesAreExtracted();
+        Pack("one");
+        Settings().Succeeded();
+        var key = Assert.Single(Folders);
+        var folder = Path.Combine(Extracted, key);
+        File.Delete(Path.Combine(folder, "complete"));
+        ShellPathTests.Tool(StandIns, "mv", """
+            here=$(dirname "$0")
+            if mkdir "$here/held" 2> /dev/null; then
+                for (( i = 0; i < 3000; i++ )); do
+                    [[ -e $here/released ]] && break
+                    sleep 0.1
+                done
+            fi
+            exec /bin/mv "$@"
+            """);
+
+        var held = Task.Run(() => Settings(), TestContext.Current.CancellationToken);
+        for (var i = 0; !Directory.Exists(Path.Combine(StandIns, "held")); i++)
+        {
+            Assert.False(held.IsCompleted || i == 3000, "The first build moved nothing, or took five minutes to.");
+            await Task.Delay(100, TestContext.Current.CancellationToken);
+        }
+
+        Settings().Succeeded();
+        AssertWhole(folder, "one");
+        var mine = Path.Combine(folder, "mine");
+        File.WriteAllText(mine, "");
+        File.WriteAllText(Path.Combine(StandIns, "released"), "");
+        (await held).Succeeded();
+
+        Assert.True(File.Exists(mine), "The first build moved the other's whole folder away.");
+        File.Delete(mine);
+        AssertWhole(folder, "one");
+        Assert.Equal([key], Folders);
+    }
+
+    // A folder that is not complete and cannot be emptied, here for a folder in it that cannot be moved: an error that
+    // names it, and nothing else is left there. The script never moves the folder itself out of the way, which would take
+    // a whole folder that another build had put there.
+    [Fact]
+    public void A_folder_that_is_not_complete_and_cannot_be_emptied_is_an_error_that_names_it()
+    {
+        ArchivesAreExtracted();
+        Pack("one");
+        Settings().Succeeded();
+        var key = Assert.Single(Folders);
+        var folder = Path.Combine(Extracted, key);
+        File.Delete(Path.Combine(folder, "complete"));
+        var kept = Path.Combine(folder, "OahuRuntime.xcframework");
+        Chmod("u-w", kept);
+
+        BuildRun run;
+        try
+        {
+            run = Settings();
+        }
+        finally
+        {
+            Chmod("u+w", kept);
+        }
+
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Single(Regex.Matches(run.Output, "error [A-Z]+[0-9]+: "));
+        Assert.Contains("error OAHU268: ", run.Output, StringComparison.Ordinal);
+        Assert.Contains($"Could not move the extracted frameworks to {folder}: ", run.Output, StringComparison.Ordinal);
+        Assert.Equal([key], Folders);
+        Assert.Equal(["OahuRuntime.xcframework"], Directory.EnumerateFileSystemEntries(folder).Select(Path.GetFileName));
+
+        Settings().Succeeded();
+        AssertWhole(folder, "one");
+    }
+
     // An archive that is cut short, one of something else, and one that is missing: an error that names the archive, and no
     // folder that a later build could take for the runtime.
     [Theory]
